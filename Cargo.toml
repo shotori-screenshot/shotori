@@ -116,6 +116,9 @@ cosmic-text = "0.19.0"
 # Human-readable timestamp for save filenames (chrono is already in the
 # gpui dep tree — zero extra compile)
 chrono = "0.4"
+# Match gpui WaylandDisplay::uuid() (v5 DNS namespace over wl_output name;
+# already in the gpui-pre-linux dep tree — zero extra compile)
+uuid = { version = "1", default-features = false, features = ["v5"] }
 
 # Native "save as" dialog: GTK-free xdg-portal on Linux
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }

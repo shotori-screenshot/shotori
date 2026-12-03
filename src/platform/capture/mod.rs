@@ -61,7 +61,7 @@ pub struct OutputInfo {
     pub physical_size: (u32, u32),
     /// True logical size after fractional scale and transform
     pub logical_size: (i32, i32),
-    /// Integer `wl_output` scale factor (used by gpui display matching)
+    /// Integer `wl_output` scale factor (fallback when `zxdg_output_v1` is absent)
     pub wl_scale: f32,
     pub transform: Transform,
     pub refresh_mhz: Option<i32>,
@@ -105,8 +105,8 @@ pub struct Capture {
     /// consumers fall back to width÷scale × height÷scale)
     pub logical_size: Option<(i32, i32)>,
     /// The physical-to-logical pixel ratio: the **integer** scale from
-    /// wl_output (a 1.5x output reports 2). gpui's display bounds origin
-    /// = logical position ÷ this value (see crate::platform::display)
+    /// `wl_output` (a 1.5x output reports 2). Used as a fallback when
+    /// `zxdg_output_v1` does not provide [`Self::logical_size`].
     pub scale: f32,
     /// Output orientation: the wl_output transform (a 90° panel's
     /// physical buffer is landscape)

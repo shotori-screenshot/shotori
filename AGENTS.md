@@ -106,9 +106,13 @@ libxkbcommon-dev libwayland-dev`.
 
 - **`window.scale_factor()` misreports across monitors.** Always compute
   crop/raster scale as `captured_physical_width / window_logical_width`.
-- **gpui display bounds = output logical position ÷ `wl_output` integer
-  scale.** Match displays on scaled position, never on size (`wl_output`
-  scale is `ceil`, making size matching infeasible on fractional DPI).
+- **Match gpui displays by `wl_output` name UUID, never by `bounds()`.**
+  `gpui-pre-linux` does not bind `zxdg_output_v1` and derives `bounds()`
+  from deprecated `wl_output::Event::Geometry` (which many compositors
+  report as `(0, 0)` for every output), storing outputs in a randomized
+  `HashMap`. Instead, match `display.uuid()` against
+  `Uuid::new_v5(&Uuid::NAMESPACE_DNS, output_name.as_bytes())`
+  (`platform/display.rs`).
 - **Round each edge independently** (`round_px`); never compute opposite
   edges as `round(l) + round(w)` ("the 1px white-line bleed bug").
 - **`RenderImage` expects BGRA** (Vulkan); PNG/annotation buffers use
