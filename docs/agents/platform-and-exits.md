@@ -40,11 +40,14 @@ Read before modifying `src/platform/`, `src/clipboard.rs`,
 ## 2. Display Matching (`src/platform/display.rs`)
 
 - GPUI's Wayland connection and Shotori's capture connection do not share
-  `wl_output` object IDs; outputs are matched to `DisplayId` purely by
-  origin geometry:
-  `gpui_display_origin == capture_logical_pos / wl_output_integer_scale`.
-- Match **only** on scaled origin position, never on size (fractional
-  scales make `wl_output` integer-scaled sizes diverge).
+  `wl_output` object IDs; both bind `wl_output` up to v4 and receive the
+  same connector name (`wl_output::Event::Name`).
+- `gpui-pre-linux` exposes that name via `PlatformDisplay::uuid()` as
+  `Uuid::new_v5(&Uuid::NAMESPACE_DNS, name.as_bytes())`. Outputs are
+  matched strictly on that UUID (never on `bounds()`, because GPUI derives
+  `bounds()` from deprecated `wl_output::Event::Geometry` without
+  `zxdg_output_v1`, which reports `(0, 0)` for every monitor on many
+  compositors and caused multi-monitor duplication/swapping in #63).
 - `await_display_ids` polls asynchronously after startup (10 ms × 4 fast
   rounds, then 50 ms up to ~1 s) because `cx.displays()` is empty before
   the first event-loop turn.

@@ -4,27 +4,38 @@
 //! picks a landing spot for a layer surface (multi-monitor = lottery; this
 //! was the real culprit behind the "240Hz invisibility" bug). gpui's
 //! `WindowOptions.display_id` can pin the window, but the id lives in gpui's
-//! connection with no direct correspondence to the wl_output of the capture
-//! connection — geometry is the only way to line them up.
+//! connection with no direct correspondence to the `wl_output` of the capture
+//! connection.
 //!
 //! **Matching algorithm (one rule only — resist adding complexity)**:
-//! gpui's display bounds origin = the capture's logical position ÷ its
-//! scale (the wl_output integer scale); positions are unique in a
-//! multi-monitor layout → match on position only, ignore sizes
-//! (fractional scales report no true value, see
-//! [`crate::platform::capture::Capture::scale`]).
+//! `gpui-pre-linux` binds `wl_output` up to v4 and exposes the compositor's
+//! `wl_output::Event::Name` through [`PlatformDisplay::uuid`] as
+//! `Uuid::new_v5(&Uuid::NAMESPACE_DNS, name.as_bytes())`. Our capture
+//! connection binds the same `wl_output` v4 global and receives the exact
+//! same `output_name`. Matching on that UUID is geometry-independent and
+//! scale-independent.
 //!
-//! **Timing**: displays() is always empty during synchronous startup
+//! Why NOT geometry matching: `gpui-pre-linux` does not bind `zxdg_output_v1`
+//! and derives `display.bounds().origin` solely from deprecated
+//! `wl_output::Event::Geometry`, where many Wayland compositors (Hyprland,
+//! wlroots/KWin configs, etc.) report `(0, 0)` for every output. Because
+//! GPUI stores outputs in a `HashMap`, origin-based matching randomly
+//! assigned `(0, 0)` captures to the wrong monitor while leaving non-zero
+//! `xdg_output` captures unmatched (`None`), causing monitors to duplicate,
+//! swap, or stay un-dimmed (issue #63).
+//!
+//! **Timing**: `cx.displays()` is always empty during synchronous startup
 //! (upstream zed#46378) and becomes available after the first event-loop
-//! pass → [`await_display_ids`] polls inside an async task (1s cap).
+//! pass → [`await_display_ids`] polls inside an async task (~1 s cap).
 
 use gpui_kit::*;
+use uuid::Uuid;
 
 use crate::platform::capture::Capture;
 
-/// Wait until displays() is usable and match each capture. Outputs that
-/// time out (~1 s) get None — falling back to the old "compositor picks"
-/// behavior, at least a window opens.
+/// Wait until `cx.displays()` is usable and match each capture to its GPUI
+/// [`DisplayId`]. Outputs that time out (~1 s) get `None` — falling back to
+/// compositor placement so at least a window opens.
 pub async fn await_display_ids(
     caps: Vec<Capture>,
     cx: &AsyncApp,
@@ -46,35 +57,15 @@ pub async fn await_display_ids(
 }
 
 /// One matching round; diagnostics are only printed on `final_round`
-/// (avoid spamming one line every 50ms)
+/// (avoid spamming one line every 50 ms).
 fn match_all(cx: &App, targets: &mut [(Capture, Option<DisplayId>)], final_round: bool) -> bool {
     let displays = cx.displays();
     if displays.is_empty() {
         return false;
     }
-    let mut diag = Vec::new();
-    for (cap, did) in targets.iter_mut() {
-        if did.is_none() {
-            *did = displays
-                .iter()
-                .find(|d| display_matches(&d.bounds(), cap))
-                .map(|d| d.id());
-            if did.is_none() {
-                diag.push(format!(
-                    "{}: expected gpui origin {:?}, actual displays={:?}",
-                    cap.output_name,
-                    expected_origin(cap),
-                    displays
-                        .iter()
-                        .map(|d| {
-                            let b = d.bounds();
-                            (f32::from(b.origin.x) as i32, f32::from(b.origin.y) as i32)
-                        })
-                        .collect::<Vec<_>>()
-                ));
-            }
-        }
-    }
+    let display_uuids: Vec<(DisplayId, Option<Uuid>)> =
+        displays.iter().map(|d| (d.id(), d.uuid().ok())).collect();
+    let diag = match_targets(&display_uuids, targets);
     if final_round {
         for d in &diag {
             eprintln!("[shotori] unmatched: {d}");
@@ -83,36 +74,57 @@ fn match_all(cx: &App, targets: &mut [(Capture, Option<DisplayId>)], final_round
     targets.iter().all(|(_, d)| d.is_some())
 }
 
-/// The origin this capture should have in gpui coordinates
-/// (logical position ÷ scale — the same division both gpui backends
-/// perform on their display bounds)
-fn expected_origin(cap: &Capture) -> (f32, f32) {
-    (
-        cap.logical_pos.0 as f32 / cap.scale,
-        cap.logical_pos.1 as f32 / cap.scale,
-    )
+/// Pure matching pass: pair each unmatched capture with an unclaimed display
+/// whose UUID matches [`expected_uuid`]. Returns diagnostic messages for any
+/// captures still unmatched after this pass.
+fn match_targets(
+    displays: &[(DisplayId, Option<Uuid>)],
+    targets: &mut [(Capture, Option<DisplayId>)],
+) -> Vec<String> {
+    let mut claimed: Vec<DisplayId> = targets.iter().filter_map(|(_, did)| *did).collect();
+    let mut diag = Vec::new();
+    for (cap, did) in targets.iter_mut() {
+        if did.is_some() {
+            continue;
+        }
+        let expected = expected_uuid(&cap.output_name);
+        if let Some(expected) = expected
+            && let Some((id, _)) = displays
+                .iter()
+                .find(|(id, uuid)| *uuid == Some(expected) && !claimed.contains(id))
+        {
+            *did = Some(*id);
+            claimed.push(*id);
+            continue;
+        }
+        diag.push(format!(
+            "{}: expected uuid {:?}, actual displays={:?}",
+            cap.output_name, expected, displays
+        ));
+    }
+    diag
 }
 
-/// Match predicate: origins equal (±2px tolerance for float jitter)
-/// → same output
-fn display_matches(bounds: &Bounds<Pixels>, cap: &Capture) -> bool {
-    let (ex, ey) = expected_origin(cap);
-    (f32::from(bounds.origin.x) - ex).abs() < 2.0 && (f32::from(bounds.origin.y) - ey).abs() < 2.0
-}
-
-/// The gpui display a capture belongs to, by the position rule above.
-/// `Window::display` is unreliable for layer-shell windows (the wayland
-/// backend only learns their output from a later enter event — measured:
-/// it returned None mid-session), so anything that must land on the
-/// triggering output resolves its display through this instead.
-pub(crate) fn display_for_capture(cap: &Capture, cx: &App) -> Option<DisplayId> {
-    let displays = cx.displays();
-    if displays.is_empty() {
+/// The UUID `gpui-pre-linux`'s `WaylandDisplay::uuid()` computes for a
+/// `wl_output` with this connector name (`Uuid::new_v5(NAMESPACE_DNS, name)`).
+/// Empty output names cannot reliably identify a display and return `None`.
+pub(crate) fn expected_uuid(output_name: &str) -> Option<Uuid> {
+    if output_name.is_empty() {
         return None;
     }
-    displays
-        .iter()
-        .find(|d| display_matches(&d.bounds(), cap))
+    Some(Uuid::new_v5(&Uuid::NAMESPACE_DNS, output_name.as_bytes()))
+}
+
+/// The GPUI display a capture belongs to, by the `wl_output` name UUID rule.
+/// `Window::display` is unreliable for layer-shell windows (the wayland
+/// backend only learns their output from a later enter event — measured:
+/// it returned `None` mid-session), so anything that must land on the
+/// triggering output resolves its display through this instead.
+pub(crate) fn display_for_capture(cap: &Capture, cx: &App) -> Option<DisplayId> {
+    let expected = expected_uuid(&cap.output_name)?;
+    cx.displays()
+        .into_iter()
+        .find(|d| d.uuid().ok() == Some(expected))
         .map(|d| d.id())
 }
 
@@ -121,50 +133,110 @@ pub(crate) fn display_for_capture(cap: &Capture, cx: &App) -> Option<DisplayId> 
 // #[test] (see the comment in selection.rs)
 #[cfg(test)]
 mod tests {
-    use super::{display_matches, expected_origin};
+    use super::{expected_uuid, match_targets};
     use crate::platform::capture::Capture;
-    use gpui_kit::{Bounds, Pixels, point, px, size};
+    use gpui_kit::DisplayId;
+    use uuid::Uuid;
 
-    fn cap(pos: (i32, i32), scale: f32) -> Capture {
-        Capture::for_test(pos, scale)
+    fn named_cap(name: &str, pos: (i32, i32), scale: f32) -> Capture {
+        let mut cap = Capture::for_test(pos, scale);
+        cap.output_name = name.into();
+        cap
     }
 
-    fn bounds(x: f32, y: f32) -> Bounds<Pixels> {
-        Bounds {
-            origin: point(px(x), px(y)),
-            size: size(px(1920.), px(1080.)),
-        }
-    }
-
-    #[test]
-    fn matches_real_triple_monitor_coordinates() {
-        // The user's three monitors: HDMI (0,0)@1x; eDP (1920,0)@2x→gpui(960,0);
-        // DP-2 (-720,-100)@2.0(integer-reported)→(-360,-50)
-        let hdmi = cap((0, 0), 1.);
-        let edp = cap((1920, 0), 2.);
-        let dp2 = cap((-720, -100), 2.);
-
-        assert!(display_matches(&bounds(0., 0.), &hdmi));
-        assert!(display_matches(&bounds(960., 0.), &edp));
-        assert!(display_matches(&bounds(-360., -50.), &dp2));
-
-        // must not cross-match
-        assert!(!display_matches(&bounds(960., 0.), &hdmi));
-        assert!(!display_matches(&bounds(-360., -50.), &edp));
+    fn display(id: u64, name: &str) -> (DisplayId, Option<Uuid>) {
+        (
+            DisplayId::new(id),
+            Some(Uuid::new_v5(&Uuid::NAMESPACE_DNS, name.as_bytes())),
+        )
     }
 
     #[test]
-    fn matches_within_2px_tolerance() {
-        let hdmi = cap((0, 0), 1.);
-        assert!(display_matches(&bounds(1.5, -1.5), &hdmi)); // within ±1.5px
-        assert!(!display_matches(&bounds(2.5, 0.), &hdmi)); // beyond
+    fn matches_multi_monitor_regardless_of_display_order_or_geometry() {
+        // Reproduces issue #63: two monitors in reversed HashMap order,
+        // different logical positions and scales — matching uses output name
+        // UUID alone, never wl_output::Geometry origin.
+        let mut targets = vec![
+            (named_cap("DP-1", (0, 0), 1.), None),
+            (named_cap("HDMI-A-1", (1920, 0), 2.), None),
+            (named_cap("DP-2", (-720, -100), 2.), None),
+        ];
+        let displays = vec![
+            display(30, "DP-2"),
+            display(20, "HDMI-A-1"),
+            display(10, "DP-1"),
+        ];
+
+        let diag = match_targets(&displays, &mut targets);
+        assert!(diag.is_empty());
+        assert_eq!(targets[0].1, Some(DisplayId::new(10)));
+        assert_eq!(targets[1].1, Some(DisplayId::new(20)));
+        assert_eq!(targets[2].1, Some(DisplayId::new(30)));
     }
 
     #[test]
-    fn negative_coordinate_division() {
-        // -720/2 = -360; -100/2 = -50 (negative integer division direction
-        // does not affect f32 division)
-        let dp2 = cap((-720, -100), 2.);
-        assert_eq!(expected_origin(&dp2), (-360., -50.));
+    fn empty_output_name_never_matches() {
+        assert_eq!(expected_uuid(""), None);
+
+        let mut targets = vec![(named_cap("", (0, 0), 1.), None)];
+        let displays = vec![(DisplayId::new(1), None), display(2, "DP-1")];
+
+        let diag = match_targets(&displays, &mut targets);
+        assert_eq!(targets[0].1, None);
+        assert_eq!(diag.len(), 1);
+    }
+
+    #[test]
+    fn missing_display_uuid_stays_unmatched_without_guessing() {
+        // Compositor without wl_output v4 leaves display.uuid() = Err -> None.
+        // We must not guess or randomly assign another monitor's DisplayId.
+        let mut targets = vec![
+            (named_cap("DP-1", (0, 0), 1.), None),
+            (named_cap("HDMI-A-1", (1920, 0), 1.), None),
+        ];
+        let displays = vec![(DisplayId::new(1), None), (DisplayId::new(2), None)];
+
+        let diag = match_targets(&displays, &mut targets);
+        assert_eq!(targets[0].1, None);
+        assert_eq!(targets[1].1, None);
+        assert_eq!(diag.len(), 2);
+    }
+
+    #[test]
+    fn incremental_display_arrival_preserves_prior_matches() {
+        // Round 1 sees only DP-1; round 2 sees both outputs.
+        let mut targets = vec![
+            (named_cap("DP-1", (0, 0), 1.), None),
+            (named_cap("HDMI-A-1", (1920, 0), 1.), None),
+        ];
+
+        let diag1 = match_targets(&[display(10, "DP-1")], &mut targets);
+        assert_eq!(targets[0].1, Some(DisplayId::new(10)));
+        assert_eq!(targets[1].1, None);
+        assert_eq!(diag1.len(), 1);
+
+        let diag2 = match_targets(
+            &[display(20, "HDMI-A-1"), display(10, "DP-1")],
+            &mut targets,
+        );
+        assert!(diag2.is_empty());
+        assert_eq!(targets[0].1, Some(DisplayId::new(10)));
+        assert_eq!(targets[1].1, Some(DisplayId::new(20)));
+    }
+
+    #[test]
+    fn never_assigns_same_display_id_twice() {
+        // Defensive: even if two captures somehow carried the same name,
+        // the second cannot steal or duplicate the first's DisplayId.
+        let mut targets = vec![
+            (named_cap("DP-1", (0, 0), 1.), None),
+            (named_cap("DP-1", (1920, 0), 1.), None),
+        ];
+        let displays = vec![display(10, "DP-1")];
+
+        let diag = match_targets(&displays, &mut targets);
+        assert_eq!(targets[0].1, Some(DisplayId::new(10)));
+        assert_eq!(targets[1].1, None);
+        assert_eq!(diag.len(), 1);
     }
 }
