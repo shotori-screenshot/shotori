@@ -698,6 +698,13 @@ settings:
       scroll:
         en: Long screenshot
         zh-CN: 长截图
+    a11y_region:
+      title:
+        en: Accessibility UI snapping (AT-SPI2)
+        zh-CN: 无障碍控件选区 (AT-SPI2)
+      body:
+        en: Query Firefox and native app accessibility trees for accurate UI/DOM element bounds
+        zh-CN: 通过 AT-SPI2 读取 Firefox 与桌面应用控件树，精准高亮网页元素与界面控件
     window_snap:
       title:
         en: Window snapping

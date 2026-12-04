@@ -252,6 +252,11 @@ pub struct ScreenshotSession {
     /// owning screen's PHYSICAL pixel space; `cursor_screen` pins it.
     smart_cursor: crate::model::regiondetect::SelectionCursor,
     cursor_screen: Option<usize>,
+    /// Cached AT-SPI2 regions in global logical space so arrival order
+    /// between AT-SPI2 and pixel `RegionDetector` does not matter.
+    a11y_regions: Vec<crate::platform::a11y::A11yRegion>,
+    smart_pixel_enabled: bool,
+    a11y_region_enabled: bool,
     /// Press point of the ongoing interaction (global). The click-snap
     /// hit-tests the PRESS position, not wherever a jittery release lands
     press: Option<Point<Pixels>>,
@@ -270,6 +275,7 @@ impl ScreenshotSession {
         captures: Vec<Arc<Capture>>,
         snaps: Vec<crate::platform::windowsnap::SnapRect>,
     ) -> Self {
+        let cfg = crate::model::settings::current();
         Self {
             screens: captures
                 .into_iter()
@@ -299,6 +305,9 @@ impl ScreenshotSession {
             hovered: None,
             smart_cursor: Default::default(),
             cursor_screen: None,
+            a11y_regions: Vec::new(),
+            smart_pixel_enabled: cfg.smart_region(),
+            a11y_region_enabled: cfg.capture().a11y_region,
             press: None,
             // Placement behavior (auto-select on draw) comes from the
             // persisted settings, read once per capture — the overlay
@@ -1462,15 +1471,7 @@ mod tests {
     }
 
     fn snap(x: f32, y: f32, w: f32, h: f32) -> crate::platform::windowsnap::SnapRect {
-        crate::platform::windowsnap::SnapRect {
-            bounds: Bounds {
-                origin: point(px(x), px(y)),
-                size: size(px(w), px(h)),
-            },
-            app_id: "fixture".into(),
-            focused: false,
-            recency: 0,
-        }
+        crate::platform::windowsnap::SnapRect::from_xywh(x, y, w, h, "fixture".into(), false, 0)
     }
 
     #[test]
@@ -1913,6 +1914,83 @@ mod tests {
         s.cycle_select_all("right");
         assert!(s.selection().is_selected());
         assert!(s.hover_bounds("right").is_none());
+    }
+
+    #[test]
+    fn a11y_regions_fuse_in_either_order_and_respect_independent_toggles() {
+        use crate::model::regiondetect::{IntRect, RegionCandidate, RegionDetector, Sources};
+        use crate::platform::a11y::{A11yRegion, A11yRole};
+
+        let a11y = vec![A11yRegion {
+            bounds: Bounds::new(point(px(10.), px(15.)), size(px(40.), px(20.))),
+            role: A11yRole::Control,
+            depth: 3,
+        }];
+        let pixel_detector = || {
+            RegionDetector::from_candidates(
+                200,
+                200,
+                vec![RegionCandidate::synthetic(
+                    IntRect::new(100, 100, 180, 160),
+                    0.88,
+                    Sources::CONTOUR,
+                )],
+            )
+        };
+
+        // Order A: a11y arrives when smart_region = false.
+        let mut s1 = ScreenshotSession::new(
+            vec![screen("right", (0, 0), 2., [0, 255, 0, 255])],
+            vec![snap(0., 0., 100., 80.)],
+        );
+        s1.set_smart_sources_for_test(false, true);
+        s1.set_a11y_regions(a11y.clone());
+        assert!(s1.hover_at("right", point(px(20.), px(25.))));
+        assert_eq!(
+            s1.hover_bounds("right").unwrap(),
+            Bounds::new(point(px(10.), px(15.)), size(px(40.), px(20.)))
+        );
+
+        // Order B: pixel arrives first, then a11y arrives.
+        let mut s2 = ScreenshotSession::new(
+            vec![screen("right", (0, 0), 2., [0, 255, 0, 255])],
+            vec![snap(0., 0., 100., 80.)],
+        );
+        s2.set_region_detector("right", pixel_detector());
+        s2.set_a11y_regions(a11y.clone());
+        assert!(s2.hover_at("right", point(px(20.), px(25.))));
+        assert_eq!(
+            s2.hover_bounds("right").unwrap(),
+            Bounds::new(point(px(10.), px(15.)), size(px(40.), px(20.)))
+        );
+        assert!(s2.hover_at("right", point(px(60.), px(60.))));
+        assert_eq!(
+            s2.hover_bounds("right").unwrap(),
+            Bounds::new(point(px(50.), px(50.)), size(px(40.), px(30.)))
+        );
+
+        // Order C: a11y arrives first, then pixel arrives.
+        let mut s3 = ScreenshotSession::new(
+            vec![screen("right", (0, 0), 2., [0, 255, 0, 255])],
+            vec![snap(0., 0., 100., 80.)],
+        );
+        s3.set_a11y_regions(a11y);
+        s3.set_region_detector("right", pixel_detector());
+        assert!(s3.hover_at("right", point(px(20.), px(25.))));
+        assert_eq!(
+            s3.hover_bounds("right").unwrap(),
+            Bounds::new(point(px(10.), px(15.)), size(px(40.), px(20.)))
+        );
+
+        // Disabling both smart_region and a11y_region disables smart_step and smart_region_at.
+        s3.set_smart_sources_for_test(false, false);
+        s3.pointer_move("right", point(px(20.), px(25.)), false);
+        assert!(s3.hover_at("right", point(px(20.), px(25.))));
+        assert!(!s3.smart_step(1));
+        assert_eq!(
+            s3.hover_bounds("right").unwrap(),
+            Bounds::new(point(px(0.), px(0.)), size(px(100.), px(80.)))
+        );
     }
 
     // ── In-place selection editing (move / resize) ────────────────

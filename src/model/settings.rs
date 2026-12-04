@@ -1518,7 +1518,9 @@ mod tests {
         let path = dir.path().join(FILE_NAME);
 
         let mut s = Settings::default();
+        assert!(s.capture().a11y_region);
         s.capture_mut().window_snap = false;
+        s.capture_mut().a11y_region = false;
         s.capture_mut().crosshair = true;
         s.capture_mut().size_label = SizeLabelMode::Bounds;
         s.capture_mut().loupe = false;
@@ -1649,6 +1651,7 @@ mod tests {
     fn reset_helpers_preserve_cross_page_fields_and_single_keys() {
         let mut s = Settings::default();
         s.capture_mut().reduce_motion = true;
+        s.capture_mut().a11y_region = false;
         s.capture_mut().crosshair = true;
         s.capture_mut().double_click_copy = true;
         s.set_smart_region(false);
@@ -1662,6 +1665,7 @@ mod tests {
             "reduce_motion belongs to Appearance and must survive Capture reset"
         );
         assert!(!s.capture().crosshair);
+        assert!(s.capture().a11y_region);
         assert!(!s.capture().double_click_copy);
         assert!(s.smart_region());
         assert_eq!(s.scroll().max_length, 20_000);

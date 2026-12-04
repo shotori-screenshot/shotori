@@ -382,6 +382,14 @@ impl SettingsWindow {
             cx,
             |s, v| s.set_smart_region(v),
         );
+        let a11y_region = self.bool_capture_switch(
+            "capture-a11y-region",
+            cap.a11y_region,
+            "settings.capture.a11y_region.title",
+            window,
+            cx,
+            |s, v| s.capture_mut().a11y_region = v,
+        );
         let window_snap = self.bool_capture_switch(
             "capture-window-snap",
             cap.window_snap,
@@ -474,6 +482,13 @@ impl SettingsWindow {
                         Some("settings.general.smart_region.body"),
                         None,
                         smart_region,
+                    ),
+                    super::layout::compact_row(
+                        cx,
+                        crate::i18n::t!("settings.capture.a11y_region.title").to_string(),
+                        Some("settings.capture.a11y_region.body"),
+                        None,
+                        a11y_region,
                     ),
                     super::layout::compact_row(
                         cx,

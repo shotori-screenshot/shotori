@@ -2,6 +2,7 @@
 //!
 //! Everything that talks past gpui to the outside world, behind
 //! platform-neutral signatures:
+//! - [`a11y`]: AT-SPI2 accessibility tree queries for semantic UI regions
 //! - [`capture`]: screen freeze of all outputs — wlr-screencopy (the
 //!   `wayland` submodule is the event state machine); `pixels` is pure
 //!   processing
@@ -11,6 +12,7 @@
 //! - [`scroll_capture`]: the long-screenshot engine (virtual-pointer
 //!   wheel injection + region re-capture, one dedicated connection)
 
+pub mod a11y;
 pub mod capture;
 pub mod display;
 pub mod scroll_capture;
