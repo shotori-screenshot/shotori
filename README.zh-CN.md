@@ -181,6 +181,15 @@ cargo test    # 单元测试，无需合成器
 
 提 issue、反馈毛边与写代码同样有价值；构建依赖、CI 检查项、代码规约与 PR 清单见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
+## 致谢
+
+Shotori 的实现离不开以下优秀开源项目与产品带来的基础能力与设计启发：
+
+- **[mark-shot](https://github.com/jswysnemc/mark-shot)**（`MIT OR Apache-2.0`）：Shotori 最初的像素级智能选区管线（`src/model/regiondetect`）移植并演化自 mark-shot 的 `region_detection` 模块。
+- **[gpui-kit](https://crates.io/crates/gpui-kit)** 与 **[GPUI](https://www.gpui.rs/)**：为 Shotori 的截图覆盖层、置顶贴图与图形化设置中心提供 GPU 加速的 Rust UI 框架与组件库。
+- **[rapidocr-core](https://crates.io/crates/rapidocr-core)** 与 **[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)**：提供本地离线 PP-OCRv5/v6 文字识别推理引擎与模型体系。
+- **[PixPin](https://pixpin.cn/)**：为 Shotori 的可二次编辑标注工具集与交互体验提供了重要参考。
+
 ## License
 
 [MIT](LICENSE)
