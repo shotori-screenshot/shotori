@@ -31,7 +31,7 @@ permissions:
 
 jobs:
   resolve:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
@@ -120,12 +120,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Built on Ubuntu 22.04 (glibc 2.35) so prebuilt tarballs and .deb
-          # packages run across Ubuntu 22.04/24.04, Debian 12/13, and rolling distros.
-          - runner: ubuntu-22.04
+          # Built on Ubuntu 24.04 (GCC 13+ libstdc++): pyke's prebuilt ort-sys
+          # static libonnxruntime references GCC 13+ symbols (__cxa_call_terminate,
+          # basic_string::_M_replace_cold) that Ubuntu 22.04's GCC 11 lacks.
+          - runner: ubuntu-24.04
             arch: x86_64
             deb_arch: amd64
-          - runner: ubuntu-22.04-arm
+          - runner: ubuntu-24.04-arm
             arch: aarch64
             deb_arch: arm64
     runs-on: ${{ matrix.runner }}
@@ -189,7 +190,7 @@ jobs:
   github-release:
     if: needs.resolve.outputs.do_github_release == 'true'
     needs: [resolve, build]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -271,7 +272,7 @@ jobs:
     # the registry.
     if: needs.resolve.outputs.do_crates_io == 'true'
     needs: [resolve, build]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
