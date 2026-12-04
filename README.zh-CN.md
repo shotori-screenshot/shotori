@@ -87,11 +87,17 @@ Shotori 冻结全部 Wayland 显示器，用单一原生二进制替代零散的
 ## 安装
 
 ```bash
-paru -S shotori              # Arch Linux AUR（预编译二进制 + 自动装桌面入口）
+paru -S shotori-bin          # Arch Linux AUR（预编译 x86_64/aarch64 二进制 + 自动装桌面入口）
+paru -S shotori              # Arch Linux AUR（从发行版源码编译）
+paru -S shotori-git          # Arch Linux AUR（从最新 main 分支源码编译）
 cargo install shotori        # crates.io（Rust Edition 2024）
 ```
 
-也可直接从 [GitHub Releases](https://github.com/shotori-screenshot/shotori/releases) 下载预编译二进制。
+Debian/Ubuntu 用户（`amd64` / `arm64`）或需要手动安装的用户，可直接从 [GitHub Releases](https://github.com/shotori-screenshot/shotori/releases) 下载 `.deb` 安装包或预编译 `.tar.gz` 压缩包：
+
+```bash
+sudo apt install ./shotori_*_amd64.deb   # 或 arm64
+```
 
 若通过 `cargo install` 或压缩包手动安装，且希望在应用启动器中显示图标，可在源码或发行包目录执行：
 
@@ -99,7 +105,7 @@ cargo install shotori        # crates.io（Rust Edition 2024）
 sh scripts/install-desktop.sh   # 安装到 ~/.local/share，无需 root
 ```
 
-打包者可用 `DESTDIR="$pkgdir" sh scripts/install-desktop.sh /usr`。托盘与通知图标已内嵌在二进制中，AUR 包会自动安装桌面资源。
+打包者可用 `DESTDIR="$pkgdir" sh scripts/install-desktop.sh /usr`。托盘与通知图标已内嵌在二进制中，AUR 与 `.deb` 包会自动安装桌面资源。
 
 ### 绑定合成器快捷键
 

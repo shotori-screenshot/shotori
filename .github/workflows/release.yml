@@ -4,150 +4,279 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build or backfill (e.g. v0.20.1). Leave empty for a dry-run build."
+        required: false
+        type: string
+        default: ""
+      publish_github_release:
+        description: "Create or update GitHub Release assets (requires tag)"
+        required: false
+        type: boolean
+        default: true
+      publish_aur:
+        description: "Publish shotori, shotori-bin, and shotori-git to AUR (requires tag)"
+        required: false
+        type: boolean
+        default: true
+      publish_crates_io:
+        description: "Publish crate to crates.io (requires tag; keep false when backfilling an existing version)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  resolve:
+    runs-on: ubuntu-22.04
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      checkout_ref: ${{ steps.meta.outputs.checkout_ref }}
+      tag_sha: ${{ steps.meta.outputs.tag_sha }}
+      is_release: ${{ steps.meta.outputs.is_release }}
+      do_github_release: ${{ steps.meta.outputs.do_github_release }}
+      do_aur: ${{ steps.meta.outputs.do_aur }}
+      do_crates_io: ${{ steps.meta.outputs.do_crates_io }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_GH: ${{ inputs.publish_github_release }}
+          INPUT_AUR: ${{ inputs.publish_aur }}
+          INPUT_CRATES: ${{ inputs.publish_crates_io }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            IS_RELEASE=true
+            DO_GH=true
+            DO_AUR=true
+            DO_CRATES=true
+          elif [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+            IS_RELEASE=true
+            DO_GH="$INPUT_GH"
+            DO_AUR="$INPUT_AUR"
+            DO_CRATES="$INPUT_CRATES"
+          else
+            SHORT_SHA=$(git rev-parse --short=7 HEAD)
+            CARGO_VER=$(sed -n '/^\[package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+            TAG="v${CARGO_VER}-dev.${SHORT_SHA}"
+            VERSION="${CARGO_VER}~dev.${SHORT_SHA}"
+            CHECKOUT_REF="${GITHUB_SHA}"
+            TAG_SHA="${SHORT_SHA}"
+            IS_RELEASE=false
+            DO_GH=false
+            DO_AUR=false
+            DO_CRATES=false
+          fi
+
+          if [ "$IS_RELEASE" = "true" ]; then
+            case "$TAG" in
+              v*) VERSION="${TAG#v}" ;;
+              *)
+                echo "::error::Release tag must start with 'v' (got '$TAG')"
+                exit 1
+                ;;
+            esac
+            if ! git rev-parse --verify "refs/tags/${TAG}^{commit}" >/dev/null 2>&1; then
+              echo "::error::Tag '${TAG}' does not exist in this repository"
+              exit 1
+            fi
+            CARGO_VER=$(git show "refs/tags/${TAG}:Cargo.toml" | sed -n '/^\[package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' | head -n1)
+            if [ "$CARGO_VER" != "$VERSION" ]; then
+              echo "::error::Tag '${TAG}' does not match Cargo.toml version ('${CARGO_VER}')"
+              exit 1
+            fi
+            CHECKOUT_REF="refs/tags/${TAG}"
+            TAG_SHA=$(git rev-parse --short=7 "refs/tags/${TAG}^{commit}")
+          fi
+
+          {
+            echo "tag=${TAG}"
+            echo "version=${VERSION}"
+            echo "checkout_ref=${CHECKOUT_REF}"
+            echo "tag_sha=${TAG_SHA}"
+            echo "is_release=${IS_RELEASE}"
+            echo "do_github_release=${DO_GH}"
+            echo "do_aur=${DO_AUR}"
+            echo "do_crates_io=${DO_CRATES}"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Built on Ubuntu 22.04 (glibc 2.35) so prebuilt tarballs and .deb
+          # packages run across Ubuntu 22.04/24.04, Debian 12/13, and rolling distros.
+          - runner: ubuntu-22.04
+            arch: x86_64
+            deb_arch: amd64
+          - runner: ubuntu-22.04-arm
+            arch: aarch64
+            deb_arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout target source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.checkout_ref }}
+
+      # Keep packaging scripts available from the workflow ref when backfilling
+      # an older tag (e.g. v0.20.1) that predates scripts/build-deb.sh.
+      - name: Checkout packaging scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .ci-packaging
+          sparse-checkout: |
+            scripts/build-deb.sh
 
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.arch }}
 
-      - name: Install native build deps
+      - name: Install native build and packaging deps
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config libfontconfig1-dev libfreetype-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            dpkg-dev
 
       - name: Build release binary
-        run: cargo build --release
+        run: cargo build --release --locked
 
-      - name: Package (strip + tarball)
+      - name: Package tarball and .deb
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+          DEB_ARCH: ${{ matrix.deb_arch }}
         run: |
+          set -euo pipefail
           strip target/release/shotori
-          mkdir dist
+          mkdir -p dist/assets dist/scripts out
           cp target/release/shotori LICENSE dist/
-          mkdir -p dist/assets dist/scripts
           cp -r assets/app dist/assets/
           cp assets/shotori.desktop dist/assets/
           cp scripts/install-desktop.sh scripts/generate-icons.py dist/scripts/
-          tar -C dist -czf "shotori-${GITHUB_REF_NAME}-x86_64.tar.gz" shotori LICENSE assets scripts
+          tar -C dist -czf "out/shotori-${TAG}-${ARCH}.tar.gz" shotori LICENSE assets scripts
+
+          SHOTORI_SOURCE_ROOT="$PWD" bash .ci-packaging/scripts/build-deb.sh \
+            target/release/shotori "${VERSION}" "${DEB_ARCH}" out
 
       - uses: actions/upload-artifact@v4
         with:
-          name: release-tarball-linux
-          path: shotori-*
+          name: release-linux-${{ matrix.arch }}
+          path: out/*
 
   github-release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
-    runs-on: ubuntu-latest
+    if: needs.resolve.outputs.do_github_release == 'true'
+    needs: [resolve, build]
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.checkout_ref }}
 
       - uses: actions/download-artifact@v4
         with:
-          name: release-tarball-linux
+          pattern: release-linux-*
+          path: artifacts
+          merge-multiple: true
 
-      - name: Create release with artifact
+      - name: Generate SHA256SUMS and publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
         run: |
-          ARTIFACTS=$(ls shotori-*.tar.gz)
-          NOTES="docs/releases/${GITHUB_REF_NAME}.md"
-          if [ -f "$NOTES" ]; then
-            gh release create "${GITHUB_REF_NAME}" $ARTIFACTS \
-              --title "shotori ${GITHUB_REF_NAME}" --notes-file "$NOTES"
+          set -euo pipefail
+          (
+            cd artifacts
+            sha256sum shotori-*.tar.gz shotori_*.deb > SHA256SUMS
+          )
+          cat artifacts/SHA256SUMS
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" artifacts/* --clobber
           else
-            gh release create "${GITHUB_REF_NAME}" $ARTIFACTS \
-              --title "shotori ${GITHUB_REF_NAME}" --generate-notes
+            NOTES="docs/releases/${TAG}.md"
+            if [ -f "$NOTES" ]; then
+              gh release create "${TAG}" artifacts/* \
+                --title "shotori ${TAG}" --notes-file "$NOTES"
+            else
+              gh release create "${TAG}" artifacts/* \
+                --title "shotori ${TAG}" --generate-notes
+            fi
           fi
 
   aur:
-    # Bump the AUR package (pkgver + sha256) and push via the release key.
+    # Render and push shotori (source), shotori-bin (x86_64 + aarch64), and
+    # shotori-git (VCS) to AUR after GitHub Release assets are live.
     # Requires the AUR_SSH_KEY secret (private key registered on AUR).
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    if: >-
+      always() &&
+      needs.resolve.outputs.do_aur == 'true' &&
+      needs.build.result == 'success' &&
+      (needs.github-release.result == 'success' || needs.github-release.result == 'skipped')
+    needs: [resolve, build, github-release]
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
-      - name: Download artifact
+      - name: Checkout AUR packaging templates
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Download release tarballs
         uses: actions/download-artifact@v4
         with:
-          name: release-tarball-linux
+          pattern: release-linux-*
           path: artifact
+          merge-multiple: true
 
-      - name: Push PKGBUILD update to AUR
+      - name: Push shotori, shotori-bin, and shotori-git to AUR
         env:
           AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          TAG_SHA: ${{ needs.resolve.outputs.tag_sha }}
+          ARTIFACT_DIR: ${{ github.workspace }}/artifact
         run: |
           set -euo pipefail
           # Full upgrade (-Syu) avoids partial-upgrade dependency conflicts
           # when the archlinux:base-devel image lags behind the repos.
-          pacman -Syu --noconfirm git openssh
-          install -dm700 /root/.ssh
-          printf '%s\n' "$AUR_SSH_KEY" > /root/.ssh/aur
-          chmod 600 /root/.ssh/aur
-          # Point ssh AT the key (locally ~/.ssh/config does this; the
-          # container has neither default keys nor a config — without it
-          # auth falls through to "publickey denied")
-          cat > /root/.ssh/config <<'EOF'
-          Host aur.archlinux.org
-              User aur
-              IdentityFile /root/.ssh/aur
-              IdentitiesOnly yes
-          EOF
-          ssh-keyscan -t ed25519 aur.archlinux.org >> /root/.ssh/known_hosts
-          git config --global user.name "shotori-release-bot"
-          git config --global user.email "mengh04@users.noreply.github.com"
-          git clone ssh://aur@aur.archlinux.org/shotori.git aur
-          cd aur
-          SHA=$(sha256sum "../artifact/shotori-${GITHUB_REF_NAME}-x86_64.tar.gz" | cut -d' ' -f1)
-          sed -i "s/^pkgver=.*/pkgver=${GITHUB_REF_NAME#v}/" PKGBUILD
-          sed -i "s/^pkgrel=.*/pkgrel=1/" PKGBUILD
-          sed -i "s/^sha256sums=.*/sha256sums=('${SHA}')/" PKGBUILD
-          # Preserve the existing binary/license packaging and install the
-          # desktop assets carried in the same flat release tarball.
-          # The helper moved tools/ → scripts/ (2026-10): rewrite the
-          # path inside any ALREADY-patched PKGBUILD, or the next bump
-          # would still point at the old tarball layout and fail.
-          sed -i 's#tools/install-desktop\.sh#scripts/install-desktop.sh#g' PKGBUILD
-          if ! grep -q '^# shotori-desktop-assets$' PKGBUILD; then
-            cat >> PKGBUILD <<'EOF'
-          # shotori-desktop-assets
-          eval "$(declare -f package | sed '1s/package/package_without_desktop/')"
-          package() {
-              package_without_desktop
-              DESTDIR="$pkgdir" sh "$srcdir/scripts/install-desktop.sh" /usr
-          }
-          EOF
-          fi
-          # makepkg refuses to run as root (exit 10); printsrcinfo only
-          # prints, but the guard fires regardless — run it as a mortal
-          useradd -m builder
-          install -d -o builder -g builder /home/builder/work
-          cp PKGBUILD /home/builder/work/
-          su builder -s /bin/bash -c "cd ~/work && makepkg --printsrcinfo" > .SRCINFO
-          git add PKGBUILD .SRCINFO
-          git commit -m "shotori ${GITHUB_REF_NAME#v}-1"
-          git push
+          pacman -Syu --noconfirm git openssh curl
+          bash packaging/aur/publish.sh
 
   crates-io:
     # Publishes to crates.io. Requires CARGO_REGISTRY_TOKEN (crates.io/settings/tokens,
     # publish-new + publish-update scopes) — a missing token FAILS the job:
     # a silent skip once shipped a "released" version that never reached
     # the registry.
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
-    runs-on: ubuntu-latest
+    if: needs.resolve.outputs.do_crates_io == 'true'
+    needs: [resolve, build]
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.checkout_ref }}
+
       - uses: dtolnay/rust-toolchain@stable
 
       # `cargo publish` verifies the tarball by building it — the same
@@ -167,4 +296,4 @@ jobs:
             echo "::error::CARGO_REGISTRY_TOKEN is not set — add it in repo Settings → Secrets and variables → Actions"
             exit 1
           fi
-          cargo publish --token "$TOKEN"
+          cargo publish --locked --token "$TOKEN"

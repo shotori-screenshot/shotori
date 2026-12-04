@@ -87,19 +87,25 @@ Shotori freezes every connected Wayland monitor at native physical resolution an
 ## Installation
 
 ```bash
-paru -S shotori              # Arch Linux AUR (prebuilt binary + desktop entry)
+paru -S shotori-bin          # Arch Linux AUR (prebuilt x86_64/aarch64 binary + desktop entry)
+paru -S shotori              # Arch Linux AUR (build from release source)
+paru -S shotori-git          # Arch Linux AUR (build from latest main)
 cargo install shotori        # crates.io (Rust Edition 2024)
 ```
 
-Or download a prebuilt binary from [GitHub Releases](https://github.com/shotori-screenshot/shotori/releases).
+For Debian/Ubuntu (`amd64` / `arm64`) or manual installs, download a `.deb` package or prebuilt `.tar.gz` archive from [GitHub Releases](https://github.com/shotori-screenshot/shotori/releases):
 
-For a launcher entry and desktop icon after manual installation, run from the source tree or extracted archive:
+```bash
+sudo apt install ./shotori_*_amd64.deb   # or arm64
+```
+
+For a launcher entry and desktop icon after `cargo install` or archive extraction, run from the source tree or extracted archive:
 
 ```bash
 sh scripts/install-desktop.sh   # installs to ~/.local/share; no root needed
 ```
 
-Packagers can pass `DESTDIR="$pkgdir" sh scripts/install-desktop.sh /usr`. Tray and notification icons are embedded directly in the binary; AUR packages install desktop resources automatically.
+Packagers can pass `DESTDIR="$pkgdir" sh scripts/install-desktop.sh /usr`. Tray and notification icons are embedded directly in the binary; AUR and `.deb` packages install desktop resources automatically.
 
 ### Bind in your compositor
 
