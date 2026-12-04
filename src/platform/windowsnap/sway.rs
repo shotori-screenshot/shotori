@@ -157,17 +157,28 @@ fn walk_with_rank(node: &Value, in_floating: bool, lo: u64, hi: u64, out: &mut V
             // within a layer, `lo` encodes the leaf's lexicographic MRU rank
             // across ancestor `"focus"` arrays (0 when `"focus"` is absent).
             let recency = (u64::from(is_floating) << 32) | lo;
-            out.push(SnapRect::from_xywh(
-                x as f32,
-                y as f32,
-                w as f32,
-                h as f32,
-                app_id,
-                node.get("focused")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-                recency,
-            ));
+            out.push(
+                SnapRect::from_xywh(
+                    x as f32,
+                    y as f32,
+                    w as f32,
+                    h as f32,
+                    app_id,
+                    node.get("focused")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                    recency,
+                )
+                .with_identity(
+                    node.get("pid")
+                        .and_then(Value::as_i64)
+                        .and_then(|p| u32::try_from(p).ok()),
+                    node.get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                ),
+            );
         }
     }
     for (key, child_floating) in [("nodes", is_floating), ("floating_nodes", true)] {
@@ -226,7 +237,7 @@ mod tests {
             "nodes": [{
                 "id": 3, "name": "1", "type": "workspace", "visible": true,
                 "nodes": [{
-                    "id": 4, "name": "Alacritty", "type": "con",
+                    "id": 4, "name": "Alacritty", "type": "con", "pid": 1001,
                     "app_id": "Alacritty", "window": null, "visible": true,
                     "focused": false,
                     "rect": {"x": 0, "y": 0, "width": 954, "height": 1048}
@@ -258,6 +269,8 @@ mod tests {
         assert_eq!(rects.len(), 2, "hidden workspace window must be skipped");
 
         assert_eq!(rects[0].app_id, "Alacritty");
+        assert_eq!(rects[0].pid, Some(1001));
+        assert_eq!(rects[0].title, "Alacritty");
         assert_eq!(
             (
                 f32::from(rects[0].bounds.origin.x),

@@ -21,6 +21,10 @@ annotation_auto_select = true
 sidebar_collapsed = false
 
 [capture]
+# Query AT-SPI2 (`org.a11y.Bus`) for semantic UI and web DOM region
+# selection (Firefox, GTK, Qt apps). Independent of pixel `smart_region`.
+a11y_region = true
+
 # Snap hover and click to compositor windows (niri, sway, Hyprland).
 window_snap = true
 

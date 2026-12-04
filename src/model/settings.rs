@@ -1518,7 +1518,9 @@ mod tests {
         let path = dir.path().join(FILE_NAME);
 
         let mut s = Settings::default();
+        assert!(s.capture().a11y_region);
         s.capture_mut().window_snap = false;
+        s.capture_mut().a11y_region = false;
         s.capture_mut().crosshair = true;
         s.capture_mut().size_label = SizeLabelMode::Bounds;
         assert!(!s.capture().loupe_on_select);
@@ -1651,6 +1653,7 @@ mod tests {
     fn reset_helpers_preserve_cross_page_fields_and_single_keys() {
         let mut s = Settings::default();
         s.capture_mut().reduce_motion = true;
+        s.capture_mut().a11y_region = false;
         s.capture_mut().crosshair = true;
         s.capture_mut().loupe_on_select = true;
         s.capture_mut().double_click_copy = true;
@@ -1666,6 +1669,7 @@ mod tests {
         );
         assert!(!s.capture().crosshair);
         assert!(!s.capture().loupe_on_select);
+        assert!(s.capture().a11y_region);
         assert!(!s.capture().double_click_copy);
         assert!(s.smart_region());
         assert_eq!(s.scroll().max_length, 20_000);

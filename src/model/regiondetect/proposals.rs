@@ -1127,10 +1127,12 @@ pub(super) fn merge_candidate(
             continue;
         }
         let sources = existing.sources.union(candidate.sources);
+        let z_rank = existing.z_rank.max(candidate.z_rank);
         if candidate.quality > existing.quality {
             *existing = candidate;
         }
         existing.sources = sources;
+        existing.z_rank = z_rank;
         return;
     }
     candidates.push(candidate);
