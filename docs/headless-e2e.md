@@ -77,6 +77,13 @@ to inspect annotation hover outlines, handles, multi-selection, sequence
 badges, magnifiers, spotlights, text styles, crop reselection, and
 cancellation. Held-drag async preview transitions can also be replayed with
 `SHOTORI_DEBUG_ACTION=spotlightdraw|lensdrag`.
+
+Keyboard edge resizing (Ctrl+<arrow> grows the matching edge by 1 px,
+Ctrl+Shift+<arrow> shrinks it; configurable under `[keys]`) is reviewed with
+`SHOTORI_DEBUG_ACTION=stepedges`: it types the configured `expand_right` ×3,
+`expand_bottom` ×2 and `shrink_top` ×2 chords through the real keymap, so
+`150,110,700,430` must end as a `703 × 430` crop at `150,112`. Run it once with
+an isolated `settings.toml` that rebinds those ids to prove the override path.
 Use an isolated compositor and configuration directory.
 
 ### Reviewing inline text

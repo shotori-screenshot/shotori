@@ -317,6 +317,30 @@ settings:
     select_screen:
       en: Select entire screen
       zh-CN: 选定整屏
+    expand_left:
+      en: Grow selection leftward (left edge)
+      zh-CN: 向左扩大选区（左边界）
+    shrink_left:
+      en: Shrink selection from the left (left edge)
+      zh-CN: 从左侧收缩选区（左边界）
+    expand_right:
+      en: Grow selection rightward (right edge)
+      zh-CN: 向右扩大选区（右边界）
+    shrink_right:
+      en: Shrink selection from the right (right edge)
+      zh-CN: 从右侧收缩选区（右边界）
+    expand_top:
+      en: Grow selection upward (top edge)
+      zh-CN: 向上扩大选区（上边界）
+    shrink_top:
+      en: Shrink selection from the top (top edge)
+      zh-CN: 从上方收缩选区（上边界）
+    expand_bottom:
+      en: Grow selection downward (bottom edge)
+      zh-CN: 向下扩大选区（下边界）
+    shrink_bottom:
+      en: Shrink selection from the bottom (bottom edge)
+      zh-CN: 从下方收缩选区（下边界）
     settings:
       en: Open settings
       zh-CN: 打开设置
@@ -378,6 +402,9 @@ settings:
       capture:
         en: Capture & exits
         zh-CN: 截图与导出动作
+      selection:
+        en: Selection resize
+        zh-CN: 选区边缘微调
       annotation:
         en: Annotation tools & editing
         zh-CN: 标注工具与编辑

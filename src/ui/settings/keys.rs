@@ -20,6 +20,14 @@ fn key_label(id: &str) -> String {
         "qr" => crate::i18n::t!("settings.keys_page.qr").to_string(),
         "scroll" => crate::i18n::t!("settings.keys_page.scroll").to_string(),
         "select_screen" => crate::i18n::t!("settings.keys_page.select_screen").to_string(),
+        "expand_left" => crate::i18n::t!("settings.keys_page.expand_left").to_string(),
+        "shrink_left" => crate::i18n::t!("settings.keys_page.shrink_left").to_string(),
+        "expand_right" => crate::i18n::t!("settings.keys_page.expand_right").to_string(),
+        "shrink_right" => crate::i18n::t!("settings.keys_page.shrink_right").to_string(),
+        "expand_top" => crate::i18n::t!("settings.keys_page.expand_top").to_string(),
+        "shrink_top" => crate::i18n::t!("settings.keys_page.shrink_top").to_string(),
+        "expand_bottom" => crate::i18n::t!("settings.keys_page.expand_bottom").to_string(),
+        "shrink_bottom" => crate::i18n::t!("settings.keys_page.shrink_bottom").to_string(),
         "settings" => crate::i18n::t!("settings.keys_page.settings").to_string(),
         "tool_select" => crate::i18n::t!("settings.keys_page.tool_select").to_string(),
         "tool_rectangle" => crate::i18n::t!("settings.keys_page.tool_rectangle").to_string(),
@@ -82,36 +90,47 @@ fn row_matches_query(id: &str, label: &str, keystroke: &str, query: &str) -> boo
         || pretty.contains(query)
 }
 
+/// Built-in configurable shortcut groups rendered on the Keys page, in
+/// display order. Kept in lockstep with `CONFIGURABLE_KEYS` by
+/// `tests::key_groups_cover_every_configurable_key`.
+const KEY_GROUPS: &[(&str, &[(&str, &str)])] = &[
+    (
+        "settings.keys_page.group.capture",
+        crate::actions::CAPTURE_KEYS,
+    ),
+    (
+        "settings.keys_page.group.selection",
+        crate::actions::SELECTION_KEYS,
+    ),
+    (
+        "settings.keys_page.group.annotation",
+        crate::actions::ANNOTATION_KEYS,
+    ),
+];
+
 impl SettingsWindow {
     pub(super) fn page_keys(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let query = self.search.read(cx).value().trim().to_lowercase();
 
-        let mut capture_rows = Vec::with_capacity(crate::actions::CAPTURE_KEYS.len());
-        for &(id, factory) in crate::actions::CAPTURE_KEYS {
-            let keystroke = self
-                .settings
-                .keys()
-                .get(id)
-                .map(String::as_str)
-                .unwrap_or(factory);
-            let label = key_label(id);
-            if row_matches_query(id, &label, keystroke, &query) {
-                capture_rows.push(self.key_row(id, factory, cx));
-            }
-        }
-        let mut annot_rows = Vec::with_capacity(crate::actions::ANNOTATION_KEYS.len());
-        for &(id, factory) in crate::actions::ANNOTATION_KEYS {
-            let keystroke = self
-                .settings
-                .keys()
-                .get(id)
-                .map(String::as_str)
-                .unwrap_or(factory);
-            let label = key_label(id);
-            if row_matches_query(id, &label, keystroke, &query) {
-                annot_rows.push(self.key_row(id, factory, cx));
-            }
-        }
+        let grouped_rows: Vec<(&str, Vec<Div>)> = KEY_GROUPS
+            .iter()
+            .map(|&(heading, table)| {
+                let mut rows = Vec::with_capacity(table.len());
+                for &(id, factory) in table {
+                    let keystroke = self
+                        .settings
+                        .keys()
+                        .get(id)
+                        .map(String::as_str)
+                        .unwrap_or(factory);
+                    let label = key_label(id);
+                    if row_matches_query(id, &label, keystroke, &query) {
+                        rows.push(self.key_row(id, factory, cx));
+                    }
+                }
+                (heading, rows)
+            })
+            .collect();
 
         let mut custom_rows = Vec::new();
         for action in self.settings.custom_actions() {
@@ -156,7 +175,9 @@ impl SettingsWindow {
                 ),
         );
 
-        if capture_rows.is_empty() && annot_rows.is_empty() && custom_rows.is_empty() {
+        let all_empty =
+            grouped_rows.iter().all(|(_, rows)| rows.is_empty()) && custom_rows.is_empty();
+        if all_empty {
             body = body.child(card_group(
                 cx,
                 None,
@@ -169,19 +190,14 @@ impl SettingsWindow {
                 ],
             ));
         } else {
-            if !capture_rows.is_empty() {
-                body = body.child(card_group(
-                    cx,
-                    Some(crate::i18n::t!("settings.keys_page.group.capture").as_ref()),
-                    capture_rows,
-                ));
-            }
-            if !annot_rows.is_empty() {
-                body = body.child(card_group(
-                    cx,
-                    Some(crate::i18n::t!("settings.keys_page.group.annotation").as_ref()),
-                    annot_rows,
-                ));
+            for (heading, rows) in grouped_rows {
+                if !rows.is_empty() {
+                    body = body.child(card_group(
+                        cx,
+                        Some(crate::i18n::t!(heading).as_ref()),
+                        rows,
+                    ));
+                }
             }
             if !custom_rows.is_empty() {
                 body = body.child(card_group(
@@ -589,6 +605,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn key_groups_cover_every_configurable_key() {
+        let rendered: Vec<_> = super::KEY_GROUPS
+            .iter()
+            .flat_map(|(_, table)| table.iter().copied())
+            .collect();
+        assert_eq!(
+            rendered.as_slice(),
+            crate::actions::CONFIGURABLE_KEYS,
+            "KEY_GROUPS in settings/keys.rs must render every configurable shortcut in display order"
+        );
+    }
+
     #[gpui_kit::test]
     fn recorder_refuses_enter_and_records_space_without_button_activation(cx: &mut TestAppContext) {
         cx.update(|cx| {
@@ -635,5 +664,49 @@ mod tests {
         let (saved, warnings) = Settings::load(Some(&path));
         assert!(warnings.is_empty());
         assert_eq!(saved.keys().get("copy").map(String::as_str), Some("space"));
+    }
+
+    #[gpui_kit::test]
+    fn selection_resize_keys_are_rendered_and_recordable_on_keys_page(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            gpui_kit::component::init(cx);
+        });
+        let config = tempfile::tempdir().expect("test config directory");
+        let path = config.path().join("settings.toml");
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut view = SettingsWindow::new(window, cx);
+            view.section = Section::Keys;
+            view.settings = Settings::default();
+            view.path = Some(path.clone());
+            view.error = None;
+            view
+        });
+        // Recording only works when the row is rendered with `record_focus`
+        // attached — catches any regression where `SELECTION_KEYS` drops
+        // off `page_keys`.
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.toggle_recording("expand_right", window, cx)
+            });
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes("alt-l");
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| {
+                assert!(view.recording.is_none());
+                assert_eq!(
+                    view.settings.keys().get("expand_right").map(String::as_str),
+                    Some("alt-l")
+                );
+                assert!(view.error.is_none());
+            });
+        });
+        let (saved, warnings) = Settings::load(Some(&path));
+        assert!(warnings.is_empty());
+        assert_eq!(
+            saved.keys().get("expand_right").map(String::as_str),
+            Some("alt-l")
+        );
     }
 }

@@ -20,6 +20,10 @@
 //!   seed annotation and crop interaction states on the target output
 //! - `SHOTORI_DEBUG_ACTION=spotlightdraw|lensdrag` replays a pointer gesture
 //!   with a held-button pause to inspect asynchronous preview transitions
+//! - `SHOTORI_DEBUG_ACTION=stepedges` types the configured edge-resize
+//!   chords (issue #65) over the debug selection — grow right ×3, grow
+//!   bottom ×2, shrink top ×2 — through `dispatch_keystroke`, so the
+//!   screenshot proves the real keymap, not just the action handler
 //! - `SHOTORI_DEBUG_SETTINGS_PAGE=general|toolbar|keys|ocr|appearance|about`
 //!   — open the settings window on that page. A headless seat has no
 //!   pointer AND no keyboard (docs/headless-e2e.md), so without this
@@ -323,6 +327,7 @@ pub(crate) fn spawn_debug_action(window: &mut Window, cx: &mut Context<Overlay>)
             || a == "scroll"
             || a == "spotlightdraw"
             || a == "lensdrag"
+            || a == "stepedges"
             || matches!(
                 a.as_str(),
                 "textnew" | "textmiddle" | "textedit" | "textempty"
@@ -419,6 +424,40 @@ pub(crate) fn spawn_debug_action(window: &mut Window, cx: &mut Context<Overlay>)
                 eprintln!("[shotori] drag review release failed: {error}");
             }
             eprintln!("[shotori] drag review: released");
+            return;
+        }
+        if action == "stepedges" {
+            // Edge resizing through the REAL chords resolved from settings
+            // (`[keys]` overrides included): a keystroke that never
+            // reaches the handler leaves the crop untouched, which is
+            // exactly the regression this review must catch.
+            if debug_selection(true).bounds().is_none() {
+                eprintln!("[shotori] edge-step review requires a debug selection");
+                return;
+            }
+            let keys = crate::model::settings::current().keys();
+            for (id, presses) in [("expand_right", 3), ("expand_bottom", 2), ("shrink_top", 2)] {
+                let Some(chord) = keys.get(id).map(String::as_str) else {
+                    eprintln!("[shotori] edge-step review: no chord for {id}");
+                    continue;
+                };
+                let Ok(key) = parse_keystroke(chord) else {
+                    eprintln!("[shotori] edge-step review: cannot parse {chord:?}");
+                    continue;
+                };
+                for _ in 0..presses {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(120))
+                        .await;
+                    if let Err(error) = win.update(cx, |_, window, cx| {
+                        window.dispatch_keystroke(key.clone(), cx);
+                    }) {
+                        eprintln!("[shotori] edge-step review key failed: {error}");
+                        return;
+                    }
+                }
+            }
+            eprintln!("[shotori] edge-step review: typed");
             return;
         }
         if matches!(
