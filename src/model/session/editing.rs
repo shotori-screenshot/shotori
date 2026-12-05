@@ -74,18 +74,7 @@ impl ScreenshotSession {
     /// Move all selected marks, or the crop when no mark is selected.
     /// Repeated key presses form one edit until release or another operation.
     pub(crate) fn nudge(&mut self, delta: Point<Pixels>) -> bool {
-        if self.blocked
-            || delta == point(px(0.), px(0.))
-            || !self.selection.is_selected()
-            || self.selection_gesture.is_some()
-            || self.moving.is_some()
-            || self.handle_drag.is_some()
-            || self.pending_click.is_some()
-            || self.marquee.is_some()
-            || self.toolbar_drag.is_some()
-            || self.annotations.is_pressed()
-            || self.annotations.is_drawing_polyline()
-        {
+        if delta == point(px(0.), px(0.)) || self.crop_edit_blocked() {
             return false;
         }
         let Some(selection) = self.selection.bounds() else {
@@ -139,17 +128,7 @@ impl ScreenshotSession {
     /// nudging, and any other action (`finish_nudge`) closes the step.
     /// Returns whether the box actually changed.
     pub(crate) fn zoom_selection(&mut self, steps: i32) -> bool {
-        if self.blocked
-            || !self.selection.is_selected()
-            || self.selection_gesture.is_some()
-            || self.moving.is_some()
-            || self.handle_drag.is_some()
-            || self.pending_click.is_some()
-            || self.marquee.is_some()
-            || self.toolbar_drag.is_some()
-            || self.annotations.is_pressed()
-            || self.annotations.is_drawing_polyline()
-        {
+        if steps == 0 || self.crop_edit_blocked() {
             return false;
         }
         let Some(desktop) = self.desktop_bounds() else {
@@ -169,6 +148,56 @@ impl ScreenshotSession {
         // it, like every other geometry edit.
         self.follow_selection_host();
         true
+    }
+
+    /// Keyboard edge-step of the finalized selection (see
+    /// [`Selection::step_edges`]): logical pixels, positive = outward,
+    /// negative = inward, zero = pinned. Same gesture and undo contract
+    /// as [`ScreenshotSession::zoom_selection`] — repeated presses form
+    /// one undo entry until the key is released (`finish_nudge`).
+    /// Returns whether the box actually changed.
+    pub(crate) fn step_selection_edges(
+        &mut self,
+        left: i32,
+        right: i32,
+        top: i32,
+        bottom: i32,
+    ) -> bool {
+        if (left, right, top, bottom) == (0, 0, 0, 0) || self.crop_edit_blocked() {
+            return false;
+        }
+        let Some(desktop) = self.desktop_bounds() else {
+            return false;
+        };
+        if matches!(self.nudge, Some(NudgeGesture::Shapes { .. })) {
+            self.finish_nudge();
+        }
+        let Some(before) = self.selection.bounds() else {
+            return false;
+        };
+        if !self.selection.step_edges(left, right, top, bottom, desktop) {
+            return false;
+        }
+        self.nudge.get_or_insert(NudgeGesture::Selection { before });
+        self.follow_selection_host();
+        true
+    }
+
+    /// Whether a keyboard crop edit (arrow nudge, wheel zoom, edge
+    /// steps) must wait: no finalized selection, or a pointer gesture
+    /// that already owns the crop or the canvas geometry. Shared by
+    /// every such entry so they cannot drift apart.
+    fn crop_edit_blocked(&self) -> bool {
+        self.blocked
+            || !self.selection.is_selected()
+            || self.selection_gesture.is_some()
+            || self.moving.is_some()
+            || self.handle_drag.is_some()
+            || self.pending_click.is_some()
+            || self.marquee.is_some()
+            || self.toolbar_drag.is_some()
+            || self.annotations.is_pressed()
+            || self.annotations.is_drawing_polyline()
     }
 
     pub(crate) fn finish_nudge(&mut self) {
@@ -954,6 +983,68 @@ mod tests {
             assert!(b.left() >= px(0.) && b.top() >= px(0.), "{b:?}");
             assert!(b.right() <= px(400.) && b.bottom() <= px(300.), "{b:?}");
         }
+    }
+
+    // ── Keyboard edge steps (issue #65: pixel-precise resizing) ────
+
+    #[test]
+    fn edge_steps_resize_the_crop_and_undo_as_one_step() {
+        let mut s = session(); // 200×180 crop at (40,40) on a 400×300 screen
+        let original = s.selection.bounds().unwrap();
+        for _ in 0..3 {
+            assert!(s.step_selection_edges(0, 1, 0, 0)); // expand_right
+        }
+        for _ in 0..2 {
+            assert!(s.step_selection_edges(0, 0, -1, 0)); // shrink_top
+        }
+        s.finish_nudge(); // one gesture = one undo entry
+        let stepped = s.selection.bounds().unwrap();
+        assert_eq!(
+            (f32::from(stepped.left()), f32::from(stepped.top())),
+            (40., 42.),
+            "only the right and top edges moved"
+        );
+        assert_eq!(
+            (f32::from(stepped.right()), f32::from(stepped.bottom())),
+            (243., 220.)
+        );
+        s.undo();
+        assert_eq!(s.selection.bounds(), Some(original));
+        s.redo();
+        assert_eq!(s.selection.bounds(), Some(stepped));
+        // the crop never leaves the captured desktop, even with big steps
+        for _ in 0..8 {
+            s.step_selection_edges(-20, 20, -20, 20);
+        }
+        s.finish_nudge();
+        let b = s.selection.bounds().unwrap();
+        assert!(b.left() >= px(0.) && b.top() >= px(0.), "{b:?}");
+        assert!(b.right() <= px(400.) && b.bottom() <= px(300.), "{b:?}");
+    }
+
+    #[test]
+    fn edge_steps_wait_for_pointer_gestures_like_zoom() {
+        let mut s = session();
+        assert!(!s.step_selection_edges(0, 0, 0, 0), "all pinned");
+        // a drag in flight owns the pointer gesture: the keys are inert
+        s.pointer_down("screen", p(300., 250.), false, false);
+        s.pointer_move("screen", p(350., 280.), false);
+        assert!(!s.step_selection_edges(0, 1, 0, 0));
+        s.pointer_up("screen", p(350., 280.), false);
+        // a crop flush with the desktop has nothing to give on that side
+        let mut flush = session();
+        assert!(
+            flush.step_selection_edges(0, 400, 0, 0),
+            "one big step to the edge"
+        );
+        flush.finish_nudge();
+        let at_edge = flush.selection.bounds().unwrap();
+        assert_eq!(at_edge.right(), px(400.));
+        assert!(!flush.step_selection_edges(0, 1, 0, 0), "no room right");
+        assert!(
+            flush.step_selection_edges(1, 0, 0, 0),
+            "but the left edge can still grow"
+        );
     }
 
     #[test]

@@ -64,9 +64,27 @@ pub const ANNOTATION_KEYS: &[(&str, &str)] = &[
     ("clear", "ctrl-shift-delete"),
 ];
 
+/// Selection fine-tuning shortcuts: `(settings id, factory keystroke)`.
+/// One edge per binding — the arrow picks the edge, the modifier the
+/// direction — following the Snipaste/PixPin "corresponding boundary"
+/// convention (Ctrl+→ pushes the RIGHT edge out by 1 px). Shrink rides
+/// on Ctrl+Shift rather than bare Shift because Shift+arrows already
+/// nudge the whole selection by 10 px (fixed, see
+/// `bind_fixed_annotation_keys`), and that muscle memory must survive.
+pub const SELECTION_KEYS: &[(&str, &str)] = &[
+    ("expand_left", "ctrl-left"),
+    ("shrink_left", "ctrl-shift-left"),
+    ("expand_right", "ctrl-right"),
+    ("shrink_right", "ctrl-shift-right"),
+    ("expand_top", "ctrl-up"),
+    ("shrink_top", "ctrl-shift-up"),
+    ("expand_bottom", "ctrl-down"),
+    ("shrink_bottom", "ctrl-shift-down"),
+];
+
 /// Every configurable overlay command: `(settings id, factory
-/// keystroke)`, in display order (`CAPTURE_KEYS` followed by
-/// `ANNOTATION_KEYS`). The settings page lists these; settings.toml
+/// keystroke)`, in display order (`CAPTURE_KEYS`, `SELECTION_KEYS`,
+/// then `ANNOTATION_KEYS`). The settings page lists these; settings.toml
 /// `[keys]` overrides entries by id. `escape` (quit the overlay) and
 /// `enter` (secondary copy) stay fixed conventions and are deliberately
 /// not listed — the escape hatch must survive every rebinding, and the
@@ -80,6 +98,14 @@ pub const CONFIGURABLE_KEYS: &[(&str, &str)] = &[
     ("scroll", "ctrl-l"),
     ("select_screen", "ctrl-a"),
     ("settings", "ctrl-,"),
+    ("expand_left", "ctrl-left"),
+    ("shrink_left", "ctrl-shift-left"),
+    ("expand_right", "ctrl-right"),
+    ("shrink_right", "ctrl-shift-right"),
+    ("expand_top", "ctrl-up"),
+    ("shrink_top", "ctrl-shift-up"),
+    ("expand_bottom", "ctrl-down"),
+    ("shrink_bottom", "ctrl-shift-down"),
     ("tool_select", "v"),
     ("tool_rectangle", "r"),
     ("tool_ellipse", "e"),
@@ -203,6 +229,19 @@ pub(crate) struct PinNudge {
 pub(crate) struct Nudge {
     pub(crate) dx: i32,
     pub(crate) dy: i32,
+}
+
+/// Keyboard edge-step of the finalized selection in logical pixels:
+/// each field moves that edge, positive outward and negative inward,
+/// zero pins it. Bindings move ONE edge per press (`SELECTION_KEYS`);
+/// the four fields exist so the handler needs no direction enum.
+#[derive(Action, Clone, Debug, PartialEq, serde::Deserialize)]
+#[action(no_json)]
+pub(crate) struct StepEdges {
+    pub(crate) left: i32,
+    pub(crate) right: i32,
+    pub(crate) top: i32,
+    pub(crate) bottom: i32,
 }
 
 /// Trigger a user-defined custom toolbar action by its stable slug id.
@@ -364,6 +403,54 @@ fn overlay_action(id: &str) -> Option<Box<dyn Action>> {
         "scroll" => Box::new(ScrollSelection),
         "select_screen" => Box::new(SelectScreen),
         "settings" => Box::new(OpenSettings),
+        "expand_left" => Box::new(StepEdges {
+            left: 1,
+            right: 0,
+            top: 0,
+            bottom: 0,
+        }),
+        "shrink_left" => Box::new(StepEdges {
+            left: -1,
+            right: 0,
+            top: 0,
+            bottom: 0,
+        }),
+        "expand_right" => Box::new(StepEdges {
+            left: 0,
+            right: 1,
+            top: 0,
+            bottom: 0,
+        }),
+        "shrink_right" => Box::new(StepEdges {
+            left: 0,
+            right: -1,
+            top: 0,
+            bottom: 0,
+        }),
+        "expand_top" => Box::new(StepEdges {
+            left: 0,
+            right: 0,
+            top: 1,
+            bottom: 0,
+        }),
+        "shrink_top" => Box::new(StepEdges {
+            left: 0,
+            right: 0,
+            top: -1,
+            bottom: 0,
+        }),
+        "expand_bottom" => Box::new(StepEdges {
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: 1,
+        }),
+        "shrink_bottom" => Box::new(StepEdges {
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: -1,
+        }),
         "tool_select" => Box::new(ToggleSelect),
         "tool_rectangle" => Box::new(ToggleRectangle),
         "tool_ellipse" => Box::new(ToggleEllipse),
@@ -441,6 +528,18 @@ fn host_os() -> OperatingSystem {
 /// everything runtime goes through `parse_with_os` with [`host_os`].
 pub fn parse_keystroke(source: &str) -> std::result::Result<Keystroke, InvalidKeystrokeError> {
     Keystroke::parse_with_os(source, host_os())
+}
+
+/// Whether releasing `keystroke` releases the main key of `chord`.
+/// Key-down events need nothing like this (gpui dispatches the bound
+/// action), but a key-UP carries only the raw keystroke, and the
+/// configurable edge-step chords must close their undo gesture on
+/// release just like the fixed arrows do. Compares the key name only
+/// (not modifiers): users frequently release Ctrl/Alt/Shift before the
+/// letter or arrow key, and matching modifiers would miss that release
+/// and leave the undo gesture open across subsequent presses.
+pub fn keystroke_releases(chord: &str, keystroke: &Keystroke) -> bool {
+    parse_keystroke(chord).is_ok_and(|parsed| parsed.key == keystroke.key)
 }
 
 /// Whether `keystroke` is a chord a keyboard can actually produce.
@@ -656,9 +755,11 @@ mod tests {
     // test-support feature, and shadowing Rust's #[test] with it
     // recurses the compiler (see the AGENTS.md note).
     use super::{
-        ANNOTATION_KEYS, CAPTURE_KEYS, CONFIGURABLE_KEYS, Path, RESERVED_KEYS, default_keys,
-        keystroke_valid, overlay_action, overlay_binding, pretty_keystroke, resolve_keys,
+        ANNOTATION_KEYS, CAPTURE_KEYS, CONFIGURABLE_KEYS, Path, RESERVED_KEYS, SELECTION_KEYS,
+        StepEdges, default_keys, keystroke_releases, keystroke_valid, overlay_action,
+        overlay_binding, parse_keystroke, pretty_keystroke, resolve_keys,
     };
+    use gpui_kit::Keystroke;
 
     #[test]
     fn registry_ids_have_bindings() {
@@ -672,14 +773,39 @@ mod tests {
         }
         let grouped: Vec<_> = CAPTURE_KEYS
             .iter()
+            .chain(SELECTION_KEYS.iter())
             .chain(ANNOTATION_KEYS.iter())
             .copied()
             .collect();
         assert_eq!(
             grouped.as_slice(),
             CONFIGURABLE_KEYS,
-            "CAPTURE_KEYS + ANNOTATION_KEYS must match CONFIGURABLE_KEYS"
+            "CAPTURE_KEYS + SELECTION_KEYS + ANNOTATION_KEYS must match CONFIGURABLE_KEYS"
         );
+        // Each fine-tuning id moves exactly one edge, one pixel, in
+        // the direction its name promises — the whole vocabulary
+        // rests on this table staying honest.
+        for (id, left, right, top, bottom) in [
+            ("expand_left", 1, 0, 0, 0),
+            ("shrink_left", -1, 0, 0, 0),
+            ("expand_right", 0, 1, 0, 0),
+            ("shrink_right", 0, -1, 0, 0),
+            ("expand_top", 0, 0, 1, 0),
+            ("shrink_top", 0, 0, -1, 0),
+            ("expand_bottom", 0, 0, 0, 1),
+            ("shrink_bottom", 0, 0, 0, -1),
+        ] {
+            let expected = StepEdges {
+                left,
+                right,
+                top,
+                bottom,
+            };
+            assert!(
+                overlay_action(id).is_some_and(|a| a.partial_eq(&expected)),
+                "{id}: action is not {expected:?}"
+            );
+        }
         assert_eq!(pretty_keystroke("ctrl-,"), "Ctrl+,");
         assert_eq!(pretty_keystroke("shift-h"), "Shift+H");
         assert_eq!(pretty_keystroke("ctrl-shift-delete"), "Ctrl+Shift+Delete");
@@ -782,6 +908,53 @@ mod tests {
         let keys = default_keys();
         let unique: std::collections::BTreeSet<_> = keys.values().collect();
         assert_eq!(unique.len(), keys.len());
+    }
+
+    #[test]
+    fn selection_keys_never_collide_with_the_fixed_nudge_arrows() {
+        // Plain and Shift-modified arrows belong to the fixed selection
+        // nudge (`bind_fixed_annotation_keys`); a configurable binding
+        // registered later would silently shadow them and turn a 10 px
+        // move into a 1 px resize.
+        for (id, keystroke) in SELECTION_KEYS.iter().copied() {
+            let bare = ["left", "right", "up", "down"];
+            assert!(
+                !bare.contains(&keystroke)
+                    && !bare.iter().any(|k| keystroke == format!("shift-{k}")),
+                "{id}: factory {keystroke:?} shadows the nudge arrows"
+            );
+        }
+    }
+
+    #[test]
+    fn keystroke_releases_matches_main_key_even_after_modifiers_lift() {
+        // the overlay's key-up hook closes the undo gesture with this:
+        // both releasing the full chord and releasing the main key after
+        // lifting Ctrl/Alt/Shift must match, while unrelated keys do not.
+        for (id, chord) in SELECTION_KEYS
+            .iter()
+            .copied()
+            .chain([("rebound", "alt-l"), ("rebound_shift", "ctrl-shift-h")])
+        {
+            let full = parse_keystroke(chord).expect("chords parse");
+            assert!(keystroke_releases(chord, &full), "{id}: full chord");
+            let mut bare = full.clone();
+            bare.modifiers = Default::default();
+            assert!(
+                keystroke_releases(chord, &bare),
+                "{id}: main key released after modifiers lifted"
+            );
+            let mut other_key = full;
+            other_key.key = "x".into();
+            assert!(
+                !keystroke_releases(chord, &other_key),
+                "{id}: unrelated key must not match"
+            );
+        }
+        assert!(
+            !keystroke_releases("ctrl-alt-oops-", &Keystroke::default()),
+            "garbage chord"
+        );
     }
 
     #[test]

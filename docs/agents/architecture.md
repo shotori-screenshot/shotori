@@ -93,9 +93,15 @@ function boundary must know which of the three spaces its numbers inhabit:
 ### Adding a New Configurable Overlay Action / Shortcut
 
 1. Declare the GPUI action in `src/actions.rs` (`gpui_kit::actions!`).
-2. If user-rebindable, add `("<id>", "<default_chord>")` to
-   `CAPTURE_KEYS` or `ANNOTATION_KEYS` AND `CONFIGURABLE_KEYS` in
-   `src/actions.rs` (`escape` and `enter` stay in `RESERVED_KEYS`).
+2. If user-rebindable, add `("<id>", "<default_chord>")` to the
+   matching table in `src/actions.rs` (`CAPTURE_KEYS`, `SELECTION_KEYS`,
+   or `ANNOTATION_KEYS`) AND to `CONFIGURABLE_KEYS`, and give
+   `overlay_action` an arm building it (`escape` and `enter` stay in
+   `RESERVED_KEYS`; `tests::registry_ids_have_bindings` pins the sync).
+2b. Add a `key_label` arm in `src/ui/settings/keys.rs` (and include any new
+   group table in `KEY_GROUPS`) plus the `settings.keys_page.<id>` entry
+   in `locales/ui.yml` (`en` + `zh-CN`); `every_configurable_key_has_a_localized_label`
+   and `key_groups_cover_every_configurable_key` fail without them.
 3. Bind the keystroke in `main.rs` (via `actions::KeyBinding` /
    `parse_keystroke` path) and wire the handler on `Overlay`
    (`src/ui/overlay.rs` / `exits.rs`), **not** on `App::on_action`.

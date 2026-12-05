@@ -952,3 +952,75 @@ fn shortcuts_duplicate_reorder_step_size_pop_polyline_and_cancel_badge_edit(
         });
     });
 }
+
+#[gpui_kit::test]
+fn edge_step_chords_resize_the_crop_through_the_keymap(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::base::init(cx);
+        gpui_kit::component::init(cx);
+        crate::actions::init_annotation_keybindings(cx);
+        crate::actions::bind_keys(cx, &crate::actions::default_keys());
+    });
+    let mut capture = Capture::for_test((0, 0), 1.);
+    capture.output_name = "screen".into();
+    capture.width = 1200;
+    capture.height = 700;
+    capture.rgba = vec![255; 1200 * 700 * 4];
+    let capture = Arc::new(capture);
+    let session = cx.new(|_| ScreenshotSession::new(vec![capture.clone()], Vec::new()));
+    let (_, cx) =
+        cx.add_window_view(|window, cx| Overlay::new(capture, session.clone(), window, cx));
+    cx.simulate_resize(size(px(1200.), px(700.)));
+    cx.simulate_mouse_down(
+        point(px(100.), px(100.)),
+        MouseButton::Left,
+        Default::default(),
+    );
+    cx.simulate_mouse_up(
+        point(px(300.), px(200.)),
+        MouseButton::Left,
+        Default::default(),
+    );
+    let edges = |cx: &mut TestAppContext| {
+        let b = cx
+            .update(|cx| session.read(cx).selection().bounds())
+            .expect("selected");
+        (b.left(), b.top(), b.right(), b.bottom())
+    };
+    assert_eq!(edges(cx), (px(100.), px(100.), px(300.), px(200.)));
+    // The factory chords ride the real keymap (bind_keys above), so
+    // this fails if SELECTION_KEYS, overlay_action or the handler drift.
+    cx.simulate_keystrokes("ctrl-right ctrl-right ctrl-shift-up ctrl-down");
+    assert_eq!(
+        edges(cx),
+        (px(100.), px(101.), px(302.), px(201.)),
+        "Ctrl+<arrow> grows that edge, Ctrl+Shift+<arrow> shrinks it"
+    );
+    // Plain arrows keep their fixed meaning: the whole box moves.
+    cx.simulate_keystrokes("right");
+    assert_eq!(
+        edges(cx),
+        (px(101.), px(101.), px(303.), px(201.)),
+        "plain arrows nudge, they never resize"
+    );
+    // `simulate_keystrokes` sends no key-up, so everything so far is ONE
+    // undo gesture; the overlay's key-up hook closes it, and the next
+    // press opens another. Undo walks those steps back one at a time.
+    cx.simulate_event(gpui_kit::KeyUpEvent {
+        keystroke: crate::actions::parse_keystroke("right").expect("valid chord"),
+    });
+    cx.simulate_keystrokes("ctrl-shift-left");
+    assert_eq!(edges(cx), (px(102.), px(101.), px(303.), px(201.)));
+    cx.update(|_, cx| session.update(cx, |s, _| s.undo()));
+    assert_eq!(
+        edges(cx),
+        (px(101.), px(101.), px(303.), px(201.)),
+        "step 2 undone"
+    );
+    cx.update(|_, cx| session.update(cx, |s, _| s.undo()));
+    assert_eq!(
+        edges(cx),
+        (px(100.), px(100.), px(300.), px(200.)),
+        "the coalesced first gesture undoes as a whole"
+    );
+}

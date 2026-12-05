@@ -8,12 +8,14 @@ use crate::actions::{
     BringForward, BringToFront, ClearAnnotations, CopySelection, DeleteAnnotation,
     DuplicateAnnotation, EscapeOverlay, FinishPolyline, Nudge, OcrSelection, OpenSettings,
     PinSelection, PopPolylineVertex, QrSelection, QuitOverlay, RedoAnnotation, RunCustomAction,
-    SaveSelection, ScrollSelection, SelectScreen, SendBackward, SendToBack, StepSizeDown,
-    StepSizeUp, ToggleArrow, ToggleEllipse, ToggleEraser, ToggleHighlighter, ToggleLine,
-    ToggleMagnifier, ToggleMosaic, ToggleNumber, TogglePencil, TogglePolyline, ToggleRectangle,
-    ToggleSelect, ToggleSpotlight, ToggleText, UndoAnnotation,
+    SELECTION_KEYS, SaveSelection, ScrollSelection, SelectScreen, SendBackward, SendToBack,
+    StepEdges, StepSizeDown, StepSizeUp, ToggleArrow, ToggleEllipse, ToggleEraser,
+    ToggleHighlighter, ToggleLine, ToggleMagnifier, ToggleMosaic, ToggleNumber, TogglePencil,
+    TogglePolyline, ToggleRectangle, ToggleSelect, ToggleSpotlight, ToggleText, UndoAnnotation,
+    keystroke_releases,
 };
 use crate::model::placement::round_px;
+use crate::model::settings::current as current_settings;
 use crate::ui::hud::{
     annotation_chrome, annotation_hover_chrome, crosshair_guides, eraser_chrome, format_size_label,
     hover_outline, lens_draft_chrome, magnifier_loupe, marquee_chrome, selection_backdrop,
@@ -389,16 +391,37 @@ impl Render for Overlay {
                 });
             }))
             .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
-                if matches!(
+                // Both keyboard crop edits close their undo gesture on
+                // release: the fixed arrows nudge, the configurable
+                // edge-step chords resize. Ending the step on release
+                // keeps the next press — even a sibling edge key — a
+                // fresh undo entry, matching how the arrows behave.
+                let arrows = matches!(
                     event.keystroke.key.as_str(),
                     "left" | "right" | "up" | "down"
-                ) {
+                );
+                let edge_step = SELECTION_KEYS.iter().copied().any(|(id, factory)| {
+                    let chord = current_settings()
+                        .keys()
+                        .get(id)
+                        .map_or(factory, String::as_str);
+                    keystroke_releases(chord, &event.keystroke)
+                });
+                if arrows || edge_step {
                     this.session.update(cx, |s, _| s.finish_nudge());
                 }
             }))
             .on_action(cx.listener(|this, action: &Nudge, _, cx| {
                 this.session.update(cx, |s, cx| {
                     if s.nudge(point(px(action.dx as f32), px(action.dy as f32))) {
+                        cx.notify();
+                    }
+                });
+            }))
+            .on_action(cx.listener(|this, action: &StepEdges, _, cx| {
+                this.session.update(cx, |s, cx| {
+                    if s.step_selection_edges(action.left, action.right, action.top, action.bottom)
+                    {
                         cx.notify();
                     }
                 });

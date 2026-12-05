@@ -381,6 +381,57 @@ impl Selection {
         true
     }
 
+    /// Keyboard edge-step of a finalized selection: each argument moves
+    /// its edge by that many logical pixels — positive outward, negative
+    /// inward, zero pinned (`expand_right` → `right: 1`). Like [`zoom`]
+    /// this only touches a FINALIZED box: a pointer edit owns the
+    /// geometry meanwhile, and a silent second source of motion would
+    /// fight it. The desktop and [`MIN_SIZE`] clamp each edge on its own,
+    /// so a box flush against the desktop simply has nowhere left to
+    /// grow on that side. Returns whether anything changed.
+    pub fn step_edges(
+        &mut self,
+        left: i32,
+        right: i32,
+        top: i32,
+        bottom: i32,
+        desktop: Bounds<Pixels>,
+    ) -> bool {
+        let Self::Selected { bounds: before } = *self else {
+            return false;
+        };
+        let (l, r, t, b) = (
+            f32::from(before.left()),
+            f32::from(before.right()),
+            f32::from(before.top()),
+            f32::from(before.bottom()),
+        );
+        let (dl, dr, dt, db) = (
+            f32::from(desktop.left()),
+            f32::from(desktop.right()),
+            f32::from(desktop.top()),
+            f32::from(desktop.bottom()),
+        );
+        // Each clamp reads the already-updated opposite edge, so even a
+        // call moving both edges of one axis can never invert the box
+        // (bindings move one edge per press; the arithmetic must not
+        // depend on that).
+        let nl = clamp_to(l - left as f32, dl, r - MIN_SIZE);
+        let nr = clamp_to(r + right as f32, nl + MIN_SIZE, dr);
+        let nt = clamp_to(t - top as f32, dt, b - MIN_SIZE);
+        let nb = clamp_to(b + bottom as f32, nt + MIN_SIZE, db);
+        if (nl, nr, nt, nb) == (l, r, t, b) {
+            return false;
+        }
+        *self = Self::Selected {
+            bounds: Bounds {
+                origin: point(px(nl), px(nt)),
+                size: size(px(nr - nl), px(nb - nt)),
+            },
+        };
+        true
+    }
+
     /// Release after a move/resize: the (already clamped) bounds become the
     /// finalized selection. An in-place press with no movement round-trips
     /// the original bounds — a click inside the selection keeps it.
@@ -851,5 +902,112 @@ mod tests {
         s.drag_to(pt(50., 50.));
         assert!(!s.zoom(1, desk(0., 0., 500., 500.)), "mid-drag");
         assert!(s.is_dragging());
+    }
+
+    fn edges(s: &Selection) -> (f32, f32, f32, f32) {
+        let b = s.bounds().expect("selection should exist");
+        (
+            f32::from(b.left()),
+            f32::from(b.right()),
+            f32::from(b.top()),
+            f32::from(b.bottom()),
+        )
+    }
+
+    #[test]
+    fn edge_steps_move_exactly_one_edge_by_one_pixel() {
+        let mut s = selected(); // (100,100)-(200,200)
+        assert!(s.step_edges(1, 0, 0, 0, desk(0., 0., 500., 500.)));
+        assert_eq!(edges(&s), (99., 200., 100., 200.), "expand_left");
+        assert!(s.step_edges(0, -1, 0, 0, desk(0., 0., 500., 500.)));
+        assert_eq!(edges(&s), (99., 199., 100., 200.), "shrink_right");
+        assert!(s.step_edges(0, 0, 1, 0, desk(0., 0., 500., 500.)));
+        assert_eq!(edges(&s), (99., 199., 99., 200.), "expand_top");
+        assert!(s.step_edges(0, 0, 0, 1, desk(0., 0., 500., 500.)));
+        assert_eq!(edges(&s), (99., 199., 99., 201.), "expand_bottom");
+        assert!(s.step_edges(-1, 0, 0, 0, desk(0., 0., 500., 500.)));
+        assert_eq!(edges(&s), (100., 199., 99., 201.), "shrink_left");
+        assert!(s.is_selected(), "a step finalizes immediately");
+        // the opposite edges never move: the box only ever grows or
+        // shrinks on the named side
+        assert!(
+            !s.step_edges(0, 0, 0, 0, desk(0., 0., 500., 500.)),
+            "all pinned"
+        );
+    }
+
+    #[test]
+    fn edge_steps_clamp_to_the_desktop_and_min_size() {
+        // flush against the left/top desktop edges: those sides cannot grow
+        let mut s = Selection::Idle;
+        s.begin(pt(0., 0.));
+        s.drag_to(pt(60., 40.));
+        s.end(pt(60., 40.));
+        assert!(
+            !s.step_edges(1, 0, 0, 0, desk(0., 0., 500., 500.)),
+            "flush left"
+        );
+        assert!(
+            !s.step_edges(0, 0, 1, 0, desk(0., 0., 500., 500.)),
+            "flush top"
+        );
+        // the desktop still bounds an outward step on a loose side
+        let mut tight = Selection::Idle;
+        tight.begin(pt(490., 490.));
+        tight.drag_to(pt(500., 500.));
+        tight.end(pt(500., 500.));
+        assert!(
+            !tight.step_edges(0, 1, 0, 0, desk(0., 0., 500., 500.)),
+            "flush right"
+        );
+        assert!(
+            !tight.step_edges(0, 0, 0, 1, desk(0., 0., 500., 500.)),
+            "flush bottom"
+        );
+        // shrinking floors at MIN_SIZE (2 px) — never flips past the
+        // opposite edge, and the pinned edge stays put
+        let mut tiny = Selection::Idle;
+        tiny.begin(pt(100., 100.));
+        tiny.drag_to(pt(103., 103.));
+        tiny.end(pt(103., 103.));
+        assert!(tiny.step_edges(0, -1, 0, -1, desk(0., 0., 500., 500.)));
+        assert_eq!(edges(&tiny), (100., 102., 100., 102.));
+        assert!(
+            !tiny.step_edges(0, -1, 0, -1, desk(0., 0., 500., 500.)),
+            "at MIN_SIZE"
+        );
+        assert_eq!(edges(&tiny), (100., 102., 100., 102.));
+        // a large inward step stops at MIN_SIZE rather than inverting
+        let mut big = selected();
+        assert!(big.step_edges(-50, -50, 0, 0, desk(0., 0., 500., 500.)));
+        let (l, r, t, b) = edges(&big);
+        assert!(
+            (r - l - 2.).abs() < 1e-3 && (b - t - 100.).abs() < 1e-3,
+            "{l} {r} {t} {b}"
+        );
+    }
+
+    #[test]
+    fn edge_steps_only_touch_a_finalized_selection() {
+        let mut s = Selection::Idle;
+        assert!(!s.step_edges(1, 0, 0, 0, desk(0., 0., 500., 500.)), "idle");
+        s.begin(pt(10., 10.));
+        s.drag_to(pt(50., 50.));
+        assert!(
+            !s.step_edges(1, 0, 0, 0, desk(0., 0., 500., 500.)),
+            "mid-drag"
+        );
+        s.end(pt(50., 50.));
+        s.begin_edit(pt(50., 30.)); // right edge handle → Resizing
+        assert!(s.is_editing());
+        assert!(
+            !s.step_edges(0, 1, 0, 0, desk(0., 0., 500., 500.)),
+            "mid-edit"
+        );
+        assert_eq!(
+            edges(&s),
+            (10., 50., 10., 50.),
+            "the gesture's box is untouched"
+        );
     }
 }

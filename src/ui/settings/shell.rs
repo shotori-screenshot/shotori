@@ -82,7 +82,7 @@ pub(super) const SECTION_SEARCH_ITEMS: [(Section, &str, IconName, &str); 8] = [
         Section::Keys,
         "settings.keys_page.title",
         IconName::Keyboard,
-        "shortcuts keys keybindings undo redo clear delete tools qr ctrl shift alt enter esc wheel 快捷键 按键 撤销 重做 清空 删除 二维码 滚轮 方向键",
+        "shortcuts keys keybindings undo redo clear delete tools qr ctrl shift alt enter esc wheel resize expand shrink 快捷键 按键 撤销 重做 清空 删除 二维码 滚轮 方向键 扩大 收缩 边界",
     ),
     (
         Section::Ocr,

@@ -224,6 +224,17 @@ ocr = "ctrl-o"
 qr = "ctrl-q"
 scroll = "ctrl-l"
 select_screen = "ctrl-a"
+# Selection fine-tuning: Ctrl+<arrow> grows the matching edge by 1 px,
+# Ctrl+Shift+<arrow> shrinks it. Plain/Shift+<arrow> (nudge the whole
+# selection by 1/10 px) are fixed conventions and not listed.
+expand_left = "ctrl-left"
+shrink_left = "ctrl-shift-left"
+expand_right = "ctrl-right"
+shrink_right = "ctrl-shift-right"
+expand_top = "ctrl-up"
+shrink_top = "ctrl-shift-up"
+expand_bottom = "ctrl-down"
+shrink_bottom = "ctrl-shift-down"
 settings = "ctrl-,"
 
 tool_select = "v"
