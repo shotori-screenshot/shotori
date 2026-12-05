@@ -81,8 +81,11 @@ impl Overlay {
         crate::boot_mark("overlay constructed (window created)");
         // The inline swatch editor's popover (gpui-component) must
         // follow the shotori palette, not the component default —
-        // same push the settings window does at startup.
-        crate::ui::settings::sync_shell_theme(cx);
+        // same push the settings window does at startup. Resolves the
+        // follow pair's half for THIS window's appearance first: it is
+        // the latest window to open that decides the global palette
+        // (all on one desktop, they agree).
+        crate::ui::settings::sync_theme_for(crate::ui::e2e::window_appearance(window), cx);
         let frozen =
             image_util::rgba_to_render_image(capture.rgba.clone(), capture.width, capture.height);
 
@@ -201,11 +204,11 @@ impl Overlay {
                     }
                 }
             }),
-            window.observe_window_appearance(|_, cx| {
-                // a system appearance flip can reset the component design
-                // system — re-align it with the active palette (the
-                // shotori palette itself is fixed and ignores the flip)
-                crate::ui::settings::sync_shell_theme(cx);
+            window.observe_window_appearance(|window, cx| {
+                // a system flip swaps the follow pair's half (a fixed
+                // palette ignores it) and can reset the component design
+                // system — re-align both with what is active now
+                crate::ui::settings::sync_theme_for(crate::ui::e2e::window_appearance(window), cx);
                 cx.refresh_windows();
             }),
             cx.observe_in(&self.session, window, |this, _, _window, cx| {

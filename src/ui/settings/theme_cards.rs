@@ -1,8 +1,26 @@
-//! Visible screenshot palettes with a single selected choice.
+//! Visible screenshot palettes with a single selected choice — one grid
+//! for a fixed theme, one per desktop appearance while following the
+//! system (issue #66).
 use super::*;
 
+/// Which palette slot of [`ThemeFile`] a grid edits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PaletteSlot {
+    /// `base`: the one fixed palette.
+    Fixed,
+    /// `light` / `dark`: one half of the system-following pair.
+    Half(theme::load::Half),
+}
+
 impl SettingsWindow {
-    pub(super) fn theme_choices(&self, window: &Window, cx: &Context<Self>) -> Div {
+    /// The grid for one palette slot. Each card previews the palette on
+    /// a bare `ThemeFile` (flat overrides apply on top at runtime).
+    pub(super) fn theme_choices(
+        &self,
+        slot: PaletteSlot,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
         let s = super::palette::surfaces(cx);
         let mut choices = vec![
             (
@@ -19,11 +37,28 @@ impl SettingsWindow {
                 .iter()
                 .map(|preset| (preset.name, preset.display.to_owned())),
         );
-        let configured = match self.appearance.file.base.as_deref() {
-            // the default, plus the legacy spellings of the retired
-            // system-following pair
-            None | Some("shotori-dark") | Some("shotori") | Some("auto") => "shotori-dark",
-            Some(base) => base,
+        fn normalize(name: &str) -> &str {
+            match name {
+                // legacy spellings of the retired system-following pair's dark half
+                "shotori-dark" | "shotori" | "auto" => "shotori-dark",
+                other => other,
+            }
+        }
+        let (configured, id_prefix) = match slot {
+            PaletteSlot::Fixed => (
+                normalize(
+                    self.appearance
+                        .file
+                        .base
+                        .as_deref()
+                        .unwrap_or("shotori-dark"),
+                ),
+                "theme-choice".to_string(),
+            ),
+            PaletteSlot::Half(half) => (
+                normalize(self.appearance.file.half_base(half)),
+                format!("theme-choice-{}", half.key()),
+            ),
         };
         let columns = if window.viewport_size().width < window.rem_size() * 32. {
             1
@@ -89,7 +124,7 @@ impl SettingsWindow {
                 );
             let hover_bg = s.selected_card_bg;
             grid = grid.child(
-                Button::new(SharedString::from(format!("theme-choice-{base}")))
+                Button::new(SharedString::from(format!("{id_prefix}-{base}")))
                     .accessibility_label(label.clone())
                     .selected(selected)
                     .flex()
@@ -124,8 +159,11 @@ impl SettingsWindow {
                     .child(preview)
                     .child(div().flex_1().min_w_0().truncate().child(label))
                     .child(super::layout::selection_circle(selected, cx))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.appearance_set_base(base, window, cx);
+                    .on_click(cx.listener(move |this, _, window, cx| match slot {
+                        PaletteSlot::Fixed => this.appearance_set_base(base, window, cx),
+                        PaletteSlot::Half(half) => {
+                            this.appearance_set_half(half, base, window, cx);
+                        }
                     })),
             );
         }

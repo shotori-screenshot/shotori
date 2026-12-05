@@ -685,6 +685,19 @@ settings:
       body:
         en: Skip non-essential chrome animations such as loupe fade and OSD orbit
         zh-CN: 跳过放大镜淡入、识别动画等非必要的界面过渡效果
+    follow_system:
+      title:
+        en: Follow system appearance
+        zh-CN: 跟随系统外观
+      body:
+        en: Use the light palette on light desktops and the dark palette on dark ones. Overlays, toolbar and pins re-skin when the desktop switches
+        zh-CN: 在浅色桌面使用浅色配色，深色桌面使用深色配色；桌面切换时截图界面、工具栏和贴图会同步换肤
+    light_appearance:
+      en: Light appearance
+      zh-CN: 浅色外观
+    dark_appearance:
+      en: Dark appearance
+      zh-CN: 深色外观
   capture:
     blurb:
       en: Toolbar layout, smart snapping, selection HUD, mouse gestures and long-capture limits

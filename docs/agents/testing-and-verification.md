@@ -59,6 +59,7 @@ Always run headless settings checks with isolated `HOME`,
 | `SHOTORI_DEBUG_SETTINGS_QUERY` | `<search_string>` | Seeds the settings sidebar search query |
 | `SHOTORI_DEBUG_SETTINGS_FONT` | `12.0` ..= `24.0` | Overrides base UI font size in-memory for text-scaling layout review (not persisted) |
 | `SHOTORI_DEBUG_SETTINGS_CUSTOM_COLORS` | `1` | Expands custom color override rows on Appearance without clicking |
+| `SHOTORI_DEBUG_APPEARANCE` | `light` \| `dark` | The appearance every window resolves the theme follow pair with (`follow_system = true` in `theme.toml`), instead of the compositor's — a headless seat has no desktop portal, so its desktop never flips. Overlay, toolbar, pins and the settings shell must all re-skin |
 | `SHOTORI_DEBUG_SETTINGS_COLOR` | `<ColorKey>` or `<ColorKey>:hsla` (e.g. `accent`, `accent:hsla`) | Opens that `ColorKey`'s inline picker on Appearance (palette or HSLA tab) |
 | `SHOTORI_DEBUG_SETTINGS_RECORDING` | Any id in `actions::CONFIGURABLE_KEYS` (e.g. `copy`, `tool_arrow`) | Opens the keycap shortcut recorder in active recording state |
 

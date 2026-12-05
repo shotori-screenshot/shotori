@@ -34,6 +34,7 @@ pub(crate) struct PinHistoryWindow {
     focus_handle: FocusHandle,
     scroll_handle: ScrollHandle,
     _activation: Subscription,
+    _appearance: Subscription,
 }
 
 /// Run the standalone Pin History window; exits when the window closes.
@@ -52,7 +53,9 @@ pub fn run() -> i32 {
             gpui_kit::base::init(cx);
             gpui_kit::component::init(cx);
             crate::actions::bind_keys(cx, crate::model::settings::current().keys());
-            crate::ui::settings::sync_shell_theme(cx);
+            // chrome-only push before any window exists (the history
+            // window below resolves its own appearance right after)
+            crate::ui::settings::sync_theme_for(gpui_kit::WindowAppearance::default(), cx);
 
             let store = store.clone();
             cx.spawn(async move |cx| {
@@ -113,7 +116,7 @@ fn load_cards(store: &PinHistoryStore) -> Vec<LoadedCard> {
 
 impl PinHistoryWindow {
     pub(crate) fn new(store: PinHistoryStore, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        crate::ui::settings::sync_shell_theme(cx);
+        crate::ui::settings::sync_theme_for(crate::ui::e2e::window_appearance(window), cx);
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let cards = load_cards(&store);
@@ -122,12 +125,17 @@ impl PinHistoryWindow {
                 this.reload(cx);
             }
         });
+        let appearance = window.observe_window_appearance(|window, cx| {
+            crate::ui::settings::sync_theme_for(crate::ui::e2e::window_appearance(window), cx);
+            cx.refresh_windows();
+        });
         Self {
             store,
             cards,
             focus_handle,
             scroll_handle: ScrollHandle::new(),
             _activation: activation,
+            _appearance: appearance,
         }
     }
 

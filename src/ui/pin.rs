@@ -557,13 +557,13 @@ impl PinSurface {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        crate::ui::settings::sync_shell_theme(cx);
+        crate::ui::settings::sync_theme_for(crate::ui::e2e::window_appearance(window), cx);
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let subscription = cx.observe(&board, |_, _, cx| cx.notify());
         let activation = cx.observe_window_activation(window, |_, _, cx| cx.notify());
-        let appearance = window.observe_window_appearance(|_, cx| {
-            crate::ui::settings::sync_shell_theme(cx);
+        let appearance = window.observe_window_appearance(|window, cx| {
+            crate::ui::settings::sync_theme_for(crate::ui::e2e::window_appearance(window), cx);
             cx.refresh_windows();
         });
         let focus_restore = cx.on_focus_lost(window, |this, window, cx| {

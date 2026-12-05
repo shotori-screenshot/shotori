@@ -3,7 +3,14 @@
 //! other key is a single-field override on top of that base — the
 //! Appearance editor writes this file, `--theme FILE` / the XDG
 //! fallback read it.
+//!
+//! `follow_system = true` opts into a light/dark PAIR that tracks the
+//! desktop appearance (`light` / `dark` name the two palettes; the
+//! flat overrides and `dim_opacity` apply to both halves). It is
+//! opt-in because the default deliberately stays one fixed palette:
+//! pins outlive a system flip (see [`super`] module docs).
 use super::{ColorKey, Theme};
+use gpui_kit::WindowAppearance;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -28,6 +35,18 @@ pub struct ThemeFile {
     pub toolbar_selected: Option<String>,
     pub swatch_border: Option<String>,
     pub dim_opacity: Option<f32>,
+    /// Opt-in system-following pair (issue #66). While `true` the active
+    /// palette is whichever of `light` / `dark` matches the desktop
+    /// appearance, and `base` is ignored (kept for when following is
+    /// switched off again). Off by default: a pin outlives a system
+    /// flip, and the historical always-on pair recolored captures
+    /// against their context (see [`super`] module docs).
+    pub follow_system: bool,
+    /// Palette while the desktop is light — a built-in name such as
+    /// `shotori-light` (the default).
+    pub light: Option<String>,
+    /// Palette while the desktop is dark — `shotori-dark` by default.
+    pub dark: Option<String>,
     /// DEPRECATED (2026-10): the swatch board moved to settings.toml
     /// (`[toolbar] colors`). Parsed so old files keep loading
     /// (deny_unknown_fields would reject them otherwise) but no longer
@@ -36,6 +55,24 @@ pub struct ThemeFile {
 }
 
 impl ThemeFile {
+    /// The palette a follow pair uses on one side of the desktop
+    /// appearance (`base` plays no part while following).
+    pub fn half_base(&self, half: Half) -> &str {
+        match half {
+            Half::Light => self.light.as_deref().unwrap_or("shotori-light"),
+            Half::Dark => self.dark.as_deref().unwrap_or("shotori-dark"),
+        }
+    }
+
+    /// Set (or clear with `None`) one half of the follow pair — the
+    /// Appearance editor's write path while following is on.
+    pub fn set_half_base(&mut self, half: Half, name: Option<String>) {
+        match half {
+            Half::Light => self.light = name,
+            Half::Dark => self.dark = name,
+        }
+    }
+
     /// The override for one color field, if set.
     pub fn color(&self, key: ColorKey) -> Option<&String> {
         match key {
@@ -95,6 +132,9 @@ impl ThemeFile {
             // annotation_colors is parsed for compatibility only — it
             // no longer counts as a theme override (see the field).
             && self.annotation_colors.is_none()
+            && !self.follow_system
+            && self.light.is_none()
+            && self.dark.is_none()
     }
 }
 
@@ -117,6 +157,32 @@ fn hex(s: &str) -> Result<u32, String> {
 pub(crate) fn to_hex(v: u32) -> String {
     format!("#{v:08X}")
 }
+/// One side of the opt-in system-following pair.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Half {
+    Light,
+    Dark,
+}
+
+impl Half {
+    /// The half a window appearance selects (vibrant variants follow
+    /// their base appearance, like the pre-retirement pair did).
+    pub fn for_appearance(appearance: WindowAppearance) -> Self {
+        match appearance {
+            WindowAppearance::Dark | WindowAppearance::VibrantDark => Half::Dark,
+            WindowAppearance::Light | WindowAppearance::VibrantLight => Half::Light,
+        }
+    }
+
+    /// The `theme.toml` key holding this half's palette name.
+    pub fn key(self) -> &'static str {
+        match self {
+            Half::Light => "light",
+            Half::Dark => "dark",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum Source {
     Default,
@@ -288,23 +354,82 @@ fn apply(theme: &mut Theme, file: &ThemeFile) -> Vec<String> {
 }
 
 impl ThemeFile {
-    /// The resolved palette this file describes: one fixed theme. The
-    /// default (and the legacy `shotori` / `auto` spellings of the
-    /// retired system-following pair) is `shotori-dark`; every other
-    /// base is a fixed palette. Errors are the per-field override
-    /// problems.
+    /// The resolved palette this file describes as ONE fixed theme from
+    /// `base`: follow flags play no part here. The default (and the
+    /// legacy `shotori` / `auto` spellings of the retired system-following
+    /// pair) is `shotori-dark`; every other base is a fixed palette.
+    /// Errors are the per-field override problems.
     pub(crate) fn palette(&self) -> (Theme, Vec<String>) {
-        let base = self.base.as_deref().unwrap_or("shotori-dark");
-        let (mut theme, mut errors) = if matches!(base, "shotori-dark" | "shotori" | "auto") {
-            (Theme::dark(), Vec::new())
+        self.palette_from_base(
+            self.base.as_deref().unwrap_or("shotori-dark"),
+            Theme::dark(),
+        )
+    }
+
+    /// Resolve `base` (a built-in name) to its base palette without flat
+    /// overrides, falling back to `fallback` when the name is unknown.
+    fn resolve_base(base: &str, fallback: Theme) -> (Theme, Option<String>) {
+        if matches!(base, "shotori-dark" | "shotori" | "auto") {
+            (Theme::dark(), None)
         } else {
             match built_in(base) {
-                Ok(theme) => (theme, Vec::new()),
-                Err(error) => (Theme::dark(), vec![error]),
+                Ok(theme) => (theme, None),
+                Err(error) => (fallback, Some(error)),
             }
-        };
+        }
+    }
+
+    /// Resolve `base` (a built-in name) plus this file's flat overrides
+    /// and `dim_opacity` — the one resolution path shared by the fixed
+    /// palette and each half of the follow pair.
+    fn palette_from_base(&self, base: &str, fallback: Theme) -> (Theme, Vec<String>) {
+        let (mut theme, base_error) = Self::resolve_base(base, fallback);
+        let mut errors = base_error.into_iter().collect::<Vec<_>>();
         errors.extend(apply(&mut theme, self));
         (theme, errors)
+    }
+
+    /// One half of the follow pair: its named palette under the same
+    /// flat overrides (a custom `accent` shows in both appearances). An
+    /// unknown name falls back to that half's own factory default so a
+    /// broken `light` name never paints a light desktop dark.
+    pub(crate) fn palette_for(&self, half: Half) -> (Theme, Vec<String>) {
+        let fallback = match half {
+            Half::Light => Theme::light(),
+            Half::Dark => Theme::dark(),
+        };
+        self.palette_from_base(self.half_base(half), fallback)
+    }
+
+    /// Resolve both halves of the follow pair in one pass: each half
+    /// reports its own unknown-base error independently, while flat
+    /// override errors (`accent`, `dim_opacity`, …) are collected once
+    /// rather than duplicated per half.
+    pub(crate) fn pair(&self) -> (Theme, Theme, Vec<String>) {
+        let (mut light, light_err) =
+            Self::resolve_base(self.half_base(Half::Light), Theme::light());
+        let (mut dark, dark_err) = Self::resolve_base(self.half_base(Half::Dark), Theme::dark());
+        let mut errors = Vec::new();
+        if let Some(err) = light_err {
+            errors.push(err);
+        }
+        if let Some(err) = dark_err {
+            errors.push(err);
+        }
+        errors.extend(apply(&mut light, self));
+        drop(apply(&mut dark, self));
+        (light, dark, errors)
+    }
+
+    /// The palette a window showing `appearance` must use: the matching
+    /// half while following, else the fixed palette (which ignores the
+    /// desktop, whatever it does).
+    pub(crate) fn active(&self, appearance: WindowAppearance) -> (Theme, Vec<String>) {
+        if self.follow_system {
+            self.palette_for(Half::for_appearance(appearance))
+        } else {
+            self.palette()
+        }
     }
 }
 
@@ -346,6 +471,18 @@ pub fn save(path: &Path, file: &ThemeFile) -> Result<(), String> {
     }
     if let Some(opacity) = file.dim_opacity {
         table.insert("dim_opacity".into(), toml::Value::Float(opacity as f64));
+    }
+    if file.follow_system {
+        table.insert("follow_system".into(), toml::Value::Boolean(true));
+    }
+    // Keep any explicitly chosen pair halves even when following is
+    // switched off, symmetric with keeping `base` while following is on:
+    // toggling off and back on across restarts restores the user's pair,
+    // while default halves stay implicit.
+    for (half, name) in [(Half::Light, &file.light), (Half::Dark, &file.dark)] {
+        if let Some(name) = name {
+            table.insert(half.key().into(), toml::Value::String(name.clone()));
+        }
     }
     if let Some(colors) = &file.annotation_colors {
         table.insert(
@@ -413,20 +550,21 @@ pub fn init(args: &crate::args::Cli) {
              (moved to settings.toml [toolbar] colors); the key was ignored"
         );
     }
-    let (theme, palette_errors) = file.palette();
+    let palette_errors = super::install(&file, WindowAppearance::default());
     errors.extend(palette_errors);
     for error in &errors {
         eprintln!("[shotori] theme: {error}");
     }
     if args.print_theme {
-        print_theme(&theme, &source);
+        print_theme(&file, &source);
         std::process::exit(i32::from(!errors.is_empty()));
     }
-    super::set(theme);
 }
 
-/// `--print-theme` output: source line, one line per field, palette tail.
-fn print_theme(theme: &Theme, source: &Source) {
+/// `--print-theme` output: source line, then one block per palette —
+/// the fixed palette, or both halves of the follow pair under their
+/// `[light appearance]` / `[dark appearance]` headings.
+fn print_theme(file: &ThemeFile, source: &Source) {
     use std::io::Write;
     // writeln + ignore errors: piping into `head` must not panic on the
     // broken pipe, a truncated dump is the expected outcome there
@@ -437,6 +575,22 @@ fn print_theme(theme: &Theme, source: &Source) {
         Source::File(p) => p.display().to_string(),
     };
     let _ = writeln!(out, "shotori theme — source: {src}");
+    if file.follow_system {
+        let _ = writeln!(
+            out,
+            "follow_system = true; both halves of the pair are shown below"
+        );
+        for half in [Half::Light, Half::Dark] {
+            let _ = writeln!(out, "[{} appearance]", half.key());
+            print_palette(&file.palette_for(half).0, &mut out);
+        }
+    } else {
+        print_palette(&file.palette().0, &mut out);
+    }
+}
+
+fn print_palette(theme: &Theme, out: &mut std::io::StdoutLock<'_>) {
+    use std::io::Write;
     let _ = writeln!(
         out,
         "dim            {} @ opacity {:.2}",
@@ -609,6 +763,129 @@ mod tests {
         let file = ThemeFile::default();
         save(&path, &file).unwrap();
         assert!(load_file(&path).unwrap().is_base_only());
+    }
+
+    #[test]
+    fn follow_pair_resolves_each_half_and_keeps_flat_overrides() {
+        let file: ThemeFile =
+            toml::from_str("follow_system = true\nlight = 'catppuccin-latte'\naccent = '#123456'")
+                .unwrap();
+        assert!(!file.is_base_only());
+        assert_eq!(file.half_base(Half::Light), "catppuccin-latte");
+        assert_eq!(file.half_base(Half::Dark), "shotori-dark");
+        let (light, errors) = file.palette_for(Half::Light);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(
+            light.toolbar_bg,
+            built_in("catppuccin-latte").unwrap().toolbar_bg
+        );
+        let (dark, errors) = file.palette_for(Half::Dark);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(dark.toolbar_bg, Theme::dark().toolbar_bg);
+        // a flat override is applied to both appearances (each half
+        // then adapts it for contrast on its own surfaces)
+        assert_ne!(light.accent, built_in("catppuccin-latte").unwrap().accent);
+        assert_ne!(dark.accent, Theme::dark().accent);
+        // `active` picks the half for the appearance (vibrant variants
+        // follow their base appearance)
+        for appearance in [WindowAppearance::Light, WindowAppearance::VibrantLight] {
+            assert_eq!(file.active(appearance).0.toolbar_bg, light.toolbar_bg);
+        }
+        for appearance in [WindowAppearance::Dark, WindowAppearance::VibrantDark] {
+            assert_eq!(file.active(appearance).0.toolbar_bg, dark.toolbar_bg);
+        }
+        // `base` plays no part while following
+        let file = ThemeFile {
+            base: Some("everforest-dark".into()),
+            ..file
+        };
+        assert_eq!(
+            file.active(WindowAppearance::Dark).0.toolbar_bg,
+            dark.toolbar_bg
+        );
+        assert_eq!(
+            file.active(WindowAppearance::Light).0.toolbar_bg,
+            light.toolbar_bg
+        );
+    }
+
+    #[test]
+    fn fixed_palette_ignores_the_appearance() {
+        let file: ThemeFile = toml::from_str("base = 'shotori-light'").unwrap();
+        let fixed = file.palette().0.toolbar_bg;
+        for appearance in [
+            WindowAppearance::Light,
+            WindowAppearance::Dark,
+            WindowAppearance::VibrantLight,
+            WindowAppearance::VibrantDark,
+        ] {
+            assert_eq!(file.active(appearance).0.toolbar_bg, fixed);
+        }
+        assert_eq!(fixed, Theme::light().toolbar_bg);
+    }
+
+    #[test]
+    fn follow_pair_round_trips_and_preserves_halves_when_toggled_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("theme.toml");
+        let file = ThemeFile {
+            base: Some("shotori-dark".into()),
+            follow_system: true,
+            light: Some("catppuccin-latte".into()),
+            ..Default::default()
+        };
+        save(&path, &file).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("follow_system = true"));
+        assert!(text.contains("light = \"catppuccin-latte\""));
+        // the default half stays implicit
+        assert!(!text.contains("dark ="));
+        // `base` survives so switching following off restores it
+        assert!(text.contains("base = \"shotori-dark\""));
+        let reloaded = load_file(&path).unwrap();
+        assert_eq!(reloaded, file);
+        // switching following off drops `follow_system` while keeping
+        // explicitly chosen halves so turning it back on later restores them
+        let mut file = file;
+        file.follow_system = false;
+        save(&path, &file).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("follow_system"));
+        assert!(text.contains("light = \"catppuccin-latte\""));
+        assert!(!text.contains("dark ="));
+        let reloaded = load_file(&path).unwrap();
+        assert_eq!(reloaded, file);
+        assert!(!reloaded.is_base_only());
+        // while off, the active palette is still the fixed `base`
+        assert_eq!(
+            reloaded.active(WindowAppearance::Light).0.toolbar_bg,
+            Theme::dark().toolbar_bg
+        );
+    }
+
+    #[test]
+    fn unknown_half_names_fall_back_to_their_own_side_and_flat_errors_do_not_duplicate() {
+        let dark_bad: ThemeFile = toml::from_str("follow_system = true\ndark = 'nope'").unwrap();
+        let (light, dark, errors) = dark_bad.pair();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("nope"), "{}", errors[0]);
+        assert_eq!(dark.toolbar_bg, Theme::dark().toolbar_bg);
+        assert_eq!(light.toolbar_bg, Theme::light().toolbar_bg);
+
+        // a broken `light` name falls back to `Theme::light()`, never dark
+        let light_bad: ThemeFile = toml::from_str("follow_system = true\nlight = 'nope'").unwrap();
+        let (light, dark, errors) = light_bad.pair();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("nope"), "{}", errors[0]);
+        assert_eq!(light.toolbar_bg, Theme::light().toolbar_bg);
+        assert_eq!(dark.toolbar_bg, Theme::dark().toolbar_bg);
+
+        // a single bad flat override reports once, not once per half
+        let bad_override: ThemeFile =
+            toml::from_str("follow_system = true\naccent = 'not-a-color'").unwrap();
+        let (_, _, errors) = bad_override.pair();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("accent"), "{}", errors[0]);
     }
 
     #[test]
