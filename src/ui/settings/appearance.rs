@@ -15,7 +15,7 @@ use crate::ui::theme::load::{self, ThemeFile};
 use crate::ui::theme::{self, ColorKey};
 
 use super::{
-    AppearanceState, SettingsWindow, card_group, card_row, page_body, page_header,
+    AppearanceState, PaletteSlot, SettingsWindow, card_group, card_row, page_body, page_header,
     sync_shell_palette,
 };
 
@@ -40,6 +40,22 @@ impl SettingsWindow {
                 entity.update(cx, |this, cx| {
                     this.settings.capture_mut().reduce_motion = checked;
                     this.persist(cx);
+                });
+            })
+        };
+
+        let follow_system = {
+            let entity = cx.entity();
+            super::layout::settings_switch(
+                "appearance-follow-system",
+                self.appearance.file.follow_system,
+                crate::i18n::t!("settings.appearance.follow_system.title").to_string(),
+                window,
+                cx,
+            )
+            .on_change(move |checked, _, window, cx| {
+                entity.update(cx, |this, cx| {
+                    this.appearance_set_follow(checked, window, cx)
                 });
             })
         };
@@ -85,13 +101,56 @@ impl SettingsWindow {
                         None,
                         reduce_motion,
                     ),
+                    super::layout::compact_row(
+                        cx,
+                        crate::i18n::t!("settings.appearance.follow_system.title").to_string(),
+                        Some("settings.appearance.follow_system.body"),
+                        None,
+                        follow_system,
+                    ),
                 ],
             ))
+            // While following, each desktop appearance owns a palette slot
+            // (`base` is kept on disk untouched so switching following
+            // off restores the fixed look); otherwise one fixed palette.
             .child(super::layout::section_block(
                 cx,
                 Some(crate::i18n::t!("settings.appearance.base_palette").as_ref()),
                 palette_badge,
-                self.theme_choices(window, cx),
+                if self.appearance.file.follow_system {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_4()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(half_heading("settings.appearance.light_appearance", cx))
+                                .child(self.theme_choices(
+                                    PaletteSlot::Half(load::Half::Light),
+                                    window,
+                                    cx,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(half_heading("settings.appearance.dark_appearance", cx))
+                                .child(self.theme_choices(
+                                    PaletteSlot::Half(load::Half::Dark),
+                                    window,
+                                    cx,
+                                )),
+                        )
+                        .into_any_element()
+                } else {
+                    self.theme_choices(PaletteSlot::Fixed, window, cx)
+                        .into_any_element()
+                },
             ));
 
         let mut custom = div().flex().flex_col().gap_3().child(
@@ -348,10 +407,10 @@ impl AppearanceState {
 impl SettingsWindow {
     /// Apply the working theme live — the settings window's own chrome
     /// re-skins, previewing the next capture's palette — and write
-    /// theme.toml through.
+    /// theme.toml through. Resolves the follow pair with the appearance
+    /// the theme was last resolved for (this window's, in practice).
     pub(super) fn appearance_apply(&mut self, cx: &mut Context<Self>) {
-        let (theme, palette_errors) = self.appearance.file.palette();
-        theme::set(theme);
+        let palette_errors = theme::reinstall(&self.appearance.file);
         sync_shell_palette(cx);
         self.appearance.error = match palette_errors.first() {
             Some(error) => Some(error.clone()),
@@ -405,10 +464,56 @@ impl SettingsWindow {
         self.appearance_resync(window, cx);
         self.appearance_apply(cx);
     }
+
+    /// Toggle the system-following pair. Switching it on re-skins to the
+    /// half the desktop currently shows, so the preview is immediate; the
+    /// color pickers and opacity slider re-seed to match the active half.
+    pub(super) fn appearance_set_follow(
+        &mut self,
+        follow: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.appearance.file.follow_system == follow {
+            return;
+        }
+        self.appearance.file.follow_system = follow;
+        self.appearance_resync(window, cx);
+        self.appearance_apply(cx);
+    }
+
+    /// Pick the palette for one desktop appearance while following. The
+    /// live palette only changes when this is the half the desktop
+    /// currently shows; the pickers follow either way.
+    pub(super) fn appearance_set_half(
+        &mut self,
+        half: load::Half,
+        base: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.appearance.file.half_base(half) == base {
+            return;
+        }
+        self.appearance
+            .file
+            .set_half_base(half, Some(base.to_string()));
+        self.appearance_resync(window, cx);
+        self.appearance_apply(cx);
+    }
+}
+
+/// Caption above one half's palette grid ("Light appearance" …).
+fn half_heading(key: &str, cx: &App) -> Div {
+    div()
+        .text_sm()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(cx.theme().foreground)
+        .child(crate::i18n::t!(key).to_string())
 }
 
 fn current_palette(file: &ThemeFile) -> crate::ui::theme::Theme {
-    let (theme, _) = file.palette();
+    let (theme, _) = file.active(theme::current_appearance());
     theme
 }
 
@@ -467,5 +572,57 @@ mod tests {
                 });
             }
         }
+    }
+
+    #[gpui_kit::test]
+    fn toggling_follow_system_resyncs_pickers_to_active_half(cx: &mut TestAppContext) {
+        let _guard = crate::ui::theme::lock_global_for_test();
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            gpui_kit::component::init(cx);
+        });
+        let dir = tempfile::tempdir().expect("test config directory");
+        let theme_path = dir.path().join("theme.toml");
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut view = crate::ui::settings::SettingsWindow::new(window, cx);
+            view.appearance.path = Some(theme_path.clone());
+            view.appearance.file = crate::ui::theme::load::ThemeFile {
+                base: Some("dracula".into()),
+                follow_system: false,
+                ..Default::default()
+            };
+            view.appearance_resync(window, cx);
+            view.appearance_apply(cx);
+            view
+        });
+        // Window appearance in TestAppContext defaults to Light; toggling
+        // follow_system ON switches the active palette from Dracula to
+        // shotori-light, and the color pickers must follow immediately.
+        cx.update(|window, cx| {
+            crate::ui::theme::follow_system(gpui_kit::WindowAppearance::Light);
+            view.update(cx, |this, cx| this.appearance_set_follow(true, window, cx));
+            let picker_bg = view
+                .read(cx)
+                .appearance
+                .pickers
+                .iter()
+                .find(|(k, _)| *k == crate::ui::theme::ColorKey::ToolbarBg)
+                .expect("ToolbarBg picker")
+                .1
+                .read(cx)
+                .value()
+                .expect("picker value");
+            let expected =
+                super::u32_to_hsla(crate::ui::theme::Theme::light().toolbar_bg);
+            assert!(
+                (picker_bg.l - expected.l).abs() < 0.02,
+                "picker stayed stale after toggling follow_system: got {picker_bg:?}, want {expected:?}"
+            );
+            // Restore global factory theme for sibling tests
+            crate::ui::theme::install(
+                &crate::ui::theme::load::ThemeFile::default(),
+                gpui_kit::WindowAppearance::Light,
+            );
+        });
     }
 }

@@ -128,6 +128,15 @@ picker; `SHOTORI_DEBUG_SETTINGS_RECORDING=copy` displays that command's recorder
 use `accent:hsla` to inspect its component sliders. The key is a stable
 `ColorKey::key()` name, and the run must still use an isolated config directory.
 
+The system-following theme pair (`follow_system = true` in the isolated
+`theme.toml`) is reviewed with `SHOTORI_DEBUG_APPEARANCE=light|dark`: every
+window resolves its half from that value instead of the compositor's
+(headless seats have no desktop portal, so the desktop never flips there).
+Run the overlay, a pin and `settings --page appearance` under both values —
+the chrome, toolbar and the two palette grids (Light / Dark appearance)
+must match the forced half, and the same run without `follow_system` must
+stay identical across both values.
+
 The `printf` line is load-bearing twice: `resolution` makes the virtual screen
 big enough for the 1120×780 settings window, and `bg #ff00ff` makes a frozen
 frame unmistakable — anything the app fails to paint shows as loud pink instead

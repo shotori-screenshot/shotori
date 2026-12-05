@@ -69,13 +69,28 @@ Shotori separates **chrome appearance** from **brush configuration**:
      `theme::load::BUILT_INS`) plus optional per-field overrides. Overriding
      `accent` automatically retints `pin_border` and `toolbar_selected`
      unless those keys are also explicitly overridden.
+   - **System-following pair (opt-in, issue #66):** `follow_system = true`
+     with `light` / `dark` palette names tracks the desktop appearance.
+     `theme::install(&file, appearance)` resolves both halves once; every
+     window calls `theme::follow_system(window.appearance())` when it opens
+     and in its `observe_window_appearance` observer, which swaps the
+     `ACTIVE` half (a fixed palette has no pair and ignores flips — the
+     property that made the always-on pair retire as the default: pins
+     outlive a flip). The Appearance editor edits the pair through
+     `theme::reinstall` (re-resolves with `theme::current_appearance()`);
+     `save` writes `follow_system = true` only while following is on, while
+     preserving `base` and any explicitly chosen `light` / `dark` halves so
+     toggling off and back on across restarts restores both modes.
    - Any change to `ColorKey` or `ThemeFile` in `src/ui/theme/load.rs`
      **must** update [`docs/theme.example.toml`](../theme.example.toml).
-2. **`gpui-component` Shell Sync (`ui::settings::sync_shell_theme(cx)`)**:
-   - Both `SettingsWindow` and `Overlay` (which hosts `ColorPickerState`
-     popovers from `gpui-component`) call `sync_shell_theme(cx)` so
-     component popovers, selects, inputs, and tooltips match the active
-     Shotori palette instead of `gpui-component`'s stock theme.
+2. **`gpui-component` Shell Sync (`ui::settings::sync_theme_for(appearance, cx)`)**:
+   - `SettingsWindow`, `Overlay`, `PinSurface`, and `PinHistoryWindow` call
+     `sync_theme_for(e2e::window_appearance(window), cx)` when they open and
+     on appearance flips — it resolves the follow pair's half and aligns
+     component popovers, selects, inputs, and tooltips with the active
+     Shotori palette instead of `gpui-component`'s stock theme. Always
+     read the appearance through `e2e::window_appearance` so the
+     `SHOTORI_DEBUG_APPEARANCE` backdoor works for headless reviews.
 3. **Annotation Swatch Board (`src/model/settings.rs`)**:
    - The 7 brush colors (`PALETTE = 7`, `DEFAULT_ANNOTATION_COLORS`,
      `[toolbar] colors` in `settings.toml`) are user tool configuration,

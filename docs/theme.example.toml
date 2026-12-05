@@ -7,6 +7,17 @@
 # override on top of that base. Colors are opaque #RRGGBB or #RRGGBBAA.
 base = "shotori-dark" # shotori-dark (default) | shotori-light | capsule-{light,dark} | catppuccin-{frappe,macchiato,mocha,latte} | dracula | gruvbox-{dark,light} | nord | rose-pine{-dawn} | tokyo-night{-day} | solarized-light | github-light
 
+# Follow the desktop appearance instead (issue #66): the overlay,
+# toolbar and pins use the `light` palette on light desktops and the
+# `dark` palette on dark ones, and re-skin when the desktop switches.
+# Opt-in: pins outlive a system flip, and a fixed palette never changes
+# the look of something you already captured. `base` is ignored while
+# this is on (kept for when you switch it off again); the single-field
+# overrides below apply to both appearances. Off by default.
+# follow_system = true
+# light = "shotori-light" # default for the light half
+# dark = "shotori-dark" # default for the dark half
+
 # Any subset of the fields below, e.g.:
 # accent = "#FF6A00"
 # dim_color = "#000000"

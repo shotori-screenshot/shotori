@@ -52,7 +52,7 @@ pub(super) const SECTION_SEARCH_ITEMS: [(Section, &str, IconName, &str); 8] = [
         Section::Appearance,
         "settings.preferences.appearance",
         IconName::Palette,
-        "theme color capsule frosted language reduce motion animation palette catppuccin dracula gruvbox nord rose pine tokyo night solarized github 主题 配色 胶囊 毛玻璃 语言 外观 动画 过渡",
+        "theme color capsule frosted language reduce motion animation palette follow system light dark catppuccin dracula gruvbox nord rose pine tokyo night solarized github 主题 配色 胶囊 毛玻璃 语言 外观 动画 过渡 跟随 系统 浅色 深色",
     ),
     (
         Section::Capture,

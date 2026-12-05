@@ -240,16 +240,17 @@ fn window_options() -> WindowOptions {
     }
 }
 
-/// Align the component design system (the settings shell — sidebar,
-/// dropdowns, popovers, scrollbars, everything reading `cx.theme()`)
-/// with the ACTIVE shotori palette. The palette's inherent appearance
-/// picks the mode: every palette is fixed now, so this is purely a
-/// palette→chrome mapping (a light base like catppuccin-latte gets
-/// light chrome regardless of the system setting). Called by the
-/// settings window at startup and on appearance flips, by the overlay
-/// (its inline swatch editor's popover needs it too) and after every
-/// Appearance edit.
-pub(crate) fn sync_shell_theme(cx: &mut App) {
+/// Install the follow-pair half `appearance` shows (a fixed palette
+/// ignores it) and align the component design system (the settings
+/// shell — sidebar, dropdowns, popovers, scrollbars, everything reading
+/// `cx.theme()`) with the ACTIVE shotori palette. The palette's
+/// inherent appearance picks the mode: this is purely a palette→chrome
+/// mapping (a light base like catppuccin-latte gets light chrome
+/// regardless of the system setting). Called by every window when it
+/// opens and on appearance flips (the overlay's inline swatch editor's
+/// popover needs it too), and after every Appearance edit.
+pub(crate) fn sync_theme_for(appearance: WindowAppearance, cx: &mut App) {
+    theme::follow_system(appearance);
     sync_shell_palette(cx);
 }
 
@@ -366,7 +367,7 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        sync_shell_theme(cx);
+        sync_theme_for(e2e::window_appearance(window), cx);
         if let Some(font) = e2e::debug_settings_font() {
             gpui_kit::component::Theme::global_mut(cx).font_size = px(font);
             gpui_kit::component::Theme::sync_base(cx);
@@ -376,10 +377,14 @@ impl SettingsWindow {
         for warning in &warnings {
             eprintln!("[shotori] settings: {warning}");
         }
-        let subscriptions = vec![window.observe_window_appearance(|_, cx| {
-            // re-align the component design system after a system flip
-            // (the shotori palette itself is fixed)
-            sync_shell_theme(cx);
+        let entity = cx.entity();
+        let subscriptions = vec![window.observe_window_appearance(move |window, cx| {
+            // a system flip swaps the follow pair's half (a fixed palette
+            // ignores it) and can reset the component design system —
+            // re-align both with what is active now, and re-seed the
+            // Appearance pickers, which show the now-active half
+            sync_theme_for(e2e::window_appearance(window), cx);
+            entity.update(cx, |this, cx| this.appearance_resync(window, cx));
             cx.refresh_windows();
         })];
         let compact = window.viewport_size().width < window.rem_size() * 48.;
@@ -608,9 +613,8 @@ impl SettingsWindow {
         self.error = warnings.first().cloned();
         let (file, theme_errors) = theme::load::load_editable(self.appearance.path.as_deref());
         self.appearance.file = file;
-        self.appearance.error = theme_errors.first().cloned();
-        let (palette, _) = self.appearance.file.palette();
-        theme::set(palette);
+        let palette_errors = theme::reinstall(&self.appearance.file);
+        self.appearance.error = theme_errors.into_iter().chain(palette_errors).next();
         sync_shell_palette(cx);
         crate::i18n::set(self.settings.language());
         self.search.update(cx, |search, cx| {
@@ -814,6 +818,7 @@ mod shell;
 mod theme_cards;
 use layout::{card_group, card_row, page_body, page_header};
 use shell::resize_handles;
+use theme_cards::PaletteSlot;
 
 mod about;
 mod advanced;

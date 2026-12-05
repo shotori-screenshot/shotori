@@ -28,6 +28,9 @@
 //!   — open the settings window on that page. A headless seat has no
 //!   pointer AND no keyboard (docs/headless-e2e.md), so without this
 //!   there is no way to reach a page while reviewing it
+//! - `SHOTORI_DEBUG_APPEARANCE=light|dark` — the appearance every window
+//!   resolves the theme follow pair with, instead of the compositor's (a
+//!   headless seat has no desktop portal, so its desktop never flips)
 
 use gpui_kit::*;
 
@@ -43,6 +46,18 @@ pub(crate) fn debug_targeted(output_name: &str) -> bool {
     std::env::var("SHOTORI_DEBUG_TARGET")
         .map(|t| t == output_name)
         .unwrap_or(true)
+}
+
+/// The appearance a window resolves the theme follow pair with: the
+/// `SHOTORI_DEBUG_APPEARANCE` override when it parses, else the real
+/// one. Read at every creation and flip, never cached — the value is
+/// only meaningful while the process runs.
+pub(crate) fn window_appearance(window: &Window) -> WindowAppearance {
+    match std::env::var("SHOTORI_DEBUG_APPEARANCE").as_deref() {
+        Ok("dark") => WindowAppearance::Dark,
+        Ok("light") => WindowAppearance::Light,
+        _ => window.appearance(),
+    }
 }
 
 /// Inject a ready-made selection (no-op unless targeted).

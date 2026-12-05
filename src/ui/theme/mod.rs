@@ -12,17 +12,27 @@
 //!    config fallback (`~/.config/shotori/theme.toml`)
 //!
 //! The theme is installed once at startup ([`set`]) and read everywhere
-//! ([`c`]). A theme is ONE fixed palette: the old dark/light pair that
-//! followed the system appearance is retired (the legacy `shotori` /
-//! `auto` base spellings still load, resolving to its dark half), so a
-//! capture never changes look because the desktop switched modes.
+//! ([`c`]). By default a theme is ONE fixed palette: the old dark/light
+//! pair that followed the system appearance was retired as the default
+//! because pins outlive a system flip (a mid-session swap recolored
+//! captures against their context), and the legacy `shotori` / `auto`
+//! base spellings still load, resolving to the dark half. Issue #66
+//! brought the pair back as an explicit opt-in (`follow_system = true`
+//! in `theme.toml`): both halves are resolved once ([`install`]) and
+//! every window installs the half matching its own appearance when it
+//! opens and on every flip ([`follow_system`]) — a capture always
+//! matches the desktop it was taken on, and a fixed palette still
+//! never changes look mid-session.
 //!
 //! Colors are `u32` in gpui's `0xRRGGBBAA` layout (e.g. the orange
 //! accent is `0xFF6A00FF`).
 
 use std::sync::RwLock;
 
+use gpui_kit::WindowAppearance;
+
 pub mod load;
+use load::ThemeFile;
 
 /// The complete visual vocabulary of the overlay. One struct so a theme
 /// is a value: build it, override it, ship it.
@@ -706,6 +716,92 @@ pub fn set(theme: Theme) {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = theme;
 }
 
+/// The opt-in system-following pair, `(light, dark)`, resolved once per
+/// load. `None` = one fixed palette (the default), and desktop flips
+/// are ignored.
+static PAIR: RwLock<Option<(Theme, Theme)>> = RwLock::new(None);
+
+/// The desktop appearance the pair was last resolved with — every
+/// window reports its own at creation and on each flip, so this is the
+/// freshest answer available to code without a window (the Appearance
+/// editor re-installing an edited file). Only meaningful while a pair
+/// is installed.
+static APPEARANCE: RwLock<WindowAppearance> = RwLock::new(WindowAppearance::Light);
+
+/// Resolve a whole `theme.toml` and install it: a fixed palette
+/// replaces [`ACTIVE`] and forgets any pair; a follow pair is stored and
+/// the half `appearance` selects is installed. Before the first window
+/// exists the appearance is only a guess (`WindowAppearance::default()`)
+/// — every window re-resolves its own at creation, so nothing is ever
+/// painted with the wrong half.
+pub(crate) fn install(file: &ThemeFile, appearance: WindowAppearance) -> Vec<String> {
+    if file.follow_system {
+        let (light, dark, errors) = file.pair();
+        *PAIR
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((light, dark));
+        follow_system(appearance);
+        errors
+    } else {
+        *PAIR
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        let (theme, errors) = file.palette();
+        set(theme);
+        errors
+    }
+}
+
+/// Whether a follow pair is currently installed.
+#[cfg(test)]
+pub(crate) fn follows_system() -> bool {
+    PAIR.read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .is_some()
+}
+
+/// Serializes unit/widget tests that mutate the process-global theme
+/// (`ACTIVE`, `PAIR`, `APPEARANCE`) so parallel test threads cannot
+/// clobber one another mid-assertion.
+#[cfg(test)]
+pub(crate) fn lock_global_for_test() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Install the half of the follow pair that `appearance` shows. Called
+/// for every window when it opens and whenever the desktop flips; a
+/// fixed palette has no pair, so the flip changes nothing — the
+/// property the retirement of the always-on pair protected.
+pub fn follow_system(appearance: WindowAppearance) {
+    *APPEARANCE
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = appearance;
+    if let Some((light, dark)) = *PAIR.read().unwrap_or_else(|poisoned| poisoned.into_inner()) {
+        set(
+            if load::Half::for_appearance(appearance) == load::Half::Dark {
+                dark
+            } else {
+                light
+            },
+        );
+    }
+}
+
+/// The appearance the theme was last resolved with.
+pub fn current_appearance() -> WindowAppearance {
+    *APPEARANCE
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Re-install a freshly edited file with the appearance the theme was
+/// last resolved for (the settings editor's write path, which has no
+/// window at hand).
+pub(crate) fn reinstall(file: &ThemeFile) -> Vec<String> {
+    install(file, current_appearance())
+}
+
 /// Re-tint a palette token. Theme colours are `0xRRGGBBAA` (alpha in the
 /// LOW byte — see `--print-theme`), so the wash keeps the RGB and swaps
 /// the alpha byte: hairlines and card backgrounds are shades of the
@@ -738,6 +834,54 @@ fn contrast(a: u32, b: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn follow_pair_installs_the_half_per_appearance() {
+        let _guard = lock_global_for_test();
+        let file: ThemeFile =
+            toml::from_str("follow_system = true\nlight = 'shotori-light'").unwrap();
+        assert!(install(&file, WindowAppearance::Dark).is_empty());
+        assert!(follows_system());
+        assert_eq!(current_appearance(), WindowAppearance::Dark);
+        assert_eq!(c().toolbar_bg, Theme::dark().toolbar_bg);
+        // a flip swaps the active half
+        follow_system(WindowAppearance::Light);
+        assert_eq!(c().toolbar_bg, Theme::light().toolbar_bg);
+        // the editor's reinstall keeps the last appearance
+        assert!(reinstall(&file).is_empty());
+        assert_eq!(c().toolbar_bg, Theme::light().toolbar_bg);
+        // a fixed palette forgets the pair and ignores flips
+        let fixed: ThemeFile = toml::from_str("base = 'shotori-light'").unwrap();
+        assert!(install(&fixed, WindowAppearance::Dark).is_empty());
+        assert!(!follows_system());
+        assert_eq!(c().toolbar_bg, Theme::light().toolbar_bg);
+        follow_system(WindowAppearance::Dark);
+        assert_eq!(c().toolbar_bg, Theme::light().toolbar_bg);
+        // restore the factory state for the other tests in this process
+        assert!(install(&ThemeFile::default(), WindowAppearance::Light).is_empty());
+        assert_eq!(c().toolbar_bg, Theme::dark().toolbar_bg);
+    }
+
+    #[test]
+    fn broken_follow_half_reports_without_breaking_the_other() {
+        let _guard = lock_global_for_test();
+        let file: ThemeFile = toml::from_str("follow_system = true\ndark = 'nope'").unwrap();
+        let errors = install(&file, WindowAppearance::Dark);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("nope"), "{}", errors[0]);
+        // the broken dark half falls back to the dark default
+        assert_eq!(c().toolbar_bg, Theme::dark().toolbar_bg);
+        follow_system(WindowAppearance::Light);
+        assert_eq!(c().toolbar_bg, Theme::light().toolbar_bg);
+        // a broken light half falls back to the light default, and a flat
+        // override error is reported once rather than twice
+        let light_bad: ThemeFile =
+            toml::from_str("follow_system = true\nlight = 'nope'\naccent = 'bad'").unwrap();
+        let errors = install(&light_bad, WindowAppearance::Light);
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(c().toolbar_bg, Theme::light().toolbar_bg);
+        assert!(install(&ThemeFile::default(), WindowAppearance::Light).is_empty());
+    }
 
     #[test]
     fn palette_appearance_drives_the_shell_mode() {
