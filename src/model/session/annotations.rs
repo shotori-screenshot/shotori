@@ -892,6 +892,32 @@ impl ScreenshotSession {
         )
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_crosshair_for_test(&mut self, enabled: bool) {
+        self.crosshair_enabled = enabled;
+    }
+
+    /// Alignment crosshair coordinates, window-local for `name`'s output.
+    /// Shown while aiming or dragging before a selection is finalized, and
+    /// pinned strictly to the output containing the global pointer.
+    pub(crate) fn local_crosshair(&self, name: &str) -> Option<Point<Pixels>> {
+        if !self.crosshair_enabled || self.blocked || self.selection.is_selected() {
+            return None;
+        }
+        let global = self.pointer_global?;
+        let screen = self.screen(name).bounds();
+        if !screen.contains(&global) {
+            return None;
+        }
+        Some(global - screen.origin)
+    }
+
+    /// Whether pointer moves must repaint for pointer-tracking HUD chrome
+    /// (alignment crosshairs) even when neither selection nor hover state changed.
+    pub(crate) fn pointer_hud_follows_pointer(&self) -> bool {
+        !self.blocked && self.crosshair_enabled && !self.selection.is_selected()
+    }
+
     /// The live loupe target, window-local for `name`'s output. None
     /// when no precision drag is live, or when the focus sits on
     /// another output — each overlay magnifies only the pixels it

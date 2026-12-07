@@ -252,6 +252,7 @@ pub struct ScreenshotSession {
     /// owning screen's PHYSICAL pixel space; `cursor_screen` pins it.
     smart_cursor: crate::model::regiondetect::SelectionCursor,
     cursor_screen: Option<usize>,
+    crosshair_enabled: bool,
     /// Press point of the ongoing interaction (global). The click-snap
     /// hit-tests the PRESS position, not wherever a jittery release lands
     press: Option<Point<Pixels>>,
@@ -270,6 +271,7 @@ impl ScreenshotSession {
         captures: Vec<Arc<Capture>>,
         snaps: Vec<crate::platform::windowsnap::SnapRect>,
     ) -> Self {
+        let cfg = crate::model::settings::current();
         Self {
             screens: captures
                 .into_iter()
@@ -299,6 +301,7 @@ impl ScreenshotSession {
             hovered: None,
             smart_cursor: Default::default(),
             cursor_screen: None,
+            crosshair_enabled: cfg.capture().crosshair,
             press: None,
             // Placement behavior (auto-select on draw) comes from the
             // persisted settings, read once per capture — the overlay
@@ -1957,6 +1960,45 @@ mod tests {
         assert_eq!(b.size, size(px(40.), px(50.)));
         // and the export path follows the new bounds
         assert_eq!(s.crop("left").unwrap().0, 40);
+    }
+
+    #[test]
+    fn crosshair_tracks_pointer_until_selection_is_finalized() {
+        let mut s = session();
+        s.set_crosshair_for_test(true);
+        assert!(s.pointer_hud_follows_pointer());
+        assert!(s.local_crosshair("left").is_none());
+
+        // Aiming on left output updates local crosshair and ignores right output.
+        s.pointer_move("left", point(px(15.), px(25.)), false);
+        assert_eq!(s.local_crosshair("left"), Some(point(px(15.), px(25.))));
+        assert!(s.local_crosshair("right").is_none());
+
+        // Moving onto right output routes crosshair there.
+        s.pointer_move("right", point(px(40.), px(30.)), false);
+        assert!(s.local_crosshair("left").is_none());
+        assert_eq!(s.local_crosshair("right"), Some(point(px(40.), px(30.))));
+
+        // Dragging a selection still tracks pointer until release.
+        s.pointer_down("left", point(px(10.), px(10.)), false, false);
+        s.pointer_move("left", point(px(35.), px(45.)), false);
+        assert!(s.selection().is_dragging());
+        assert!(s.pointer_hud_follows_pointer());
+        assert_eq!(s.local_crosshair("left"), Some(point(px(35.), px(45.))));
+
+        // Finalizing hides crosshairs and stops pointer-tracking HUD repaints.
+        s.pointer_up("left", point(px(35.), px(45.)), false);
+        assert!(s.selection().is_selected());
+        assert!(!s.pointer_hud_follows_pointer());
+        assert!(s.local_crosshair("left").is_none());
+
+        // Blocked session suppresses crosshairs even while Idle.
+        let mut s2 = session();
+        s2.set_crosshair_for_test(true);
+        s2.pointer_move("left", point(px(10.), px(10.)), false);
+        s2.set_blocked(true);
+        assert!(!s2.pointer_hud_follows_pointer());
+        assert!(s2.local_crosshair("left").is_none());
     }
 
     #[test]
