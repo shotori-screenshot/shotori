@@ -168,7 +168,8 @@ pub fn run_full(args: &FullArgs) -> i32 {
         CompositorSnapshot::default()
     };
 
-    let caps = match capture::capture_all_outputs() {
+    let effects = crate::model::settings::current().capture_effects_config();
+    let caps = match capture::capture_all_outputs_with_effects(&effects) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("[shotori] capture failed: {e:#}");
@@ -317,7 +318,8 @@ fn load_or_capture_rgba(
     } else {
         CompositorSnapshot::default()
     };
-    let caps = capture::capture_all_outputs().map_err(|e| {
+    let effects = crate::model::settings::current().capture_effects_config();
+    let caps = capture::capture_all_outputs_with_effects(&effects).map_err(|e| {
         eprintln!("[shotori] capture failed: {e:#}");
         1
     })?;
@@ -717,7 +719,8 @@ fn build_pin_payload(args: &PinArgs) -> anyhow::Result<(crate::ui::pin::PinSpec,
     } else {
         CompositorSnapshot::default()
     };
-    let caps = capture::capture_all_outputs()?;
+    let effects = crate::model::settings::current().capture_effects_config();
+    let caps = capture::capture_all_outputs_with_effects(&effects)?;
     let fallback_host = caps[0].output_name.clone();
     let arc_caps: Vec<Arc<Capture>> = caps.into_iter().map(Arc::new).collect();
     let mut session = ScreenshotSession::new(arc_caps.clone(), snapshot.rects.clone());

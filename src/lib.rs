@@ -19,6 +19,7 @@
 //! │  ├─ capture/              screen freeze: wlr-screencopy; pixels is
 //! │  │                        pure format/rotation processing
 //! │  ├─ display               capture ↔ gpui display matching
+//! │  ├─ effects               compositor transparency & blur guard
 //! │  ├─ scroll_capture        live region sampling & long-capture coordinator
 //! │  └─ windowsnap/           window-rect backends: niri / sway /
 //! │                           Hyprland IPC

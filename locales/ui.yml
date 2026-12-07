@@ -752,6 +752,19 @@ settings:
       body:
         en: Detect open windows on niri, sway and Hyprland for one-click region selection
         zh-CN: 在 niri、sway 与 Hyprland 下检测窗口轮廓，支持悬停高亮与单击选中
+    disable_transparency:
+      title:
+        en: Disable transparency & blur
+        zh-CN: 截图时关闭窗口透明与模糊
+      body:
+        en: Temporarily turn off translucent or blurred window backgrounds while capturing the screen, then restore them immediately. Built-in auto mode supports Hyprland, niri and KDE KWin; when Long screenshot is set to Custom commands, those commands are reused here.
+        zh-CN: 抓取屏幕画面时临时关闭窗口透明与背景模糊，截取完成后立即恢复。内置自动模式支持 Hyprland、niri 与 KDE KWin；若下方「长截图」选择了「自定义命令」，将复用其中的开始与恢复命令。
+      custom:
+        en: Reusing custom commands configured under Long screenshot
+        zh-CN: 复用「长截图」中配置的自定义命令
+      unsupported:
+        en: No built-in compositor detected — set Long screenshot transparency to Custom commands to configure hooks
+        zh-CN: 未检测到内置支持的合成器，可将下方「长截图」中的关闭透明切换为「自定义命令」以配置脚本
     crosshair:
       title:
         en: Alignment crosshairs

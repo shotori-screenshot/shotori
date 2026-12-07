@@ -28,6 +28,12 @@ a11y_region = true
 # Snap hover and click to compositor windows (niri, sway, Hyprland).
 window_snap = true
 
+# Temporarily disable compositor window transparency and background blur while
+# capturing the screen, then restore immediately. Uses built-in compositor
+# detection (Hyprland, niri, KDE KWin), or reuses `[scroll]`'s `enter_command`
+# and `exit_command` when `scroll.transparency_mode = "custom"`.
+disable_transparency = false
+
 # Full-screen alignment crosshairs while aiming or dragging a selection.
 crosshair = false
 

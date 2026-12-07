@@ -127,7 +127,8 @@ fn main() {
     shotori::commands::sleep_delay(gui_args.delay);
 
     // ① Freeze all screens (must complete before the overlays appear)
-    let caps = match capture::capture_all_outputs() {
+    let effects = shotori::model::settings::current().capture_effects_config();
+    let caps = match capture::capture_all_outputs_with_effects(&effects) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("[shotori] capture failed: {e:#}");

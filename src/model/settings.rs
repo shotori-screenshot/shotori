@@ -431,6 +431,31 @@ impl Settings {
         &mut self.scroll
     }
 
+    /// Resolve the compositor transparency/blur guard configuration for
+    /// one-shot screen captures. When `[capture] disable_transparency` is
+    /// enabled, reuses `[scroll]`'s `Custom` shell commands if `scroll.transparency_mode`
+    /// is `"custom"`, or uses built-in `Auto` compositor detection otherwise.
+    pub fn capture_effects_config(&self) -> crate::platform::effects::EffectsConfig {
+        use crate::platform::effects::{EffectsConfig, EffectsMode};
+
+        if !self.capture.disable_transparency {
+            return EffectsConfig::off();
+        }
+        if self.scroll.transparency_mode == ScrollTransparencyMode::Custom {
+            EffectsConfig {
+                mode: EffectsMode::Custom,
+                enter_command: self.scroll.enter_command.clone(),
+                exit_command: self.scroll.exit_command.clone(),
+            }
+        } else {
+            EffectsConfig {
+                mode: EffectsMode::Auto,
+                enter_command: None,
+                exit_command: None,
+            }
+        }
+    }
+
     /// Restore capture and scroll preferences to factory defaults without
     /// altering `reduce_motion` (which lives on the Appearance page) or the
     /// custom toolbar button order.
@@ -1519,8 +1544,10 @@ mod tests {
 
         let mut s = Settings::default();
         assert!(s.capture().a11y_region);
+        assert!(!s.capture().disable_transparency);
         s.capture_mut().window_snap = false;
         s.capture_mut().a11y_region = false;
+        s.capture_mut().disable_transparency = true;
         s.capture_mut().crosshair = true;
         s.capture_mut().size_label = SizeLabelMode::Bounds;
         assert!(!s.capture().loupe_on_select);
@@ -1654,6 +1681,7 @@ mod tests {
         let mut s = Settings::default();
         s.capture_mut().reduce_motion = true;
         s.capture_mut().a11y_region = false;
+        s.capture_mut().disable_transparency = true;
         s.capture_mut().crosshair = true;
         s.capture_mut().loupe_on_select = true;
         s.capture_mut().double_click_copy = true;
@@ -1670,6 +1698,7 @@ mod tests {
         assert!(!s.capture().crosshair);
         assert!(!s.capture().loupe_on_select);
         assert!(s.capture().a11y_region);
+        assert!(!s.capture().disable_transparency);
         assert!(!s.capture().double_click_copy);
         assert!(s.smart_region());
         assert_eq!(s.scroll().max_length, 20_000);
@@ -1772,5 +1801,49 @@ mod tests {
         loaded.remove_custom_action("picgo");
         assert!(loaded.custom_action("picgo").is_none());
         assert!(!loaded.row().contains(&ToolbarItem::Custom("picgo".into())));
+    }
+
+    #[test]
+    fn capture_effects_config_reuses_scroll_custom_or_falls_back_to_auto() {
+        use crate::platform::effects::{EffectsConfig, EffectsMode};
+
+        let mut s = Settings::default();
+        assert_eq!(s.capture_effects_config(), EffectsConfig::off());
+
+        s.capture_mut().disable_transparency = true;
+        assert_eq!(
+            s.capture_effects_config(),
+            EffectsConfig {
+                mode: EffectsMode::Auto,
+                enter_command: None,
+                exit_command: None,
+            }
+        );
+
+        // Even when scroll transparency is Off, capture.disable_transparency uses Auto.
+        s.scroll_mut().transparency_mode = ScrollTransparencyMode::Off;
+        assert_eq!(
+            s.capture_effects_config(),
+            EffectsConfig {
+                mode: EffectsMode::Auto,
+                enter_command: None,
+                exit_command: None,
+            }
+        );
+
+        // When scroll is Custom, capture reuses its enter/exit hooks.
+        s.scroll_mut().transparency_mode = ScrollTransparencyMode::Custom;
+        s.scroll_mut()
+            .set_enter_command(Some("swaymsg blur disable".into()));
+        s.scroll_mut()
+            .set_exit_command(Some("swaymsg blur enable".into()));
+        assert_eq!(
+            s.capture_effects_config(),
+            EffectsConfig {
+                mode: EffectsMode::Custom,
+                enter_command: Some("swaymsg blur disable".into()),
+                exit_command: Some("swaymsg blur enable".into()),
+            }
+        );
     }
 }

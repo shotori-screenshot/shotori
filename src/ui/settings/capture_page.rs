@@ -398,6 +398,29 @@ impl SettingsWindow {
             cx,
             |s, v| s.capture_mut().window_snap = v,
         );
+        let disable_transparency = self.bool_capture_switch(
+            "capture-disable-transparency",
+            cap.disable_transparency,
+            "settings.capture.disable_transparency.title",
+            window,
+            cx,
+            |s, v| s.capture_mut().disable_transparency = v,
+        );
+        let disable_transparency_desc = cap.disable_transparency.then(|| {
+            if self.settings.scroll().transparency_mode == ScrollTransparencyMode::Custom {
+                crate::i18n::t!("settings.capture.disable_transparency.custom").to_string()
+            } else {
+                match crate::platform::effects::detected_builtin_compositor() {
+                    Some(compositor) => crate::i18n::t!(
+                        "settings.scroll.transparency.detected",
+                        compositor = compositor
+                    )
+                    .to_string(),
+                    None => crate::i18n::t!("settings.capture.disable_transparency.unsupported")
+                        .to_string(),
+                }
+            }
+        });
         let crosshair = self.bool_capture_switch(
             "capture-crosshair",
             cap.crosshair,
@@ -506,6 +529,13 @@ impl SettingsWindow {
                         Some("settings.capture.window_snap.body"),
                         None,
                         window_snap,
+                    ),
+                    super::layout::compact_row(
+                        cx,
+                        crate::i18n::t!("settings.capture.disable_transparency.title").to_string(),
+                        Some("settings.capture.disable_transparency.body"),
+                        disable_transparency_desc,
+                        disable_transparency,
                     ),
                     super::layout::compact_row(
                         cx,
@@ -621,7 +651,7 @@ impl SettingsWindow {
         let scroll = self.settings.scroll();
         let transparency_desc =
             (scroll.transparency_mode == ScrollTransparencyMode::Auto).then(|| {
-                match crate::platform::scroll_capture::detected_builtin_compositor() {
+                match crate::platform::effects::detected_builtin_compositor() {
                     Some(compositor) => crate::i18n::t!(
                         "settings.scroll.transparency.detected",
                         compositor = compositor

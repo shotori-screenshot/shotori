@@ -155,6 +155,23 @@ impl Capture {
     }
 }
 
+/// Capture all outputs after temporarily applying the compositor
+/// transparency/blur guard (`effects`) and waiting a short repaint beat when
+/// compositor state changed. The guard drops immediately on return (both `Ok`
+/// and `Err`) so compositor state is restored before overlays open, pins stay
+/// alive, or a long capture starts.
+pub fn capture_all_outputs_with_effects(
+    effects: &crate::platform::effects::EffectsConfig,
+) -> anyhow::Result<Vec<Capture>> {
+    use crate::platform::effects::{EFFECTS_SETTLE_DELAY, EffectsGuard, EffectsScope};
+
+    let _guard = EffectsGuard::enter(&EffectsScope::AllOutputs, effects);
+    if _guard.is_active() {
+        std::thread::sleep(EFFECTS_SETTLE_DELAY);
+    }
+    capture_all_outputs()
+}
+
 /// Capture all outputs (at least one is required, otherwise error)
 pub fn capture_all_outputs() -> anyhow::Result<Vec<Capture>> {
     use std::os::fd::AsFd;
