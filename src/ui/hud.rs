@@ -542,112 +542,26 @@ fn loupe_frame(focus: Point<Pixels>, outward: (f32, f32), ws: Size<Pixels>) -> B
     loupe_frame_sized(focus, outward, ws, LOUPE_SIDE)
 }
 
+/// Corner radius for the floating magnifier loupe (matches Capsule pin/card chrome).
+const LOUPE_RADIUS: f32 = 10.;
+
 /// The magnifier loupe (issue #19): a floating window onto the frozen
-/// capture around the point a corner/handle drag is placing, so the
-/// point lands on the exact pixel without squinting. Composition zoom
-/// only — the SAME per-output texture, scaled and offset inside an
-/// `overflow_hidden` frame: no buffer copies, no BGRA round-trip
-/// (ui/image_util.rs stays untouched), and logical-px math that is
-/// scale-factor-proof by construction, because the img already fills
-/// the window 1:1. Inert by design: a drag owns the pointer through
-/// the window-level listeners, and this element claims no events.
+/// capture around the point an aim, drag, or corner/handle resize is
+/// placing, so the point lands on the exact pixel without squinting.
+/// Composition zoom only — the SAME per-output texture, scaled and
+/// offset inside a rounded-rectangle SDF-masked frame: no buffer copies,
+/// no BGRA round-trip (`ui/image_util.rs` stays untouched), and
+/// logical-px math that is scale-factor-proof by construction, because
+/// the img already fills the window 1:1. Inert by design: a drag owns
+/// the pointer through the window-level listeners, and this element
+/// claims no events.
 pub(crate) fn magnifier_loupe(
     image: std::sync::Arc<RenderImage>,
     loupe: crate::model::session::Loupe,
     ws: Size<Pixels>,
 ) -> AnyElement {
     let cap_cfg = crate::model::settings::current().capture();
-    let side = cap_cfg.loupe_size.side_px();
-    let zoom = f32::from(cap_cfg.loupe_zoom);
-    let frame = loupe_frame_sized(loupe.focus, loupe.outward, ws, side);
-    let (fx, fy) = (f32::from(loupe.focus.x), f32::from(loupe.focus.y));
-    let img_left = side / 2. - fx * zoom;
-    let img_top = side / 2. - fy * zoom;
-    // Circular GPU-masked lens: `window.paint_image` applies SDF corner
-    // radii directly to `viewport` while sampling the zoomed sub-rect,
-    // avoiding rectangular `ContentMask` corner bleed with zero copies.
-    let radius = side * 0.5;
-    let full_w = f32::from(ws.width) * zoom;
-    let full_h = f32::from(ws.height) * zoom;
-    let accent = theme::c().accent;
-    let el = div()
-        .id("shotori-loupe")
-        .debug_selector(|| "shotori-loupe".to_owned())
-        .absolute()
-        .left(frame.origin.x)
-        .top(frame.origin.y)
-        .w(frame.size.width)
-        .h(frame.size.height)
-        .rounded_full()
-        .shadow(theme::capsule_floating_shadow())
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |viewport, (), window, _| {
-                    window.paint_quad(fill(viewport, rgba(0x161618FF)).corner_radii(radius));
-                    let image_bounds = Bounds::new(
-                        viewport.origin + point(px(img_left), px(img_top)),
-                        size(px(full_w), px(full_h)),
-                    );
-                    if let Err(err) = window.paint_image(
-                        viewport,
-                        image_bounds,
-                        Corners::all(px(radius)),
-                        image.clone(),
-                        0,
-                        false,
-                    ) {
-                        eprintln!("[shotori] circular loupe paint failed: {err}");
-                    }
-                    // Center pixel aperture + delicate crosshairs with a clear center gap
-                    let cx = viewport.origin.x + px(radius);
-                    let cy = viewport.origin.y + px(radius);
-                    let cell = zoom.max(4.);
-                    let half_cell = cell * 0.5;
-                    let arm = (radius - half_cell - 10.).max(6.);
-                    let guide = rgba(0xFFFFFF99);
-                    for seg in [
-                        Bounds::new(
-                            point(cx - px(half_cell + arm), cy - px(0.5)),
-                            size(px(arm - 2.), px(1.)),
-                        ),
-                        Bounds::new(
-                            point(cx + px(half_cell + 2.), cy - px(0.5)),
-                            size(px(arm - 2.), px(1.)),
-                        ),
-                        Bounds::new(
-                            point(cx - px(0.5), cy - px(half_cell + arm)),
-                            size(px(1.), px(arm - 2.)),
-                        ),
-                        Bounds::new(
-                            point(cx - px(0.5), cy + px(half_cell + 2.)),
-                            size(px(1.), px(arm - 2.)),
-                        ),
-                    ] {
-                        window.paint_quad(fill(seg, guide));
-                    }
-                    let cell_box = Bounds::new(
-                        point(cx - px(half_cell), cy - px(half_cell)),
-                        size(px(cell), px(cell)),
-                    );
-                    window.paint_quad(outline(cell_box, rgba(accent), BorderStyle::default()));
-                    // Double glass rim: subtle outer contrast + crisp inner white ring
-                    window.paint_quad(
-                        outline(viewport, rgba(0x0000004D), BorderStyle::default())
-                            .corner_radii(radius),
-                    );
-                    let inner_rim = Bounds::new(
-                        viewport.origin + point(px(1.), px(1.)),
-                        size(px(side - 2.), px(side - 2.)),
-                    );
-                    window.paint_quad(
-                        outline(inner_rim, rgba(0xFFFFFFD9), BorderStyle::default())
-                            .corner_radii((radius - 1.).max(0.)),
-                    );
-                },
-            )
-            .size_full(),
-        );
+    let el = magnifier_loupe_body(image, loupe, ws);
     if cap_cfg.reduce_motion {
         el.into_any_element()
     } else {
@@ -658,6 +572,136 @@ pub(crate) fn magnifier_loupe(
         )
         .into_any_element()
     }
+}
+
+fn magnifier_loupe_body(
+    image: std::sync::Arc<RenderImage>,
+    loupe: crate::model::session::Loupe,
+    ws: Size<Pixels>,
+) -> Stateful<Div> {
+    let cap_cfg = crate::model::settings::current().capture();
+    let side = cap_cfg.loupe_size.side_px();
+    let zoom = f32::from(cap_cfg.loupe_zoom);
+    let frame = loupe_frame_sized(loupe.focus, loupe.outward, ws, side);
+    let (fx, fy) = (f32::from(loupe.focus.x), f32::from(loupe.focus.y));
+    let img_left = side / 2. - fx * zoom;
+    let img_top = side / 2. - fy * zoom;
+    // Rounded-rectangle GPU-masked lens: `window.paint_image` applies SDF
+    // corner radii directly to `viewport` while sampling the zoomed
+    // sub-rect, avoiding `ContentMask` corner bleed with zero copies.
+    let half = side * 0.5;
+    let full_w = f32::from(ws.width) * zoom;
+    let full_h = f32::from(ws.height) * zoom;
+    let t = theme::c();
+    let bg = (t.toolbar_bg & 0xFFFF_FF00) | 0xFF;
+    let accent = t.accent;
+    let guide = rgba(theme::alpha(accent, 0x99));
+    let guide_shadow = rgba(0x0000_0038);
+    div()
+        .id("shotori-loupe")
+        .debug_selector(|| "shotori-loupe".to_owned())
+        .absolute()
+        .left(frame.origin.x)
+        .top(frame.origin.y)
+        .w(frame.size.width)
+        .h(frame.size.height)
+        .rounded(px(LOUPE_RADIUS))
+        .shadow(theme::capsule_floating_shadow())
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |viewport, (), window, _| {
+                    window.paint_quad(fill(viewport, rgba(bg)).corner_radii(LOUPE_RADIUS));
+                    let image_bounds = Bounds::new(
+                        viewport.origin + point(px(img_left), px(img_top)),
+                        size(px(full_w), px(full_h)),
+                    );
+                    if let Err(err) = window.paint_image(
+                        viewport,
+                        image_bounds,
+                        Corners::all(px(LOUPE_RADIUS)),
+                        image.clone(),
+                        0,
+                        false,
+                    ) {
+                        eprintln!("[shotori] loupe paint failed: {err}");
+                    }
+                    // Center pixel aperture + theme-matched crosshairs with a clear center gap
+                    let cx = viewport.origin.x + px(half);
+                    let cy = viewport.origin.y + px(half);
+                    let cell = zoom.max(4.);
+                    let half_cell = cell * 0.5;
+                    let pad = 2.;
+                    let arm = (half - half_cell - pad).max(4.);
+                    let h_w = px((arm - pad).max(1.));
+                    let v_h = px((arm - pad).max(1.));
+                    for (shadow_seg, guide_seg) in [
+                        (
+                            Bounds::new(
+                                point(cx - px(half_cell + arm), cy + px(0.5)),
+                                size(h_w, px(1.)),
+                            ),
+                            Bounds::new(
+                                point(cx - px(half_cell + arm), cy - px(0.5)),
+                                size(h_w, px(1.)),
+                            ),
+                        ),
+                        (
+                            Bounds::new(
+                                point(cx + px(half_cell + pad), cy + px(0.5)),
+                                size(h_w, px(1.)),
+                            ),
+                            Bounds::new(
+                                point(cx + px(half_cell + pad), cy - px(0.5)),
+                                size(h_w, px(1.)),
+                            ),
+                        ),
+                        (
+                            Bounds::new(
+                                point(cx + px(0.5), cy - px(half_cell + arm)),
+                                size(px(1.), v_h),
+                            ),
+                            Bounds::new(
+                                point(cx - px(0.5), cy - px(half_cell + arm)),
+                                size(px(1.), v_h),
+                            ),
+                        ),
+                        (
+                            Bounds::new(
+                                point(cx + px(0.5), cy + px(half_cell + pad)),
+                                size(px(1.), v_h),
+                            ),
+                            Bounds::new(
+                                point(cx - px(0.5), cy + px(half_cell + pad)),
+                                size(px(1.), v_h),
+                            ),
+                        ),
+                    ] {
+                        window.paint_quad(fill(shadow_seg, guide_shadow));
+                        window.paint_quad(fill(guide_seg, guide));
+                    }
+                    let cell_box = Bounds::new(
+                        point(cx - px(half_cell), cy - px(half_cell)),
+                        size(px(cell), px(cell)),
+                    );
+                    window.paint_quad(outline(cell_box, rgba(accent), BorderStyle::default()));
+                    // Theme-matched rounded frame: subtle inner contrast hairline + accent border
+                    let inner_rim = Bounds::new(
+                        viewport.origin + point(px(1.), px(1.)),
+                        size(px(side - 2.), px(side - 2.)),
+                    );
+                    window.paint_quad(
+                        outline(inner_rim, rgba(0x0000_0033), BorderStyle::default())
+                            .corner_radii((LOUPE_RADIUS - 1.).max(0.)),
+                    );
+                    window.paint_quad(
+                        outline(viewport, rgba(accent), BorderStyle::default())
+                            .corner_radii(LOUPE_RADIUS),
+                    );
+                },
+            )
+            .size_full(),
+        )
 }
 
 #[cfg(test)]
@@ -979,5 +1023,76 @@ mod tests {
         for q in cores {
             assert_eq!((q.bounds.size.width.0, q.bounds.size.height.0), (3., 3.));
         }
+    }
+
+    #[gpui_kit::test]
+    fn magnifier_loupe_is_rectangular_and_tracks_active_theme(cx: &mut gpui_kit::TestAppContext) {
+        let image = crate::render_image::rgba_to_render_image(vec![255; 16], 2, 2);
+        let (_view, cx) = cx.add_window_view(|_, _| {
+            struct LoupeHarness {
+                image: std::sync::Arc<gpui_kit::RenderImage>,
+            }
+            impl gpui_kit::Render for LoupeHarness {
+                fn render(
+                    &mut self,
+                    _: &mut gpui_kit::Window,
+                    _: &mut gpui_kit::Context<Self>,
+                ) -> impl gpui_kit::IntoElement {
+                    use gpui_kit::{ParentElement, Styled, point, px};
+                    gpui_kit::div()
+                        .relative()
+                        .size_full()
+                        .child(super::magnifier_loupe_body(
+                            self.image.clone(),
+                            crate::model::session::Loupe {
+                                focus: point(px(200.), px(200.)),
+                                outward: (1., 1.),
+                            },
+                            ws(800., 600.),
+                        ))
+                }
+            }
+            LoupeHarness { image }
+        });
+        cx.update(|window, _| window.resize(ws(800., 600.)));
+        cx.simulate_scale_factor_change(1.);
+        let quads = cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.painted_quads()
+        });
+
+        let active = super::theme::c();
+        let expected_border: gpui_kit::Hsla = rgba(active.accent).into();
+        let expected_bg: Background = rgba((active.toolbar_bg & 0xFFFF_FF00) | 0xFF).into();
+        let expected_guide: Background = rgba(super::theme::alpha(active.accent, 0x99)).into();
+
+        let outer_border = quads
+            .iter()
+            .find(|q| {
+                q.border_widths.top.0 > 0.
+                    && (q.bounds.size.width.0 - 160.).abs() < 0.5
+                    && (q.bounds.size.height.0 - 160.).abs() < 0.5
+            })
+            .expect("outer loupe border quad should render");
+        assert_eq!(outer_border.corner_radii.top_left.0, super::LOUPE_RADIUS);
+        assert_ne!(outer_border.corner_radii.top_left.0, 80.);
+        assert_eq!(outer_border.border_color, expected_border);
+
+        let bg_fill = quads
+            .iter()
+            .find(|q| {
+                q.border_widths.top.0 == 0.
+                    && q.background == expected_bg
+                    && (q.bounds.size.width.0 - 160.).abs() < 0.5
+                    && (q.bounds.size.height.0 - 160.).abs() < 0.5
+            })
+            .expect("loupe background quad should follow theme toolbar_bg");
+        assert_eq!(bg_fill.corner_radii.top_left.0, super::LOUPE_RADIUS);
+
+        let guide_count = quads
+            .iter()
+            .filter(|q| q.border_widths.top.0 == 0. && q.background == expected_guide)
+            .count();
+        assert_eq!(guide_count, 4);
     }
 }

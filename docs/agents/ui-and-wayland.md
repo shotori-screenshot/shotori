@@ -60,7 +60,7 @@ Shotori separates **chrome appearance** from **brush configuration**:
 
 1. **Overlay & Chrome Palette (`src/ui/theme/`, `theme.toml`)**:
    - Frosted capsule chrome (floating bars, concentric rounded controls,
-     circular SDF-masked loupe, elevated jewel handles) derives all colors
+     rounded-rect SDF-masked loupe, elevated jewel handles) derives all colors
      from `Theme` (`Copy` struct of `0xRRGGBBAA` `u32` colors +
      `dim_opacity: f32`), installed once at startup via `theme::set` and
      read via `theme::c()`.
