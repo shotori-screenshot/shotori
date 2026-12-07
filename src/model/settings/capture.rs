@@ -99,6 +99,8 @@ pub struct CaptureSettings {
     pub size_label: SizeLabelMode,
     /// Show the precision magnifier loupe during corner/handle drags.
     pub loupe: bool,
+    /// Also show the magnifier loupe while aiming and dragging a selection.
+    pub loupe_on_select: bool,
     /// Loupe magnification factor (`2..=8`, default `3`).
     pub loupe_zoom: u8,
     /// Loupe inset square size (`small` | `medium` | `large`).
@@ -122,6 +124,7 @@ impl Default for CaptureSettings {
             crosshair: false,
             size_label: SizeLabelMode::Logical,
             loupe: true,
+            loupe_on_select: false,
             loupe_zoom: 3,
             loupe_size: LoupeSize::Medium,
             keep_open_after_copy: false,
@@ -140,6 +143,7 @@ pub(super) struct CaptureFile {
     crosshair: Option<bool>,
     size_label: Option<String>,
     loupe: Option<bool>,
+    loupe_on_select: Option<bool>,
     loupe_zoom: Option<i64>,
     loupe_size: Option<String>,
     keep_open_after_copy: Option<bool>,
@@ -189,6 +193,7 @@ impl CaptureFile {
             crosshair: self.crosshair.unwrap_or(d.crosshair),
             size_label,
             loupe: self.loupe.unwrap_or(d.loupe),
+            loupe_on_select: self.loupe_on_select.unwrap_or(d.loupe_on_select),
             loupe_zoom,
             loupe_size,
             keep_open_after_copy: self.keep_open_after_copy.unwrap_or(d.keep_open_after_copy),
@@ -219,6 +224,10 @@ impl CaptureSettings {
         t.insert("crosshair".into(), toml::Value::from(self.crosshair));
         t.insert("size_label".into(), toml::Value::from(self.size_label.id()));
         t.insert("loupe".into(), toml::Value::from(self.loupe));
+        t.insert(
+            "loupe_on_select".into(),
+            toml::Value::from(self.loupe_on_select),
+        );
         t.insert(
             "loupe_zoom".into(),
             toml::Value::from(i64::from(self.loupe_zoom)),

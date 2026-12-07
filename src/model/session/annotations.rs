@@ -892,6 +892,53 @@ impl ScreenshotSession {
         )
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_crosshair_for_test(&mut self, enabled: bool) {
+        self.crosshair_enabled = enabled;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_hud_options_for_test(
+        &mut self,
+        crosshair: bool,
+        loupe: bool,
+        loupe_on_select: bool,
+    ) {
+        self.crosshair_enabled = crosshair;
+        self.loupe_enabled = loupe;
+        self.loupe_on_select_enabled = loupe_on_select;
+    }
+
+    /// Alignment crosshair coordinates, window-local for `name`'s output.
+    /// Shown while aiming or dragging before a selection is finalized, and
+    /// pinned strictly to the output containing the global pointer.
+    pub(crate) fn local_crosshair(&self, name: &str) -> Option<Point<Pixels>> {
+        if !self.crosshair_enabled || self.blocked || self.selection.is_selected() {
+            return None;
+        }
+        let global = self.pointer_global?;
+        let screen = self.screen(name).bounds();
+        if !screen.contains(&global) {
+            return None;
+        }
+        Some(global - screen.origin)
+    }
+
+    /// Whether pointer moves must repaint for pointer-tracking HUD chrome
+    /// (alignment crosshairs, or the aim/drag magnifier loupe) even when
+    /// neither selection nor hover state changed.
+    pub(crate) fn pointer_hud_follows_pointer(&self) -> bool {
+        if self.blocked {
+            return false;
+        }
+        if self.crosshair_enabled && !self.selection.is_selected() {
+            return true;
+        }
+        self.loupe_enabled
+            && self.loupe_on_select_enabled
+            && matches!(self.selection, Selection::Idle | Selection::Dragging { .. })
+    }
+
     /// The live loupe target, window-local for `name`'s output. None
     /// when no precision drag is live, or when the focus sits on
     /// another output — each overlay magnifies only the pixels it
@@ -907,24 +954,54 @@ impl ScreenshotSession {
     }
 
     /// The gesture-level loupe target (desktop-global). Selection
-    /// corner resizes and shape handle drags only — everything else
-    /// (moving, fresh dragging, edge resizes) places no precise point.
+    /// corner resizes and shape handle drags always trigger it when `loupe`
+    /// is enabled; aiming (`Idle`) and initial dragging (`Dragging`) also
+    /// trigger it when `loupe_on_select` is enabled.
     fn loupe(&self) -> Option<Loupe> {
-        if let Selection::Resizing { bounds, handle, .. } = self.selection {
-            let (hx, hy) = handle.axes();
-            let (Some(hx), Some(hy)) = (hx, hy) else {
-                return None; // edge handle: aims a line, not a pixel
-            };
-            let focus = match (hx, hy) {
-                (false, false) => bounds.origin,
-                (true, false) => point(bounds.right(), bounds.top()),
-                (false, true) => point(bounds.left(), bounds.bottom()),
-                (true, true) => bounds.bottom_right(),
-            };
-            return Some(Loupe {
-                focus,
-                outward: (if hx { 1. } else { -1. }, if hy { 1. } else { -1. }),
-            });
+        if !self.loupe_enabled || self.blocked {
+            return None;
+        }
+        match self.selection {
+            Selection::Resizing { bounds, handle, .. } => {
+                let (hx, hy) = handle.axes();
+                let (Some(hx), Some(hy)) = (hx, hy) else {
+                    return None; // edge handle: aims a line, not a pixel
+                };
+                let focus = match (hx, hy) {
+                    (false, false) => bounds.origin,
+                    (true, false) => point(bounds.right(), bounds.top()),
+                    (false, true) => point(bounds.left(), bounds.bottom()),
+                    (true, true) => bounds.bottom_right(),
+                };
+                return Some(Loupe {
+                    focus,
+                    outward: (if hx { 1. } else { -1. }, if hy { 1. } else { -1. }),
+                });
+            }
+            Selection::Dragging { start, current } if self.loupe_on_select_enabled => {
+                return Some(Loupe {
+                    focus: current,
+                    outward: (
+                        if f32::from(current.x) >= f32::from(start.x) {
+                            1.
+                        } else {
+                            -1.
+                        },
+                        if f32::from(current.y) >= f32::from(start.y) {
+                            1.
+                        } else {
+                            -1.
+                        },
+                    ),
+                });
+            }
+            Selection::Idle if self.loupe_on_select_enabled => {
+                return Some(Loupe {
+                    focus: self.pointer_global?,
+                    outward: (1., 1.),
+                });
+            }
+            _ => {}
         }
         let drag = self.handle_drag.as_ref()?;
         let shape = self.annotations.shape(drag.ix)?;

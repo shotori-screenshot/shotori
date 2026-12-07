@@ -1024,3 +1024,225 @@ fn edge_step_chords_resize_the_crop_through_the_keymap(cx: &mut TestAppContext) 
         "the coalesced first gesture undoes as a whole"
     );
 }
+
+#[gpui_kit::test]
+fn alignment_crosshairs_follow_pointer_before_selection_with_or_without_snap_rects(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    cx.update(|cx| {
+        gpui_kit::base::init(cx);
+        gpui_kit::component::init(cx);
+        crate::actions::init_annotation_keybindings(cx);
+        crate::actions::bind_keys(cx, &crate::actions::default_keys());
+    });
+    let mut capture = Capture::for_test((0, 0), 1.);
+    capture.output_name = "screen".into();
+    capture.width = 1200;
+    capture.height = 700;
+    capture.rgba = vec![255; 1200 * 700 * 4];
+    let capture = Arc::new(capture);
+    let snap = crate::platform::windowsnap::SnapRect::from_xywh(
+        100.,
+        100.,
+        300.,
+        300.,
+        "win".into(),
+        true,
+        1,
+    );
+    let session = cx.new(|_| {
+        let mut s = ScreenshotSession::new(vec![capture.clone()], vec![snap]);
+        s.set_crosshair_for_test(true);
+        s
+    });
+    let notify_count = Arc::new(AtomicUsize::new(0));
+    let notify_count_obs = notify_count.clone();
+    let _sub = cx.update(|cx| {
+        cx.observe(&session, move |_, _| {
+            notify_count_obs.fetch_add(1, Ordering::SeqCst);
+        })
+    });
+    let (_, cx) =
+        cx.add_window_view(|window, cx| Overlay::new(capture, session.clone(), window, cx));
+    cx.simulate_resize(size(px(1200.), px(700.)));
+    cx.simulate_scale_factor_change(1.);
+
+    let crosshair_coords = |cx: &mut gpui_kit::VisualTestContext| {
+        let quads = cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.painted_quads()
+        });
+        let color: gpui_kit::Background =
+            gpui_kit::rgba((crate::ui::theme::c().accent & 0xffff_ff00) | 0x99).into();
+        let h = quads.iter().find(|q| {
+            q.background == color
+                && (q.bounds.size.width.0 - 1200.).abs() < 0.5
+                && (q.bounds.size.height.0 - 1.).abs() < 0.5
+        });
+        let v = quads.iter().find(|q| {
+            q.background == color
+                && (q.bounds.size.width.0 - 1.).abs() < 0.5
+                && (q.bounds.size.height.0 - 700.).abs() < 0.5
+        });
+        (
+            h.map(|q| q.bounds.origin.y.0),
+            v.map(|q| q.bounds.origin.x.0),
+        )
+    };
+
+    // Case A: no smart region / snap hit at (50, 60) -> (80, 90).
+    notify_count.store(0, Ordering::SeqCst);
+    cx.simulate_mouse_move(point(px(50.), px(60.)), None, Default::default());
+    assert!(notify_count.load(Ordering::SeqCst) >= 1);
+    assert_eq!(crosshair_coords(cx), (Some(60.), Some(50.)));
+
+    notify_count.store(0, Ordering::SeqCst);
+    cx.simulate_mouse_move(point(px(80.), px(90.)), None, Default::default());
+    assert!(
+        notify_count.load(Ordering::SeqCst) >= 1,
+        "moving over blank space must notify so crosshairs follow pointer"
+    );
+    assert_eq!(crosshair_coords(cx), (Some(90.), Some(80.)));
+
+    // Case B: moving inside the same SnapRect (hover does not change).
+    cx.simulate_mouse_move(point(px(150.), px(150.)), None, Default::default());
+    assert_eq!(crosshair_coords(cx), (Some(150.), Some(150.)));
+
+    notify_count.store(0, Ordering::SeqCst);
+    cx.simulate_mouse_move(point(px(210.), px(230.)), None, Default::default());
+    assert!(
+        notify_count.load(Ordering::SeqCst) >= 1,
+        "moving inside the same hovered region must notify so crosshairs follow pointer"
+    );
+    assert_eq!(crosshair_coords(cx), (Some(230.), Some(210.)));
+
+    // Dragging a selection still tracks pointer until release, then hides on Selected.
+    cx.simulate_mouse_down(
+        point(px(500.), px(200.)),
+        MouseButton::Left,
+        Default::default(),
+    );
+    cx.simulate_mouse_move(
+        point(px(620.), px(340.)),
+        Some(MouseButton::Left),
+        Default::default(),
+    );
+    assert_eq!(crosshair_coords(cx), (Some(340.), Some(620.)));
+
+    cx.simulate_mouse_up(
+        point(px(620.), px(340.)),
+        MouseButton::Left,
+        Default::default(),
+    );
+    assert_eq!(crosshair_coords(cx), (None, None));
+    cx.update(|_, cx| {
+        let s = session.read(cx);
+        assert!(s.local_crosshair("screen").is_none());
+        assert!(!s.pointer_hud_follows_pointer());
+    });
+}
+
+#[gpui_kit::test]
+fn loupe_on_select_tracks_aim_and_drag_until_finalized(cx: &mut TestAppContext) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    cx.update(|cx| {
+        gpui_kit::base::init(cx);
+        gpui_kit::component::init(cx);
+        crate::actions::init_annotation_keybindings(cx);
+        crate::actions::bind_keys(cx, &crate::actions::default_keys());
+    });
+    let mut capture = Capture::for_test((0, 0), 1.);
+    capture.output_name = "screen".into();
+    capture.width = 1200;
+    capture.height = 700;
+    capture.rgba = vec![255; 1200 * 700 * 4];
+    let capture = Arc::new(capture);
+    let session = cx.new(|_| {
+        let mut s = ScreenshotSession::new(vec![capture.clone()], Vec::new());
+        s.set_hud_options_for_test(false, true, true);
+        s
+    });
+    let notify_count = Arc::new(AtomicUsize::new(0));
+    let notify_count_obs = notify_count.clone();
+    let _sub = cx.update(|cx| {
+        cx.observe(&session, move |_, _| {
+            notify_count_obs.fetch_add(1, Ordering::SeqCst);
+        })
+    });
+    let (_, cx) =
+        cx.add_window_view(|window, cx| Overlay::new(capture, session.clone(), window, cx));
+    cx.simulate_resize(size(px(1200.), px(700.)));
+    cx.simulate_scale_factor_change(1.);
+
+    let has_loupe = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        cx.debug_bounds("shotori-loupe").is_some()
+    };
+
+    // Moving in Idle notifies and renders the aim loupe at the pointer.
+    notify_count.store(0, Ordering::SeqCst);
+    cx.simulate_mouse_move(point(px(120.), px(140.)), None, Default::default());
+    assert!(notify_count.load(Ordering::SeqCst) >= 1);
+    cx.update(|_, cx| {
+        assert_eq!(
+            session.read(cx).local_loupe("screen").map(|l| l.focus),
+            Some(point(px(120.), px(140.)))
+        );
+    });
+    assert!(has_loupe(cx));
+
+    notify_count.store(0, Ordering::SeqCst);
+    cx.simulate_mouse_move(point(px(200.), px(220.)), None, Default::default());
+    assert!(notify_count.load(Ordering::SeqCst) >= 1);
+    cx.update(|_, cx| {
+        assert_eq!(
+            session.read(cx).local_loupe("screen").map(|l| l.focus),
+            Some(point(px(200.), px(220.)))
+        );
+    });
+    assert!(has_loupe(cx));
+
+    // Dragging tracks the dragged corner with the loupe.
+    cx.simulate_mouse_down(
+        point(px(200.), px(220.)),
+        MouseButton::Left,
+        Default::default(),
+    );
+    cx.simulate_mouse_move(
+        point(px(360.), px(340.)),
+        Some(MouseButton::Left),
+        Default::default(),
+    );
+    cx.update(|_, cx| {
+        assert_eq!(
+            session.read(cx).local_loupe("screen").map(|l| l.focus),
+            Some(point(px(360.), px(340.)))
+        );
+    });
+    assert!(has_loupe(cx));
+
+    // Releasing finalizes Selected, hides the loupe, and stops pointer-HUD repaints.
+    cx.simulate_mouse_up(
+        point(px(360.), px(340.)),
+        MouseButton::Left,
+        Default::default(),
+    );
+    assert!(!has_loupe(cx));
+    notify_count.store(0, Ordering::SeqCst);
+    cx.simulate_mouse_move(point(px(500.), px(500.)), None, Default::default());
+    assert_eq!(
+        notify_count.load(Ordering::SeqCst),
+        0,
+        "moving over blank space after selection must not trigger pointer-HUD repaints"
+    );
+    cx.update(|_, cx| {
+        let s = session.read(cx);
+        assert!(s.local_loupe("screen").is_none());
+        assert!(!s.pointer_hud_follows_pointer());
+    });
+}

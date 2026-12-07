@@ -252,6 +252,9 @@ pub struct ScreenshotSession {
     /// owning screen's PHYSICAL pixel space; `cursor_screen` pins it.
     smart_cursor: crate::model::regiondetect::SelectionCursor,
     cursor_screen: Option<usize>,
+    crosshair_enabled: bool,
+    loupe_enabled: bool,
+    loupe_on_select_enabled: bool,
     /// Press point of the ongoing interaction (global). The click-snap
     /// hit-tests the PRESS position, not wherever a jittery release lands
     press: Option<Point<Pixels>>,
@@ -270,6 +273,7 @@ impl ScreenshotSession {
         captures: Vec<Arc<Capture>>,
         snaps: Vec<crate::platform::windowsnap::SnapRect>,
     ) -> Self {
+        let cfg = crate::model::settings::current();
         Self {
             screens: captures
                 .into_iter()
@@ -299,6 +303,9 @@ impl ScreenshotSession {
             hovered: None,
             smart_cursor: Default::default(),
             cursor_screen: None,
+            crosshair_enabled: cfg.capture().crosshair,
+            loupe_enabled: cfg.capture().loupe,
+            loupe_on_select_enabled: cfg.capture().loupe_on_select,
             press: None,
             // Placement behavior (auto-select on draw) comes from the
             // persisted settings, read once per capture — the overlay
@@ -1957,6 +1964,183 @@ mod tests {
         assert_eq!(b.size, size(px(40.), px(50.)));
         // and the export path follows the new bounds
         assert_eq!(s.crop("left").unwrap().0, 40);
+    }
+
+    #[test]
+    fn crosshair_tracks_pointer_until_selection_is_finalized() {
+        let mut s = session();
+        s.set_crosshair_for_test(true);
+        assert!(s.pointer_hud_follows_pointer());
+        assert!(s.local_crosshair("left").is_none());
+
+        // Aiming on left output updates local crosshair and ignores right output.
+        s.pointer_move("left", point(px(15.), px(25.)), false);
+        assert_eq!(s.local_crosshair("left"), Some(point(px(15.), px(25.))));
+        assert!(s.local_crosshair("right").is_none());
+
+        // Moving onto right output routes crosshair there.
+        s.pointer_move("right", point(px(40.), px(30.)), false);
+        assert!(s.local_crosshair("left").is_none());
+        assert_eq!(s.local_crosshair("right"), Some(point(px(40.), px(30.))));
+
+        // Dragging a selection still tracks pointer until release.
+        s.pointer_down("left", point(px(10.), px(10.)), false, false);
+        s.pointer_move("left", point(px(35.), px(45.)), false);
+        assert!(s.selection().is_dragging());
+        assert!(s.pointer_hud_follows_pointer());
+        assert_eq!(s.local_crosshair("left"), Some(point(px(35.), px(45.))));
+
+        // Finalizing hides crosshairs and stops pointer-tracking HUD repaints.
+        s.pointer_up("left", point(px(35.), px(45.)), false);
+        assert!(s.selection().is_selected());
+        assert!(!s.pointer_hud_follows_pointer());
+        assert!(s.local_crosshair("left").is_none());
+
+        // Blocked session suppresses crosshairs even while Idle.
+        let mut s2 = session();
+        s2.set_crosshair_for_test(true);
+        s2.pointer_move("left", point(px(10.), px(10.)), false);
+        s2.set_blocked(true);
+        assert!(!s2.pointer_hud_follows_pointer());
+        assert!(s2.local_crosshair("left").is_none());
+    }
+
+    #[test]
+    fn loupe_on_select_tracks_aim_and_drag_and_respects_master_switch() {
+        use super::Loupe;
+        use crate::annotation::ShapeKind;
+
+        // Default: loupe = true, loupe_on_select = false -> no aim or fresh-drag loupe.
+        let mut s = session();
+        s.pointer_move("left", point(px(15.), px(25.)), false);
+        assert!(!s.pointer_hud_follows_pointer());
+        assert!(s.local_loupe("left").is_none());
+        s.begin("left", point(px(15.), px(25.)));
+        s.drag_to("left", point(px(40.), px(50.)));
+        assert!(s.local_loupe("left").is_none());
+
+        // Opt-in enabled: loupe tracks Idle aim and Dragging across quadrants & outputs.
+        let mut s = session();
+        s.set_hud_options_for_test(false, true, true);
+        assert!(s.pointer_hud_follows_pointer());
+        assert!(s.local_loupe("left").is_none()); // no pointer yet
+
+        s.pointer_move("left", point(px(15.), px(25.)), false);
+        assert_eq!(
+            s.local_loupe("left"),
+            Some(Loupe {
+                focus: point(px(15.), px(25.)),
+                outward: (1., 1.),
+            })
+        );
+        assert!(s.local_loupe("right").is_none());
+
+        s.pointer_move("right", point(px(30.), px(20.)), false);
+        assert!(s.local_loupe("left").is_none());
+        assert_eq!(
+            s.local_loupe("right"),
+            Some(Loupe {
+                focus: point(px(30.), px(20.)),
+                outward: (1., 1.),
+            })
+        );
+
+        // Dragging in all four quadrants places outward away from drag origin.
+        for (start, current, outward) in [
+            ((20., 20.), (40., 50.), (1., 1.)),
+            ((40., 50.), (15., 20.), (-1., -1.)),
+            ((20., 50.), (45., 20.), (1., -1.)),
+            ((40., 20.), (15., 50.), (-1., 1.)),
+        ] {
+            let mut q = session();
+            q.set_hud_options_for_test(false, true, true);
+            q.begin("left", point(px(start.0), px(start.1)));
+            q.drag_to("left", point(px(current.0), px(current.1)));
+            assert_eq!(
+                q.local_loupe("left"),
+                Some(Loupe {
+                    focus: point(px(current.0), px(current.1)),
+                    outward,
+                })
+            );
+        }
+
+        // Cross-monitor drag from left onto right routes loupe to right.
+        let mut cross = session();
+        cross.set_hud_options_for_test(false, true, true);
+        cross.pointer_down("left", point(px(20.), px(20.)), false, false);
+        // left origin is (-100, 20), width 100; right origin is (0, 0), width 200.
+        // left-local (140, 10) = global (40, 30) = right-local (40, 30).
+        cross.pointer_move("left", point(px(140.), px(10.)), false);
+        assert!(cross.local_loupe("left").is_none());
+        assert_eq!(
+            cross.local_loupe("right"),
+            Some(Loupe {
+                focus: point(px(40.), px(30.)),
+                outward: (1., -1.),
+            })
+        );
+
+        // Releasing finalizes Selected and clears the aim/drag loupe.
+        cross.pointer_up("left", point(px(140.), px(10.)), false);
+        assert!(cross.selection().is_selected());
+        assert!(cross.local_loupe("left").is_none());
+        assert!(cross.local_loupe("right").is_none());
+        assert!(!cross.pointer_hud_follows_pointer());
+
+        // Starting a reselection drag outside Selected past CLICK_SLOP re-enables loupe.
+        cross.pointer_down("right", point(px(10.), px(10.)), false, false);
+        assert!(cross.local_loupe("right").is_none()); // still Pending within slop
+        cross.pointer_move("right", point(px(30.), px(35.)), false);
+        assert!(cross.selection().is_dragging());
+        assert_eq!(
+            cross.local_loupe("right"),
+            Some(Loupe {
+                focus: point(px(30.), px(35.)),
+                outward: (1., 1.),
+            })
+        );
+
+        // Blocking suppresses both loupe and pointer-HUD tracking.
+        cross.set_blocked(true);
+        assert!(cross.local_loupe("right").is_none());
+        assert!(!cross.pointer_hud_follows_pointer());
+
+        // Master switch off (loupe = false, loupe_on_select = true) suppresses every loupe.
+        let mut off = session();
+        off.set_hud_options_for_test(false, false, true);
+        assert!(!off.pointer_hud_follows_pointer());
+        off.pointer_move("left", point(px(15.), px(25.)), false);
+        assert!(off.local_loupe("left").is_none());
+        off.pointer_down("left", point(px(10.), px(10.)), false, false);
+        off.pointer_move("left", point(px(30.), px(30.)), false);
+        assert!(off.local_loupe("left").is_none());
+        off.pointer_up("left", point(px(30.), px(30.)), false);
+        // Corner resize also suppressed when master loupe = false.
+        off.pointer_down("left", point(px(30.), px(30.)), false, false);
+        off.pointer_move("left", point(px(40.), px(40.)), false);
+        assert!(off.local_loupe("left").is_none());
+        off.pointer_up("left", point(px(40.), px(40.)), false);
+        // Annotation handle drag also suppressed when master loupe = false.
+        let sel = off.selection().bounds().unwrap();
+        let local = |p: gpui_kit::Point<gpui_kit::Pixels>| p - point(px(-100.), px(20.));
+        off.edit_annotations(|a| {
+            a.toggle(ShapeKind::Line);
+            a.begin(point(px(-90.), px(30.)), sel, false);
+            a.drag_to(point(px(-70.), px(50.)), sel, false);
+            a.end();
+            a.toggle(ShapeKind::Select);
+        });
+        let line = off.annotations().committed()[0].clone();
+        let mid = point(
+            (line.points[0].x + line.points[1].x) / 2.,
+            (line.points[0].y + line.points[1].y) / 2.,
+        );
+        off.pointer_down("left", local(mid), false, false);
+        off.pointer_up("left", local(mid), false);
+        off.pointer_down("left", local(line.points[1]), false, false);
+        off.pointer_move("left", local(line.points[1] + point(px(5.), px(5.))), false);
+        assert!(off.local_loupe("left").is_none());
     }
 
     #[test]

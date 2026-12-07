@@ -190,7 +190,11 @@ impl Render for Overlay {
         let highlighter_cache = self.highlighter_cache.clone();
         let drawing_polyline = shared.annotations().is_drawing_polyline();
         let active = shared.active_on(&self.capture.output_name);
-        let loupe = shared.local_loupe(&self.capture.output_name);
+        let loupe = if self.ocr_setup.is_none() && self.text_editing.is_none() {
+            shared.local_loupe(&self.capture.output_name)
+        } else {
+            None
+        };
         let eraser = shared.eraser_chrome(&self.capture.output_name);
         let input_view = cx.entity().downgrade();
         let ws = window.bounds().size; // window logical size (= output logical size)
@@ -200,14 +204,8 @@ impl Render for Overlay {
         // mixed-DPI outputs).
         let phys_scale = (self.capture.width as f32 / f32::from(ws.width).max(1.)).max(1.);
         let global_origin = selection.bounds().map(|b| b.origin).unwrap_or_default();
-        let crosshair_ptr = if capture_cfg.crosshair
-            && !selection.is_selected()
-            && self.ocr_setup.is_none()
-            && self.text_editing.is_none()
-        {
-            shared
-                .pointer_in(&self.capture.output_name)
-                .filter(|p| p.x >= px(0.) && p.x <= ws.width && p.y >= px(0.) && p.y <= ws.height)
+        let crosshair_ptr = if self.ocr_setup.is_none() && self.text_editing.is_none() {
+            shared.local_crosshair(&self.capture.output_name)
         } else {
             None
         };
@@ -905,11 +903,7 @@ impl Render for Overlay {
             // chrome, topmost below the setup dialog (which blocks
             // gestures anyway, so ⑥ stays above it). Renders only on
             // the output that owns the focus point.
-            .children(
-                loupe
-                    .filter(|_| capture_cfg.loupe)
-                    .map(|l| magnifier_loupe(self.frozen.clone(), l, ws)),
-            )
+            .children(loupe.map(|l| magnifier_loupe(self.frozen.clone(), l, ws)))
             .children(
                 self.text_editing
                     .as_ref()
@@ -1114,6 +1108,7 @@ fn pointer_event_sink(input_view: WeakEntity<Overlay>) -> impl IntoElement {
                             }
                             return;
                         }
+                        let previous_pointer = s.pointer_global();
                         let previous_annotation = s.hovered_annotation();
                         let previous_radius_handle = s.revealed_radius_handle();
                         let changed = s.pointer_move_with(
@@ -1122,14 +1117,18 @@ fn pointer_event_sink(input_view: WeakEntity<Overlay>) -> impl IntoElement {
                             event.modifiers.shift,
                             event.modifiers.alt,
                         );
+                        let pointer_moved = previous_pointer != s.pointer_global();
                         let hovered = s.hover_at(&this.capture.output_name, event.position);
-                        // the eraser ring follows the pointer: moves
-                        // repaint even when no state changed
+                        // Alignment crosshairs and the eraser ring follow the pointer:
+                        // moves must repaint even when neither selection nor hover
+                        // candidates changed (e.g. moving within one snap rect or
+                        // with smart region off).
                         if changed
                             || hovered
                             || previous_annotation != s.hovered_annotation()
                             || previous_radius_handle != s.revealed_radius_handle()
                             || s.eraser_ring_follows_pointer()
+                            || (pointer_moved && s.pointer_hud_follows_pointer())
                         {
                             cx.notify();
                         }
