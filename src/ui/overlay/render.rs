@@ -190,7 +190,11 @@ impl Render for Overlay {
         let highlighter_cache = self.highlighter_cache.clone();
         let drawing_polyline = shared.annotations().is_drawing_polyline();
         let active = shared.active_on(&self.capture.output_name);
-        let loupe = shared.local_loupe(&self.capture.output_name);
+        let loupe = if self.ocr_setup.is_none() && self.text_editing.is_none() {
+            shared.local_loupe(&self.capture.output_name)
+        } else {
+            None
+        };
         let eraser = shared.eraser_chrome(&self.capture.output_name);
         let input_view = cx.entity().downgrade();
         let ws = window.bounds().size; // window logical size (= output logical size)
@@ -899,11 +903,7 @@ impl Render for Overlay {
             // chrome, topmost below the setup dialog (which blocks
             // gestures anyway, so ⑥ stays above it). Renders only on
             // the output that owns the focus point.
-            .children(
-                loupe
-                    .filter(|_| capture_cfg.loupe)
-                    .map(|l| magnifier_loupe(self.frozen.clone(), l, ws)),
-            )
+            .children(loupe.map(|l| magnifier_loupe(self.frozen.clone(), l, ws)))
             .children(
                 self.text_editing
                     .as_ref()

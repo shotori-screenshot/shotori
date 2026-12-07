@@ -763,6 +763,13 @@ settings:
       body:
         en: Show a pixel-grid loupe while dragging corners or handles
         zh-CN: 拖动选区四角或控制点时显示像素级放大镜
+    loupe_on_select:
+      title:
+        en: Show loupe while selecting
+        zh-CN: 框选时显示放大镜
+      body:
+        en: Also display the magnifier loupe while aiming and dragging a selection, not only when resizing corners or handles
+        zh-CN: 在瞄准和初始框选区域时也显示角落放大镜，而不仅限于完成后拖动选区四角或控制点
     loupe_zoom:
       title:
         en: Loupe zoom

@@ -1521,7 +1521,9 @@ mod tests {
         s.capture_mut().window_snap = false;
         s.capture_mut().crosshair = true;
         s.capture_mut().size_label = SizeLabelMode::Bounds;
+        assert!(!s.capture().loupe_on_select);
         s.capture_mut().loupe = false;
+        s.capture_mut().loupe_on_select = true;
         s.capture_mut().loupe_zoom = 6;
         s.capture_mut().loupe_size = LoupeSize::Large;
         s.capture_mut().keep_open_after_copy = true;
@@ -1650,6 +1652,7 @@ mod tests {
         let mut s = Settings::default();
         s.capture_mut().reduce_motion = true;
         s.capture_mut().crosshair = true;
+        s.capture_mut().loupe_on_select = true;
         s.capture_mut().double_click_copy = true;
         s.set_smart_region(false);
         s.scroll_mut().max_length = 50_000;
@@ -1662,6 +1665,7 @@ mod tests {
             "reduce_motion belongs to Appearance and must survive Capture reset"
         );
         assert!(!s.capture().crosshair);
+        assert!(!s.capture().loupe_on_select);
         assert!(!s.capture().double_click_copy);
         assert!(s.smart_region());
         assert_eq!(s.scroll().max_length, 20_000);

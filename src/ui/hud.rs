@@ -572,6 +572,7 @@ pub(crate) fn magnifier_loupe(
     let accent = theme::c().accent;
     let el = div()
         .id("shotori-loupe")
+        .debug_selector(|| "shotori-loupe".to_owned())
         .absolute()
         .left(frame.origin.x)
         .top(frame.origin.y)

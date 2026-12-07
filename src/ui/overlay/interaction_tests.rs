@@ -1143,3 +1143,106 @@ fn alignment_crosshairs_follow_pointer_before_selection_with_or_without_snap_rec
         assert!(!s.pointer_hud_follows_pointer());
     });
 }
+
+#[gpui_kit::test]
+fn loupe_on_select_tracks_aim_and_drag_until_finalized(cx: &mut TestAppContext) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    cx.update(|cx| {
+        gpui_kit::base::init(cx);
+        gpui_kit::component::init(cx);
+        crate::actions::init_annotation_keybindings(cx);
+        crate::actions::bind_keys(cx, &crate::actions::default_keys());
+    });
+    let mut capture = Capture::for_test((0, 0), 1.);
+    capture.output_name = "screen".into();
+    capture.width = 1200;
+    capture.height = 700;
+    capture.rgba = vec![255; 1200 * 700 * 4];
+    let capture = Arc::new(capture);
+    let session = cx.new(|_| {
+        let mut s = ScreenshotSession::new(vec![capture.clone()], Vec::new());
+        s.set_hud_options_for_test(false, true, true);
+        s
+    });
+    let notify_count = Arc::new(AtomicUsize::new(0));
+    let notify_count_obs = notify_count.clone();
+    let _sub = cx.update(|cx| {
+        cx.observe(&session, move |_, _| {
+            notify_count_obs.fetch_add(1, Ordering::SeqCst);
+        })
+    });
+    let (_, cx) =
+        cx.add_window_view(|window, cx| Overlay::new(capture, session.clone(), window, cx));
+    cx.simulate_resize(size(px(1200.), px(700.)));
+    cx.simulate_scale_factor_change(1.);
+
+    let has_loupe = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        cx.debug_bounds("shotori-loupe").is_some()
+    };
+
+    // Moving in Idle notifies and renders the aim loupe at the pointer.
+    notify_count.store(0, Ordering::SeqCst);
+    cx.simulate_mouse_move(point(px(120.), px(140.)), None, Default::default());
+    assert!(notify_count.load(Ordering::SeqCst) >= 1);
+    cx.update(|_, cx| {
+        assert_eq!(
+            session.read(cx).local_loupe("screen").map(|l| l.focus),
+            Some(point(px(120.), px(140.)))
+        );
+    });
+    assert!(has_loupe(cx));
+
+    notify_count.store(0, Ordering::SeqCst);
+    cx.simulate_mouse_move(point(px(200.), px(220.)), None, Default::default());
+    assert!(notify_count.load(Ordering::SeqCst) >= 1);
+    cx.update(|_, cx| {
+        assert_eq!(
+            session.read(cx).local_loupe("screen").map(|l| l.focus),
+            Some(point(px(200.), px(220.)))
+        );
+    });
+    assert!(has_loupe(cx));
+
+    // Dragging tracks the dragged corner with the loupe.
+    cx.simulate_mouse_down(
+        point(px(200.), px(220.)),
+        MouseButton::Left,
+        Default::default(),
+    );
+    cx.simulate_mouse_move(
+        point(px(360.), px(340.)),
+        Some(MouseButton::Left),
+        Default::default(),
+    );
+    cx.update(|_, cx| {
+        assert_eq!(
+            session.read(cx).local_loupe("screen").map(|l| l.focus),
+            Some(point(px(360.), px(340.)))
+        );
+    });
+    assert!(has_loupe(cx));
+
+    // Releasing finalizes Selected, hides the loupe, and stops pointer-HUD repaints.
+    cx.simulate_mouse_up(
+        point(px(360.), px(340.)),
+        MouseButton::Left,
+        Default::default(),
+    );
+    assert!(!has_loupe(cx));
+    notify_count.store(0, Ordering::SeqCst);
+    cx.simulate_mouse_move(point(px(500.), px(500.)), None, Default::default());
+    assert_eq!(
+        notify_count.load(Ordering::SeqCst),
+        0,
+        "moving over blank space after selection must not trigger pointer-HUD repaints"
+    );
+    cx.update(|_, cx| {
+        let s = session.read(cx);
+        assert!(s.local_loupe("screen").is_none());
+        assert!(!s.pointer_hud_follows_pointer());
+    });
+}

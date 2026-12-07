@@ -406,6 +406,16 @@ impl SettingsWindow {
             cx,
             |s, v| s.capture_mut().loupe = v,
         );
+        let loupe_on_select = self
+            .bool_capture_switch(
+                "capture-loupe-on-select",
+                cap.loupe_on_select,
+                "settings.capture.loupe_on_select.title",
+                window,
+                cx,
+                |s, v| s.capture_mut().loupe_on_select = v,
+            )
+            .disabled(!loupe_on);
         let double_click_copy = self.bool_capture_switch(
             "capture-double-click-copy",
             cap.double_click_copy,
@@ -509,6 +519,16 @@ impl SettingsWindow {
                         Some("settings.capture.loupe.body"),
                         None,
                         loupe,
+                    ),
+                    super::layout::dim_when(
+                        !loupe_on,
+                        super::layout::compact_row(
+                            cx,
+                            crate::i18n::t!("settings.capture.loupe_on_select.title").to_string(),
+                            Some("settings.capture.loupe_on_select.body"),
+                            None,
+                            loupe_on_select,
+                        ),
                     ),
                     super::layout::dim_when(
                         !loupe_on,
