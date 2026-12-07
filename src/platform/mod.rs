@@ -6,6 +6,8 @@
 //!   `wayland` submodule is the event state machine); `pixels` is pure
 //!   processing
 //! - [`display`]: capture ↔ gpui display matching (position-based)
+//! - [`effects`]: temporary compositor transparency & blur guard (shared by
+//!   one-shot capture and scroll capture)
 //! - [`windowsnap`]: window-rect backends for click-to-capture —
 //!   niri / sway / Hyprland IPC
 //! - [`scroll_capture`]: the long-screenshot engine (virtual-pointer
@@ -13,6 +15,7 @@
 
 pub mod capture;
 pub mod display;
+pub mod effects;
 pub(crate) mod process;
 pub mod scroll_capture;
 #[cfg(target_os = "linux")]

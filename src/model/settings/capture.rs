@@ -76,6 +76,9 @@ impl LoupeSize {
 pub struct CaptureSettings {
     /// Query compositor IPC (`niri`, `sway`, `Hyprland`) for window snapping.
     pub window_snap: bool,
+    /// Temporarily disable compositor window transparency & background blur
+    /// while capturing the screen (`false` by default).
+    pub disable_transparency: bool,
     /// Draw full-output alignment crosshairs while aiming or dragging a region.
     pub crosshair: bool,
     /// Selection size chip content (`logical` | `physical` | `bounds` | `hidden`).
@@ -104,6 +107,7 @@ impl Default for CaptureSettings {
     fn default() -> Self {
         Self {
             window_snap: true,
+            disable_transparency: false,
             crosshair: false,
             size_label: SizeLabelMode::Logical,
             loupe: true,
@@ -123,6 +127,7 @@ impl Default for CaptureSettings {
 #[serde(default)]
 pub(super) struct CaptureFile {
     window_snap: Option<bool>,
+    disable_transparency: Option<bool>,
     crosshair: Option<bool>,
     size_label: Option<String>,
     loupe: Option<bool>,
@@ -173,6 +178,7 @@ impl CaptureFile {
         };
         CaptureSettings {
             window_snap: self.window_snap.unwrap_or(d.window_snap),
+            disable_transparency: self.disable_transparency.unwrap_or(d.disable_transparency),
             crosshair: self.crosshair.unwrap_or(d.crosshair),
             size_label,
             loupe: self.loupe.unwrap_or(d.loupe),
@@ -204,6 +210,10 @@ impl CaptureSettings {
             ));
         };
         t.insert("window_snap".into(), toml::Value::from(self.window_snap));
+        t.insert(
+            "disable_transparency".into(),
+            toml::Value::from(self.disable_transparency),
+        );
         t.insert("crosshair".into(), toml::Value::from(self.crosshair));
         t.insert("size_label".into(), toml::Value::from(self.size_label.id()));
         t.insert("loupe".into(), toml::Value::from(self.loupe));

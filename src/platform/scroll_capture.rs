@@ -29,11 +29,10 @@ use crate::model::scroll_sheet::{Axis as ScrollAxis, Phase, PreviewGeometry, She
 use crate::model::session::ScrollRect;
 use crate::model::settings::{ScrollSettings, ScrollTransparencyMode};
 
-mod compositor;
 mod session;
 mod wayland;
 
-pub use compositor::detected_builtin_compositor;
+pub use crate::platform::effects::detected_builtin_compositor;
 
 /// Configuration for temporarily disabling compositor transparency & blur
 /// while a long-screenshot session is active.
@@ -60,6 +59,21 @@ impl ScrollEffectsConfig {
             mode: scroll.transparency_mode,
             enter_command: scroll.enter_command.clone(),
             exit_command: scroll.exit_command.clone(),
+        }
+    }
+
+    pub(super) fn to_effects_config(&self) -> crate::platform::effects::EffectsConfig {
+        use crate::platform::effects::{EffectsConfig, EffectsMode};
+
+        let mode = match self.mode {
+            ScrollTransparencyMode::Auto => EffectsMode::Auto,
+            ScrollTransparencyMode::Custom => EffectsMode::Custom,
+            ScrollTransparencyMode::Off => EffectsMode::Off,
+        };
+        EffectsConfig {
+            mode,
+            enter_command: self.enter_command.clone(),
+            exit_command: self.exit_command.clone(),
         }
     }
 }
