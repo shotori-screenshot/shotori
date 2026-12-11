@@ -1931,6 +1931,7 @@ mod tests {
             bounds: Bounds::new(point(px(10.), px(15.)), size(px(40.), px(20.))),
             role: A11yRole::Control,
             depth: 3,
+            z_rank: (false, 0),
         }];
         let pixel_detector = || {
             RegionDetector::from_candidates(

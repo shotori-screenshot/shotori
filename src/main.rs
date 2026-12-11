@@ -380,8 +380,16 @@ fn main() {
                         let session_a11y = session.clone();
                         cx.spawn(async move |cx| {
                             if let Ok(result) = rx.recv().await {
+                                let bus_hint = if result.regions.is_empty()
+                                    && result.bus_status
+                                        == shotori::platform::a11y::A11yBusStatus::Disabled
+                                {
+                                    " (desktop AT-SPI2 bus is disabled; enable in Settings → Capture)"
+                                } else {
+                                    ""
+                                };
                                 println!(
-                                    "[shotori] a11y regions: {} region(s) across {} window(s) ({} nodes, {} ms)",
+                                    "[shotori] a11y regions: {} region(s) across {} window(s) ({} nodes, {} ms){bus_hint}",
                                     result.regions.len(),
                                     result.matched_windows,
                                     result.visited_nodes,

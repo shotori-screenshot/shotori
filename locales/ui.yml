@@ -745,6 +745,24 @@ settings:
       body:
         en: Query Firefox and native app accessibility trees for accurate UI/DOM element bounds
         zh-CN: 通过 AT-SPI2 读取 Firefox 与桌面应用控件树，精准高亮网页元素与界面控件
+      status_enabled:
+        en: Desktop AT-SPI2 bus is enabled
+        zh-CN: 系统无障碍总线 (AT-SPI2) 已启用
+      status_disabled:
+        en: Desktop AT-SPI2 bus is off — browsers and most apps will not expose widget trees until enabled
+        zh-CN: 系统无障碍总线未启用，浏览器与多数桌面应用不会暴露控件树
+      status_unavailable:
+        en: AT-SPI2 accessibility bus was not detected in this session
+        zh-CN: 当前会话未检测到 AT-SPI2 无障碍服务
+      enable_bus:
+        en: Enable AT-SPI2
+        zh-CN: 启用无障碍总线
+      enabled_restart_hint:
+        en: Desktop AT-SPI2 bus enabled — restart already-open browsers or apps to expose their UI trees
+        zh-CN: 已启用系统无障碍总线，重启已打开的浏览器或应用后即可识别其控件树
+      enable_failed:
+        en: "Could not enable desktop AT-SPI2 bus: %{error}"
+        zh-CN: "无法启用系统无障碍总线：%{error}"
     window_snap:
       title:
         en: Window snapping

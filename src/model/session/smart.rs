@@ -87,13 +87,22 @@ impl ScreenshotSession {
             .collect()
     }
 
-    fn a11y_rects_for_screen(
+    fn a11y_candidates_for_screen(
         screen: &Screen,
         regions: &[crate::platform::a11y::A11yRegion],
-    ) -> Vec<crate::model::regiondetect::IntRect> {
+    ) -> Vec<(crate::model::regiondetect::IntRect, f32, (bool, u64))> {
+        use crate::platform::a11y::A11yRole;
         regions
             .iter()
-            .filter_map(|region| Self::bounds_to_physical(screen, region.bounds))
+            .filter_map(|region| {
+                let rect = Self::bounds_to_physical(screen, region.bounds)?;
+                let quality = match region.role {
+                    A11yRole::Control | A11yRole::Image | A11yRole::TextBlock => 0.97,
+                    A11yRole::Container | A11yRole::Other => 0.95,
+                    A11yRole::Document => 0.93,
+                };
+                Some((rect, quality, region.z_rank))
+            })
             .collect()
     }
 
@@ -134,8 +143,8 @@ impl ScreenshotSession {
         let windows = Self::window_rects_for_screen(&self.screens[ix], &self.snaps);
         detector.add_window_rects_with_z(&windows);
         if !self.a11y_regions.is_empty() {
-            let a11y_rects = Self::a11y_rects_for_screen(&self.screens[ix], &self.a11y_regions);
-            detector.add_a11y_rects(&a11y_rects);
+            let a11y = Self::a11y_candidates_for_screen(&self.screens[ix], &self.a11y_regions);
+            detector.add_a11y_candidates(&a11y);
         }
         self.screens[ix].detector = Some(Arc::new(detector));
         self.refresh_stationary_hover();
@@ -151,8 +160,8 @@ impl ScreenshotSession {
             return;
         }
         for screen in &mut self.screens {
-            let a11y_rects = Self::a11y_rects_for_screen(screen, &self.a11y_regions);
-            if a11y_rects.is_empty() {
+            let a11y = Self::a11y_candidates_for_screen(screen, &self.a11y_regions);
+            if a11y.is_empty() {
                 continue;
             }
             let mut detector = if let Some(existing) = &screen.detector {
@@ -166,7 +175,7 @@ impl ScreenshotSession {
                 empty.add_window_rects_with_z(&windows);
                 empty
             };
-            detector.add_a11y_rects(&a11y_rects);
+            detector.add_a11y_candidates(&a11y);
             screen.detector = Some(Arc::new(detector));
         }
         self.refresh_stationary_hover();

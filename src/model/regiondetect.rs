@@ -108,6 +108,15 @@ impl Sources {
     fn has(self, other: Self) -> bool {
         self.0 & other.0 != 0
     }
+    fn has_pixel(self) -> bool {
+        (self.0
+            & (Self::CONTOUR.0
+                | Self::COMPONENT.0
+                | Self::BACKGROUND.0
+                | Self::LINES.0
+                | Self::SPLIT.0))
+            != 0
+    }
 }
 
 /// A selection candidate: the rect plus why we believe in it. Quality
@@ -467,9 +476,10 @@ impl RegionDetector {
     }
 
     /// Inject AT-SPI2 semantic UI/DOM rects (already in this image's pixel
-    /// space, clipped to its bounds).
-    pub(crate) fn add_a11y_rects(&mut self, rects: &[IntRect]) {
-        for rect in rects {
+    /// space, clipped to its bounds) along with role-derived quality and the
+    /// owning window's `(focused, recency)` Z-order rank.
+    pub(crate) fn add_a11y_candidates(&mut self, items: &[(IntRect, f32, (bool, u64))]) {
+        for &(rect, quality, z_rank) in items {
             let clipped = IntRect::new(
                 rect.left.max(0),
                 rect.top.max(0),
@@ -483,9 +493,9 @@ impl RegionDetector {
                 &mut self.candidates,
                 RegionCandidate {
                     rect: clipped,
-                    quality: 0.96,
+                    quality,
                     sources: Sources::A11Y,
-                    z_rank: (false, 0),
+                    z_rank,
                 },
                 2,
             );
@@ -493,28 +503,51 @@ impl RegionDetector {
         self.candidates.sort_by_key(|c| c.rect.area());
     }
 
+    /// Topmost compositor `WINDOW` candidate covering `(x, y)` in Z-order.
+    fn topmost_window_at(&self, x: i32, y: i32) -> Option<&RegionCandidate> {
+        let mut best_window: Option<&RegionCandidate> = None;
+        for candidate in &self.candidates {
+            if !candidate.sources.has(Sources::WINDOW) || !candidate.rect.contains_point(x, y) {
+                continue;
+            }
+            if best_window.is_none_or(|current| {
+                (candidate.z_rank, std::cmp::Reverse(candidate.rect.area()))
+                    > (current.z_rank, std::cmp::Reverse(current.rect.area()))
+            }) {
+                best_window = Some(candidate);
+            }
+        }
+        best_window
+    }
+
+    /// Whether `candidate` is a pure AT-SPI2 region owned by a window stacked
+    /// strictly below the topmost compositor window at the queried point.
+    fn is_buried_a11y(
+        candidate: &RegionCandidate,
+        topmost_window: Option<&RegionCandidate>,
+    ) -> bool {
+        candidate.sources.has(Sources::A11Y)
+            && !candidate.sources.has_pixel()
+            && topmost_window.is_some_and(|top| candidate.z_rank < top.z_rank)
+    }
+
     /// Best candidate covering a point (image px).
     ///
     /// Priority:
-    /// 1. High-confidence UI (`A11Y` or pixel candidates with `quality >= 0.72`),
+    /// 1. High-confidence UI (`A11Y` owned by a non-buried window, or pixel
+    ///    candidates with `quality >= 0.72`),
     /// 2. Compositor `WINDOW` candidates ranked by Z-order `(focused, recency)`,
     /// 3. Hypothesis-grade pixel fallback (`quality < 0.72`),
     /// 4. Full image bounds.
     fn region_at(&self, x: i32, y: i32) -> IntRect {
+        let best_window = self.topmost_window_at(x, y);
         let mut best_tier1: Option<&RegionCandidate> = None;
-        let mut best_window: Option<&RegionCandidate> = None;
         let mut best_tier2: Option<&RegionCandidate> = None;
         for candidate in &self.candidates {
-            if !candidate.rect.contains_point(x, y) {
+            if !candidate.rect.contains_point(x, y) || candidate.sources.has(Sources::WINDOW) {
                 continue;
             }
-            if candidate.sources.has(Sources::WINDOW) && !candidate.sources.has(Sources::A11Y) {
-                if best_window.is_none_or(|current| {
-                    (candidate.z_rank, std::cmp::Reverse(candidate.rect.area()))
-                        > (current.z_rank, std::cmp::Reverse(current.rect.area()))
-                }) {
-                    best_window = Some(candidate);
-                }
+            if Self::is_buried_a11y(candidate, best_window) {
                 continue;
             }
             if candidate.sources.has(Sources::A11Y) || candidate.quality >= 0.72 {
@@ -537,11 +570,13 @@ impl RegionDetector {
     /// `self.bounds()`.
     fn parent_of(&self, current: IntRect, x: i32, y: i32) -> IntRect {
         let bounds = self.bounds();
+        let topmost = self.topmost_window_at(x, y);
         let find_parent = |skip_twins: bool| {
             self.candidates
                 .iter()
                 .filter(|c| {
                     c.rect.contains_point(x, y)
+                        && !Self::is_buried_a11y(c, topmost)
                         && c.rect != current
                         && c.rect.contains_rect(current)
                         && (!skip_twins || !is_border_twin(current, c.rect))
@@ -561,11 +596,13 @@ impl RegionDetector {
     /// Largest child of `current` containing `point`, skipping concentric
     /// border twins whenever a genuinely distinct descendant exists.
     fn child_of(&self, current: IntRect, x: i32, y: i32) -> IntRect {
+        let topmost = self.topmost_window_at(x, y);
         let find_child = |skip_twins: bool| {
             self.candidates
                 .iter()
                 .filter(|c| {
                     c.rect.contains_point(x, y)
+                        && !Self::is_buried_a11y(c, topmost)
                         && c.rect != current
                         && current.contains_rect(c.rect)
                         && (!skip_twins || !is_border_twin(current, c.rect))
@@ -1643,9 +1680,16 @@ mod tests {
         // Overlapping point inside buried & foreground must pick foreground by Z-order.
         assert_eq!(detector.region_at(150, 150), foreground);
 
+        // Buried background window's large A11Y container extending beneath a
+        // foreground window must NOT punch through the foreground window.
+        let buried_container = IntRect::new(100, 100, 300, 260);
+        detector.add_a11y_candidates(&[(buried_container, 0.95, (false, 10))]);
+        assert_eq!(detector.region_at(150, 150), foreground);
+        assert_eq!(detector.parent_of(foreground, 150, 150), detector.bounds());
+
         // AT-SPI2 semantic button inside foreground window wins over WINDOW.
         let button = IntRect::new(120, 120, 220, 160);
-        detector.add_a11y_rects(&[button]);
+        detector.add_a11y_candidates(&[(button, 0.97, (true, 50))]);
         assert_eq!(detector.region_at(150, 140), button);
     }
 }

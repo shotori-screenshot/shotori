@@ -1035,4 +1035,58 @@ mod color_surface_tests {
             Some("ctrl-u")
         );
     }
+
+    #[gpui_kit::test]
+    fn capture_page_shows_enable_a11y_button_only_when_enabled_and_bus_disabled(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::platform::a11y::A11yBusStatus;
+
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            gpui_kit::component::init(cx);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut view = SettingsWindow::new(window, cx);
+            view.settings = Settings::default();
+            view.section = Section::Capture;
+            view.capture_page
+                .set_a11y_bus_status_for_test(Some(A11yBusStatus::Disabled));
+            view
+        });
+
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        assert!(
+            cx.debug_bounds("capture-a11y-enable-bus").is_some(),
+            "enable button must appear when a11y_region=true and desktop AT-SPI2 is disabled"
+        );
+
+        // Turning off a11y_region hides the enable button.
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.settings.capture_mut().a11y_region = false;
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+        assert!(cx.debug_bounds("capture-a11y-enable-bus").is_none());
+
+        // Re-enabling a11y_region with bus already Enabled or Unavailable keeps button hidden.
+        for status in [A11yBusStatus::Enabled, A11yBusStatus::Unavailable] {
+            cx.update(|window, cx| {
+                view.update(cx, |this, cx| {
+                    this.settings.capture_mut().a11y_region = true;
+                    this.capture_page.set_a11y_bus_status_for_test(Some(status));
+                    cx.notify();
+                });
+                window.draw(cx).clear(cx);
+            });
+            assert!(
+                cx.debug_bounds("capture-a11y-enable-bus").is_none(),
+                "button must stay hidden when bus status is {status:?}"
+            );
+        }
+    }
 }
