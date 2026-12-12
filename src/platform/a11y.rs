@@ -97,13 +97,23 @@ pub fn enable_a11y_bus() -> Result<(), String> {
 pub fn query_visible_regions(snaps: &[SnapRect]) -> A11yQueryResult {
     #[cfg(target_os = "linux")]
     {
-        linux::query_visible_regions(snaps)
+        query_near_pointer(snaps, &Default::default())
     }
     #[cfg(not(target_os = "linux"))]
     {
         let _ = snaps;
         A11yQueryResult::default()
     }
+}
+
+/// The overlay can supply its first pointer sample while discovery is already
+/// running. Never wait for input: stationary launches may have no sample.
+#[cfg(target_os = "linux")]
+pub fn query_near_pointer(
+    snaps: &[SnapRect],
+    pointer: &std::sync::OnceLock<gpui_kit::Point<Pixels>>,
+) -> A11yQueryResult {
+    linux::query_visible_regions(snaps, pointer)
 }
 
 /// Normalize an application identifier or accessible name for fuzzy fallback
@@ -589,8 +599,8 @@ mod linux {
         Ok(())
     }
 
-    fn connect_a11y_bus() -> (Option<Connection>, A11yBusStatus) {
-        let session = connect_session_bus();
+    fn connect_a11y_bus(deadline: Instant) -> (Option<Connection>, A11yBusStatus) {
+        let session = connect_session_bus().filter(|_| Instant::now() < deadline);
         let bus_status = session
             .as_ref()
             .map(query_bus_status_on)
@@ -599,7 +609,7 @@ mod linux {
             .ok()
             .filter(|s| !s.trim().is_empty())
             .or_else(|| {
-                let session = session.as_ref()?;
+                let session = session.as_ref().filter(|_| Instant::now() < deadline)?;
                 let reply = session
                     .call_method(
                         Some("org.a11y.Bus"),
@@ -611,7 +621,7 @@ mod linux {
                     .ok()?;
                 reply.body().deserialize::<String>().ok()
             });
-        let conn = addr.and_then(|addr| {
+        let conn = addr.filter(|_| Instant::now() < deadline).and_then(|addr| {
             connection::Builder::address(addr.as_str())
                 .ok()?
                 .method_timeout(A11Y_METHOD_TIMEOUT)
@@ -621,8 +631,22 @@ mod linux {
         (conn, bus_status)
     }
 
-    fn dbus_pid(conn: &Connection, bus_name: &str) -> Option<u32> {
-        let reply = conn
+    /// A slow provider may still finish one in-flight call after the deadline.
+    /// Never start another, especially in the per-index GetChildren fallback.
+    struct DiscoveryBus {
+        connection: Connection,
+        deadline: Instant,
+    }
+
+    impl DiscoveryBus {
+        fn ready(&self) -> Option<&Connection> {
+            (Instant::now() < self.deadline).then_some(&self.connection)
+        }
+    }
+
+    fn dbus_pid(bus: &DiscoveryBus, bus_name: &str) -> Option<u32> {
+        let reply = bus
+            .ready()?
             .call_method(
                 Some("org.freedesktop.DBus"),
                 "/org/freedesktop/DBus",
@@ -634,8 +658,9 @@ mod linux {
         reply.body().deserialize::<u32>().ok()
     }
 
-    fn get_accessible_name(conn: &Connection, dest: &str, path: &str) -> Option<String> {
-        let reply = conn
+    fn get_accessible_name(bus: &DiscoveryBus, dest: &str, path: &str) -> Option<String> {
+        let reply = bus
+            .ready()?
             .call_method(
                 Some(dest),
                 path,
@@ -648,7 +673,10 @@ mod linux {
         String::try_from(val).ok()
     }
 
-    fn get_children(conn: &Connection, dest: &str, path: &str) -> Vec<(String, OwnedObjectPath)> {
+    fn get_children(bus: &DiscoveryBus, dest: &str, path: &str) -> Vec<(String, OwnedObjectPath)> {
+        let Some(conn) = bus.ready() else {
+            return Vec::new();
+        };
         if let Ok(reply) = conn.call_method(
             Some(dest),
             path,
@@ -658,6 +686,9 @@ mod linux {
         ) && let Ok(children) = reply.body().deserialize::<Vec<(String, OwnedObjectPath)>>()
         {
             return children;
+        }
+        if bus.ready().is_none() {
+            return Vec::new();
         }
         let Ok(count_reply) = conn.call_method(
             Some(dest),
@@ -676,6 +707,9 @@ mod linux {
             .clamp(0, MAX_CHILDREN_PER_NODE as i32);
         let mut out = Vec::with_capacity(count as usize);
         for i in 0..count {
+            if bus.ready().is_none() {
+                break;
+            }
             if let Ok(child_reply) = conn.call_method(
                 Some(dest),
                 path,
@@ -692,7 +726,10 @@ mod linux {
         out
     }
 
-    fn get_state(conn: &Connection, dest: &str, path: &str) -> Vec<u32> {
+    fn get_state(bus: &DiscoveryBus, dest: &str, path: &str) -> Vec<u32> {
+        let Some(conn) = bus.ready() else {
+            return Vec::new();
+        };
         conn.call_method(
             Some(dest),
             path,
@@ -705,7 +742,8 @@ mod linux {
         .unwrap_or_default()
     }
 
-    fn get_role(conn: &Connection, dest: &str, path: &str) -> u32 {
+    fn get_role(bus: &DiscoveryBus, dest: &str, path: &str) -> u32 {
+        let Some(conn) = bus.ready() else { return 0 };
         conn.call_method(
             Some(dest),
             path,
@@ -719,12 +757,13 @@ mod linux {
     }
 
     fn get_extents(
-        conn: &Connection,
+        bus: &DiscoveryBus,
         dest: &str,
         path: &str,
         coord_type: CoordSpace,
     ) -> Option<(i32, i32, i32, i32)> {
-        let reply = conn
+        let reply = bus
+            .ready()?
             .call_method(
                 Some(dest),
                 path,
@@ -736,12 +775,16 @@ mod linux {
         reply.body().deserialize::<(i32, i32, i32, i32)>().ok()
     }
 
-    pub(super) fn query_visible_regions(snaps: &[SnapRect]) -> A11yQueryResult {
+    pub(super) fn query_visible_regions(
+        snaps: &[SnapRect],
+        pointer: &std::sync::OnceLock<gpui_kit::Point<gpui_kit::Pixels>>,
+    ) -> A11yQueryResult {
         let started = Instant::now();
         if snaps.is_empty() {
             return A11yQueryResult::default();
         }
-        let (conn, bus_status) = connect_a11y_bus();
+        let deadline = started + BUDGET;
+        let (conn, bus_status) = connect_a11y_bus(deadline);
         let Some(conn) = conn else {
             return A11yQueryResult {
                 elapsed_ms: started.elapsed().as_millis() as u64,
@@ -749,7 +792,10 @@ mod linux {
                 ..Default::default()
             };
         };
-        let deadline = started + BUDGET;
+        let conn = DiscoveryBus {
+            connection: conn,
+            deadline,
+        };
 
         let apps = get_children(
             &conn,
@@ -855,7 +901,10 @@ mod linux {
 
         let candidates: Vec<FrameCandidate> =
             live_frames.iter().map(|(_, _, c)| c.clone()).collect();
-        let matched_pairs = match_frames_to_snaps(&candidates, &ordered_snaps);
+        let mut matched_pairs = match_frames_to_snaps(&candidates, &ordered_snaps);
+        if let Some(p) = pointer.get() {
+            matched_pairs.sort_by_key(|&(_, ix)| !ordered_snaps[ix].bounds.contains(p));
+        }
 
         let mut all_regions = Vec::new();
         let mut matched_windows = 0usize;
@@ -888,6 +937,7 @@ mod linux {
 
             let mut raw_regions = Vec::new();
             let mut queue: VecDeque<BfsNode> = VecDeque::new();
+            let mut nearby: VecDeque<BfsNode> = VecDeque::new();
             for (c_bus, c_path) in get_children(&conn, frame_bus, frame_path.as_str())
                 .into_iter()
                 .take(MAX_CHILDREN_PER_NODE)
@@ -907,7 +957,7 @@ mod linux {
                 effective_depth,
                 raw_depth,
                 parent_bounds,
-            }) = queue.pop_front()
+            }) = nearby.pop_front().or_else(|| queue.pop_front())
             {
                 if Instant::now() >= deadline || visited_nodes >= MAX_VISITED_NODES {
                     break;
@@ -961,11 +1011,21 @@ mod linux {
                 );
                 if next_eff <= MAX_EFFECTIVE_DEPTH && next_raw <= MAX_RAW_DEPTH {
                     let child_parent_bounds = global_bounds.or(parent_bounds);
+                    // Keep breadth-first order within each queue. A wide sidebar
+                    // should not exhaust the budget before the hovered pane.
+                    let children = if child_parent_bounds
+                        .zip(pointer.get())
+                        .is_some_and(|(b, p)| b.contains(p))
+                    {
+                        &mut nearby
+                    } else {
+                        &mut queue
+                    };
                     for (c_bus, c_path) in get_children(&conn, &bus, path.as_str())
                         .into_iter()
                         .take(MAX_CHILDREN_PER_NODE)
                     {
-                        queue.push_back(BfsNode {
+                        children.push_back(BfsNode {
                             bus: c_bus,
                             path: c_path,
                             effective_depth: next_eff,

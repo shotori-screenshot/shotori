@@ -107,7 +107,11 @@ impl ScreenshotSession {
     }
 
     fn refresh_stationary_hover(&mut self) {
-        self.cursor_screen = None; // re-pin on the next query
+        // The wheel pins a geometric level even if an incoming detector
+        // merges its edges. Normal pointer movement still releases the pin.
+        if !self.smart_cursor.manual_level() {
+            self.cursor_screen = None;
+        }
         // The outline may light up under a pointer that has not moved
         // since the analysis landed — without this the first hover waits
         // for motion. Only while the session is still in its selection phase.
@@ -117,10 +121,8 @@ impl ScreenshotSession {
             && !self.selection.is_selected()
             && !self.selection.is_editing()
             && !self.annotations.enabled()
-            && let Some(bounds) = self.smart_region_at(global)
-            && Some(bounds) != self.hovered
         {
-            self.hovered = Some(bounds);
+            self.hovered = self.snap_at(global);
         }
     }
 
@@ -189,6 +191,13 @@ impl ScreenshotSession {
 
     fn smart_enabled(&self) -> bool {
         self.smart_pixel_enabled || self.a11y_region_enabled
+    }
+
+    pub(super) fn snap_at(&mut self, global: Point<Pixels>) -> Option<Bounds<Pixels>> {
+        self.smart_region_at(global).or_else(|| {
+            crate::platform::windowsnap::hit_test(&self.snaps, global)
+                .map(|hit| self.snaps[hit].bounds)
+        })
     }
 
     /// Query the smart layer at a global logical point: the hovered

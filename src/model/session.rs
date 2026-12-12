@@ -203,6 +203,7 @@ pub struct ScreenshotSession {
     /// state flip that lands chrome under a "fresh" window shows a
     /// stale cursor until the user wiggles the mouse.
     pointer_global: Option<Point<Pixels>>,
+    first_pointer: Option<Arc<std::sync::OnceLock<Point<Pixels>>>>,
     /// A press that landed on a selectable annotation shape, waiting to
     /// resolve: release without motion CLICKS (select), motion past
     /// CLICK_SLOP converts it into a normal draw stroke starting at the
@@ -260,9 +261,9 @@ pub struct ScreenshotSession {
     a11y_regions: Vec<crate::platform::a11y::A11yRegion>,
     smart_pixel_enabled: bool,
     a11y_region_enabled: bool,
-    /// Press point of the ongoing interaction (global). The click-snap
-    /// hit-tests the PRESS position, not wherever a jittery release lands
-    press: Option<Point<Pixels>>,
+    /// Freeze even a miss at mouse-down. Late detections must never change
+    /// the target between the outline the user clicked and mouse-up.
+    press_snap: Option<Bounds<Pixels>>,
     annotations: crate::annotation::Annotations,
     /// Optional CLI `--tool` armed as soon as the first finalized selection lands.
     pending_tool: Option<crate::annotation::ShapeKind>,
@@ -296,6 +297,7 @@ impl ScreenshotSession {
             selection_gesture: None,
             nudge: None,
             pointer_global: None,
+            first_pointer: None,
             pending_click: None,
             marquee: None,
             moving: None,
@@ -314,7 +316,7 @@ impl ScreenshotSession {
             a11y_regions: Vec::new(),
             smart_pixel_enabled: cfg.smart_region(),
             a11y_region_enabled: cfg.capture().a11y_region,
-            press: None,
+            press_snap: None,
             // Placement behavior (auto-select on draw) comes from the
             // persisted settings, read once per capture — the overlay
             // session is rebuilt for every screenshot, there is no
@@ -551,7 +553,7 @@ impl ScreenshotSession {
             return;
         }
         let global = local + self.screen(name).bounds().origin;
-        self.press = Some(global);
+        self.press_snap = self.snap_at(global);
         self.hovered = None; // the outline steps aside for the real interaction
         self.finish_nudge();
         if let Some(before) = self.selection_snapshot() {
@@ -581,6 +583,11 @@ impl ScreenshotSession {
 
     pub(crate) fn screen_origin(&self, name: &str) -> Point<Pixels> {
         self.screen(name).bounds().origin
+    }
+
+    /// Hand the discovery worker one sample without locking on every motion.
+    pub fn track_first_pointer(&mut self, sample: Arc<std::sync::OnceLock<Point<Pixels>>>) {
+        self.first_pointer = Some(sample);
     }
 
     /// The pointer's last known global position — see the field docs.
@@ -650,20 +657,13 @@ impl ScreenshotSession {
         // smart region or a compositor window sits under the PRESS
         // point, select its rect instead (smart selection / window
         // snapping). A real drag still wins: freehand beats snap.
-        if !self.selection.is_dragging()
-            && !self.selection.is_selected()
-            && let Some(press) = self.press
-        {
-            let snapped = self.smart_region_at(press).or_else(|| {
-                crate::platform::windowsnap::hit_test(&self.snaps, press)
-                    .map(|hit| self.snaps[hit].bounds)
-            });
-            if let Some(bounds) = snapped {
+        if !self.selection.is_dragging() && !self.selection.is_selected() {
+            if let Some(bounds) = self.press_snap {
                 self.selection = Selection::Selected { bounds };
             }
             self.smart_cursor.reset();
         }
-        self.press = None;
+        self.press_snap = None;
         // A fresh drag can finish over the seam on another output — the
         // chrome host must follow the selection there, exactly like an
         // edit-release does (see `follow_selection_host`).
@@ -692,10 +692,7 @@ impl ScreenshotSession {
             return false;
         }
         let global = local + self.screen(name).bounds().origin;
-        let next = self.smart_region_at(global).or_else(|| {
-            crate::platform::windowsnap::hit_test(&self.snaps, global)
-                .map(|hit| self.snaps[hit].bounds)
-        });
+        let next = self.snap_at(global);
         if next == self.hovered {
             return false;
         }
@@ -730,7 +727,7 @@ impl ScreenshotSession {
         if self.cancel_selection_gesture() {
             return;
         }
-        self.press = None;
+        self.press_snap = None;
         self.hovered = None;
         self.smart_cursor.reset();
         self.selection.cancel_drag();
@@ -1882,6 +1879,62 @@ mod tests {
         let b = s.selection().bounds().unwrap();
         assert_eq!(b.origin, point(px(20.), px(30.)));
         assert_eq!(b.size, size(px(80.), px(40.)));
+    }
+
+    fn deliver_button(s: &mut ScreenshotSession) {
+        use crate::platform::a11y::{A11yRegion, A11yRole};
+        s.set_a11y_regions(vec![A11yRegion {
+            bounds: Bounds::new(point(px(40.), px(40.)), size(px(20.), px(20.))),
+            role: A11yRole::Control,
+            depth: 3,
+            z_rank: (true, 1),
+        }]);
+    }
+
+    #[test]
+    fn discovery_gets_only_the_first_global_pointer_sample() {
+        let mut s = session();
+        let sample = Arc::new(std::sync::OnceLock::new());
+        s.track_first_pointer(sample.clone());
+        let first = point(px(10.), px(15.));
+        s.pointer_move("left", first, false);
+        s.pointer_move("right", point(px(60.), px(60.)), false);
+        assert_eq!(sample.get(), Some(&s.to_global("left", first)));
+    }
+
+    #[test]
+    fn late_results_keep_wheel_choice_until_pointer_moves() {
+        let mut s = smart_session();
+        let p = point(px(50.), px(50.));
+        s.pointer_move("right", p, false);
+        assert!(s.smart_step(1));
+        let window = s.hover_bounds("right").unwrap();
+        deliver_button(&mut s);
+        assert_eq!(s.hover_bounds("right"), Some(window));
+        s.begin("right", p);
+        s.end("right", p);
+        assert_eq!(s.selection().bounds(), Some(window));
+    }
+
+    #[test]
+    fn late_results_update_idle_hover_but_never_retarget_a_press() {
+        let p = point(px(50.), px(50.));
+        let mut s = smart_session();
+        s.pointer_move("right", p, false);
+        assert!(s.hover_at("right", p));
+        let region = s.hover_bounds("right").unwrap();
+        s.begin("right", p);
+        deliver_button(&mut s);
+        s.end("right", p);
+        assert_eq!(s.selection().bounds(), Some(region));
+
+        let mut idle = smart_session();
+        idle.pointer_move("right", p, false);
+        deliver_button(&mut idle);
+        assert_eq!(
+            idle.hover_bounds("right").unwrap().size,
+            size(px(20.), px(20.))
+        );
     }
 
     #[test]

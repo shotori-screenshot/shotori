@@ -144,6 +144,8 @@ impl RegionCandidate {
 }
 
 mod edges;
+#[cfg(test)]
+mod evaluation;
 mod image;
 mod proposals;
 
@@ -558,11 +560,49 @@ impl RegionDetector {
                 best_tier2 = Some(candidate);
             }
         }
+        if let Some(inner) = best_tier1
+            && let Some(button) = self.icon_button(inner.rect, best_window)
+        {
+            return button;
+        }
         best_tier1
             .or(best_window)
             .or(best_tier2)
             .map(|c| c.rect)
             .unwrap_or_else(|| self.bounds())
+    }
+
+    /// A centered square glyph can score just as well as the enclosing
+    /// button (Firefox fixture: 0.98 vs 1.00). Promote only a tight, wide
+    /// control on default hover. The wheel can still reach the glyph.
+    fn icon_button(&self, icon: IntRect, top: Option<&RegionCandidate>) -> Option<IntRect> {
+        let side = icon.height();
+        if icon.width().abs_diff(side) > (side / 5) as u32 {
+            return None;
+        }
+        self.candidates.iter().find_map(|candidate| {
+            let outer = candidate.rect;
+            let h = outer.height();
+            let w = outer.width();
+            (candidate.quality >= 0.9
+                && !candidate.sources.has(Sources::WINDOW)
+                && !Self::is_buried_a11y(candidate, top)
+                && outer.contains_rect(icon)
+                && (2 * h..=6 * h).contains(&w)
+                && (h / 3..=h * 4 / 5).contains(&side)
+                && (icon.left - outer.left).abs_diff(outer.right - icon.right) <= (h / 5) as u32
+                && (icon.top - outer.top).abs_diff(outer.bottom - icon.bottom) <= (h / 5) as u32)
+                .then_some(outer)
+        })
+    }
+
+    fn visible_in_hierarchy(candidate: &RegionCandidate, top: Option<&RegionCandidate>) -> bool {
+        // A buried window may geometrically contain a foreground control.
+        // Use the same winner as hover, including its equal-rank tie break.
+        if candidate.sources.has(Sources::WINDOW) {
+            return top.is_some_and(|window| candidate.rect == window.rect);
+        }
+        !Self::is_buried_a11y(candidate, top)
     }
 
     /// Smallest parent of `current` containing `point` that is not a mere
@@ -576,7 +616,7 @@ impl RegionDetector {
                 .iter()
                 .filter(|c| {
                     c.rect.contains_point(x, y)
-                        && !Self::is_buried_a11y(c, topmost)
+                        && Self::visible_in_hierarchy(c, topmost)
                         && c.rect != current
                         && c.rect.contains_rect(current)
                         && (!skip_twins || !is_border_twin(current, c.rect))
@@ -602,7 +642,7 @@ impl RegionDetector {
                 .iter()
                 .filter(|c| {
                     c.rect.contains_point(x, y)
-                        && !Self::is_buried_a11y(c, topmost)
+                        && Self::visible_in_hierarchy(c, topmost)
                         && c.rect != current
                         && current.contains_rect(c.rect)
                         && (!skip_twins || !is_border_twin(current, c.rect))
@@ -1657,6 +1697,34 @@ mod tests {
         let detector = RegionDetector::analyze(&image.data, w as u32, h as u32);
         assert_rect_near(detector.region_at(200, 94), subtle_button, 2);
         assert_rect_near(detector.region_at(450, 94), subtle_input, 2);
+    }
+
+    #[test]
+    fn only_centered_icons_promote_to_compact_buttons_on_hover() {
+        let mut detector = RegionDetector::empty(800, 600);
+        let icon = IntRect::new(182, 112, 218, 148);
+        let button = IntRect::new(110, 100, 290, 160);
+        let side_icon = IntRect::new(120, 112, 156, 148);
+        let panel = IntRect::new(0, 30, 400, 230);
+        let z = (true, 0);
+        detector.add_a11y_candidates(&[(icon, 0.97, z), (panel, 0.95, z)]);
+        assert_eq!(detector.region_at(200, 130), icon);
+        detector.add_a11y_candidates(&[(button, 0.97, z), (side_icon, 0.97, z)]);
+        assert_eq!(detector.region_at(200, 130), button);
+        assert_eq!(detector.child_of(button, 200, 130), icon);
+        assert_eq!(detector.region_at(130, 130), side_icon);
+    }
+
+    #[test]
+    fn wheel_skips_an_occluded_window_in_both_directions() {
+        let mut detector = RegionDetector::empty(1000, 800);
+        let front = IntRect::new(0, 0, 800, 600);
+        let back = IntRect::new(100, 100, 300, 260);
+        let button = IntRect::new(120, 120, 220, 160);
+        detector.add_window_rects_with_z(&[(back, false, 10), (front, true, 50)]);
+        detector.add_a11y_candidates(&[(button, 0.97, (true, 50))]);
+        assert_eq!(detector.parent_of(button, 150, 140), front);
+        assert_eq!(detector.child_of(front, 150, 140), button);
     }
 
     #[test]

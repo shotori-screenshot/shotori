@@ -233,13 +233,16 @@ fn main() {
     // Start AT-SPI2 semantic region discovery on a dedicated OS thread in
     // parallel with GPUI/Vulkan window startup so it never blocks first paint.
     #[cfg(target_os = "linux")]
+    let first_pointer = std::sync::Arc::new(std::sync::OnceLock::new());
+    #[cfg(target_os = "linux")]
     let a11y_rx = if a11y_region_enabled && !snapshot.rects.is_empty() {
         let (tx, rx) = async_channel::bounded(1);
+        let pointer = first_pointer.clone();
         let snaps_for_a11y = snapshot.rects.clone();
         std::thread::Builder::new()
             .name("shotori-a11y".into())
             .spawn(move || {
-                let result = shotori::platform::a11y::query_visible_regions(&snaps_for_a11y);
+                let result = shotori::platform::a11y::query_near_pointer(&snaps_for_a11y, &pointer);
                 drop(tx.send_blocking(result));
             })
             .ok();
@@ -299,10 +302,15 @@ fn main() {
                         .map(|(cap, did)| (std::sync::Arc::new(cap), did))
                         .collect();
                     let session = cx.new(|_| {
-                        shotori::model::session::ScreenshotSession::new(
+                        let mut session = shotori::model::session::ScreenshotSession::new(
                             targets.iter().map(|(cap, _)| cap.clone()).collect(),
                             interactive_snap_rects,
-                        )
+                        );
+                        #[cfg(target_os = "linux")]
+                        if a11y_rx.is_some() {
+                            session.track_first_pointer(first_pointer);
+                        }
+                        session
                     });
                     let caps_for_detect: Vec<std::sync::Arc<shotori::platform::capture::Capture>> =
                         targets.iter().map(|(cap, _)| cap.clone()).collect();

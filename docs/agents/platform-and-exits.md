@@ -66,6 +66,19 @@ per-compositor IPC sockets (`first env var hit wins`):
 
 All backends return `SnapRect` in **desktop-global logical coordinates**.
 
+### Semantic selection (`src/platform/a11y.rs`)
+
+- AT-SPI2 discovery starts before the overlays open. The first global
+  pointer sample is optional. When available, visit its window and the
+  children of containing nodes first, preserving breadth-first order within
+  each queue. Keep compositor stacking order intact for occlusion checks.
+- The 250 ms discovery budget is cooperative. Check it before each D-Bus
+  request, including every indexed child fallback. A call already in flight
+  can finish after the deadline. The 800-node traversal cap is independent.
+- In `model/session/smart.rs`, late results may refine automatic hover.
+  Preserve wheel choices and resolve clicks at mouse-down, including misses.
+  Window candidates in either wheel direction must match the hover winner.
+
 ### Compositor Transparency & Blur Guard (`src/platform/effects.rs`)
 
 - Shared by both regular screen capture (`[capture] disable_transparency = true`, scoped to `AllOutputs`) and scroll capture (`[scroll] transparency_mode` = `auto` | `custom` | `off`, default `auto`, scoped to `ScrollRegion`).
