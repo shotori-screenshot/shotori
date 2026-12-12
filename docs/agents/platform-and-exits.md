@@ -66,12 +66,28 @@ per-compositor IPC sockets (`first env var hit wins`):
 
 All backends return `SnapRect` in **desktop-global logical coordinates**.
 
-### Scroll-Capture Transparency & Blur Guard (`src/platform/scroll_capture/compositor.rs`)
+### Semantic selection (`src/platform/a11y.rs`)
 
-- Controlled by `[scroll] transparency_mode` (`auto` | `custom` | `off`, default `auto`) plus optional `enter_command` / `exit_command`.
-- Held as an RAII `EffectsGuard` inside `platform::scroll_capture::wayland::run` so state is restored as soon as the scroll session ends (Copy, Save, Pin, Cancel, idle timeout, or failure — before a pinned result keeps the process alive or a portal dialog opens).
-- Built-in `auto` mode only touches compositors whose prior state can be restored cleanly: **Hyprland** (`j/getoption` + `keyword` over the shared `windowsnap::hyprland::ipc_request` socket), **niri** (`ToggleWindowRuleOpacity` on matching active-workspace windows, toggled back symmetrically), and **KDE KWin** (session D-Bus `org.kde.KWin /Effects` `isEffectLoaded`/`unloadEffect`/`loadEffect("blur")`).
-- `custom` mode runs user hooks via `/bin/sh -c` with a 3 s timeout and `SHOTORI_SCROLL_OUTPUT` / `SHOTORI_SCROLL_{X,Y,W,H}` env vars.
+- AT-SPI2 discovery starts before the overlays open. The first global
+  pointer sample is optional. When available, visit its window and the
+  children of containing nodes first, preserving breadth-first order within
+  each queue. Keep compositor stacking order intact for occlusion checks.
+- The 250 ms discovery budget is cooperative. Check it before each D-Bus
+  request, including every indexed child fallback. A call already in flight
+  can finish after the deadline. The 800-node traversal cap is independent.
+- In `model/session/smart.rs`, late results may refine automatic hover.
+  Preserve wheel choices and resolve clicks at mouse-down, including misses.
+  Window candidates in either wheel direction must match the hover winner.
+
+### Compositor Transparency & Blur Guard (`src/platform/effects.rs`)
+
+- Shared by both regular screen capture (`[capture] disable_transparency = true`, scoped to `AllOutputs`) and scroll capture (`[scroll] transparency_mode` = `auto` | `custom` | `off`, default `auto`, scoped to `ScrollRegion`).
+- Held as an RAII `EffectsGuard`:
+  - For regular screen capture (`capture_all_outputs_with_effects`), dropped immediately once `capture_all_outputs()` returns (before overlays open, pins stay alive, or long capture starts — preventing niri double-toggles or leaked opaque state).
+  - For scroll capture (`platform::scroll_capture::wayland::run`), kept alive until the scroll session ends (Copy, Save, Pin, Cancel, idle timeout, or failure — before a pinned result keeps the process alive or a portal dialog opens).
+- When `capture.disable_transparency = true`, `Settings::capture_effects_config()` reuses `[scroll]`'s `enter_command` / `exit_command` when `scroll.transparency_mode = "custom"`, and otherwise uses built-in `auto` detection.
+- Built-in `auto` mode only touches compositors whose prior state can be restored cleanly: **Hyprland** (`j/getoption` + `keyword` over the shared `windowsnap::hyprland::ipc_request` socket), **niri** (`ToggleWindowRuleOpacity` on visible active-workspace windows — intersecting the selection for scroll capture or across all outputs for full-screen capture — toggled back symmetrically), and **KDE KWin** (session D-Bus `org.kde.KWin /Effects` `isEffectLoaded`/`unloadEffect`/`loadEffect("blur")`).
+- `custom` mode runs user hooks via `/bin/sh -c` with a 3 s timeout; scroll-capture hooks also receive `SHOTORI_SCROLL_OUTPUT` / `SHOTORI_SCROLL_{X,Y,W,H}` env vars.
 
 ## 4. Selection Exits & Resident Helpers
 

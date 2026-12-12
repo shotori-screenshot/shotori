@@ -181,6 +181,15 @@ cargo test    # unit tests, no compositor needed
 
 Build dependencies, CI checks, code conventions, and the PR checklist live in [CONTRIBUTING.md](CONTRIBUTING.md). Issues, bug reports, and feature ideas are just as valuable as pull requests.
 
+## Acknowledgments
+
+Shotori stands on the shoulders of the open-source ecosystem and draws inspiration from great tools:
+
+- **[mark-shot](https://github.com/jswysnemc/mark-shot)** (`MIT OR Apache-2.0`) — Shotori's initial pixel-based smart region detection pipeline (`src/model/regiondetect`) was ported from mark-shot's `region_detection` module.
+- **[gpui-kit](https://crates.io/crates/gpui-kit)** & **[GPUI](https://www.gpui.rs/)** — GPU-accelerated Rust UI framework and components powering Shotori's overlays, floating pins, and Settings window.
+- **[rapidocr-core](https://crates.io/crates/rapidocr-core)** & **[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)** — offline on-device PP-OCRv5/v6 text recognition engine and models.
+- **[PixPin](https://pixpin.cn/)** — inspiration for Shotori's post-editable annotation toolset and interaction ergonomics.
+
 ## License
 
 [MIT](LICENSE)

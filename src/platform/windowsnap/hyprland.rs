@@ -219,18 +219,29 @@ fn collect(clients: &Value, monitors: &Value) -> Vec<SnapRect> {
                 _ => 0,
             };
             let recency = (u64::from(tier) << 32) | u64::from(focus_rank);
-            Some(SnapRect::from_xywh(
-                x as f32,
-                y as f32,
-                w as f32,
-                h as f32,
-                c.get("class")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                focus_id == Some(0),
-                recency,
-            ))
+            Some(
+                SnapRect::from_xywh(
+                    x as f32,
+                    y as f32,
+                    w as f32,
+                    h as f32,
+                    c.get("class")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    focus_id == Some(0),
+                    recency,
+                )
+                .with_identity(
+                    c.get("pid")
+                        .and_then(Value::as_i64)
+                        .and_then(|p| u32::try_from(p).ok()),
+                    c.get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                ),
+            )
         })
         .collect()
 }
@@ -264,7 +275,7 @@ mod tests {
                  "workspace": {"id": 2, "name": "2"},
                  "at": [10, 20], "size": [940, 1040]},
                 {"class": "firefox", "mapped": true, "visible": true, "monitor": "HDMI-A-1",
-                 "workspace": {"id": 3, "name": "3"},
+                 "workspace": {"id": 3, "name": "3"}, "pid": 4242, "title": "Mozilla Firefox",
                  "at": [1930, 10], "size": [1900, 1060]},
                 {"class": "unmapped", "mapped": false, "visible": false, "monitor": 0,
                  "workspace": {"id": 1, "name": "1"},
@@ -294,6 +305,8 @@ mod tests {
             (10., 20.)
         );
         assert_eq!(rects[1].app_id, "firefox");
+        assert_eq!(rects[1].pid, Some(4242));
+        assert_eq!(rects[1].title, "Mozilla Firefox");
         assert_eq!(f32::from(rects[1].bounds.origin.x), 1930.);
         // legacy schema (no `visible` key) falls back to `mapped`
         assert_eq!(rects[2].app_id, "legacy-no-visible-field");

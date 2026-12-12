@@ -85,9 +85,11 @@ pub(super) struct CapturePageState {
     scroll_transparency_select: Entity<SelectState<SearchableVec<ScrollTransparencyModeItem>>>,
     scroll_enter_cmd_input: Entity<InputState>,
     scroll_exit_cmd_input: Entity<InputState>,
+    a11y_bus_status: Option<crate::platform::a11y::A11yBusStatus>,
+    a11y_bus_busy: bool,
+    a11y_bus_feedback: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
-
 impl CapturePageState {
     pub(super) fn new(
         settings: &Settings,
@@ -275,6 +277,32 @@ impl CapturePageState {
             }
         }));
 
+        #[cfg(not(test))]
+        {
+            let (tx, rx) = async_channel::bounded(1);
+            drop(
+                std::thread::Builder::new()
+                    .name("shotori-a11y-status".into())
+                    .spawn(move || {
+                        if tx
+                            .send_blocking(crate::platform::a11y::query_bus_status())
+                            .is_err()
+                        {
+                            // Settings window closed before the status check returned.
+                        }
+                    }),
+            );
+            cx.spawn(async move |this, cx| {
+                if let Ok(status) = rx.recv().await {
+                    drop(this.update(cx, |this, cx| {
+                        this.capture_page.a11y_bus_status = Some(status);
+                        cx.notify();
+                    }));
+                }
+            })
+            .detach();
+        }
+
         Self {
             size_label_select,
             loupe_zoom_slider,
@@ -284,10 +312,12 @@ impl CapturePageState {
             scroll_transparency_select,
             scroll_enter_cmd_input,
             scroll_exit_cmd_input,
+            a11y_bus_status: None,
+            a11y_bus_busy: false,
+            a11y_bus_feedback: None,
             _subscriptions: subs,
         }
     }
-
     pub(super) fn resync(&self, settings: &Settings, window: &mut Window, cx: &mut App) {
         let cap = settings.capture();
         let size_ix = SizeLabelMode::ALL
@@ -328,9 +358,68 @@ impl CapturePageState {
         self.scroll_exit_cmd_input
             .update(cx, |s, cx| s.set_value(exit_val, window, cx));
     }
+
+    #[cfg(test)]
+    pub(super) fn set_a11y_bus_status_for_test(
+        &mut self,
+        status: Option<crate::platform::a11y::A11yBusStatus>,
+    ) {
+        self.a11y_bus_status = status;
+    }
 }
 
 impl SettingsWindow {
+    fn enable_a11y_bus(&mut self, cx: &mut Context<Self>) {
+        if self.capture_page.a11y_bus_busy {
+            return;
+        }
+        self.capture_page.a11y_bus_busy = true;
+        self.capture_page.a11y_bus_feedback = None;
+        cx.notify();
+
+        let (tx, rx) = async_channel::bounded(1);
+        let spawn_res = std::thread::Builder::new()
+            .name("shotori-a11y-enable".into())
+            .spawn(move || {
+                let res = crate::platform::a11y::enable_a11y_bus();
+                let status = crate::platform::a11y::query_bus_status();
+                drop(tx.send_blocking((res, status)));
+            });
+        if let Err(err) = spawn_res {
+            self.capture_page.a11y_bus_busy = false;
+            self.capture_page.a11y_bus_feedback = Some(
+                crate::i18n::t!(
+                    "settings.capture.a11y_region.enable_failed",
+                    error = err.to_string()
+                )
+                .to_string(),
+            );
+            cx.notify();
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            if let Ok((res, status)) = rx.recv().await {
+                drop(this.update(cx, |this, cx| {
+                    this.capture_page.a11y_bus_busy = false;
+                    this.capture_page.a11y_bus_status = Some(status);
+                    this.capture_page.a11y_bus_feedback = Some(match res {
+                        Ok(()) => {
+                            crate::i18n::t!("settings.capture.a11y_region.enabled_restart_hint")
+                                .to_string()
+                        }
+                        Err(err) => crate::i18n::t!(
+                            "settings.capture.a11y_region.enable_failed",
+                            error = err
+                        )
+                        .to_string(),
+                    });
+                    cx.notify();
+                }));
+            }
+        })
+        .detach();
+    }
+
     fn reset_capture_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.reset_capture_defaults();
         self.capture_page.resync(&self.settings, window, cx);
@@ -340,7 +429,6 @@ impl SettingsWindow {
             self.appearance_apply(cx);
         }
     }
-
     fn bool_capture_switch(
         &self,
         id: &'static str,
@@ -382,6 +470,62 @@ impl SettingsWindow {
             cx,
             |s, v| s.set_smart_region(v),
         );
+        let a11y_region = self.bool_capture_switch(
+            "capture-a11y-region",
+            cap.a11y_region,
+            "settings.capture.a11y_region.title",
+            window,
+            cx,
+            |s, v| s.capture_mut().a11y_region = v,
+        );
+        let a11y_region_desc = cap
+            .a11y_region
+            .then(|| {
+                if let Some(feedback) = &self.capture_page.a11y_bus_feedback {
+                    return Some(feedback.clone());
+                }
+                match self.capture_page.a11y_bus_status {
+                    Some(crate::platform::a11y::A11yBusStatus::Enabled) => Some(
+                        crate::i18n::t!("settings.capture.a11y_region.status_enabled").to_string(),
+                    ),
+                    Some(crate::platform::a11y::A11yBusStatus::Disabled) => Some(
+                        crate::i18n::t!("settings.capture.a11y_region.status_disabled").to_string(),
+                    ),
+                    Some(crate::platform::a11y::A11yBusStatus::Unavailable) => Some(
+                        crate::i18n::t!("settings.capture.a11y_region.status_unavailable")
+                            .to_string(),
+                    ),
+                    None => None,
+                }
+            })
+            .flatten();
+        let a11y_region_control = if cap.a11y_region
+            && self.capture_page.a11y_bus_status
+                == Some(crate::platform::a11y::A11yBusStatus::Disabled)
+        {
+            let entity = cx.entity();
+            let enable_btn = super::layout::action_button(
+                cx,
+                "capture-a11y-enable-bus",
+                crate::i18n::t!("settings.capture.a11y_region.enable_bus").to_string(),
+                move |_, _, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.enable_a11y_bus(cx);
+                    });
+                },
+            )
+            .debug_selector(|| "capture-a11y-enable-bus".into())
+            .disabled(self.capture_page.a11y_bus_busy);
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(enable_btn)
+                .child(a11y_region)
+                .into_any_element()
+        } else {
+            a11y_region.into_any_element()
+        };
         let window_snap = self.bool_capture_switch(
             "capture-window-snap",
             cap.window_snap,
@@ -390,6 +534,29 @@ impl SettingsWindow {
             cx,
             |s, v| s.capture_mut().window_snap = v,
         );
+        let disable_transparency = self.bool_capture_switch(
+            "capture-disable-transparency",
+            cap.disable_transparency,
+            "settings.capture.disable_transparency.title",
+            window,
+            cx,
+            |s, v| s.capture_mut().disable_transparency = v,
+        );
+        let disable_transparency_desc = cap.disable_transparency.then(|| {
+            if self.settings.scroll().transparency_mode == ScrollTransparencyMode::Custom {
+                crate::i18n::t!("settings.capture.disable_transparency.custom").to_string()
+            } else {
+                match crate::platform::effects::detected_builtin_compositor() {
+                    Some(compositor) => crate::i18n::t!(
+                        "settings.scroll.transparency.detected",
+                        compositor = compositor
+                    )
+                    .to_string(),
+                    None => crate::i18n::t!("settings.capture.disable_transparency.unsupported")
+                        .to_string(),
+                }
+            }
+        });
         let crosshair = self.bool_capture_switch(
             "capture-crosshair",
             cap.crosshair,
@@ -487,10 +654,24 @@ impl SettingsWindow {
                     ),
                     super::layout::compact_row(
                         cx,
+                        crate::i18n::t!("settings.capture.a11y_region.title").to_string(),
+                        Some("settings.capture.a11y_region.body"),
+                        a11y_region_desc,
+                        a11y_region_control,
+                    ),
+                    super::layout::compact_row(
+                        cx,
                         crate::i18n::t!("settings.capture.window_snap.title").to_string(),
                         Some("settings.capture.window_snap.body"),
                         None,
                         window_snap,
+                    ),
+                    super::layout::compact_row(
+                        cx,
+                        crate::i18n::t!("settings.capture.disable_transparency.title").to_string(),
+                        Some("settings.capture.disable_transparency.body"),
+                        disable_transparency_desc,
+                        disable_transparency,
                     ),
                     super::layout::compact_row(
                         cx,
@@ -606,7 +787,7 @@ impl SettingsWindow {
         let scroll = self.settings.scroll();
         let transparency_desc =
             (scroll.transparency_mode == ScrollTransparencyMode::Auto).then(|| {
-                match crate::platform::scroll_capture::detected_builtin_compositor() {
+                match crate::platform::effects::detected_builtin_compositor() {
                     Some(compositor) => crate::i18n::t!(
                         "settings.scroll.transparency.detected",
                         compositor = compositor

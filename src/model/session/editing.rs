@@ -65,7 +65,7 @@ impl ScreenshotSession {
         };
         self.active_output = before.output;
         self.toolbar_pos = before.toolbar;
-        self.press = None;
+        self.press_snap = None;
         self.hovered = None;
         self.smart_cursor.reset();
         true

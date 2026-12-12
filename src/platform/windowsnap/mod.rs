@@ -48,7 +48,13 @@ use gpui_kit::*;
 #[derive(Clone, Debug, PartialEq)]
 pub struct SnapRect {
     pub(crate) bounds: Bounds<Pixels>,
+    /// Full unclipped window bounds in global logical space before clamping to
+    /// the visible output viewport (differs from `bounds` on partially scrolled
+    /// niri columns so AT-SPI2 window-relative origins stay aligned).
+    pub(crate) unclipped_bounds: Bounds<Pixels>,
     pub(crate) app_id: String,
+    pub(crate) pid: Option<u32>,
+    pub(crate) title: String,
     pub(crate) focused: bool,
     /// Stacking / focus-recency tiebreaker (millisecond focus timestamp on
     /// niri, layer + MRU focus rank on sway and Hyprland; 0 when absent).
@@ -69,15 +75,37 @@ impl SnapRect {
         focused: bool,
         recency: u64,
     ) -> Self {
+        let bounds = Bounds {
+            origin: point(px(x), px(y)),
+            size: size(px(w), px(h)),
+        };
         Self {
-            bounds: Bounds {
-                origin: point(px(x), px(y)),
-                size: size(px(w), px(h)),
-            },
+            bounds,
+            unclipped_bounds: bounds,
             app_id,
+            pid: None,
+            title: String::new(),
             focused,
             recency,
         }
+    }
+
+    /// Preserve the compositor's full unclipped window rect when `bounds` was
+    /// clamped to an output viewport (e.g. a partially scrolled niri tile).
+    pub(crate) fn with_unclipped_bounds(mut self, x: f32, y: f32, w: f32, h: f32) -> Self {
+        self.unclipped_bounds = Bounds {
+            origin: point(px(x), px(y)),
+            size: size(px(w), px(h)),
+        };
+        self
+    }
+
+    /// Attach compositor-reported process ID and window title for
+    /// downstream AT-SPI2 window anchoring.
+    pub(crate) fn with_identity(mut self, pid: Option<u32>, title: String) -> Self {
+        self.pid = pid;
+        self.title = title;
+        self
     }
 }
 
@@ -188,15 +216,7 @@ mod tests {
     use gpui_kit::{Bounds, Pixels, Point, point, px, size};
 
     fn rect(x: f32, y: f32, w: f32, h: f32, focused: bool, recency: u64) -> SnapRect {
-        SnapRect {
-            bounds: Bounds {
-                origin: point(px(x), px(y)),
-                size: size(px(w), px(h)),
-            },
-            app_id: String::new(),
-            focused,
-            recency,
-        }
+        SnapRect::from_xywh(x, y, w, h, String::new(), focused, recency)
     }
 
     fn at(x: f32, y: f32) -> Point<Pixels> {

@@ -112,17 +112,24 @@ fn assemble(
             if x1 <= x0 || y1 <= y0 {
                 return None;
             }
-            Some(SnapRect::from_xywh(
-                x0,
-                y0,
-                x1 - x0,
-                y1 - y0,
-                w.app_id.clone().unwrap_or_default(),
-                w.is_focused,
-                w.focus_timestamp
-                    .map(|t| t.secs * 1_000 + u64::from(t.nanos) / 1_000_000)
-                    .unwrap_or(0),
-            ))
+            Some(
+                SnapRect::from_xywh(
+                    x0,
+                    y0,
+                    x1 - x0,
+                    y1 - y0,
+                    w.app_id.clone().unwrap_or_default(),
+                    w.is_focused,
+                    w.focus_timestamp
+                        .map(|t| t.secs * 1_000 + u64::from(t.nanos) / 1_000_000)
+                        .unwrap_or(0),
+                )
+                .with_unclipped_bounds(raw_x, raw_y, ww as f32, wh as f32)
+                .with_identity(
+                    w.pid.and_then(|p| u32::try_from(p).ok()),
+                    w.title.clone().unwrap_or_default(),
+                ),
+            )
         })
         .collect()
 }
@@ -240,6 +247,10 @@ mod tests {
         );
         assert!(float.focused);
         assert_eq!(float.app_id, "clash-verge");
+        assert_eq!(float.pid, Some(1));
+        assert_eq!(float.title, "float");
+        assert_eq!(zen.pid, Some(1));
+        assert_eq!(zen.title, "Releases");
     }
 
     #[test]

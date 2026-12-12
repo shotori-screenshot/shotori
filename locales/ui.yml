@@ -738,6 +738,31 @@ settings:
       scroll:
         en: Long screenshot
         zh-CN: 长截图
+    a11y_region:
+      title:
+        en: Accessibility UI snapping (AT-SPI2)
+        zh-CN: 无障碍控件选区 (AT-SPI2)
+      body:
+        en: Query Firefox and native app accessibility trees for accurate UI/DOM element bounds
+        zh-CN: 通过 AT-SPI2 读取 Firefox 与桌面应用控件树，精准高亮网页元素与界面控件
+      status_enabled:
+        en: Desktop AT-SPI2 bus is enabled
+        zh-CN: 系统无障碍总线 (AT-SPI2) 已启用
+      status_disabled:
+        en: Desktop AT-SPI2 bus is off — browsers and most apps will not expose widget trees until enabled
+        zh-CN: 系统无障碍总线未启用，浏览器与多数桌面应用不会暴露控件树
+      status_unavailable:
+        en: AT-SPI2 accessibility bus was not detected in this session
+        zh-CN: 当前会话未检测到 AT-SPI2 无障碍服务
+      enable_bus:
+        en: Enable AT-SPI2
+        zh-CN: 启用无障碍总线
+      enabled_restart_hint:
+        en: Desktop AT-SPI2 bus enabled — restart already-open browsers or apps to expose their UI trees
+        zh-CN: 已启用系统无障碍总线，重启已打开的浏览器或应用后即可识别其控件树
+      enable_failed:
+        en: "Could not enable desktop AT-SPI2 bus: %{error}"
+        zh-CN: "无法启用系统无障碍总线：%{error}"
     window_snap:
       title:
         en: Window snapping
@@ -745,6 +770,19 @@ settings:
       body:
         en: Detect open windows on niri, sway and Hyprland for one-click region selection
         zh-CN: 在 niri、sway 与 Hyprland 下检测窗口轮廓，支持悬停高亮与单击选中
+    disable_transparency:
+      title:
+        en: Disable transparency & blur
+        zh-CN: 截图时关闭窗口透明与模糊
+      body:
+        en: Temporarily turn off translucent or blurred window backgrounds while capturing the screen, then restore them immediately. Built-in auto mode supports Hyprland, niri and KDE KWin; when Long screenshot is set to Custom commands, those commands are reused here.
+        zh-CN: 抓取屏幕画面时临时关闭窗口透明与背景模糊，截取完成后立即恢复。内置自动模式支持 Hyprland、niri 与 KDE KWin；若下方「长截图」选择了「自定义命令」，将复用其中的开始与恢复命令。
+      custom:
+        en: Reusing custom commands configured under Long screenshot
+        zh-CN: 复用「长截图」中配置的自定义命令
+      unsupported:
+        en: No built-in compositor detected — set Long screenshot transparency to Custom commands to configure hooks
+        zh-CN: 未检测到内置支持的合成器，可将下方「长截图」中的关闭透明切换为「自定义命令」以配置脚本
     crosshair:
       title:
         en: Alignment crosshairs

@@ -411,7 +411,11 @@ impl ScreenshotSession {
         if self.blocked {
             return false;
         }
-        self.pointer_global = Some(self.to_global(name, local));
+        let global = self.to_global(name, local);
+        self.pointer_global = Some(global);
+        if let Some(sample) = self.first_pointer.take() {
+            sample.get_or_init(|| global);
+        }
         if self.marquee.is_some() {
             let p = self.to_global(name, local);
             let Some(selection) = self.selection.bounds() else {
@@ -641,7 +645,7 @@ impl ScreenshotSession {
             self.pointer_move_with(name, local, square, alt);
             self.selection.end_edit();
             self.follow_selection_host();
-            self.press = None;
+            self.press_snap = None;
             self.commit_selection_gesture();
         } else {
             self.end(name, local);

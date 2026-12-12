@@ -1,13 +1,13 @@
-//! Temporary compositor transparency & blur guard for long screenshots.
+//! Temporary compositor transparency & blur guard for captures and long screenshots.
 //!
 //! Semi-transparent and blurred windows leave the stationary wallpaper or
-//! underlying window visible while the foreground scrolls, which pulls the
-//! stitcher toward `dy = 0` or smears background bands across the result.
+//! underlying window visible behind foreground content (which confuses the
+//! scroll stitcher or leaks backdrop into static screenshots when
+//! `[capture] disable_transparency = true`).
 //!
-//! [`EffectsGuard::enter`] runs right before the seed frame is captured and
-//! its [`Drop`] restores state immediately when the scroll session ends
-//! (Copy, Save, Pin, Cancel, idle timeout, or failure — before a pinned
-//! result keeps the process alive or a portal save dialog opens).
+//! [`EffectsGuard::enter`] runs right before capturing and its [`Drop`]
+//! restores state immediately when the capture or scroll session ends
+//! (before overlays open, pins stay alive, or a portal save dialog opens).
 //!
 //! Built-in `Auto` mode only touches compositors whose prior state can be
 //! restored cleanly:
@@ -15,9 +15,11 @@
 //!   `decoration:blur:enabled` and `decoration:{active,inactive,fullscreen}_opacity`,
 //!   sets only the modified options to opaque/unblurred, and restores the exact
 //!   original values on drop.
-//! - **niri** (`NIRI_SOCKET`): toggles `ToggleWindowRuleOpacity` on window(s)
-//!   overlapping the capture rect (falling back to unpositioned active-workspace
-//!   windows on niri ≤ 26.04) and toggles the exact same window IDs back on drop.
+//! - **niri** (`NIRI_SOCKET`): toggles `ToggleWindowRuleOpacity` on visible
+//!   active-workspace windows (scoped to the capture rect for scroll capture,
+//!   or across all outputs for full-screen capture; falling back to unpositioned
+//!   active-workspace windows on niri ≤ 26.04) and toggles the exact same
+//!   window IDs back on drop.
 //! - **KDE KWin** (session D-Bus `org.kde.KWin /Effects`): if `blur` is loaded,
 //!   unloads it for the capture and reloads it on drop.
 //!
@@ -34,31 +36,99 @@ use std::time::{Duration, Instant};
 use niri_ipc::{Action, Output, Reply, Request, Response, Window, Workspace};
 use serde_json::Value;
 
-use super::ScrollEffectsConfig;
-use crate::model::session::ScrollRect;
-use crate::model::settings::ScrollTransparencyMode;
+/// Repaint grace period after compositor effects are modified so the
+/// compositor renders opaque windows before screencopy grabs a frame.
+pub const EFFECTS_SETTLE_DELAY: Duration = Duration::from_millis(120);
 
 /// Hard wall-clock cap for custom shell enter/exit commands so a hung user
-/// hook never freezes scroll capture startup or exit.
+/// hook never freezes capture startup or exit.
 const CUSTOM_CMD_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Hard cap for KWin D-Bus calls (matches `windowsnap`'s 1 s IPC ceiling).
 const DBUS_TIMEOUT: Duration = Duration::from_secs(1);
 
+/// How Shotori disables compositor window transparency and background blur.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum EffectsMode {
+    /// Automatically disable and restore transparency/blur on supported
+    /// compositors (Hyprland IPC, niri IPC, KDE KWin D-Bus).
+    Auto,
+    /// Execute user-configured shell commands on capture start and end.
+    Custom,
+    /// Leave compositor transparency and blur untouched.
+    #[default]
+    Off,
+}
+
+/// Platform-level transparency/blur guard configuration.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct EffectsConfig {
+    pub mode: EffectsMode,
+    pub enter_command: Option<String>,
+    pub exit_command: Option<String>,
+}
+
+impl EffectsConfig {
+    /// Disabled configuration (no compositor IPC or shell hooks run).
+    pub const fn off() -> Self {
+        Self {
+            mode: EffectsMode::Off,
+            enter_command: None,
+            exit_command: None,
+        }
+    }
+}
+
+/// Output-local logical region passed for scroll-capture scoping and custom
+/// `SHOTORI_SCROLL_*` hook variables.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CaptureRegion {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// Whether the effects guard covers all outputs (one-shot capture) or a
+/// single scroll-capture selection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EffectsScope {
+    AllOutputs,
+    ScrollRegion { output: String, rect: CaptureRegion },
+}
+
+impl EffectsScope {
+    fn log_tag(&self) -> &'static str {
+        match self {
+            Self::AllOutputs => "capture",
+            Self::ScrollRegion { .. } => "scroll",
+        }
+    }
+}
+
 /// Environment variables passed to custom enter/exit shell commands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CommandEnv {
-    output: String,
-    rect: ScrollRect,
+    scroll_region: Option<(String, CaptureRegion)>,
 }
 
 impl CommandEnv {
+    fn from_scope(scope: &EffectsScope) -> Self {
+        let scroll_region = match scope {
+            EffectsScope::AllOutputs => None,
+            EffectsScope::ScrollRegion { output, rect } => Some((output.clone(), *rect)),
+        };
+        Self { scroll_region }
+    }
+
     fn apply(&self, cmd: &mut Command) {
-        cmd.env("SHOTORI_SCROLL_OUTPUT", &self.output)
-            .env("SHOTORI_SCROLL_X", self.rect.x.to_string())
-            .env("SHOTORI_SCROLL_Y", self.rect.y.to_string())
-            .env("SHOTORI_SCROLL_W", self.rect.width.to_string())
-            .env("SHOTORI_SCROLL_H", self.rect.height.to_string());
+        if let Some((output, rect)) = &self.scroll_region {
+            cmd.env("SHOTORI_SCROLL_OUTPUT", output)
+                .env("SHOTORI_SCROLL_X", rect.x.to_string())
+                .env("SHOTORI_SCROLL_Y", rect.y.to_string())
+                .env("SHOTORI_SCROLL_W", rect.width.to_string())
+                .env("SHOTORI_SCROLL_H", rect.height.to_string());
+        }
     }
 }
 
@@ -101,7 +171,7 @@ fn is_kde_session(
     current_desktop.is_some_and(mentions_kde) || session_desktop.is_some_and(mentions_kde)
 }
 
-/// What [`EffectsGuard::restore`] must undo when the scroll session ends.
+/// What [`EffectsGuard::restore`] must undo when the capture or scroll session ends.
 enum RestoreAction {
     Hyprland(Vec<(&'static str, String)>),
     Niri(Vec<u64>),
@@ -109,13 +179,14 @@ enum RestoreAction {
     Custom { command: String, env: CommandEnv },
 }
 
-/// RAII guard for compositor effects modified during a scroll session.
+/// RAII guard for compositor effects modified during capture or scroll capture.
 /// Dropping restores the original state at most once.
-pub(super) struct EffectsGuard {
+pub struct EffectsGuard {
     /// True when enter actually changed compositor state or ran a start
-    /// command, signalling that the engine should give the compositor a short
-    /// repaint beat before grabbing the seed frame.
+    /// command, signalling that the caller should wait a short repaint beat
+    /// before grabbing a frame.
     entered: bool,
+    tag: &'static str,
     restore: Option<RestoreAction>,
 }
 
@@ -123,25 +194,25 @@ impl EffectsGuard {
     fn noop() -> Self {
         Self {
             entered: false,
+            tag: "",
             restore: None,
         }
     }
 
     /// True if `enter` changed compositor effects or ran an enter command.
-    pub(super) fn is_active(&self) -> bool {
+    pub fn is_active(&self) -> bool {
         self.entered
     }
 
-    /// Apply the configured transparency/blur guard before capturing frame #1.
-    /// Never fails the scroll session: IPC or command errors log to stderr and
+    /// Apply the configured transparency/blur guard before capturing.
+    /// Never fails the capture: IPC or command errors log to stderr and
     /// degrade to a no-op.
-    pub(super) fn enter(output: &str, rect: ScrollRect, config: &ScrollEffectsConfig) -> Self {
+    pub fn enter(scope: &EffectsScope, config: &EffectsConfig) -> Self {
         match config.mode {
-            ScrollTransparencyMode::Off => Self::noop(),
-            ScrollTransparencyMode::Auto => enter_auto(output, rect),
-            ScrollTransparencyMode::Custom => enter_custom(
-                output,
-                rect,
+            EffectsMode::Off => Self::noop(),
+            EffectsMode::Auto => enter_auto(scope),
+            EffectsMode::Custom => enter_custom(
+                scope,
                 config.enter_command.as_deref(),
                 config.exit_command.as_deref(),
             ),
@@ -149,16 +220,17 @@ impl EffectsGuard {
     }
 
     /// Undo any effects applied on [`Self::enter`]. Idempotent.
-    pub(super) fn restore(&mut self) {
+    pub fn restore(&mut self) {
         let Some(action) = self.restore.take() else {
             return;
         };
+        let tag = self.tag;
         match action {
-            RestoreAction::Hyprland(pairs) => restore_hyprland(&pairs),
-            RestoreAction::Niri(ids) => restore_niri(&ids),
-            RestoreAction::KWinBlur => restore_kwin_blur(),
+            RestoreAction::Hyprland(pairs) => restore_hyprland(tag, &pairs),
+            RestoreAction::Niri(ids) => restore_niri(tag, &ids),
+            RestoreAction::KWinBlur => restore_kwin_blur(tag),
             RestoreAction::Custom { command, env } => {
-                run_shell_command("exit", &command, &env, CUSTOM_CMD_TIMEOUT);
+                run_shell_command(tag, "exit", &command, &env, CUSTOM_CMD_TIMEOUT);
             }
         }
     }
@@ -172,15 +244,16 @@ impl Drop for EffectsGuard {
 
 // ── Auto dispatch ────────────────────────────────────────────────────
 
-fn enter_auto(output: &str, rect: ScrollRect) -> EffectsGuard {
+fn enter_auto(scope: &EffectsScope) -> EffectsGuard {
+    let tag = scope.log_tag();
     if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-        return enter_hyprland();
+        return enter_hyprland(tag);
     }
     if std::env::var_os(niri_ipc::socket::SOCKET_PATH_ENV).is_some() {
-        return enter_niri(output, rect);
+        return enter_niri(scope);
     }
     if is_kde_session_env() {
-        return enter_kwin_blur();
+        return enter_kwin_blur(tag);
     }
     EffectsGuard::noop()
 }
@@ -238,7 +311,7 @@ fn hyprland_keyword_ok(reply: &str) -> bool {
     !trimmed.is_empty() && !trimmed.to_ascii_lowercase().contains("err")
 }
 
-fn enter_hyprland() -> EffectsGuard {
+fn enter_hyprland(tag: &'static str) -> EffectsGuard {
     use crate::platform::windowsnap::hyprland::ipc_request;
 
     let blur = ipc_request(&format!("j/getoption {HYPR_BLUR}"))
@@ -267,7 +340,7 @@ fn enter_hyprland() -> EffectsGuard {
             }
             other => {
                 eprintln!(
-                    "[shotori] scroll: Hyprland `keyword {opt} {disable_val}` did not succeed ({other:?})"
+                    "[shotori] {tag}: Hyprland `keyword {opt} {disable_val}` did not succeed ({other:?})"
                 );
             }
         }
@@ -276,27 +349,28 @@ fn enter_hyprland() -> EffectsGuard {
         return EffectsGuard::noop();
     }
     println!(
-        "[shotori] scroll: temporarily disabled Hyprland transparency/blur ({} option(s))",
+        "[shotori] {tag}: temporarily disabled Hyprland transparency/blur ({} option(s))",
         applied.len()
     );
     EffectsGuard {
         entered: true,
+        tag,
         restore: Some(RestoreAction::Hyprland(applied)),
     }
 }
 
-fn restore_hyprland(pairs: &[(&'static str, String)]) {
+fn restore_hyprland(tag: &'static str, pairs: &[(&'static str, String)]) {
     use crate::platform::windowsnap::hyprland::ipc_request;
 
     for (opt, orig_val) in pairs {
         if let Some(reply) = ipc_request(&format!("keyword {opt} {orig_val}")) {
             if !hyprland_keyword_ok(&reply) {
                 eprintln!(
-                    "[shotori] scroll: Hyprland restore `keyword {opt} {orig_val}` replied {reply:?}"
+                    "[shotori] {tag}: Hyprland restore `keyword {opt} {orig_val}` replied {reply:?}"
                 );
             }
         } else {
-            eprintln!("[shotori] scroll: Hyprland restore `keyword {opt} {orig_val}` failed");
+            eprintln!("[shotori] {tag}: Hyprland restore `keyword {opt} {orig_val}` failed");
         }
     }
 }
@@ -324,6 +398,46 @@ fn niri_send(socket: &mut BufReader<UnixStream>, request: Request) -> Option<Rep
     serde_json::from_str(&buf).ok()
 }
 
+fn niri_output_logical_bounds(
+    outputs: &HashMap<String, Output>,
+    output_name: &str,
+) -> Option<(f64, f64)> {
+    outputs
+        .get(output_name)
+        .and_then(|o| o.logical)
+        .map(|l| (l.width as f64, l.height as f64))
+}
+
+/// Visible output-local bounds `(x0, y0, x1, y1)` for a positioned niri window,
+/// clipped to `output_bounds` when known. Returns `None` when the window is
+/// unpositioned (`tile_pos_in_workspace_view == None`), degenerate, or scrolled
+/// completely off-screen.
+fn niri_window_visible_rect(
+    w: &Window,
+    output_bounds: Option<(f64, f64)>,
+) -> Option<(f64, f64, f64, f64)> {
+    let layout = &w.layout;
+    let (vx, vy) = layout.tile_pos_in_workspace_view?;
+    let (ww, wh) = layout.window_size;
+    if ww <= 0 || wh <= 0 {
+        return None;
+    }
+    let raw_x0 = vx + layout.window_offset_in_tile.0;
+    let raw_y0 = vy + layout.window_offset_in_tile.1;
+    let raw_x1 = raw_x0 + f64::from(ww);
+    let raw_y1 = raw_y0 + f64::from(wh);
+    let (x0, y0, x1, y1) = match output_bounds {
+        Some((ow, oh)) => (
+            raw_x0.max(0.0),
+            raw_y0.max(0.0),
+            raw_x1.min(ow),
+            raw_y1.min(oh),
+        ),
+        None => (raw_x0, raw_y0, raw_x1, raw_y1),
+    };
+    (x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1))
+}
+
 /// Choose which niri window IDs on `output_name`'s active workspace should have
 /// `ToggleWindowRuleOpacity` toggled for `rect` (output-local logical px).
 ///
@@ -340,7 +454,7 @@ fn select_niri_window_ids(
     workspaces: &[Workspace],
     outputs: &HashMap<String, Output>,
     output_name: &str,
-    rect: ScrollRect,
+    rect: CaptureRegion,
 ) -> Vec<u64> {
     let active_ws_ids: Vec<u64> = workspaces
         .iter()
@@ -350,10 +464,7 @@ fn select_niri_window_ids(
     if active_ws_ids.is_empty() {
         return Vec::new();
     }
-    let output_bounds = outputs
-        .get(output_name)
-        .and_then(|o| o.logical)
-        .map(|l| (l.width as f64, l.height as f64));
+    let output_bounds = niri_output_logical_bounds(outputs, output_name);
 
     let rx0 = f64::from(rect.x);
     let ry0 = f64::from(rect.y);
@@ -370,26 +481,13 @@ fn select_niri_window_ids(
         if !active_ws_ids.contains(&ws_id) {
             continue;
         }
-        let layout = &w.layout;
-        if let Some((vx, vy)) = layout.tile_pos_in_workspace_view {
-            let (ww, wh) = layout.window_size;
-            if ww <= 0 || wh <= 0 {
-                continue;
-            }
-            let raw_x0 = vx + layout.window_offset_in_tile.0;
-            let raw_y0 = vy + layout.window_offset_in_tile.1;
-            let raw_x1 = raw_x0 + f64::from(ww);
-            let raw_y1 = raw_y0 + f64::from(wh);
-            let (x0, y0, x1, y1) = match output_bounds {
-                Some((ow, oh)) => (
-                    raw_x0.max(0.0),
-                    raw_y0.max(0.0),
-                    raw_x1.min(ow),
-                    raw_y1.min(oh),
-                ),
-                None => (raw_x0, raw_y0, raw_x1, raw_y1),
-            };
-            if x1 > x0 && y1 > y0 && x0 < rx1 && x1 > rx0 && y0 < ry1 && y1 > ry0 {
+        if w.layout.tile_pos_in_workspace_view.is_some() {
+            if let Some((x0, y0, x1, y1)) = niri_window_visible_rect(w, output_bounds)
+                && x0 < rx1
+                && x1 > rx0
+                && y0 < ry1
+                && y1 > ry0
+            {
                 intersecting.push(w.id);
             }
         } else {
@@ -404,7 +502,53 @@ fn select_niri_window_ids(
     }
 }
 
-fn enter_niri(output: &str, rect: ScrollRect) -> EffectsGuard {
+/// Choose which niri window IDs across ALL outputs' active workspaces should
+/// have `ToggleWindowRuleOpacity` toggled for a full-desktop screenshot.
+///
+/// Includes visible positioned tiled/floating windows (skipping scrolled-away
+/// off-screen columns) as well as unpositioned active-workspace windows on
+/// legacy niri ≤ 26.04.
+fn select_niri_window_ids_all_outputs(
+    windows: &[Window],
+    workspaces: &[Workspace],
+    outputs: &HashMap<String, Output>,
+) -> Vec<u64> {
+    let active_ws_bounds: HashMap<u64, Option<(f64, f64)>> = workspaces
+        .iter()
+        .filter(|ws| ws.is_active)
+        .map(|ws| {
+            let bounds = ws
+                .output
+                .as_deref()
+                .and_then(|name| niri_output_logical_bounds(outputs, name));
+            (ws.id, bounds)
+        })
+        .collect();
+    if active_ws_bounds.is_empty() {
+        return Vec::new();
+    }
+
+    let mut ids = Vec::new();
+    for w in windows {
+        let Some(ws_id) = w.workspace_id else {
+            continue;
+        };
+        let Some(&output_bounds) = active_ws_bounds.get(&ws_id) else {
+            continue;
+        };
+        if w.layout.tile_pos_in_workspace_view.is_some() {
+            if niri_window_visible_rect(w, output_bounds).is_some() {
+                ids.push(w.id);
+            }
+        } else {
+            ids.push(w.id);
+        }
+    }
+    ids
+}
+
+fn enter_niri(scope: &EffectsScope) -> EffectsGuard {
+    let tag = scope.log_tag();
     let Some(mut socket) = connect_niri() else {
         return EffectsGuard::noop();
     };
@@ -421,7 +565,14 @@ fn enter_niri(output: &str, rect: ScrollRect) -> EffectsGuard {
         _ => return EffectsGuard::noop(),
     };
 
-    let targets = select_niri_window_ids(&windows, &workspaces, &outputs, output, rect);
+    let targets = match scope {
+        EffectsScope::AllOutputs => {
+            select_niri_window_ids_all_outputs(&windows, &workspaces, &outputs)
+        }
+        EffectsScope::ScrollRegion { output, rect } => {
+            select_niri_window_ids(&windows, &workspaces, &outputs, output, *rect)
+        }
+    };
     if targets.is_empty() {
         return EffectsGuard::noop();
     }
@@ -435,7 +586,7 @@ fn enter_niri(output: &str, rect: ScrollRect) -> EffectsGuard {
             Some(Reply::Ok(_)) => toggled.push(id),
             other => {
                 eprintln!(
-                    "[shotori] scroll: niri ToggleWindowRuleOpacity(id={id}) failed: {other:?}"
+                    "[shotori] {tag}: niri ToggleWindowRuleOpacity(id={id}) failed: {other:?}"
                 );
             }
         }
@@ -444,18 +595,19 @@ fn enter_niri(output: &str, rect: ScrollRect) -> EffectsGuard {
         return EffectsGuard::noop();
     }
     println!(
-        "[shotori] scroll: toggled niri window-rule opacity for {} window(s)",
+        "[shotori] {tag}: toggled niri window-rule opacity for {} window(s)",
         toggled.len()
     );
     EffectsGuard {
         entered: true,
+        tag,
         restore: Some(RestoreAction::Niri(toggled)),
     }
 }
 
-fn restore_niri(ids: &[u64]) {
+fn restore_niri(tag: &'static str, ids: &[u64]) {
     let Some(mut socket) = connect_niri() else {
-        eprintln!("[shotori] scroll: could not reconnect to niri to restore window opacity");
+        eprintln!("[shotori] {tag}: could not reconnect to niri to restore window opacity");
         return;
     };
     for &id in ids {
@@ -466,7 +618,7 @@ fn restore_niri(ids: &[u64]) {
             ),
             Some(Reply::Ok(_))
         ) {
-            eprintln!("[shotori] scroll: failed to restore niri opacity for window {id}");
+            eprintln!("[shotori] {tag}: failed to restore niri opacity for window {id}");
         }
     }
 }
@@ -484,7 +636,7 @@ fn run_with_timeout<T: Send + 'static>(
     rx.recv_timeout(timeout).ok()
 }
 
-fn enter_kwin_blur() -> EffectsGuard {
+fn enter_kwin_blur(tag: &'static str) -> EffectsGuard {
     let unloaded = run_with_timeout(DBUS_TIMEOUT, || -> Result<bool, zbus::Error> {
         let conn = zbus::blocking::Connection::session()?;
         let reply = conn.call_method(
@@ -510,25 +662,26 @@ fn enter_kwin_blur() -> EffectsGuard {
 
     match unloaded {
         Some(Ok(true)) => {
-            println!("[shotori] scroll: temporarily unloaded KDE KWin blur effect");
+            println!("[shotori] {tag}: temporarily unloaded KDE KWin blur effect");
             EffectsGuard {
                 entered: true,
+                tag,
                 restore: Some(RestoreAction::KWinBlur),
             }
         }
         Some(Ok(false)) => EffectsGuard::noop(),
         Some(Err(e)) => {
-            eprintln!("[shotori] scroll: KDE KWin blur check/unload failed: {e}");
+            eprintln!("[shotori] {tag}: KDE KWin blur check/unload failed: {e}");
             EffectsGuard::noop()
         }
         None => {
-            eprintln!("[shotori] scroll: KDE KWin D-Bus call timed out");
+            eprintln!("[shotori] {tag}: KDE KWin D-Bus call timed out");
             EffectsGuard::noop()
         }
     }
 }
 
-fn restore_kwin_blur() {
+fn restore_kwin_blur(tag: &'static str) {
     let res = run_with_timeout(DBUS_TIMEOUT, || -> Result<(), zbus::Error> {
         let conn = zbus::blocking::Connection::session()?;
         conn.call_method(
@@ -542,28 +695,25 @@ fn restore_kwin_blur() {
     });
     match res {
         Some(Ok(())) => {}
-        Some(Err(e)) => eprintln!("[shotori] scroll: KDE KWin blur restore failed: {e}"),
-        None => eprintln!("[shotori] scroll: KDE KWin blur restore timed out"),
+        Some(Err(e)) => eprintln!("[shotori] {tag}: KDE KWin blur restore failed: {e}"),
+        None => eprintln!("[shotori] {tag}: KDE KWin blur restore timed out"),
     }
 }
 
 // ── Custom shell commands ────────────────────────────────────────────
 
 fn enter_custom(
-    output: &str,
-    rect: ScrollRect,
+    scope: &EffectsScope,
     enter_cmd: Option<&str>,
     exit_cmd: Option<&str>,
 ) -> EffectsGuard {
-    let env = CommandEnv {
-        output: output.to_owned(),
-        rect,
-    };
+    let tag = scope.log_tag();
+    let env = CommandEnv::from_scope(scope);
     let enter_cmd = enter_cmd.map(str::trim).filter(|s| !s.is_empty());
     let exit_cmd = exit_cmd.map(str::trim).filter(|s| !s.is_empty());
 
     let entered = if let Some(cmd) = enter_cmd {
-        run_shell_command("enter", cmd, &env, CUSTOM_CMD_TIMEOUT);
+        run_shell_command(tag, "enter", cmd, &env, CUSTOM_CMD_TIMEOUT);
         true
     } else {
         false
@@ -572,12 +722,22 @@ fn enter_custom(
         command: cmd.to_owned(),
         env,
     });
-    EffectsGuard { entered, restore }
+    EffectsGuard {
+        entered,
+        tag,
+        restore,
+    }
 }
 
 /// Run a user-supplied shell command via `/bin/sh -c` with a bounded timeout.
 /// Returns `true` when the command exited cleanly with status 0.
-fn run_shell_command(phase: &str, script: &str, env: &CommandEnv, timeout: Duration) -> bool {
+fn run_shell_command(
+    tag: &'static str,
+    phase: &str,
+    script: &str,
+    env: &CommandEnv,
+    timeout: Duration,
+) -> bool {
     let mut cmd = Command::new("/bin/sh");
     cmd.arg("-c")
         .arg(script)
@@ -594,7 +754,7 @@ fn run_shell_command(phase: &str, script: &str, env: &CommandEnv, timeout: Durat
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("[shotori] scroll: failed to spawn {phase} command `{script}`: {e}");
+            eprintln!("[shotori] {tag}: failed to spawn {phase} command `{script}`: {e}");
             return false;
         }
     };
@@ -613,10 +773,10 @@ fn run_shell_command(phase: &str, script: &str, env: &CommandEnv, timeout: Durat
                 }
                 let detail = stderr_buf.trim();
                 if detail.is_empty() {
-                    eprintln!("[shotori] scroll: {phase} command `{script}` exited with {status}");
+                    eprintln!("[shotori] {tag}: {phase} command `{script}` exited with {status}");
                 } else {
                     eprintln!(
-                        "[shotori] scroll: {phase} command `{script}` exited with {status}: {detail}"
+                        "[shotori] {tag}: {phase} command `{script}` exited with {status}: {detail}"
                     );
                 }
                 return false;
@@ -624,7 +784,7 @@ fn run_shell_command(phase: &str, script: &str, env: &CommandEnv, timeout: Durat
             Ok(None) => {
                 if Instant::now() >= deadline {
                     eprintln!(
-                        "[shotori] scroll: {phase} command `{script}` timed out after {}ms — killing",
+                        "[shotori] {tag}: {phase} command `{script}` timed out after {}ms — killing",
                         timeout.as_millis()
                     );
                     if let Some(pgid) = rustix::process::Pid::from_raw(child.id() as i32)
@@ -632,7 +792,7 @@ fn run_shell_command(phase: &str, script: &str, env: &CommandEnv, timeout: Durat
                             rustix::process::kill_process_group(pgid, rustix::process::Signal::KILL)
                         && err != rustix::io::Errno::SRCH
                     {
-                        eprintln!("[shotori] scroll: killpg failed: {err}");
+                        eprintln!("[shotori] {tag}: killpg failed: {err}");
                     }
                     drop(child.kill());
                     drop(child.wait());
@@ -641,7 +801,7 @@ fn run_shell_command(phase: &str, script: &str, env: &CommandEnv, timeout: Durat
                 std::thread::sleep(Duration::from_millis(15));
             }
             Err(e) => {
-                eprintln!("[shotori] scroll: waiting for {phase} command `{script}` failed: {e}");
+                eprintln!("[shotori] {tag}: waiting for {phase} command `{script}` failed: {e}");
                 return false;
             }
         }
@@ -744,7 +904,7 @@ mod tests {
             .unwrap(),
         ];
 
-        let rect_right = ScrollRect {
+        let rect_right = CaptureRegion {
             x: 1000,
             y: 100,
             width: 500,
@@ -800,7 +960,7 @@ mod tests {
             vec![20, 21]
         );
         // Selection inside the floating window targets only that floating window.
-        let rect_float = ScrollRect {
+        let rect_float = CaptureRegion {
             x: 20,
             y: 20,
             width: 100,
@@ -819,6 +979,105 @@ mod tests {
     }
 
     #[test]
+    fn niri_all_outputs_selection_picks_visible_and_legacy_windows_across_active_workspaces() {
+        let outputs: HashMap<String, Output> = [
+            (
+                "HDMI-A-1".to_owned(),
+                serde_json::from_str(
+                    r#"{"name":"HDMI-A-1","make":"","model":"","serial":null,
+                        "physical_size":[540,300],"modes":[],"current_mode":1,"is_custom_mode":false,
+                        "vrr_supported":false,"vrr_enabled":false,
+                        "logical":{"x":0,"y":0,"width":1920,"height":1080,"scale":1.0,"transform":"Normal"}}"#,
+                )
+                .unwrap(),
+            ),
+            (
+                "DP-1".to_owned(),
+                serde_json::from_str(
+                    r#"{"name":"DP-1","make":"","model":"","serial":null,
+                        "physical_size":[600,340],"modes":[],"current_mode":1,"is_custom_mode":false,
+                        "vrr_supported":false,"vrr_enabled":false,
+                        "logical":{"x":1920,"y":0,"width":2560,"height":1440,"scale":1.0,"transform":"Normal"}}"#,
+                )
+                .unwrap(),
+            ),
+        ]
+        .into_iter()
+        .collect();
+
+        let workspaces: Vec<Workspace> = vec![
+            serde_json::from_str(
+                r#"{"id":1,"idx":1,"name":"1","output":"HDMI-A-1","is_urgent":false,
+                    "is_active":true,"is_focused":true,"active_window_id":10}"#,
+            )
+            .unwrap(),
+            serde_json::from_str(
+                r#"{"id":2,"idx":2,"name":"2","output":"HDMI-A-1","is_urgent":false,
+                    "is_active":false,"is_focused":false,"active_window_id":99}"#,
+            )
+            .unwrap(),
+            serde_json::from_str(
+                r#"{"id":3,"idx":1,"name":"3","output":"DP-1","is_urgent":false,
+                    "is_active":true,"is_focused":false,"active_window_id":30}"#,
+            )
+            .unwrap(),
+        ];
+
+        let windows: Vec<Window> = vec![
+            // Visible tiled on HDMI-A-1
+            serde_json::from_str(
+                r#"{"id":10,"title":"visible-tile","app_id":"kitty","pid":1,"workspace_id":1,
+                    "is_focused":true,"is_floating":false,"is_urgent":false,
+                    "layout":{"pos_in_scrolling_layout":[1,1],"tile_size":[900.0,1000.0],
+                    "window_size":[900,1000],"tile_pos_in_workspace_view":[10.0,20.0],
+                    "window_offset_in_tile":[0.0,0.0]},"focus_timestamp":null}"#,
+            )
+            .unwrap(),
+            // Scrolled off-screen to the right on HDMI-A-1 (x >= 1920)
+            serde_json::from_str(
+                r#"{"id":11,"title":"offscreen-right","app_id":"zen","pid":1,"workspace_id":1,
+                    "is_focused":false,"is_floating":false,"is_urgent":false,
+                    "layout":{"pos_in_scrolling_layout":[3,1],"tile_size":[900.0,1000.0],
+                    "window_size":[900,1000],"tile_pos_in_workspace_view":[2100.0,20.0],
+                    "window_offset_in_tile":[0.0,0.0]},"focus_timestamp":null}"#,
+            )
+            .unwrap(),
+            // Visible floating on HDMI-A-1
+            serde_json::from_str(
+                r#"{"id":12,"title":"floating","app_id":"imv","pid":1,"workspace_id":1,
+                    "is_focused":false,"is_floating":true,"is_urgent":false,
+                    "layout":{"pos_in_scrolling_layout":null,"tile_size":[300.0,200.0],
+                    "window_size":[300,200],"tile_pos_in_workspace_view":[400.0,300.0],
+                    "window_offset_in_tile":[0.0,0.0]},"focus_timestamp":null}"#,
+            )
+            .unwrap(),
+            // Inactive workspace on HDMI-A-1
+            serde_json::from_str(
+                r#"{"id":99,"title":"inactive-ws","app_id":"foot","pid":1,"workspace_id":2,
+                    "is_focused":false,"is_floating":false,"is_urgent":false,
+                    "layout":{"pos_in_scrolling_layout":[1,1],"tile_size":[900.0,1000.0],
+                    "window_size":[900,1000],"tile_pos_in_workspace_view":[10.0,20.0],
+                    "window_offset_in_tile":[0.0,0.0]},"focus_timestamp":null}"#,
+            )
+            .unwrap(),
+            // Legacy unpositioned tiled window on active workspace on DP-1
+            serde_json::from_str(
+                r#"{"id":30,"title":"legacy-dp1","app_id":"alacritty","pid":1,"workspace_id":3,
+                    "is_focused":false,"is_floating":false,"is_urgent":false,
+                    "layout":{"pos_in_scrolling_layout":[1,1],"tile_size":[1200.0,1400.0],
+                    "window_size":[1200,1400],"tile_pos_in_workspace_view":null,
+                    "window_offset_in_tile":[0.0,0.0]},"focus_timestamp":null}"#,
+            )
+            .unwrap(),
+        ];
+
+        assert_eq!(
+            select_niri_window_ids_all_outputs(&windows, &workspaces, &outputs),
+            vec![10, 12, 30]
+        );
+    }
+
+    #[test]
     fn kde_session_detection_checks_env_hints() {
         assert!(is_kde_session(true, None, None));
         assert!(is_kde_session(false, Some("KDE"), None));
@@ -832,14 +1091,17 @@ mod tests {
     fn custom_commands_run_with_env_and_restore_exactly_once_on_drop() {
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("events.log");
-        let rect = ScrollRect {
-            x: 12,
-            y: 34,
-            width: 560,
-            height: 780,
+        let scope = EffectsScope::ScrollRegion {
+            output: "DP-1".into(),
+            rect: CaptureRegion {
+                x: 12,
+                y: 34,
+                width: 560,
+                height: 780,
+            },
         };
-        let cfg = ScrollEffectsConfig {
-            mode: ScrollTransparencyMode::Custom,
+        let cfg = EffectsConfig {
+            mode: EffectsMode::Custom,
             enter_command: Some(format!(
                 "echo \"enter:$SHOTORI_SCROLL_OUTPUT:$SHOTORI_SCROLL_X,$SHOTORI_SCROLL_Y,$SHOTORI_SCROLL_W,$SHOTORI_SCROLL_H\" >> '{}'",
                 log.display()
@@ -850,7 +1112,7 @@ mod tests {
             )),
         };
 
-        let mut guard = EffectsGuard::enter("DP-1", rect, &cfg);
+        let mut guard = EffectsGuard::enter(&scope, &cfg);
         assert!(guard.is_active());
         assert_eq!(
             std::fs::read_to_string(&log).unwrap(),
@@ -867,31 +1129,65 @@ mod tests {
     }
 
     #[test]
-    fn off_mode_and_failing_custom_commands_never_panic() {
-        let rect = ScrollRect {
-            x: 0,
-            y: 0,
-            width: 100,
-            height: 100,
+    fn all_outputs_custom_commands_run_without_scroll_env_and_restore_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("capture_events.log");
+        let cfg = EffectsConfig {
+            mode: EffectsMode::Custom,
+            enter_command: Some(format!(
+                "echo \"enter:${{SHOTORI_SCROLL_OUTPUT:-unset}}:${{SHOTORI_SCROLL_X:-unset}}\" >> '{}'",
+                log.display()
+            )),
+            exit_command: Some(format!(
+                "echo \"exit:${{SHOTORI_SCROLL_OUTPUT:-unset}}\" >> '{}'",
+                log.display()
+            )),
         };
-        let off = ScrollEffectsConfig {
-            mode: ScrollTransparencyMode::Off,
+
+        let mut guard = EffectsGuard::enter(&EffectsScope::AllOutputs, &cfg);
+        assert!(guard.is_active());
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "enter:unset:unset\n"
+        );
+
+        guard.restore();
+        drop(guard);
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "enter:unset:unset\nexit:unset\n"
+        );
+    }
+
+    #[test]
+    fn off_mode_and_failing_custom_commands_never_panic() {
+        let scope = EffectsScope::ScrollRegion {
+            output: "DP-1".into(),
+            rect: CaptureRegion {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 100,
+            },
+        };
+        let off = EffectsConfig {
+            mode: EffectsMode::Off,
             enter_command: Some("exit 1".into()),
             exit_command: Some("exit 1".into()),
         };
-        let guard = EffectsGuard::enter("DP-1", rect, &off);
+        let guard = EffectsGuard::enter(&scope, &off);
         assert!(!guard.is_active());
         drop(guard);
 
         let dir = tempfile::tempdir().unwrap();
         let marker = dir.path().join("restored");
-        let failing_enter = ScrollEffectsConfig {
-            mode: ScrollTransparencyMode::Custom,
+        let failing_enter = EffectsConfig {
+            mode: EffectsMode::Custom,
             enter_command: Some("echo oops >&2; exit 42".into()),
             exit_command: Some(format!("touch '{}'", marker.display())),
         };
         {
-            let _guard = EffectsGuard::enter("DP-1", rect, &failing_enter);
+            let _guard = EffectsGuard::enter(&scope, &failing_enter);
         }
         assert!(
             marker.exists(),
@@ -902,16 +1198,24 @@ mod tests {
     #[test]
     fn hung_custom_command_is_killed_after_timeout() {
         let env = CommandEnv {
-            output: "DP-1".into(),
-            rect: ScrollRect {
-                x: 0,
-                y: 0,
-                width: 100,
-                height: 100,
-            },
+            scroll_region: Some((
+                "DP-1".into(),
+                CaptureRegion {
+                    x: 0,
+                    y: 0,
+                    width: 100,
+                    height: 100,
+                },
+            )),
         };
         let start = Instant::now();
-        let ok = run_shell_command("test", "sleep 10", &env, Duration::from_millis(80));
+        let ok = run_shell_command(
+            "scroll",
+            "test",
+            "sleep 10",
+            &env,
+            Duration::from_millis(80),
+        );
         assert!(!ok);
         assert!(
             start.elapsed() < Duration::from_secs(2),

@@ -127,7 +127,8 @@ fn main() {
     shotori::commands::sleep_delay(gui_args.delay);
 
     // ① Freeze all screens (must complete before the overlays appear)
-    let caps = match capture::capture_all_outputs() {
+    let effects = shotori::model::settings::current().capture_effects_config();
+    let caps = match capture::capture_all_outputs_with_effects(&effects) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("[shotori] capture failed: {e:#}");
@@ -162,11 +163,12 @@ fn main() {
     // Skipped completely when `capture.window_snap` is disabled unless an
     // explicit CLI target (`--window` / `--screen`) needs compositor IPC.
     let window_snap_enabled = shotori::model::settings::current().capture().window_snap;
+    let a11y_region_enabled = shotori::model::settings::current().capture().a11y_region;
     let target_needs_ipc = gui_args
         .target()
         .as_ref()
         .is_some_and(|t| t.uses_compositor_ipc());
-    let snapshot = if window_snap_enabled || target_needs_ipc {
+    let snapshot = if window_snap_enabled || a11y_region_enabled || target_needs_ipc {
         shotori::platform::windowsnap::query_snapshot()
     } else {
         None
@@ -228,6 +230,27 @@ fn main() {
         }
     }
 
+    // Start AT-SPI2 semantic region discovery on a dedicated OS thread in
+    // parallel with GPUI/Vulkan window startup so it never blocks first paint.
+    #[cfg(target_os = "linux")]
+    let first_pointer = std::sync::Arc::new(std::sync::OnceLock::new());
+    #[cfg(target_os = "linux")]
+    let a11y_rx = if a11y_region_enabled && !snapshot.rects.is_empty() {
+        let (tx, rx) = async_channel::bounded(1);
+        let pointer = first_pointer.clone();
+        let snaps_for_a11y = snapshot.rects.clone();
+        std::thread::Builder::new()
+            .name("shotori-a11y".into())
+            .spawn(move || {
+                let result = shotori::platform::a11y::query_near_pointer(&snaps_for_a11y, &pointer);
+                drop(tx.send_blocking(result));
+            })
+            .ok();
+        Some(rx)
+    } else {
+        None
+    };
+
     // ② Overlays (one per screen)
     gpui_kit::application()
         .with_assets(shotori::ui::toolbar::ToolbarSource)
@@ -279,61 +302,18 @@ fn main() {
                         .map(|(cap, did)| (std::sync::Arc::new(cap), did))
                         .collect();
                     let session = cx.new(|_| {
-                        shotori::model::session::ScreenshotSession::new(
+                        let mut session = shotori::model::session::ScreenshotSession::new(
                             targets.iter().map(|(cap, _)| cap.clone()).collect(),
                             interactive_snap_rects,
-                        )
+                        );
+                        #[cfg(target_os = "linux")]
+                        if a11y_rx.is_some() {
+                            session.track_first_pointer(first_pointer);
+                        }
+                        session
                     });
-                    // Smart region detection: analyze each frozen output
-                    // once on the background executor (pure pixel work,
-                    // panic-free by contract — the pipeline indexes
-                    // through checked accessors). Results land in the
-                    // session per output; hover/click snapping lights up
-                    // silently wherever the analysis found candidates.
-                    // Until then the compositor snap rects alone serve
-                    // the same interaction. The settings switch skips
-                    // the whole pass — no detector, no analysis cost.
-                    if shotori::model::settings::current().smart_region() {
-                        let caps: Vec<std::sync::Arc<shotori::platform::capture::Capture>> =
-                            targets.iter().map(|(cap, _)| cap.clone()).collect();
-                        let session = session.clone();
-                        cx.spawn(async move |cx| {
-                            let results = cx
-                                .background_executor()
-                                .spawn(async move {
-                                    caps.iter()
-                                        .filter(|cap| {
-                                            cap.width >= 3 && cap.height >= 3 && !cap.rgba.is_empty()
-                                        })
-                                        .map(|cap| {
-                                            (
-                                                cap.output_name.clone(),
-                                                shotori::model::regiondetect::RegionDetector::analyze(
-                                                    &cap.rgba,
-                                                    cap.width,
-                                                    cap.height,
-                                                ),
-                                            )
-                                        })
-                                        .collect::<Vec<_>>()
-                                })
-                                .await;
-                            cx.update(|cx| {
-                                session.update(cx, |session, cx| {
-                                    for (name, detector) in results {
-                                        println!(
-                                            "[shotori] smart regions: {} candidate(s) on {name}",
-                                            detector.candidate_count()
-                                        );
-                                        session.set_region_detector(&name, detector);
-                                    }
-                                    cx.notify();
-                                });
-                            });
-                        })
-                        .detach();
-                        shotori::boot_mark("region detection dispatched");
-                    }
+                    let caps_for_detect: Vec<std::sync::Arc<shotori::platform::capture::Capture>> =
+                        targets.iter().map(|(cap, _)| cap.clone()).collect();
                     for (cap, did) in targets {
                         if did.is_none() {
                             eprintln!(
@@ -402,6 +382,93 @@ fn main() {
                     }
 
                     shotori::boot_mark("windows opened (layer-shell requested)");
+
+                    #[cfg(target_os = "linux")]
+                    if let Some(rx) = a11y_rx {
+                        let session_a11y = session.clone();
+                        cx.spawn(async move |cx| {
+                            if let Ok(result) = rx.recv().await {
+                                let bus_hint = if result.regions.is_empty()
+                                    && result.bus_status
+                                        == shotori::platform::a11y::A11yBusStatus::Disabled
+                                {
+                                    " (desktop AT-SPI2 bus is disabled; enable in Settings → Capture)"
+                                } else {
+                                    ""
+                                };
+                                println!(
+                                    "[shotori] a11y regions: {} region(s) across {} window(s) ({} nodes, {} ms){bus_hint}",
+                                    result.regions.len(),
+                                    result.matched_windows,
+                                    result.visited_nodes,
+                                    result.elapsed_ms,
+                                );
+                                if !result.regions.is_empty() {
+                                    cx.update(|cx| {
+                                        session_a11y.update(cx, |session, cx| {
+                                            session.set_a11y_regions(result.regions);
+                                            cx.notify();
+                                        });
+                                    });
+                                }
+                            }
+                        })
+                        .detach();
+                    }
+
+                    // Dispatch pixel smart-region analysis AFTER opening overlay
+                    // windows so GPU surface creation and first-frame painting
+                    // never contend for CPU. Focused output goes first, with
+                    // per-output OS threads streaming results as they finish.
+                    if shotori::model::settings::current().smart_region() {
+                        let mut valid_caps: Vec<std::sync::Arc<shotori::platform::capture::Capture>> =
+                            caps_for_detect
+                                .into_iter()
+                                .filter(|cap| {
+                                    cap.width >= 3 && cap.height >= 3 && !cap.rgba.is_empty()
+                                })
+                                .collect();
+                        if let Some(focused) = snapshot.focused_output.as_deref()
+                            && let Some(pos) =
+                                valid_caps.iter().position(|c| c.output_name == focused)
+                        {
+                            valid_caps.swap(0, pos);
+                        }
+                        if !valid_caps.is_empty() {
+                            let (tx, rx) = async_channel::unbounded();
+                            for cap in valid_caps {
+                                let tx = tx.clone();
+                                std::thread::Builder::new()
+                                    .name(format!("shotori-region-{}", cap.output_name))
+                                    .spawn(move || {
+                                        let detector =
+                                            shotori::model::regiondetect::RegionDetector::analyze(
+                                                &cap.rgba, cap.width, cap.height,
+                                            );
+                                        drop(tx.send_blocking((cap.output_name.clone(), detector)));
+                                    })
+                                    .ok();
+                            }
+                            drop(tx);
+                            let session = session.clone();
+                            cx.spawn(async move |cx| {
+                                while let Ok((name, detector)) = rx.recv().await {
+                                    println!(
+                                        "[shotori] smart regions: {} candidate(s) on {name}",
+                                        detector.candidate_count()
+                                    );
+                                    cx.update(|cx| {
+                                        session.update(cx, |session, cx| {
+                                            session.set_region_detector(&name, detector);
+                                            cx.notify();
+                                        });
+                                    });
+                                }
+                            })
+                            .detach();
+                            shotori::boot_mark("region detection dispatched");
+                        }
+                    }
                 });
 
                 // perf warm-window suite: open a second overlay once the

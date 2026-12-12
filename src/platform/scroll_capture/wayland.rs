@@ -21,11 +21,11 @@ use wayland_protocols_wlr::screencopy::v1::client::{
 use wl_shm::Format;
 
 use super::super::capture::{convert_to_rgba, shm_bytes_per_pixel};
-use super::compositor::EffectsGuard;
 use super::session::{FrameSource, Preview, SessionTimings, run_session};
 use super::{Cmd, ScrollEvent, ScrollSpec};
 use crate::model::scroll_sheet::{Axis as ScrollAxis, ScrollSheet, SheetLimits};
 use crate::model::session::ScrollRect;
+use crate::platform::effects::{CaptureRegion, EFFECTS_SETTLE_DELAY, EffectsGuard, EffectsScope};
 
 /// One screencopy frame must arrive within this.
 const FRAME_DEADLINE: Duration = Duration::from_millis(2000);
@@ -180,7 +180,16 @@ pub(super) fn run(
     // The RAII guard restores immediately when `run` returns on ANY path
     // (Copy, Save, Pin, Cancel, failure, or early startup error).
     let settle_start = Instant::now();
-    let _effects_guard = EffectsGuard::enter(&spec.output, initial_rect, &spec.effects);
+    let effects_scope = EffectsScope::ScrollRegion {
+        output: spec.output.clone(),
+        rect: CaptureRegion {
+            x: initial_rect.x,
+            y: initial_rect.y,
+            width: initial_rect.width,
+            height: initial_rect.height,
+        },
+    };
+    let _effects_guard = EffectsGuard::enter(&effects_scope, &spec.effects.to_effects_config());
 
     // Grace before the first capture: the overlays unmapped when this
     // engine started, and their destroy requests need a few loop passes
@@ -190,7 +199,7 @@ pub(super) fn run(
     // 120 ms AFTER it finished so the compositor repaints opaque first.
     let overlay_wait = Duration::from_millis(400).saturating_sub(settle_start.elapsed());
     let effects_wait = if _effects_guard.is_active() {
-        Duration::from_millis(120)
+        EFFECTS_SETTLE_DELAY
     } else {
         Duration::ZERO
     };

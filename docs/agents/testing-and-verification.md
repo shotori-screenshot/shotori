@@ -24,6 +24,18 @@ Match the verification tier to what your change touches.
 >   dependency bump ever reintroduces a `rustc` SIGSEGV in macro expansion,
 >   stop and report the regression — never silently downgrade widget tests.
 
+### Smart selection replay
+
+Run `cargo test --lib replay_headless_controls -- --nocapture` to compare
+the best candidate and the default center hit against labeled rectangles.
+The test runs the pixel detector offline, without compositor or AT-SPI2
+hints. Keep the default hit at IoU ≥ 0.90 for each control. Add only
+isolated test scenes to `tests/regions/`, with half-open **physical** pixel
+edges in `src/model/regiondetect/evaluation.rs`. The initial set covers a
+GTK dialog and Firefox buttons with a centered icon (1×) and text (1.5×).
+Use the live probe in a private sway session to check semantic discovery
+separately. A replay cannot validate desktop bus availability or timing.
+
 ## 2. Headless Input (`vptr keep`) & `SHOTORI_DEBUG_*` Reference
 
 Headless Wayland sessions (`WLR_LIBINPUT_NO_DEVICES=1`) start `seat0` with
