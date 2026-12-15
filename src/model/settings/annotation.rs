@@ -38,18 +38,6 @@ pub(crate) fn arrow_style_from_id(id: &str) -> Option<ArrowStyle> {
         .find(|s| arrow_style_id(*s) == id.trim())
 }
 
-pub(crate) fn arrow_style_label(style: ArrowStyle) -> std::borrow::Cow<'static, str> {
-    match style {
-        ArrowStyle::Open => crate::i18n::t!("toolbar.arrow_open"),
-        ArrowStyle::DoubleOpen => crate::i18n::t!("toolbar.arrow_double_open"),
-        ArrowStyle::Outline => crate::i18n::t!("toolbar.arrow_outline"),
-        ArrowStyle::Filled => crate::i18n::t!("toolbar.arrow_filled"),
-        ArrowStyle::Dimension => crate::i18n::t!("toolbar.arrow_dimension"),
-        ArrowStyle::Triangle => crate::i18n::t!("toolbar.arrow_triangle"),
-        ArrowStyle::DoubleTriangle => crate::i18n::t!("toolbar.arrow_double_triangle"),
-    }
-}
-
 pub(crate) const HIGHLIGHT_BLENDS: [HighlightBlend; 2] =
     [HighlightBlend::Multiply, HighlightBlend::Translucent];
 
@@ -65,13 +53,6 @@ pub(crate) fn highlight_blend_from_id(id: &str) -> Option<HighlightBlend> {
         .iter()
         .copied()
         .find(|b| highlight_blend_id(*b) == id.trim())
-}
-
-pub(crate) fn highlight_blend_label(blend: HighlightBlend) -> std::borrow::Cow<'static, str> {
-    match blend {
-        HighlightBlend::Multiply => crate::i18n::t!("toolbar.highlighter_multiply"),
-        HighlightBlend::Translucent => crate::i18n::t!("toolbar.highlighter_translucent"),
-    }
 }
 
 pub(crate) const NUMBER_FORMATS: [NumberFormat; 3] = [
@@ -93,14 +74,6 @@ pub(crate) fn number_format_from_id(id: &str) -> Option<NumberFormat> {
         .iter()
         .copied()
         .find(|f| number_format_id(*f) == id.trim())
-}
-
-pub(crate) fn number_format_label(format: NumberFormat) -> std::borrow::Cow<'static, str> {
-    match format {
-        NumberFormat::Decimal => crate::i18n::t!("settings.annotation.number_format.decimal"),
-        NumberFormat::Alphabetic => crate::i18n::t!("settings.annotation.number_format.alphabetic"),
-        NumberFormat::Roman => crate::i18n::t!("settings.annotation.number_format.roman"),
-    }
 }
 
 #[derive(Deserialize, Default)]

@@ -14,10 +14,8 @@ use gpui_kit::*;
 
 use crate::annotation::text::TextWrap;
 use crate::annotation::{ArrowStyle, HighlightBlend, NumberFormat};
-use crate::model::settings::{
-    ARROW_STYLES, HIGHLIGHT_BLENDS, NUMBER_FORMATS, PALETTE, Settings, arrow_style_label,
-    highlight_blend_label, number_format_label,
-};
+use crate::i18n::settings::{arrow_style_label, highlight_blend_label, number_format_label};
+use crate::model::settings::{ARROW_STYLES, HIGHLIGHT_BLENDS, NUMBER_FORMATS, PALETTE, Settings};
 use crate::ui::color_picker::ColorPicker;
 use crate::ui::toolbar::{hsla_to_u32, u32_to_hsla};
 

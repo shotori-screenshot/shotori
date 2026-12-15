@@ -46,31 +46,6 @@ impl OcrModel {
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|m| m.id() == id)
     }
-
-    /// Human-readable model name (setup dialog, settings rows).
-    /// Locale-dependent since i18n — resolved through the shared table
-    /// (`ocr.model.{id}.label`), so this cannot stay `const`. The key
-    /// is derived from the stable [`OcrModel::id`] at runtime (hence
-    /// `String`, not `Cow<'static>`: rust-i18n's missing-key fallback
-    /// borrows the lookup key); a missing column degrades to English.
-    pub fn label(self) -> String {
-        let key = format!("ocr.model.{}.label", self.id());
-        crate::i18n::t!(key.as_str()).to_string()
-    }
-
-    /// Which scripts the recognition dictionary covers
-    /// (`ocr.model.{id}.langs`).
-    pub fn languages(self) -> String {
-        let key = format!("ocr.model.{}.langs", self.id());
-        crate::i18n::t!(key.as_str()).to_string()
-    }
-
-    /// Speed/accuracy/download positioning
-    /// (`ocr.model.{id}.tier`).
-    pub fn tier(self) -> String {
-        let key = format!("ocr.model.{}.tier", self.id());
-        crate::i18n::t!(key.as_str()).to_string()
-    }
 }
 
 /// The factory OCR configuration — deliberately the historical default,

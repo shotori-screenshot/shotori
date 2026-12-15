@@ -38,10 +38,7 @@ mod export;
 mod ocr;
 mod toolbar;
 
-pub(crate) use annotation::{
-    ARROW_STYLES, HIGHLIGHT_BLENDS, NUMBER_FORMATS, arrow_style_label, highlight_blend_label,
-    number_format_label,
-};
+pub(crate) use annotation::{ARROW_STYLES, HIGHLIGHT_BLENDS, NUMBER_FORMATS};
 pub use capture::{
     CaptureSettings, LoupeSize, NotifySettings, PinDoubleClick, PinOpacityModifier, PinSettings,
     PinWheelAction, PinZoomModifier, ScrollAxisSetting, ScrollSettings, ScrollTransparencyMode,
@@ -93,18 +90,6 @@ impl Language {
 
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|l| l.id() == id)
-    }
-
-    /// Sidebar-row label. Only the "Auto" row is translated (languages
-    /// name themselves — an English row must read "English" in every
-    /// locale). `String` for the same dynamic-key reason as
-    /// [`OcrModel::label`].
-    pub fn label(self) -> String {
-        match self {
-            Self::Auto => crate::i18n::t!("settings.general.language.system").to_string(),
-            Self::English => "English".to_string(),
-            Self::ChineseSimplified => "简体中文".to_string(),
-        }
     }
 }
 /// User settings. Default = the factory row.

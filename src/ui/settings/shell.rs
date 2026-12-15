@@ -52,49 +52,49 @@ pub(super) const SECTION_SEARCH_ITEMS: [(Section, &str, IconName, &str); 8] = [
         Section::Appearance,
         "settings.preferences.appearance",
         IconName::Palette,
-        "theme color capsule frosted language reduce motion animation palette follow system light dark catppuccin dracula gruvbox nord rose pine tokyo night solarized github 主题 配色 胶囊 毛玻璃 语言 外观 动画 过渡 跟随 系统 浅色 深色",
+        "settings.search_terms.appearance",
     ),
     (
         Section::Capture,
         "settings.preferences.capture",
         IconName::Scan,
-        "capture toolbar selection window snap crosshair loupe zoom size label dim opacity scroll long transparency blur compositor command custom action script svg upload workflow qr double click right cancel 截图 工具栏 选区 窗口 吸附 十字 放大镜 尺寸 遮罩 长截图 透明 模糊 合成器 命令 自定义 动作 脚本 图标 图床 工作流 保留 二维码 双击 右键",
+        "settings.search_terms.capture",
     ),
     (
         Section::Annotation,
         "settings.preferences.annotation",
         IconName::Pencil,
-        "annotation palette swatch stroke arrow highlighter mosaic blur eraser text wrap bold outline number badge spotlight magnifier pencil radius fill 标注 调色板 色块 线条 箭头 荧光笔 马赛克 模糊 橡皮擦 文字 换行 粗体 描边 序号 徽章 空心 聚光灯 铅笔 圆角 填充",
+        "settings.search_terms.annotation",
     ),
     (
         Section::Export,
         "settings.preferences.export",
         IconName::Save,
-        "save export folder directory path auto direct dialog filename template format png jpeg jpg webp quality compression clipboard backup x11 xwayland uri incr 保存 导出 目录 文件夹 路径 直存 弹窗 文件名 模板 格式 质量 压缩 剪贴板 备份 兼容",
+        "settings.search_terms.export",
     ),
     (
         Section::Desktop,
         "settings.preferences.desktop",
         IconName::Bell,
-        "notification notify toast test thumbnail timeout pin zoom opacity double click border shadow edge snap qr 通知 气泡 测试 缩略图 超时 贴图 悬浮 缩放 透明度 双击 边框 阴影 边缘 吸附 二维码",
+        "settings.search_terms.desktop",
     ),
     (
         Section::Keys,
         "settings.keys_page.title",
         IconName::Keyboard,
-        "shortcuts keys keybindings undo redo clear delete tools qr ctrl shift alt enter esc wheel resize expand shrink 快捷键 按键 撤销 重做 清空 删除 二维码 滚轮 方向键 扩大 收缩 边界",
+        "settings.search_terms.keys",
     ),
     (
         Section::Ocr,
         "settings.ocr_page.title",
         IconName::ScanText,
-        "ocr model text upright join lines cache download ppocrv6 ppocrv5 文字 识别 模型 方向 合并 换行 缓存 下载",
+        "settings.search_terms.ocr",
     ),
     (
         Section::Advanced,
         "settings.preferences.advanced",
         IconName::Settings2,
-        "advanced config files toml reload cache diagnostics wayland factory reset 高级 配置 文件 重载 缓存 诊断 恢复出厂",
+        "settings.search_terms.advanced",
     ),
 ];
 
@@ -108,8 +108,14 @@ pub(super) fn section_matches_query(
     if q.is_empty() {
         return true;
     }
-    let label = crate::i18n::t!(key).to_lowercase();
-    if format!("{label} {keywords}").to_lowercase().contains(q) {
+    // Search both languages regardless of the current display locale.
+    if ["en", "zh-CN"].into_iter().any(|locale| {
+        [key, keywords].into_iter().any(|k| {
+            crate::i18n::t!(k, locale = locale)
+                .to_lowercase()
+                .contains(q)
+        })
+    }) {
         return true;
     }
     // Let typing a concrete keystroke or shortcut action name match Keys too.
@@ -704,4 +710,18 @@ pub(super) fn resize_handles(window: &Window) -> Vec<AnyElement> {
         .into_any_element()
     })
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SECTION_SEARCH_ITEMS, Section, section_matches_query};
+
+    #[test]
+    fn section_search_accepts_both_languages_without_changing_locale() {
+        for term in ["clipboard", "剪贴板"] {
+            assert!(SECTION_SEARCH_ITEMS.iter().any(|(section, key, _, terms)| {
+                *section == Section::Export && section_matches_query(*section, key, terms, term)
+            }));
+        }
+    }
 }

@@ -56,6 +56,31 @@ common:
     en: Close
     zh-CN: 关闭
 settings:
+  search_terms:
+    appearance:
+      en: "theme color capsule frosted language reduce motion animation palette follow system light dark catppuccin dracula gruvbox nord rose pine tokyo night solarized github"
+      zh-CN: "主题 配色 胶囊 毛玻璃 语言 外观 动画 过渡 跟随 系统 浅色 深色"
+    capture:
+      en: "capture toolbar selection window snap crosshair loupe zoom size label dim opacity scroll long transparency blur compositor command custom action script svg upload workflow qr double click right cancel"
+      zh-CN: "截图 工具栏 选区 窗口 吸附 十字 放大镜 尺寸 遮罩 长截图 透明 模糊 合成器 命令 自定义 动作 脚本 图标 图床 工作流 保留 二维码 双击 右键"
+    annotation:
+      en: "annotation palette swatch stroke arrow highlighter mosaic blur eraser text wrap bold outline number badge spotlight magnifier pencil radius fill"
+      zh-CN: "标注 调色板 色块 线条 箭头 荧光笔 马赛克 模糊 橡皮擦 文字 换行 粗体 描边 序号 徽章 空心 聚光灯 铅笔 圆角 填充"
+    export:
+      en: "save export folder directory path auto direct dialog filename template format png jpeg jpg webp quality compression clipboard backup x11 xwayland uri incr"
+      zh-CN: "保存 导出 目录 文件夹 路径 直存 弹窗 文件名 模板 格式 质量 压缩 剪贴板 备份 兼容"
+    desktop:
+      en: "notification notify toast test thumbnail timeout pin zoom opacity double click border shadow edge snap qr"
+      zh-CN: "通知 气泡 测试 缩略图 超时 贴图 悬浮 缩放 透明度 双击 边框 阴影 边缘 吸附 二维码"
+    keys:
+      en: "shortcuts keys keybindings undo redo clear delete tools qr ctrl shift alt enter esc wheel resize expand shrink"
+      zh-CN: "快捷键 按键 撤销 重做 清空 删除 二维码 滚轮 方向键 扩大 收缩 边界"
+    ocr:
+      en: "ocr model text upright join lines cache download ppocrv6 ppocrv5"
+      zh-CN: "文字 识别 模型 方向 合并 换行 缓存 下载"
+    advanced:
+      en: "advanced config files toml reload cache diagnostics wayland factory reset"
+      zh-CN: "高级 配置 文件 重载 缓存 诊断 恢复出厂"
   preferences:
     appearance:
       en: Appearance & language
@@ -128,6 +153,12 @@ settings:
         en: "xdg-open: %{error}"
         zh-CN: "xdg-open：%{error}"
     language:
+      english:
+        en: English
+        zh-CN: English
+      chinese:
+        en: 简体中文
+        zh-CN: 简体中文
       label:
         en: Language
         zh-CN: 语言

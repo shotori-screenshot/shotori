@@ -35,15 +35,6 @@ impl SizeLabelMode {
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|m| m.id() == id.trim())
     }
-
-    pub fn label(self) -> std::borrow::Cow<'static, str> {
-        match self {
-            Self::Logical => crate::i18n::t!("settings.capture.size_label.logical"),
-            Self::Physical => crate::i18n::t!("settings.capture.size_label.physical"),
-            Self::Bounds => crate::i18n::t!("settings.capture.size_label.bounds"),
-            Self::Hidden => crate::i18n::t!("settings.capture.size_label.hidden"),
-        }
-    }
 }
 
 /// Square inset size of the corner/handle magnifier loupe.
@@ -76,14 +67,6 @@ impl LoupeSize {
 
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|s| s.id() == id.trim())
-    }
-
-    pub fn label(self) -> std::borrow::Cow<'static, str> {
-        match self {
-            Self::Small => crate::i18n::t!("settings.capture.loupe_size.small"),
-            Self::Medium => crate::i18n::t!("settings.capture.loupe_size.medium"),
-            Self::Large => crate::i18n::t!("settings.capture.loupe_size.large"),
-        }
     }
 }
 
@@ -285,13 +268,6 @@ impl ScrollAxisSetting {
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|a| a.id() == id.trim())
     }
-
-    pub fn label(self) -> std::borrow::Cow<'static, str> {
-        match self {
-            Self::Vertical => crate::i18n::t!("settings.scroll.axis.vertical"),
-            Self::Horizontal => crate::i18n::t!("settings.scroll.axis.horizontal"),
-        }
-    }
 }
 
 /// How shotori handles compositor transparency and background blur while a
@@ -322,14 +298,6 @@ impl ScrollTransparencyMode {
 
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|m| m.id() == id.trim())
-    }
-
-    pub fn label(self) -> std::borrow::Cow<'static, str> {
-        match self {
-            Self::Auto => crate::i18n::t!("settings.scroll.transparency_mode.auto"),
-            Self::Custom => crate::i18n::t!("settings.scroll.transparency_mode.custom"),
-            Self::Off => crate::i18n::t!("settings.scroll.transparency_mode.disabled"),
-        }
     }
 }
 
@@ -623,15 +591,6 @@ impl PinZoomModifier {
             Self::Shift => modifiers.shift,
         }
     }
-
-    pub fn label(self) -> std::borrow::Cow<'static, str> {
-        match self {
-            Self::None => crate::i18n::t!("settings.pin.zoom_modifier.none"),
-            Self::Ctrl => crate::i18n::t!("settings.pin.zoom_modifier.ctrl"),
-            Self::Alt => crate::i18n::t!("settings.pin.zoom_modifier.alt"),
-            Self::Shift => crate::i18n::t!("settings.pin.zoom_modifier.shift"),
-        }
-    }
 }
 
 /// Modifier key required to adjust a floating pin's opacity with the wheel.
@@ -674,16 +633,6 @@ impl PinOpacityModifier {
             Self::Alt => modifiers.alt,
             Self::Shift => modifiers.shift,
             Self::None | Self::Disabled => false,
-        }
-    }
-
-    pub fn label(self) -> std::borrow::Cow<'static, str> {
-        match self {
-            Self::Ctrl => crate::i18n::t!("settings.pin.opacity_modifier.ctrl"),
-            Self::Alt => crate::i18n::t!("settings.pin.opacity_modifier.alt"),
-            Self::Shift => crate::i18n::t!("settings.pin.opacity_modifier.shift"),
-            Self::None => crate::i18n::t!("settings.pin.opacity_modifier.none"),
-            Self::Disabled => crate::i18n::t!("settings.pin.opacity_modifier.disabled"),
         }
     }
 }
@@ -750,16 +699,6 @@ impl PinDoubleClick {
 
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|m| m.id() == id.trim())
-    }
-
-    pub fn label(self) -> std::borrow::Cow<'static, str> {
-        match self {
-            Self::None => crate::i18n::t!("settings.pin.double_click.none"),
-            Self::Close => crate::i18n::t!("settings.pin.double_click.close"),
-            Self::CopyAndClose => crate::i18n::t!("settings.pin.double_click.copy_close"),
-            Self::ResetZoom => crate::i18n::t!("settings.pin.double_click.reset_zoom"),
-            Self::Collapse => crate::i18n::t!("settings.pin.double_click.collapse"),
-        }
     }
 }
 
