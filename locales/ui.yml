@@ -2102,6 +2102,28 @@ toolbar:
   eraser:
     en: Eraser
     zh-CN: 橡皮擦
+  swatch:
+    red:
+      en: Red
+      zh-CN: 红色
+    orange:
+      en: Orange
+      zh-CN: 橙色
+    yellow:
+      en: Yellow
+      zh-CN: 黄色
+    green:
+      en: Green
+      zh-CN: 绿色
+    blue:
+      en: Blue
+      zh-CN: 蓝色
+    black:
+      en: Black
+      zh-CN: 黑色
+    white:
+      en: White
+      zh-CN: 白色
   color_label:
     en: "Color: %{name}"
     zh-CN: "颜色：%{name}"
