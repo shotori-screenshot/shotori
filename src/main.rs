@@ -95,6 +95,7 @@ fn main() {
     // ⓪ Theme resolution (--theme / --print-theme / XDG config file);
     // must run before any window opens. --print-theme exits inside.
     shotori::ui::theme::load::init(&args);
+    shotori::boot_mark("settings and theme ready");
 
     // ⓪" The settings window: a regular toplevel, not a capture
     // session — nothing below (settings pickup, capture, overlays)
@@ -177,7 +178,9 @@ fn main() {
         eprintln!("[shotori] OCR warmup unavailable: {err}");
     }
 
+    shotori::boot_mark("windowsnap wait");
     let snapshot = pending_snapshot.and_then(|query| query.finish());
+    shotori::boot_mark("windowsnap received");
     println!(
         "[shotori] window snap: {}",
         if !window_snap_enabled {

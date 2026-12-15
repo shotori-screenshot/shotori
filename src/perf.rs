@@ -8,7 +8,7 @@
 //!   e2e debug backdoor), parse their `SHOTORI_BOOT` marks, aggregate the
 //!   exec→selectable breakdown + peak RSS
 //! - `capture` — steady-state screencopy freeze latency + RSS per run
-//! - `export` — crop + both PNG encode tiers + disk write on live pixels
+//! - `export` — crop + PNG encode tiers + disk write on live pixels
 //! - `warm-window` — 1st vs 2nd overlay in one GUI process: the delta is
 //!   the wgpu/renderer init a resident process would amortize away
 //! - `resident` — what the tray launcher holds while idle (it spawns a
@@ -25,6 +25,7 @@
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use anyhow::Context as _;
 use gpui_kit::*;
 
 pub const PERF_ARG: &str = "--perf";
@@ -177,30 +178,30 @@ fn run_gui_child(extra_env: &[(&str, &str)]) -> anyhow::Result<ChildReport> {
         cmd.env(k, v);
     }
     let mut child = cmd.spawn()?;
-    let stderr = child.stderr.take().expect("stderr piped");
-    let reader = std::thread::spawn(move || {
-        use std::io::Read;
-        let mut buf = String::new();
-        let _ = std::io::BufReader::new(stderr).read_to_string(&mut buf);
-        buf
-    });
+    let stderr = child.stderr.take().context("missing perf child stderr")?;
+    let reader = std::thread::Builder::new()
+        .name("shotori-perf-stderr".into())
+        .spawn(move || std::io::read_to_string(stderr))?;
 
     let started = Instant::now();
     let mut timed_out = false;
     while child.try_wait()?.is_none() {
         if started.elapsed() > CHILD_TIMEOUT {
             timed_out = true;
-            let _ = child.kill();
+            child.kill()?;
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    child.wait()?;
-    let stderr = reader.join().unwrap_or_default();
+    let status = child.wait()?;
+    let stderr = reader
+        .join()
+        .map_err(|_| anyhow::anyhow!("perf stderr reader panicked"))??;
     if timed_out {
         anyhow::bail!("child ran past {} s — killed", CHILD_TIMEOUT.as_secs());
     }
 
+    anyhow::ensure!(status.success(), "perf child failed ({status}): {stderr}");
     let mut rss = None;
     for line in stderr.lines() {
         if let Some(rest) = line.strip_prefix("[boot-rss] hwm_kb=") {
@@ -226,6 +227,8 @@ fn suite_startup(runs: usize, json: bool) -> anyhow::Result<serde_json::Value> {
         Row::new("window creation (wgpu init)", "ms"),
         Row::new("exec → selectable (first render)", "ms"),
         Row::new("peak RSS", "MB"),
+        Row::new("exec → settings and theme", "ms"),
+        Row::new("window snapshot wait after capture", "ms"),
     ];
     for _ in 0..runs {
         let (marks, rss) = run_gui_child(&[])?;
@@ -241,6 +244,12 @@ fn suite_startup(runs: usize, json: bool) -> anyhow::Result<serde_json::Value> {
         rows[4].push(grab("overlay first render").unwrap_or(f64::NAN));
         if let Some(kb) = rss {
             rows[5].push(kb / 1024.0);
+        }
+        if let Some(t) = grab("settings and theme ready") {
+            rows[6].push(t);
+        }
+        if let (Some(start), Some(end)) = (grab("windowsnap wait"), grab("windowsnap received")) {
+            rows[7].push(end - start);
         }
     }
     if !json {
@@ -299,6 +308,8 @@ fn suite_export(runs: usize, json: bool) -> anyhow::Result<serde_json::Value> {
 
     let mut full_bal = Row::new(&format!("encode balanced {w}x{h}"), "ms");
     let mut full_fast = Row::new("encode fast (same pixels)", "ms");
+    let mut clipboard = Row::new("encode clipboard (same pixels)", "ms");
+    let mut clipboard_size = Row::new("clipboard size", "KB");
     let mut size_bal = Row::new("balanced size", "KB");
     let mut size_fast = Row::new("fast size", "KB");
     let mut crop_row = Row::new("crop 800x600 logical", "ms");
@@ -311,15 +322,28 @@ fn suite_export(runs: usize, json: bool) -> anyhow::Result<serde_json::Value> {
         let bal = crate::model::export::encode_png(w, h, &cap.rgba)?;
         full_bal.push(t.elapsed().as_secs_f64() * 1e3);
         size_bal.push(bal.len() as f64 / 1024.0);
+        drop(bal);
 
         let t = Instant::now();
         let fast = crate::model::export::encode_png_fast(w, h, &cap.rgba)?;
         full_fast.push(t.elapsed().as_secs_f64() * 1e3);
         size_fast.push(fast.len() as f64 / 1024.0);
+        drop(fast);
 
         let t = Instant::now();
-        let Some((cw, ch, cropped)) = crate::model::export::crop(&cap.rgba, w, h, sel, cap.scale)
-        else {
+        let png = crate::model::export::encode_clipboard_png(w, h, &cap.rgba)?;
+        clipboard.push(t.elapsed().as_secs_f64() * 1e3);
+        clipboard_size.push(png.len() as f64 / 1024.0);
+        drop(png);
+
+        let t = Instant::now();
+        let Some((cw, ch, cropped)) = crate::model::export::crop(
+            &cap.rgba,
+            w,
+            h,
+            sel,
+            cap.width as f32 / cap.logical_size_f32().0.max(1.),
+        ) else {
             anyhow::bail!("crop produced nothing");
         };
         crop_row.push(t.elapsed().as_secs_f64() * 1e3);
@@ -334,14 +358,23 @@ fn suite_export(runs: usize, json: bool) -> anyhow::Result<serde_json::Value> {
         let t = Instant::now();
         std::fs::write(&path, &png)?;
         write_row.push(t.elapsed().as_secs_f64() * 1e3);
-        drop((bal, fast, cropped, png));
+        drop((cropped, png));
 
         if let Some(kb) = status_kb("VmRSS") {
             rss.push(kb / 1024.0);
         }
     }
     let rows = [
-        full_bal, full_fast, size_bal, size_fast, crop_row, crop_bal, write_row, rss,
+        full_bal,
+        full_fast,
+        clipboard,
+        size_bal,
+        size_fast,
+        clipboard_size,
+        crop_row,
+        crop_bal,
+        write_row,
+        rss,
     ];
     if !json {
         print_rows(&rows);
@@ -425,7 +458,10 @@ fn suite_resident(json: bool) -> anyhow::Result<serde_json::Value> {
     if let Some(status) = child.try_wait()? {
         anyhow::bail!("tray exited early ({status}) — is a StatusNotifierItem host running?");
     }
-    let status = std::fs::read_to_string(format!("/proc/{}/status", child.id()))?;
+    let status = std::fs::read_to_string(format!("/proc/{}/status", child.id()));
+    child.kill()?;
+    child.wait()?;
+    let status = status?;
     let get = |field: &str| {
         status
             .lines()
@@ -433,9 +469,6 @@ fn suite_resident(json: bool) -> anyhow::Result<serde_json::Value> {
             .and_then(|l| l.split_whitespace().nth(1))
             .and_then(|v| v.parse::<f64>().ok())
     };
-
-    let _ = child.kill();
-    child.wait()?;
 
     let mut rows = vec![
         Row::new("idle tray launcher RSS", "MB"),
@@ -513,7 +546,9 @@ pub fn perf_main() -> i32 {
     }
 
     for suite in &suites {
-        println!();
+        if !json {
+            println!();
+        }
         let started = Instant::now();
         let result = match suite.as_str() {
             "startup" => suite_startup(runs, json),
@@ -521,7 +556,7 @@ pub fn perf_main() -> i32 {
             "export" => suite_export(runs, json),
             "warm-window" => suite_warm_window(json),
             "resident" => suite_resident(json),
-            other => unreachable!("validated above: {other}"),
+            other => Err(anyhow::anyhow!("unknown suite {other}")),
         };
         match result {
             Ok(v) => report[suite.as_str()] = v,
@@ -538,7 +573,11 @@ pub fn perf_main() -> i32 {
         }
     }
     if json {
-        println!("{}", serde_json::to_string_pretty(&report).unwrap());
+        if let Err(error) = serde_json::to_writer_pretty(std::io::stdout().lock(), &report) {
+            eprintln!("[perf] writing JSON report failed: {error}");
+            return 1;
+        }
+        println!();
     }
     if !json {
         println!(
