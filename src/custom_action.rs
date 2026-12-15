@@ -14,7 +14,9 @@
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(test)]
+use std::time::Instant;
 
 use anyhow::Context as _;
 use gpui_kit::{Bounds, Pixels};
@@ -232,18 +234,7 @@ fn run_process(action: &CustomAction, payload: &ActionPayload) -> anyhow::Result
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
 
-    // Run `/bin/sh` in its own process group so timeout termination kills
-    // forked grandchildren too (e.g. Ubuntu's `dash`, which forks `sleep`
-    // instead of exec-optimizing it, leaving pipe write ends open if only
-    // the shell PID is killed).
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt as _;
-        cmd.process_group(0);
-    }
-
-    let mut child = cmd
-        .spawn()
+    let mut child = crate::platform::process::spawn_group(&mut cmd)
         .with_context(|| format!("spawning `/bin/sh -c` for custom action {:?}", action.id))?;
 
     // Drain stdin, stdout, and stderr on helper threads so large payloads
@@ -251,7 +242,11 @@ fn run_process(action: &CustomAction, payload: &ActionPayload) -> anyhow::Result
     let stdin_handle = stdin_bytes.and_then(|bytes| {
         child.stdin.take().map(|mut pipe| {
             std::thread::spawn(move || {
-                let _ = pipe.write_all(&bytes);
+                if let Err(error) = pipe.write_all(&bytes)
+                    && error.kind() != std::io::ErrorKind::BrokenPipe
+                {
+                    eprintln!("[shotori] custom action input failed: {error}");
+                }
                 drop(pipe);
             })
         })
@@ -266,33 +261,9 @@ fn run_process(action: &CustomAction, payload: &ActionPayload) -> anyhow::Result
         .map(|pipe| std::thread::spawn(move || read_bounded(pipe, MAX_STDERR_BYTES)));
 
     let timeout = Duration::from_secs(u64::from(action.timeout_secs.max(1)));
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait().context("polling custom action child")? {
-            Some(status) => break status,
-            None if Instant::now() >= deadline => {
-                #[cfg(target_os = "linux")]
-                if let Some(pgid) = rustix::process::Pid::from_raw(child.id() as i32)
-                    && let Err(err) =
-                        rustix::process::kill_process_group(pgid, rustix::process::Signal::KILL)
-                    && err != rustix::io::Errno::SRCH
-                {
-                    eprintln!("[shotori] custom action: killpg failed: {err}");
-                }
-                drop(child.kill());
-                drop(child.wait());
-                // Detach pipe-draining threads instead of blocking on them:
-                // the process-group SIGKILL closes normal child pipe ends
-                // immediately, and not joining ensures even a grandchild that
-                // called setsid can never wedge the timeout path.
-                drop(stdin_handle);
-                drop(stdout_handle);
-                drop(stderr_handle);
-                anyhow::bail!("timed out after {}s", action.timeout_secs);
-            }
-            None => std::thread::sleep(Duration::from_millis(20)),
-        }
-    };
+    // On timeout the group is stopped and the drain threads detach.
+    // Joining them there could block on an escaped descendant's pipe.
+    let status = crate::platform::process::wait_group(child, timeout)?;
 
     if let Some(h) = stdin_handle {
         drop(h.join());

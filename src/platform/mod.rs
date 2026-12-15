@@ -13,6 +13,7 @@
 
 pub mod capture;
 pub mod display;
+pub(crate) mod process;
 pub mod scroll_capture;
 #[cfg(target_os = "linux")]
 pub(crate) mod wayland_wait;

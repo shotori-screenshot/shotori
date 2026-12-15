@@ -396,7 +396,7 @@ fn show(
             })?;
         handle.wait_for_action(|action| {
             if action == "default"
-                && let Err(error) = open_target(path)
+                && let Err(error) = crate::platform::process::open_target(path)
             {
                 if is_text_target(path) {
                     let is_qr = path
@@ -443,22 +443,6 @@ fn cache_app_icon(dir: &std::path::Path) -> std::io::Result<PathBuf> {
     file.write_all(PNG)?;
     file.persist(&path).map_err(|error| error.error)?;
     Ok(path)
-}
-
-/// Hand the notification's target to the desktop (xdg-open): screenshots
-/// open in the default image viewer, OCR `.txt` files in the default text
-/// editor. Both go through the desktop's MIME associations, so there is no
-/// editor guessing here — `$EDITOR` may name a terminal editor that cannot
-/// start detached from a notification click.
-#[cfg(target_os = "linux")]
-fn open_target(path: &std::path::Path) -> anyhow::Result<()> {
-    let status = Command::new("xdg-open")
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .status()?;
-    anyhow::ensure!(status.success(), "opener exited with {status}");
-    Ok(())
 }
 
 /// OCR results are cached as `.txt`; URL targets open in the browser; every

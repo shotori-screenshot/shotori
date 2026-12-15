@@ -779,17 +779,19 @@ pub(super) fn help_tooltip(key: &'static str, cx: &App) -> Stateful<Div> {
 /// plain thread so the UI never blocks and no zombie lingers.
 /// Failures surface as a notification — the click has no other
 /// natural error surface, and a silent no-op reads as broken.
-fn open_external(target: String) {
+pub(super) fn open_external(target: impl Into<std::ffi::OsString>) {
+    let target = target.into();
     std::thread::spawn(move || {
-        let outcome = std::process::Command::new("xdg-open").arg(&target).status();
-        let detail = match outcome {
-            Ok(status) if status.success() => return,
-            Ok(status) => status.to_string(),
-            Err(error) => error.to_string(),
+        let Err(detail) = crate::platform::process::open_target(target) else {
+            return;
         };
         crate::notify::send(
             crate::i18n::t!("settings.general.open_failed.title").as_ref(),
-            crate::i18n::t!("settings.general.open_failed.body", error = detail).as_ref(),
+            crate::i18n::t!(
+                "settings.general.open_failed.body",
+                error = detail.to_string()
+            )
+            .as_ref(),
         );
     });
 }
