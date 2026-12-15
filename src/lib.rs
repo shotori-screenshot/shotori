@@ -66,6 +66,11 @@ rust_i18n::i18n!("locales", fallback = "en");
 /// Matches the desktop file basename and the installed hicolor icon name.
 pub const APP_ID: &str = "shotori";
 
+#[cfg(not(target_os = "linux"))]
+compile_error!("Shotori requires Linux with Wayland.");
+#[cfg(target_endian = "big")]
+compile_error!("Shotori requires little-endian wl_shm pixel layouts.");
+
 pub mod actions;
 
 pub mod args;
