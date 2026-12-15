@@ -515,12 +515,7 @@ pub(super) fn annot_options_items(
 
     items.push(row::OverflowItem::separator());
     let active_ix = annotations.active_swatch_index();
-    for (ix, color) in crate::model::settings::current()
-        .annotation_colors()
-        .iter()
-        .copied()
-        .enumerate()
-    {
+    for (ix, color) in annotations.palette().iter().copied().enumerate() {
         let name = crate::model::settings::PALETTE_NAMES[ix];
         if active_ix == Some(ix)
             && let Some(picker) = swatch_picker.clone()

@@ -109,8 +109,11 @@ impl PinBoard {
         }
         pin.ghost = false;
         let mut annotations = std::mem::take(&mut pin.annotations);
+        // Another pin may have edited the shared board while this pin was idle.
+        let settings = crate::model::settings::current();
+        annotations.set_palette(*settings.annotation_colors());
         if annotations.tool().is_none() {
-            let initial = crate::ui::toolbar::initial_pin_tool(&crate::model::settings::current());
+            let initial = crate::ui::toolbar::initial_pin_tool(&settings);
             annotations.toggle(initial);
         }
         let (w, h, ref orig) = *pin.base_crop;

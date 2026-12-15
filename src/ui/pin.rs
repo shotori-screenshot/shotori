@@ -202,7 +202,7 @@ impl Pin {
         Self {
             id,
             base_crop,
-            annotations: Annotations::from_settings(),
+            annotations: crate::model::settings::current().new_annotations(),
             composited_crop,
             image,
             thumb_image,
@@ -595,7 +595,10 @@ impl PinSurface {
                     }
                     crate::model::settings::set_annotation_color(ix, color);
                     session.update(cx, |s, cx| {
-                        s.edit_annotation_settings(|a| a.set_color(ix));
+                        s.edit_annotation_settings(|a| {
+                            a.set_palette(*crate::model::settings::current().annotation_colors());
+                            a.set_color(ix);
+                        });
                         cx.notify();
                     });
                     cx.notify();

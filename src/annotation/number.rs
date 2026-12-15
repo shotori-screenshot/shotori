@@ -708,7 +708,7 @@ mod tests {
         assert_eq!(foreground(0xffffffff), 0x000000ff);
         assert_eq!(foreground(0x000000ff), 0xffffffff);
         // Default swatches: vivid colors and black take white text; yellow and white take black.
-        let defaults = crate::model::settings::DEFAULT_ANNOTATION_COLORS;
+        let defaults = crate::annotation::DEFAULT_ANNOTATION_COLORS;
         assert_eq!(foreground(defaults[0]), 0xffffffff); // Red
         assert_eq!(foreground(defaults[1]), 0xffffffff); // Orange
         assert_eq!(foreground(defaults[2]), 0x000000ff); // Yellow
@@ -746,7 +746,7 @@ mod tests {
     }
     #[test]
     fn contrasting_rings_and_shadows_separate_all_badges_from_matching_backgrounds() {
-        let defaults = crate::model::settings::DEFAULT_ANNOTATION_COLORS;
+        let defaults = crate::annotation::DEFAULT_ANNOTATION_COLORS;
         assert!(badge_ring(defaults[0], 32., 1.).is_none());
         assert!(badge_ring(defaults[4], 32., 1.).is_none());
 
@@ -791,7 +791,7 @@ mod tests {
     }
     #[test]
     fn outline_badges_preserve_transparent_interiors_and_invalidate_cache_with_undo() {
-        let defaults = crate::model::settings::DEFAULT_ANNOTATION_COLORS;
+        let defaults = crate::annotation::DEFAULT_ANNOTATION_COLORS;
         let mut marks = Annotations::default();
         marks.toggle(ShapeKind::Number);
         let area = Bounds::new(point(px(0.), px(0.)), size(px(120.), px(120.)));

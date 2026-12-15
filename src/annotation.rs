@@ -4,6 +4,8 @@
 //! selection and history modules own editing; per-tool modules share geometry
 //! between live previews, hit testing and export. The raster module composites
 //! capture pixels, ordinary marks, spotlights and magnifier sampling.
+pub(crate) mod defaults;
+use defaults::{AnnotationSettings, DEFAULT_ANNOTATION_COLORS, PALETTE, PALETTE_NAMES};
 mod arrange;
 mod chrome;
 mod filter;
@@ -278,6 +280,7 @@ struct ToolSizes {
 
 pub(crate) struct Annotations {
     tool: Option<ShapeKind>,
+    palette: [u32; PALETTE],
     color_ix: usize,
     preset: ToolSizes,
     spotlight_opacity: f32,
@@ -330,6 +333,7 @@ impl Default for Annotations {
     fn default() -> Self {
         Self {
             tool: None,
+            palette: DEFAULT_ANNOTATION_COLORS,
             color_ix: 0,
             spotlight_opacity: 55.,
             spotlight_ellipse: false,
@@ -407,11 +411,7 @@ impl Annotations {
     /// entry points at that swatch so inline editing targets the mark's color.
     pub(crate) fn color_index(&self) -> usize {
         if let Some(shape) = self.editing_text().or_else(|| self.selected()) {
-            if let Some(ix) = crate::model::settings::current()
-                .annotation_colors()
-                .iter()
-                .position(|&c| c == shape.color)
-            {
+            if let Some(ix) = self.palette.iter().position(|&c| c == shape.color) {
                 return ix;
             }
             return if shape.kind == ShapeKind::Highlighter {
@@ -437,7 +437,7 @@ impl Annotations {
             .map(|s| s.color)
             .unwrap_or_else(|| self.color().0);
         let ix = self.color_index();
-        (crate::model::settings::current().annotation_colors()[ix] == target).then_some(ix)
+        (self.palette[ix] == target).then_some(ix)
     }
 
     pub(crate) fn color(&self) -> (u32, &'static str) {
@@ -446,12 +446,9 @@ impl Annotations {
         }
         let ix = self.color_index();
         if let Some(shape) = self.selected() {
-            return (shape.color, crate::model::settings::PALETTE_NAMES[ix]);
+            return (shape.color, PALETTE_NAMES[ix]);
         }
-        (
-            crate::model::settings::current().annotation_colors()[ix],
-            crate::model::settings::PALETTE_NAMES[ix],
-        )
+        (self.palette[ix], PALETTE_NAMES[ix])
     }
     /// A kind's remembered size (width, strength, diameter or font —
     /// whatever that kind's slider means).
@@ -621,29 +618,28 @@ impl Annotations {
         self.tool
     }
 
-    /// Production constructor: placement and tool defaults come from the
-    /// persisted settings, read once per capture (the overlay session
-    /// is rebuilt for every screenshot; there is no live reload).
-    /// Tests build `default()` instead — factory behavior, no global
-    /// state, no cross-test races.
-    pub(crate) fn from_settings() -> Self {
-        Self::from_settings_with(&crate::model::settings::current())
+    pub(crate) fn palette(&self) -> &[u32; PALETTE] {
+        &self.palette
     }
 
-    pub(crate) fn from_settings_with(settings: &crate::model::settings::Settings) -> Self {
-        let cfg = settings.annotation();
+    pub(crate) fn set_palette(&mut self, palette: [u32; PALETTE]) {
+        self.palette = palette;
+    }
+
+    pub(crate) fn from_defaults(
+        cfg: &AnnotationSettings,
+        auto_select: bool,
+        palette: [u32; PALETTE],
+    ) -> Self {
         let stroke = f32::from(cfg.stroke_width);
         let mosaic = f32::from(cfg.mosaic_strength);
         let eraser = f32::from(cfg.eraser_size);
         Self {
-            auto_select: settings.annotation_auto_select(),
+            auto_select,
+            palette,
             renumber_on_delete: cfg.renumber_on_delete,
-            color_ix: cfg
-                .default_color_index
-                .min(crate::model::settings::PALETTE - 1),
-            highlighter_color_ix: cfg
-                .highlighter_color_index
-                .min(crate::model::settings::PALETTE - 1),
+            color_ix: cfg.default_color_index.min(PALETTE - 1),
+            highlighter_color_ix: cfg.highlighter_color_index.min(PALETTE - 1),
             spotlight_opacity: f32::from(cfg.spotlight_opacity),
             spotlight_ellipse: cfg.spotlight_ellipse,
             lens: magnifier::Lens {
@@ -708,10 +704,10 @@ impl Annotations {
     }
 
     pub(crate) fn set_color(&mut self, ix: usize) {
-        if ix >= crate::model::settings::PALETTE {
+        if ix >= PALETTE {
             return;
         }
-        let color = crate::model::settings::current().annotation_colors()[ix];
+        let color = self.palette[ix];
         if self.editing_text().is_some() {
             self.color_ix = ix;
         }
@@ -1955,10 +1951,7 @@ mod tests {
         a.set_color(1);
         let new_color = a.visible().next().unwrap().color;
         assert_ne!(new_color, orig_color);
-        assert_eq!(
-            new_color,
-            crate::model::settings::current().annotation_colors()[1]
-        );
+        assert_eq!(new_color, super::DEFAULT_ANNOTATION_COLORS[1]);
         a.undo();
         assert_eq!(a.visible().next().unwrap().color, orig_color);
         a.redo();
@@ -1967,26 +1960,28 @@ mod tests {
 
     #[test]
     fn from_settings_seeds_all_tool_sizes_colors_and_styles() {
-        let mut s = crate::model::settings::Settings::default();
-        s.set_annotation_auto_select(true);
-        let cfg = s.annotation_mut();
-        cfg.default_color_index = 4;
-        cfg.highlighter_color_index = 1;
-        cfg.stroke_width = 9;
-        cfg.highlighter_width = 36;
-        cfg.highlighter_blend = super::HighlightBlend::Translucent;
-        cfg.mosaic_strength = 28;
-        cfg.eraser_size = 56;
-        cfg.text_size = 40;
-        cfg.number_size = 48;
-        cfg.number_fill = false;
-        cfg.number_format = super::NumberFormat::Roman;
-        cfg.arrow_style = super::ArrowStyle::Filled;
-        cfg.smooth_pencil = false;
-        cfg.spotlight_opacity = 75;
-        cfg.magnifier_zoom = 5;
-
-        let mut a = Annotations::from_settings_with(&s);
+        let cfg = super::AnnotationSettings {
+            default_color_index: 4,
+            highlighter_color_index: 1,
+            stroke_width: 9,
+            highlighter_width: 36,
+            highlighter_blend: super::HighlightBlend::Translucent,
+            mosaic_strength: 28,
+            eraser_size: 56,
+            text_size: 40,
+            number_size: 48,
+            number_fill: false,
+            number_format: super::NumberFormat::Roman,
+            arrow_style: super::ArrowStyle::Filled,
+            smooth_pencil: false,
+            spotlight_opacity: 75,
+            magnifier_zoom: 5,
+            ..Default::default()
+        };
+        let mut palette = super::DEFAULT_ANNOTATION_COLORS;
+        palette[4] = 0x123456FF;
+        let mut a = Annotations::from_defaults(&cfg, true, palette);
+        assert_eq!(a.color().0, palette[4]);
         assert_eq!(a.color_index(), 4);
         assert_eq!(a.size_of(super::ShapeKind::Rectangle), 9.);
         assert_eq!(a.size_of(super::ShapeKind::Arrow), 9.);

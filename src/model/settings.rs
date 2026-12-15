@@ -39,8 +39,8 @@ mod ocr;
 mod toolbar;
 
 pub(crate) use annotation::{
-    ARROW_STYLES, AnnotationSettings, HIGHLIGHT_BLENDS, NUMBER_FORMATS, arrow_style_label,
-    highlight_blend_label, number_format_label,
+    ARROW_STYLES, HIGHLIGHT_BLENDS, NUMBER_FORMATS, arrow_style_label, highlight_blend_label,
+    number_format_label,
 };
 pub use capture::{
     CaptureSettings, LoupeSize, NotifySettings, PinDoubleClick, PinOpacityModifier, PinSettings,
@@ -64,23 +64,8 @@ pub use toolbar::{DEFAULT_ROW, ToolbarButton, ToolbarCluster, ToolbarItem};
 /// Settings file name inside the config dir (see [`config_dir`]).
 pub const FILE_NAME: &str = "settings.toml";
 
-/// How many swatches the annotation palette carries. Lives here (not
-/// in the theme): the swatch board is toolbar configuration — WHICH
-/// colors the brushes offer — not part of the visual appearance. The
-/// built-in themes never disagreed on it either (every palette
-/// inherited dark's board), so the move changed no behavior.
-pub const PALETTE: usize = 7;
-
-/// Swatch display names (UI copy stays in code; settings carry only
-/// colors). Index-aligned with [`DEFAULT_ANNOTATION_COLORS`].
-pub const PALETTE_NAMES: [&str; PALETTE] =
-    ["Red", "Orange", "Yellow", "Green", "Blue", "Black", "White"];
-
-/// The factory swatch board — the historical palette every built-in
-/// theme carried. Opaque on purpose: exported PNGs must be solid.
-pub const DEFAULT_ANNOTATION_COLORS: [u32; PALETTE] = [
-    0xFF4545FF, 0xFF8A32FF, 0xFFD43BFF, 0x40C878FF, 0x409CFFFF, 0x222222FF, 0xFFFFFFFF,
-];
+pub(crate) use crate::annotation::defaults::AnnotationSettings;
+pub use crate::annotation::defaults::{DEFAULT_ANNOTATION_COLORS, PALETTE, PALETTE_NAMES};
 
 /// The UI language (settings.toml top-level `language` key). `Auto`
 /// follows the system locale; the rest name a `locales/ui.yml` column.
@@ -397,6 +382,14 @@ impl Settings {
 
     pub fn export_mut(&mut self) -> &mut ExportSettings {
         &mut self.export
+    }
+
+    pub(crate) fn new_annotations(&self) -> crate::annotation::Annotations {
+        crate::annotation::Annotations::from_defaults(
+            &self.annotation,
+            self.annotation_auto_select,
+            self.annotation_colors,
+        )
     }
 
     pub(crate) fn annotation(&self) -> &AnnotationSettings {
