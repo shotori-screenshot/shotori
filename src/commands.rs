@@ -179,8 +179,8 @@ pub fn run_full(args: &FullArgs) -> i32 {
             eprintln!("[shotori] capture failed: {e:#}");
             if !args.no_notify {
                 crate::notify::send(
-                    "Couldn’t capture screen",
-                    "Try taking the screenshot again.",
+                    crate::i18n::t!("notify.capture_failed.title").as_ref(),
+                    crate::i18n::t!("notify.capture_failed.body").as_ref(),
                 );
             }
             return 1;

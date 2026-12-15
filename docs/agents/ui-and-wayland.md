@@ -106,7 +106,7 @@ to the originating window and draft input identity.
 
 ## 4. Internationalization (`src/i18n.rs` & `locales/ui.yml`)
 
-- Settings labels live in `src/i18n/settings.rs`. Search checks both language columns of `settings.search_terms` without changing the process locale.
+- Settings labels live in `src/i18n/settings.rs`. Search checks all shipped locales in `settings.search_terms` without changing the process locale.
 - **Zero inline UI copy**: every user-visible label, tooltip, placeholder,
   notification body, and status string belongs in `locales/ui.yml` with
   both `en` and `zh-CN` entries, resolved through `crate::i18n::t!("key")`.

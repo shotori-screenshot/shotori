@@ -567,6 +567,7 @@ pub(super) fn build_editor(
         timeout_secs: seed.timeout_secs,
         add_to_toolbar: is_new,
         form_error: None,
+        pending_canvas_key: None,
         _subscriptions: subs,
     }
 }

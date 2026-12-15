@@ -363,7 +363,8 @@ impl AppearanceState {
     pub(super) fn new(window: &mut Window, cx: &mut Context<SettingsWindow>) -> Self {
         let path = theme::load::config_path();
         let (file, errors) = load::load_editable(path.as_deref());
-        let current = current_palette(&file);
+        // Report invalid overrides on first open as well as after a reload.
+        let (current, palette_errors) = file.active(theme::current_appearance());
 
         let mut subs = Vec::new();
         let mut pickers = Vec::new();
@@ -398,7 +399,7 @@ impl AppearanceState {
         Self {
             file,
             path,
-            error: errors.first().cloned(),
+            error: errors.into_iter().chain(palette_errors).next(),
             pickers,
             opacity,
             _subscriptions: subs,
@@ -417,7 +418,9 @@ impl SettingsWindow {
         self.appearance.error = match palette_errors.first() {
             Some(error) => Some(error.clone()),
             None => match &self.appearance.path {
-                Some(path) => load::save(path, &self.appearance.file).err(),
+                Some(path) => load::save(path, &self.appearance.file)
+                    .err()
+                    .map(super::save_failure),
                 None => Some(crate::i18n::t!("settings.no_config_dir").to_string()),
             },
         };

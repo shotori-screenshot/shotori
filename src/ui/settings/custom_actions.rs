@@ -102,6 +102,7 @@ pub(super) struct EditingAction {
     timeout_secs: u16,
     add_to_toolbar: bool,
     form_error: Option<String>,
+    pending_canvas_key: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -273,9 +274,10 @@ impl SettingsWindow {
     }
 
     pub(super) fn save_editing_custom_action(&mut self, cx: &mut Context<Self>) {
-        let Some(ed) = &self.custom_actions_page.editing else {
+        let Some(ed) = &mut self.custom_actions_page.editing else {
             return;
         };
+        let pending = ed.pending_canvas_key.take();
         let original_id = ed.original_id.clone();
         let name_raw = ed.name_input.read(cx).value().trim().to_owned();
         let id_entered = ed.id_input.read(cx).value().trim().to_ascii_lowercase();
@@ -287,12 +289,7 @@ impl SettingsWindow {
         let icon_raw = ed.icon_input.read(cx).value().trim().to_owned();
         let command = ed.command_input.read(cx).value().trim().to_owned();
         let working_dir_raw = ed.working_dir_input.read(cx).value().trim().to_owned();
-        let shortcut_raw = ed
-            .shortcut_input
-            .read(cx)
-            .value()
-            .trim()
-            .to_ascii_lowercase();
+        let shortcut_raw = ed.shortcut_input.read(cx).value().trim().to_owned();
         let input = ed.input_val;
         let source = ed.source_val;
         let output = ed.output_val;
@@ -334,7 +331,7 @@ impl SettingsWindow {
         let shortcut = if shortcut_raw.is_empty() {
             None
         } else {
-            if !crate::actions::keystroke_valid(&shortcut_raw) {
+            let Some(shortcut_raw) = crate::actions::normalized_chord(&shortcut_raw) else {
                 if let Some(ed) = &mut self.custom_actions_page.editing {
                     ed.form_error = Some(
                         crate::i18n::t!("settings.custom_actions.error.invalid_shortcut")
@@ -343,7 +340,7 @@ impl SettingsWindow {
                 }
                 cx.notify();
                 return;
-            }
+            };
             if crate::actions::RESERVED_KEYS.contains(&shortcut_raw.as_str()) {
                 if let Some(ed) = &mut self.custom_actions_page.editing {
                     ed.form_error =
@@ -357,7 +354,7 @@ impl SettingsWindow {
                 .keys()
                 .iter()
                 .find(|(_, k)| k.as_str() == shortcut_raw)
-                .map(|(k, _)| k.clone());
+                .map(|(k, _)| super::keys::key_label(k));
             let conflict_custom = self
                 .settings
                 .custom_actions()
@@ -373,6 +370,22 @@ impl SettingsWindow {
                     ed.form_error = Some(
                         crate::i18n::t!("settings.keys_page.conflict", action = other).to_string(),
                     );
+                }
+                cx.notify();
+                return;
+            }
+            if crate::actions::shadows_canvas_key(&shortcut_raw)
+                && pending.as_ref() != Some(&shortcut_raw)
+            {
+                if let Some(ed) = &mut self.custom_actions_page.editing {
+                    ed.form_error = Some(
+                        crate::i18n::t!(
+                            "settings.keys_page.canvas_save",
+                            keys = crate::actions::pretty_keystroke(&shortcut_raw)
+                        )
+                        .to_string(),
+                    );
+                    ed.pending_canvas_key = Some(shortcut_raw);
                 }
                 cx.notify();
                 return;
@@ -468,7 +481,7 @@ impl SettingsWindow {
             return;
         };
         let warnings = self.settings.reload_drop_in_actions(&cfg);
-        self.error = warnings.first().cloned();
+        self.error = super::settings_warning(&warnings);
         self.custom_actions_page.reload_flash = true;
         cx.notify();
         cx.spawn(async move |this, cx| {

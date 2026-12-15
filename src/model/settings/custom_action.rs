@@ -595,7 +595,7 @@ pub(super) fn validate_shortcuts(
             continue;
         };
         let src = action.origin.manifest_path().unwrap_or(settings_path);
-        if !crate::actions::keystroke_valid(&chord) {
+        let Some(chord) = crate::actions::normalized_chord(&chord) else {
             errors.push(format!(
                 "{}: custom action {:?} shortcut {chord:?} is not a valid keystroke (cleared)",
                 src.display(),
@@ -603,7 +603,7 @@ pub(super) fn validate_shortcuts(
             ));
             action.shortcut = None;
             continue;
-        }
+        };
         if crate::actions::RESERVED_KEYS.contains(&chord.as_str()) {
             errors.push(format!(
                 "{}: custom action {:?} shortcut {chord:?} is reserved (cleared)",
@@ -622,6 +622,14 @@ pub(super) fn validate_shortcuts(
             action.shortcut = None;
             continue;
         }
+        if crate::actions::shadows_canvas_key(&chord) {
+            errors.push(format!(
+                "{}: custom action {:?} overrides canvas binding {chord:?}",
+                src.display(),
+                action.id
+            ));
+        }
+        action.shortcut = Some(chord.clone());
         claimed.insert(chord, format!("{CUSTOM_TOOLBAR_PREFIX}{}", action.id));
     }
 }
@@ -822,5 +830,10 @@ mod tests {
         validate_shortcuts(&mut actions, &builtin, &path, &mut errors);
         assert_eq!(actions[0].shortcut, None);
         assert_eq!(errors.len(), 5);
+
+        actions[0].shortcut = Some("shift-ctrl-[".into());
+        validate_shortcuts(&mut actions, &builtin, &path, &mut errors);
+        assert_eq!(actions[0].shortcut.as_deref(), Some("ctrl-shift-["));
+        assert_eq!(errors.len(), 6);
     }
 }

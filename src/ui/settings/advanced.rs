@@ -126,7 +126,7 @@ impl SettingsWindow {
                 ),
             };
             if let Err(error) = materialized {
-                self.error = Some(error);
+                self.error = Some(super::save_failure(error));
                 cx.notify();
                 return;
             }

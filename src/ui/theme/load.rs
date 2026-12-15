@@ -301,7 +301,7 @@ pub fn built_in(name: &str) -> Result<Theme, String> {
             .chain(BUILT_INS.iter().map(|b| b.name))
             .collect::<Vec<_>>()
             .join(" | ");
-        format!("unknown theme {name:?} (want {names})")
+        crate::i18n::t!("settings.config.unknown_theme", name = name, names = names).to_string()
     })
 }
 
@@ -309,7 +309,7 @@ fn validate_opacity(value: f32) -> Result<(), String> {
     if (0.0..=1.0).contains(&value) {
         Ok(())
     } else {
-        Err("dim_opacity must be between 0 and 1".into())
+        Err(crate::i18n::t!("settings.config.opacity", value = value).to_string())
     }
 }
 
@@ -323,7 +323,14 @@ fn apply(theme: &mut Theme, file: &ThemeFile) -> Vec<String> {
                     key.set(theme, color);
                     accent_applied |= key == ColorKey::Accent;
                 }
-                Err(e) => errors.push(format!("{}: {e}", key.key())),
+                Err(_) => errors.push(
+                    crate::i18n::t!(
+                        "settings.config.invalid_color",
+                        field = key.key(),
+                        value = value
+                    )
+                    .to_string(),
+                ),
             }
         }
     }
@@ -429,8 +436,17 @@ impl ThemeFile {
 }
 
 pub fn load_file(path: &Path) -> Result<ThemeFile, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    toml::from_str(&text).map_err(|e| format!("{}: {e}. Use a TOML file with base and per-color overrides (hex); see docs/theme.example.toml.", path.display()))
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        crate::i18n::t!("settings.config.read", path = path.display(), detail = e).to_string()
+    })?;
+    toml::from_str(&text).map_err(|e| {
+        crate::i18n::t!(
+            "settings.config.theme_file",
+            path = path.display(),
+            detail = e
+        )
+        .to_string()
+    })
 }
 
 /// The Appearance editor's working copy: the config file if there is

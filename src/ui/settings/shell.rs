@@ -108,14 +108,7 @@ pub(super) fn section_matches_query(
     if q.is_empty() {
         return true;
     }
-    // Search both languages regardless of the current display locale.
-    if ["en", "zh-CN"].into_iter().any(|locale| {
-        [key, keywords].into_iter().any(|k| {
-            crate::i18n::t!(k, locale = locale)
-                .to_lowercase()
-                .contains(q)
-        })
-    }) {
+    if crate::i18n::settings::search_matches(&[key, keywords], q) {
         return true;
     }
     // Let typing a concrete keystroke or shortcut action name match Keys too.

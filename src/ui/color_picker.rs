@@ -268,9 +268,14 @@ impl ColorPicker {
                             .label(crate::i18n::t!("settings.picker.palette").to_string()),
                     )
                     .child(
-                        Tab::new()
-                            .flex_1()
-                            .label(if self.opacity { "HSLA" } else { "HSL" }),
+                        Tab::new().flex_1().label(
+                            if self.opacity {
+                                crate::i18n::t!("settings.picker.hsla")
+                            } else {
+                                crate::i18n::t!("settings.picker.hsl")
+                            }
+                            .to_string(),
+                        ),
                     ),
             )
             .child(if active_tab == 0 {

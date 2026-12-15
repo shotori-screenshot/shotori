@@ -2,6 +2,17 @@
 use crate::annotation::{ArrowStyle, HighlightBlend, NumberFormat};
 use crate::model::settings::*;
 
+/// Search all shipped languages without switching the process locale.
+pub(crate) fn search_matches(keys: &[&str], query: &str) -> bool {
+    rust_i18n::available_locales!().iter().any(|locale| {
+        keys.iter().any(|key| {
+            crate::i18n::t!(*key, locale = locale.as_ref())
+                .to_lowercase()
+                .contains(query)
+        })
+    })
+}
+
 impl Language {
     /// Sidebar-row label. Only the "Auto" row is translated (languages
     /// name themselves — an English row must read "English" in every
