@@ -230,24 +230,7 @@ pub enum Axis {
     Horizontal,
 }
 
-/// Flip an RGBA buffer across its diagonal: `(w, h)` → `(h, w)`.
-/// Pixel-perfect, one 4-byte copy per pixel — the seam is never resampled.
-fn transpose_rgba(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
-    let w = width as usize;
-    let h = height as usize;
-    debug_assert_eq!(rgba.len(), w * h * 4);
-    let mut out = vec![0u8; rgba.len()];
-    for y in 0..h {
-        for x in 0..w {
-            let src = (y * w + x) * 4;
-            // Original (x, y) lands at (y, x) in the transposed buffer;
-            // its row width is the original height.
-            let dst = (x * h + y) * 4;
-            out[dst..dst + 4].copy_from_slice(&rgba[src..src + 4]);
-        }
-    }
-    out
-}
+use crate::platform::capture::transpose_rgba;
 
 /// Why a frame could not be folded. These reach the scroll loop (and
 /// its logs) verbatim — the taxonomy is the observability of this module.

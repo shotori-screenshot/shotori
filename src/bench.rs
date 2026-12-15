@@ -262,27 +262,26 @@ pub fn bench_main() -> i32 {
 
     // ── Rotation (rare: rotated panels) ──────────────────────────────
     if matches!(requested.as_str(), "all" | "rotate") {
-        let src = std::sync::Arc::new(ui(1920, 1080));
-        let src2 = src.clone();
-        let workload: Workload = Box::new(move || {
-            crate::platform::capture::rotate_rgba(
-                (src.as_ref()).clone(),
-                1920,
-                1080,
-                crate::platform::capture::Transform::Rot90,
-            )
-        });
-        run("rotate1080p-90", workload);
-        let workload: Workload = Box::new(move || {
-            crate::platform::capture::rotate_rgba(
-                (src2.as_ref()).clone(),
-                1920,
-                1080,
-                crate::platform::capture::Transform::Rot180,
-            )
-        });
-        run("rotate1080p-180", workload);
-        ran += 2;
+        for (name, w, h) in [("rotate1080p-90", 1920, 1080), ("rotate4k-90", 3840, 2160)] {
+            let src = ui(w, h);
+            run(
+                name,
+                Box::new(move || crate::platform::capture::rotate_clockwise(&src, w, h)),
+            );
+        }
+        let src = ui(1920, 1080);
+        run(
+            "rotate1080p-180-with-copy",
+            Box::new(move || {
+                crate::platform::capture::rotate_rgba(
+                    src.clone(),
+                    1920,
+                    1080,
+                    crate::platform::capture::Transform::Rot180,
+                )
+            }),
+        );
+        ran += 3;
     }
 
     // ── Annotation filters on a 1080p selection (the drag-jank path) ─
