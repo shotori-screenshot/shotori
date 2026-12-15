@@ -134,7 +134,8 @@ pub(crate) fn quit_after_flush(cx: &mut App) {
 /// enabled, otherwise `[export].save_dir` (`~/Pictures/Shotori` by default,
 /// created on demand because portals reject a non-existent default folder).
 fn default_dir() -> PathBuf {
-    let export = crate::model::settings::current().export();
+    let settings = crate::model::settings::current();
+    let export = settings.export();
     let dir = if export.remember_last_dir
         && let Some(last) = crate::model::settings::read_last_save_dir()
     {
@@ -163,20 +164,25 @@ pub fn suggested_name_for(w: u32, h: u32) -> String {
     export::suggested_filename(w, h)
 }
 
-/// Run after the app loop exits: if a selection was stashed, open the native
-/// save dialog, write the image, notify. Also honors the headless test bypass
-/// `SHOTORI_DEBUG_SAVE_PATH=<file>` (skips the dialog entirely — the e2e
-/// harness has no way to click a portal dialog).
+static FIXED_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub(crate) fn set_fixed_path(path: PathBuf) {
+    FIXED_PATH.get_or_init(|| path);
+}
+
+pub(crate) fn auto_save() -> bool {
+    FIXED_PATH.get().is_none() && crate::model::settings::current().export().auto_save
+}
+
+pub(crate) fn needs_picker() -> bool {
+    FIXED_PATH.get().is_none() && !crate::model::settings::current().export().auto_save
+}
+
+/// Open the picker only once all layer-shell windows have gone away.
 pub fn complete_pending() {
     let Some(PendingSave { w, h, rgba }) = take_pending() else {
         return;
     };
-
-    // Headless e2e / scripting: write straight to the given path
-    if let Ok(fixed) = std::env::var("SHOTORI_DEBUG_SAVE_PATH") {
-        write_and_notify(std::path::Path::new(&fixed), w, h, &rgba, true);
-        return;
-    }
 
     if let Some(path) = image_path(w, h) {
         write_and_notify(&path, w, h, &rgba, true);
@@ -184,7 +190,11 @@ pub fn complete_pending() {
 }
 
 fn image_path(w: u32, h: u32) -> Option<PathBuf> {
-    let export_cfg = crate::model::settings::current().export();
+    if let Some(path) = FIXED_PATH.get() {
+        return Some(path.clone());
+    }
+    let settings = crate::model::settings::current();
+    let export_cfg = settings.export();
     let mut path =
         Picker::Image(export_cfg.format).choose(Some(&default_dir()), &suggested_name_for(w, h))?;
     // If the user drops the extension while renaming, append the configured format
@@ -202,10 +212,7 @@ fn image_path(w: u32, h: u32) -> Option<PathBuf> {
 
 /// Pins share the save picker but keep the clipboard intact on manual save.
 pub(crate) fn save_pin(w: u32, h: u32, rgba: &[u8]) -> bool {
-    if let Some(fixed) = std::env::var_os("SHOTORI_DEBUG_SAVE_PATH") {
-        return write_and_notify(std::path::Path::new(&fixed), w, h, rgba, false);
-    }
-    if crate::model::settings::current().export().auto_save {
+    if auto_save() {
         return save_direct_and_notify(w, h, rgba);
     }
     image_path(w, h).is_some_and(|path| write_and_notify(&path, w, h, rgba, false))

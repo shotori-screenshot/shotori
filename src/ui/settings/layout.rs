@@ -26,6 +26,7 @@ fn switch_geometry(rem: Pixels, scale: f32) -> SwitchGeometry {
 
 /// Native switch interaction with symmetric, device-aligned track and thumb bounds.
 pub(super) fn settings_switch(
+    reduce_motion: bool,
     id: &'static str,
     checked: bool,
     label: String,
@@ -46,7 +47,7 @@ pub(super) fn settings_switch(
     } else {
         geometry.inset
     };
-    let thumb_x = if crate::model::settings::current().capture().reduce_motion {
+    let thumb_x = if reduce_motion {
         target_x
     } else {
         spring(
@@ -491,6 +492,7 @@ mod tests {
 
     struct SwitchFixture {
         checked: bool,
+        reduce_motion: bool,
         rem: f32,
     }
 
@@ -498,14 +500,20 @@ mod tests {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             window.set_rem_size(px(self.rem));
             let entity = cx.entity();
-            settings_switch("feature", self.checked, "Feature".into(), window, cx).on_change(
-                move |checked, _, _, cx| {
-                    entity.update(cx, |this, cx| {
-                        this.checked = checked;
-                        cx.notify();
-                    });
-                },
+            settings_switch(
+                self.reduce_motion,
+                "feature",
+                self.checked,
+                "Feature".into(),
+                window,
+                cx,
             )
+            .on_change(move |checked, _, _, cx| {
+                entity.update(cx, |this, cx| {
+                    this.checked = checked;
+                    cx.notify();
+                });
+            })
         }
     }
 
@@ -526,6 +534,29 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn reduced_motion_moves_the_switch_in_one_frame(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            gpui_kit::component::init(cx);
+        });
+        let (view, cx) = cx.add_window_view(|_, _| SwitchFixture {
+            checked: false,
+            reduce_motion: true,
+            rem: 16.,
+        });
+        let track = cx.debug_bounds("settings-switch-track").unwrap();
+        let off = cx.debug_bounds("settings-switch-thumb").unwrap();
+        cx.simulate_click(track.center(), Modifiers::default());
+        cx.update(|window, cx| {
+            assert!(view.read(cx).checked);
+            window.draw(cx).clear(cx);
+        });
+        let on = cx.debug_bounds("settings-switch-thumb").unwrap();
+        assert!(on.left() > off.left());
+        assert_eq!(track.right() - on.right(), off.left() - track.left());
+    }
+
+    #[gpui_kit::test]
     fn switch_thumb_stays_centered_and_native_activation_updates_the_value(
         cx: &mut TestAppContext,
     ) {
@@ -535,6 +566,7 @@ mod tests {
         });
         let (view, cx) = cx.add_window_view(|_, _| SwitchFixture {
             checked: false,
+            reduce_motion: false,
             rem: 16.,
         });
         for rem in [16., 20., 24.] {

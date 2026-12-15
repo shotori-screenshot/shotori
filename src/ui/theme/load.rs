@@ -138,22 +138,6 @@ impl ThemeFile {
     }
 }
 
-fn hex(s: &str) -> Result<u32, String> {
-    let digits = s.strip_prefix('#').unwrap_or(s);
-    if !matches!(digits.len(), 6 | 8) {
-        return Err(format!("{s}: expected #RRGGBB or #RRGGBBAA"));
-    }
-    let value = u32::from_str_radix(digits, 16).map_err(|_| format!("{s}: invalid hex color"))?;
-    let value = if digits.len() == 6 {
-        value << 8 | 255
-    } else {
-        value
-    };
-    if value & 255 != 255 {
-        return Err(format!("{s}: use an opaque color"));
-    }
-    Ok(value)
-}
 pub(crate) fn to_hex(v: u32) -> String {
     format!("#{v:08X}")
 }
@@ -334,7 +318,7 @@ fn apply(theme: &mut Theme, file: &ThemeFile) -> Vec<String> {
     let mut accent_applied = false;
     for key in ColorKey::ALL {
         if let Some(value) = file.color(key) {
-            match hex(value) {
+            match crate::model::color::opaque_hex(value.strip_prefix('#').unwrap_or(value)) {
                 Ok(color) => {
                     key.set(theme, color);
                     accent_applied |= key == ColorKey::Accent;

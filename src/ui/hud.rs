@@ -489,11 +489,7 @@ const LOUPE_SIDE: f32 = 160.;
 /// unobstructed view of the point itself.
 const LOUPE_GAP: f32 = 16.;
 
-/// Clamp that never panics on inverted bounds (a window smaller than
-/// the loupe) — same posture as selection's `clamp_to`.
-fn clamp_to(v: f32, lo: f32, hi: f32) -> f32 {
-    if lo > hi { lo } else { v.clamp(lo, hi) }
-}
+use crate::model::geometry::clamp_to;
 
 /// Where the loupe inset sits: offset `GAP + side/2` out along the
 /// outward diagonal (away from the resized body — never over the point
@@ -560,7 +556,8 @@ pub(crate) fn magnifier_loupe(
     loupe: crate::model::session::Loupe,
     ws: Size<Pixels>,
 ) -> AnyElement {
-    let cap_cfg = crate::model::settings::current().capture();
+    let settings = crate::model::settings::current();
+    let cap_cfg = settings.capture();
     let el = magnifier_loupe_body(image, loupe, ws);
     if cap_cfg.reduce_motion {
         el.into_any_element()
@@ -579,7 +576,8 @@ fn magnifier_loupe_body(
     loupe: crate::model::session::Loupe,
     ws: Size<Pixels>,
 ) -> Stateful<Div> {
-    let cap_cfg = crate::model::settings::current().capture();
+    let settings = crate::model::settings::current();
+    let cap_cfg = settings.capture();
     let side = cap_cfg.loupe_size.side_px();
     let zoom = f32::from(cap_cfg.loupe_zoom);
     let frame = loupe_frame_sized(loupe.focus, loupe.outward, ws, side);

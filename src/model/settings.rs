@@ -26,7 +26,7 @@
 //! [`ocr`] (the model-set table).
 
 use std::path::{Path, PathBuf};
-use std::sync::{OnceLock, RwLock};
+use std::sync::{Arc, LazyLock, RwLock};
 
 use crate::annotation::text::TextWrap;
 use serde::Deserialize;
@@ -35,13 +35,11 @@ mod annotation;
 mod capture;
 mod custom_action;
 mod export;
+mod file;
 mod ocr;
 mod toolbar;
 
-pub(crate) use annotation::{
-    ARROW_STYLES, AnnotationSettings, HIGHLIGHT_BLENDS, NUMBER_FORMATS, arrow_style_label,
-    highlight_blend_label, number_format_label,
-};
+pub(crate) use annotation::{ARROW_STYLES, HIGHLIGHT_BLENDS, NUMBER_FORMATS};
 pub use capture::{
     CaptureSettings, LoupeSize, NotifySettings, PinDoubleClick, PinOpacityModifier, PinSettings,
     PinWheelAction, PinZoomModifier, ScrollAxisSetting, ScrollSettings, ScrollTransparencyMode,
@@ -64,23 +62,8 @@ pub use toolbar::{DEFAULT_ROW, ToolbarButton, ToolbarCluster, ToolbarItem};
 /// Settings file name inside the config dir (see [`config_dir`]).
 pub const FILE_NAME: &str = "settings.toml";
 
-/// How many swatches the annotation palette carries. Lives here (not
-/// in the theme): the swatch board is toolbar configuration — WHICH
-/// colors the brushes offer — not part of the visual appearance. The
-/// built-in themes never disagreed on it either (every palette
-/// inherited dark's board), so the move changed no behavior.
-pub const PALETTE: usize = 7;
-
-/// Swatch display names (UI copy stays in code; settings carry only
-/// colors). Index-aligned with [`DEFAULT_ANNOTATION_COLORS`].
-pub const PALETTE_NAMES: [&str; PALETTE] =
-    ["Red", "Orange", "Yellow", "Green", "Blue", "Black", "White"];
-
-/// The factory swatch board — the historical palette every built-in
-/// theme carried. Opaque on purpose: exported PNGs must be solid.
-pub const DEFAULT_ANNOTATION_COLORS: [u32; PALETTE] = [
-    0xFF4545FF, 0xFF8A32FF, 0xFFD43BFF, 0x40C878FF, 0x409CFFFF, 0x222222FF, 0xFFFFFFFF,
-];
+pub(crate) use crate::annotation::defaults::AnnotationSettings;
+pub use crate::annotation::defaults::{DEFAULT_ANNOTATION_COLORS, PALETTE, PALETTE_NAMES};
 
 /// The UI language (settings.toml top-level `language` key). `Auto`
 /// follows the system locale; the rest name a `locales/ui.yml` column.
@@ -108,18 +91,6 @@ impl Language {
 
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|l| l.id() == id)
-    }
-
-    /// Sidebar-row label. Only the "Auto" row is translated (languages
-    /// name themselves — an English row must read "English" in every
-    /// locale). `String` for the same dynamic-key reason as
-    /// [`OcrModel::label`].
-    pub fn label(self) -> String {
-        match self {
-            Self::Auto => crate::i18n::t!("settings.general.language.system").to_string(),
-            Self::English => "English".to_string(),
-            Self::ChineseSimplified => "简体中文".to_string(),
-        }
     }
 }
 /// User settings. Default = the factory row.
@@ -191,67 +162,6 @@ impl Default for Settings {
             custom_actions: Vec::new(),
         }
     }
-}
-
-/// The subset of the file this version understands. Unknown keys are
-/// ignored on load (forward compat) and preserved on save.
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct File {
-    toolbar: ToolbarFile,
-    ocr: OcrFile,
-    capture: capture::CaptureFile,
-    export: export::ExportFile,
-    annotation: annotation::AnnotationFile,
-    notify: capture::NotifyFile,
-    pin: capture::PinFile,
-    scroll: capture::ScrollFile,
-    /// Per-command keystroke overrides (`[keys]`, id → keystroke —
-    /// see `crate::actions::CONFIGURABLE_KEYS`). Absent = all factory.
-    keys: Option<std::collections::BTreeMap<String, String>>,
-    /// Inline user-defined custom toolbar actions (`[[custom_actions]]`).
-    custom_actions: Vec<custom_action::CustomActionFile>,
-    /// Top-level `language = "auto" | "en" | "zh-CN"`.
-    language: Option<String>,
-    /// Settings-window sidebar collapsed (`sidebar_collapsed`,
-    /// absent = expanded).
-    sidebar_collapsed: Option<bool>,
-    /// Smart region selection on/off (`smart_region`, absent = on —
-    /// preference files written before the key existed keep the
-    /// shipped behavior).
-    smart_region: Option<bool>,
-    /// Auto-select an annotation on placement (absent = on).
-    annotation_auto_select: Option<bool>,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct ToolbarFile {
-    /// The ordered row (current format). Absent → fall back to
-    /// `hidden` (the pre-ordering format), then the factory row.
-    items: Option<Vec<String>>,
-    /// Legacy visibility-only format: factory row minus these ids.
-    hidden: Vec<String>,
-    /// The annotation swatch board, as #RRGGBBAA hex strings (exactly
-    /// [`PALETTE`] of them, opaque). Absent → the factory board.
-    colors: Option<Vec<String>>,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct OcrFile {
-    /// Rapidocr registry name of the model set (see [`OcrModel::id`]).
-    model: Option<String>,
-    /// Skip the text-line orientation classifier (screenshots are
-    /// upright); absent = false.
-    assume_upright: Option<bool>,
-    /// Join recognized lines with spaces instead of hard newlines.
-    join_lines: Option<bool>,
-    /// User-written rapidocr TOML config overriding the curated
-    /// dropdown; absent or blank = off. Existence is NOT checked at
-    /// load — the file may sit on a mount that is not up yet, and a
-    /// stale path must not poison every other setting's load.
-    custom_config: Option<String>,
 }
 
 impl Settings {
@@ -397,6 +307,14 @@ impl Settings {
 
     pub fn export_mut(&mut self) -> &mut ExportSettings {
         &mut self.export
+    }
+
+    pub(crate) fn new_annotations(&self) -> crate::annotation::Annotations {
+        crate::annotation::Annotations::from_defaults(
+            &self.annotation,
+            self.annotation_auto_select,
+            self.annotation_colors,
+        )
     }
 
     pub(crate) fn annotation(&self) -> &AnnotationSettings {
@@ -675,304 +593,6 @@ impl Settings {
     pub fn annotation_colors(&self) -> &[u32; PALETTE] {
         &self.annotation_colors
     }
-
-    /// Load from `path` (missing file → factory row, silently). Errors
-    /// are returned, never fatal: a broken file must not take the
-    /// screenshot session down with it.
-    pub fn load(path: Option<&Path>) -> (Self, Vec<String>) {
-        let Some(path) = path else {
-            return (Self::default(), Vec::new());
-        };
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                // Even without settings.toml, discover drop-in actions from
-                // `<config_dir>/actions/` so a clean install with dropped-in
-                // action bundles picks them up immediately.
-                let mut settings = Self::default();
-                let mut errors = Vec::new();
-                if let Some(dir) = path.parent() {
-                    let drop_ins = custom_action::discover_drop_in(
-                        &custom_action::actions_dir(dir),
-                        &std::collections::BTreeSet::new(),
-                        &mut errors,
-                    );
-                    settings.custom_actions = drop_ins;
-                    custom_action::validate_shortcuts(
-                        &mut settings.custom_actions,
-                        &settings.keys,
-                        path,
-                        &mut errors,
-                    );
-                }
-                return (settings, errors);
-            }
-            Err(e) => return (Self::default(), vec![format!("{}: {e}", path.display())]),
-        };
-        let file: File = match toml::from_str(&text) {
-            Ok(file) => file,
-            Err(e) => return (Self::default(), vec![format!("{}: {e}", path.display())]),
-        };
-        let mut errors = Vec::new();
-        let row = if let Some(items) = file.toolbar.items {
-            let mut row = Vec::with_capacity(items.len());
-            for id in items {
-                match ToolbarItem::from_id(&id) {
-                    Some(item) => row.push(item),
-                    None => errors.push(format!(
-                        "{}: unknown toolbar item {id:?} (skipped; known ids: {})",
-                        path.display(),
-                        toolbar::known_ids()
-                    )),
-                }
-            }
-            row
-        } else if !file.toolbar.hidden.is_empty() {
-            // Legacy `hidden` files (visibility-only customization):
-            // factory row minus the hidden buttons — order untouched.
-            let mut hidden = std::collections::BTreeSet::new();
-            for id in file.toolbar.hidden {
-                match ToolbarButton::from_id(&id) {
-                    Some(button) => {
-                        hidden.insert(button);
-                    }
-                    None => errors.push(format!(
-                        "{}: unknown toolbar button {id:?} (skipped)",
-                        path.display()
-                    )),
-                }
-            }
-            DEFAULT_ROW
-                .into_iter()
-                .filter(|item| !matches!(item, ToolbarItem::Button(b) if hidden.contains(b)))
-                .collect()
-        } else {
-            DEFAULT_ROW.to_vec()
-        };
-        let (row, sanitize_errors) = Self::sanitize(row);
-        errors.extend(sanitize_errors);
-        // [ocr]: an unknown model id (hand-edit, or a file written by a
-        // newer/older shotori) degrades to the default with a warning —
-        // same contract as unknown toolbar ids.
-        let ocr_model = match file.ocr.model.as_deref() {
-            None => DEFAULT_OCR_MODEL,
-            Some(id) => match OcrModel::from_id(id) {
-                Some(model) => model,
-                None => {
-                    errors.push(format!(
-                        "{}: unknown OCR model {id:?} (using {})",
-                        path.display(),
-                        DEFAULT_OCR_MODEL.id()
-                    ));
-                    DEFAULT_OCR_MODEL
-                }
-            },
-        };
-        let ocr_assume_upright = file.ocr.assume_upright.unwrap_or(false);
-        let ocr_join_lines = file.ocr.join_lines.unwrap_or(false);
-        // [ocr] custom_config: blank means off (a hand-edited "" should
-        // not wedge the engine into a missing-filename error).
-        let ocr_custom_config = file
-            .ocr
-            .custom_config
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        // [toolbar] colors: the swatch board. Same degrade contract as
-        // every other field — any problem (wrong count, bad hex,
-        // translucent color) falls back to the factory board with a
-        // warning, never a fatal error.
-        let mut annotation_colors = DEFAULT_ANNOTATION_COLORS;
-        if let Some(colors) = &file.toolbar.colors {
-            match parse_palette(colors) {
-                Ok(parsed) => annotation_colors = parsed,
-                Err(e) => errors.push(format!(
-                    "{}: toolbar colors: {e} (using the factory board)",
-                    path.display()
-                )),
-            }
-        }
-        // Top-level language: unknown value (hand-edit, newer shotori)
-        // degrades to Auto with a warning.
-        let language = match file.language.as_deref() {
-            None => Language::Auto,
-            Some(id) => match Language::from_id(id) {
-                Some(language) => language,
-                None => {
-                    errors.push(format!(
-                        "{}: unknown language {id:?} (using auto)",
-                        path.display()
-                    ));
-                    Language::Auto
-                }
-            },
-        };
-        let capture = file.capture.resolve(path, &mut errors);
-        let export = file.export.resolve(path, &mut errors);
-        let annotation = file.annotation.resolve(path, &mut errors);
-        let notify = file.notify.resolve(path, &mut errors);
-        let pin = file.pin.resolve(path, &mut errors);
-        let scroll = file.scroll.resolve(path, &mut errors);
-        // [keys]: resolved against the registry — unknown ids,
-        // unparseable keystrokes and duplicates degrade per entry with
-        // a warning (same contract as the other fields).
-        let empty = std::collections::BTreeMap::new();
-        let keys =
-            crate::actions::resolve_keys(path, file.keys.as_ref().unwrap_or(&empty), &mut errors);
-        let mut custom_actions =
-            custom_action::resolve_inline(file.custom_actions, path, &mut errors);
-        if let Some(dir) = path.parent() {
-            let inline_ids: std::collections::BTreeSet<String> =
-                custom_actions.iter().map(|a| a.id.clone()).collect();
-            let drop_ins = custom_action::discover_drop_in(
-                &custom_action::actions_dir(dir),
-                &inline_ids,
-                &mut errors,
-            );
-            custom_actions.extend(drop_ins);
-        }
-        custom_action::validate_shortcuts(&mut custom_actions, &keys, path, &mut errors);
-        (
-            Self {
-                row,
-                ocr_model,
-                ocr_assume_upright,
-                ocr_join_lines,
-                ocr_custom_config,
-                language,
-                sidebar_collapsed: file.sidebar_collapsed.unwrap_or(false),
-                smart_region: file.smart_region.unwrap_or(true),
-                annotation_auto_select: file.annotation_auto_select.unwrap_or(true),
-                capture,
-                export,
-                annotation,
-                notify,
-                pin,
-                scroll,
-                annotation_colors,
-                keys,
-                custom_actions,
-            },
-            errors,
-        )
-    }
-
-    /// Write through to `path`. The existing document is parsed and
-    /// re-serialized so unknown keys/sections (written by a newer
-    /// shotori) survive the edit; a corrupt existing file is replaced
-    /// outright — it was unusable, and the editor is the recovery
-    /// path. Comments do not survive (Value-level round-trip). The
-    /// legacy `hidden` key is removed: `items` supersedes it.
-    pub fn save(&self, path: &Path) -> Result<(), String> {
-        // toml::from_str, not str::parse: Value's FromStr accepts a
-        // single VALUE expression ("[a]\nx=1" parses as an array then
-        // chokes on the rest) — a document needs the serde path.
-        let mut doc: toml::Value = std::fs::read_to_string(path)
-            .ok()
-            .and_then(|text| toml::from_str(&text).ok())
-            .unwrap_or_else(|| toml::Value::Table(toml::map::Map::new()));
-        let items = toml::Value::Array(
-            self.row
-                .iter()
-                .map(|item| toml::Value::from(item.id().into_owned()))
-                .collect(),
-        );
-        let Some(table) = doc.as_table_mut() else {
-            return Err(format!(
-                "{}: not a settings table — refusing to overwrite",
-                path.display()
-            ));
-        };
-        {
-            let toolbar = table
-                .entry("toolbar")
-                .or_insert_with(|| toml::Value::Table(toml::map::Map::new()));
-            let Some(toolbar) = toolbar.as_table_mut() else {
-                return Err(format!(
-                    "{}: [toolbar] is not a table — refusing to overwrite",
-                    path.display()
-                ));
-            };
-            toolbar.remove("hidden");
-            toolbar.insert("items".into(), items);
-            let colors = toml::Value::Array(
-                self.annotation_colors
-                    .iter()
-                    .map(|c| toml::Value::from(format!("#{c:08X}")))
-                    .collect(),
-            );
-            toolbar.insert("colors".into(), colors);
-        }
-        table.insert("language".into(), toml::Value::from(self.language.id()));
-        table.remove("ui_style");
-        table.insert(
-            "sidebar_collapsed".into(),
-            toml::Value::from(self.sidebar_collapsed),
-        );
-        table.insert("smart_region".into(), toml::Value::from(self.smart_region));
-        table.insert(
-            "annotation_auto_select".into(),
-            toml::Value::from(self.annotation_auto_select),
-        );
-        self.capture.write_toml(table, path)?;
-        self.export.write_toml(table, path)?;
-        self.annotation.write_toml(table, path)?;
-        self.notify.write_toml(table, path)?;
-        self.pin.write_toml(table, path)?;
-        self.scroll.write_toml(table, path)?;
-        {
-            let ocr = table
-                .entry("ocr")
-                .or_insert_with(|| toml::Value::Table(toml::map::Map::new()));
-            let Some(ocr) = ocr.as_table_mut() else {
-                return Err(format!(
-                    "{}: [ocr] is not a table — refusing to overwrite",
-                    path.display()
-                ));
-            };
-            ocr.insert("model".into(), toml::Value::from(self.ocr_model.id()));
-            ocr.insert(
-                "assume_upright".into(),
-                toml::Value::from(self.ocr_assume_upright),
-            );
-            ocr.insert("join_lines".into(), toml::Value::from(self.ocr_join_lines));
-            // custom_config: written only when active; removed when off so
-            // turning the feature off in the editor does not leave a stale
-            // path behind (the file keeps unknown keys, this one is ours).
-            match &self.ocr_custom_config {
-                Some(path) => {
-                    ocr.insert("custom_config".into(), toml::Value::from(path.as_str()));
-                }
-                None => {
-                    ocr.remove("custom_config");
-                }
-            }
-        }
-        // [keys]: overwrite the known ids, keep unknown ones (the same
-        // forward-compat contract as every other section)
-        {
-            let keys = table
-                .entry("keys")
-                .or_insert_with(|| toml::Value::Table(toml::map::Map::new()));
-            let Some(keys) = keys.as_table_mut() else {
-                return Err(format!(
-                    "{}: [keys] is not a table — refusing to overwrite",
-                    path.display()
-                ));
-            };
-            for (id, keystroke) in &self.keys {
-                keys.insert(id.clone(), toml::Value::from(keystroke.as_str()));
-            }
-        }
-        custom_action::write_toml(&self.custom_actions, table);
-        let body = toml::to_string(&doc).map_err(|e| format!("{}: {e}", path.display()))?;
-        let text = format!(
-            "# Shotori settings — managed by `shotori settings`; unknown keys are preserved.\n{body}"
-        );
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-        }
-        std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
-    }
 }
 
 /// The user's config dir (`$XDG_CONFIG_HOME/shotori`, else
@@ -991,15 +611,10 @@ pub fn config_path() -> Option<PathBuf> {
     config_dir().map(|dir| dir.join(FILE_NAME))
 }
 
-// The installed settings as a leaked box: `current()` hands out
-// &'static Settings (every read site borrows it), so a runtime edit
-// swaps the pointer instead of mutating in place. Each edit leaks one
-// Settings (~a hundred bytes) — the overlay is run-and-exit and the
-// settings window edits at human speed, so this is bounded and
-// deliberate; the alternative (current() returning a clone per read)
-// taxes every render frame to save nothing.
-static ACTIVE: RwLock<Option<&'static Settings>> = RwLock::new(None);
-static FACTORY: OnceLock<Settings> = OnceLock::new();
+// Readers own their snapshot, so changing a swatch cannot invalidate
+// outstanding borrows or retain obsolete settings for the process lifetime.
+static ACTIVE: LazyLock<RwLock<Arc<Settings>>> =
+    LazyLock::new(|| RwLock::new(Arc::new(Settings::default())));
 
 /// The overlay path: update the ACTIVE annotation board in-process
 /// and write the file through. A failed save keeps the in-memory edit
@@ -1009,11 +624,13 @@ pub fn set_annotation_color(ix: usize, color: u32) {
     if ix >= PALETTE {
         return;
     }
-    let mut next = current().clone();
-    next.annotation_colors[ix] = color;
-    install(next);
+    let snapshot = {
+        let mut active = ACTIVE.write().unwrap_or_else(|e| e.into_inner());
+        Arc::make_mut(&mut active).annotation_colors[ix] = color;
+        Arc::clone(&active)
+    };
     if let Some(path) = config_path()
-        && let Err(e) = current().save(&path)
+        && let Err(e) = snapshot.save(&path)
     {
         eprintln!("[shotori] settings: {e}");
     }
@@ -1021,55 +638,12 @@ pub fn set_annotation_color(ix: usize, color: u32) {
 
 /// Install a settings value as the process's active one.
 fn install(settings: Settings) {
-    let leaked: &'static Settings = Box::leak(Box::new(settings));
-    if let Ok(mut guard) = ACTIVE.write() {
-        *guard = Some(leaked);
-    }
+    *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(settings);
 }
 
-/// Parse the `[toolbar] colors` array: exactly [`PALETTE`] opaque hex
-/// colors (#RRGGBB or #RRGGBBAA with AA=FF — exported PNGs must be
-/// solid). Hand-rolled rather than shared with the theme loader: the
-/// dependency direction is model ← ui, never the other way.
-fn parse_palette(colors: &[String]) -> Result<[u32; PALETTE], String> {
-    if colors.len() != PALETTE {
-        return Err(format!(
-            "expected exactly {PALETTE} colors, got {}",
-            colors.len()
-        ));
-    }
-    let mut parsed = DEFAULT_ANNOTATION_COLORS;
-    for (i, color) in colors.iter().enumerate() {
-        parsed[i] = parse_hex_color(color)
-            .map_err(|e| format!("swatch {} ({:?}): {e}", i + 1, PALETTE_NAMES[i]))?;
-    }
-    Ok(parsed)
-}
-
-fn parse_hex_color(s: &str) -> Result<u32, String> {
-    let digits = s
-        .strip_prefix('#')
-        .ok_or_else(|| format!("{s:?}: expected #RRGGBB or #RRGGBBAA"))?;
-    let value = u32::from_str_radix(digits, 16).map_err(|_| format!("{s:?} is not a hex color"))?;
-    let value = match digits.len() {
-        6 => value << 8 | 255,
-        8 => value,
-        n => return Err(format!("{s:?}: want 6 or 8 hex digits, got {n}")),
-    };
-    if value & 0xFF != 0xFF {
-        return Err(format!("{s:?}: swatches must be opaque (alpha FF)"));
-    }
-    Ok(value)
-}
-
-/// The process-wide settings, installed once at startup ([`init`]).
-/// Before/without init: the factory row (lazily materialized — a
-/// `Vec`-backed default is not const-constructible with its content).
-pub fn current() -> &'static Settings {
-    if let Some(settings) = ACTIVE.read().ok().and_then(|guard| *guard) {
-        return settings;
-    }
-    FACTORY.get_or_init(Settings::default)
+/// Snapshot the active settings without holding a lock across UI or I/O.
+pub fn current() -> Arc<Settings> {
+    Arc::clone(&ACTIVE.read().unwrap_or_else(|e| e.into_inner()))
 }
 
 /// Startup pickup: read the config file (unless `--no-config`), report

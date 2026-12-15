@@ -360,7 +360,7 @@ mod tests {
         let h = a.history.len();
         a.set_color(3);
         assert_eq!(a.history.len(), h + 1);
-        let green = crate::model::settings::current().annotation_colors()[3];
+        let green = crate::annotation::DEFAULT_ANNOTATION_COLORS[3];
         assert!(a.committed().iter().all(|s| s.color == green));
 
         // Batch slider drag across all 3 stroke-family marks -> 1 merged undo step

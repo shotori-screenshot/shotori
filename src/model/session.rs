@@ -324,7 +324,7 @@ impl ScreenshotSession {
             // persisted settings, read once per capture — the overlay
             // session is rebuilt for every screenshot, there is no
             // live reload.
-            annotations: crate::annotation::Annotations::from_settings(),
+            annotations: cfg.new_annotations(),
             pending_tool: None,
             filter_preview: Default::default(),
             drag_overlay: Default::default(),

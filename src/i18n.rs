@@ -12,6 +12,7 @@
 //! settings window may flip the locale live later (re-render is
 //! enough — `t!` reads the global on every call).
 
+pub(crate) mod settings;
 pub use rust_i18n::t;
 
 use crate::model::settings::{Language, Settings};

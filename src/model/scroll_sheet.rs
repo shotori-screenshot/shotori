@@ -143,8 +143,6 @@ use floating::FloatingOverlays;
 use matcher::{OffsetEstimate, Placement, estimate_offset};
 use profile::{MotionMask, RowProfile};
 use sidebar::Sidebar;
-use std::io::Write as _;
-use std::path::PathBuf;
 use std::sync::OnceLock;
 use sticky::{StickyBands, stillness_grid};
 
@@ -374,37 +372,16 @@ impl ViewportState {
     }
 }
 
-/// Decision-log sink for a live capture,
-/// `SHOTORI_DEBUG_SHEET_LOG=<path>`: one line per pushed frame and one
-/// per accepted placement. When a stitched output looks wrong, this is the
-/// recording of every judgment the sheet made — measured step, costs,
-/// refusals and edge bands — which helps debug a session after
-/// the fact (the frames themselves are gone). Best-effort by design:
-/// an unwritable path must never touch the capture. Release builds
-/// with the variable unset do not read it.
-fn sheet_log_path() -> &'static Option<PathBuf> {
-    static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
-    PATH.get_or_init(|| {
-        std::env::var("SHOTORI_DEBUG_SHEET_LOG")
-            .ok()
-            .map(PathBuf::from)
-    })
+type LogSink = dyn Fn(std::fmt::Arguments<'_>) + Send + Sync;
+static LOG_SINK: OnceLock<Box<LogSink>> = OnceLock::new();
+
+pub(crate) fn set_log_sink(sink: impl Fn(std::fmt::Arguments<'_>) + Send + Sync + 'static) {
+    LOG_SINK.get_or_init(|| Box::new(sink));
 }
 
-fn sheet_log(msg: &str) {
-    if let Some(path) = sheet_log_path() {
-        match std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
-            Ok(mut file) => {
-                if let Err(err) = writeln!(file, "{msg}") {
-                    eprintln!("sheet log write failed: {err}");
-                }
-            }
-            Err(err) => eprintln!("sheet log open failed: {err}"),
-        }
+fn sheet_log(msg: std::fmt::Arguments<'_>) {
+    if let Some(sink) = LOG_SINK.get() {
+        sink(msg);
     }
 }
 
@@ -829,7 +806,7 @@ impl ScrollSheet {
             self.fixed_backdrop,
             allow_foreground,
         ) else {
-            sheet_log(&format!(
+            sheet_log(format_args!(
                 "#{} NoOverlap (no admissible candidate)",
                 self.frames_pushed
             ));
@@ -877,13 +854,13 @@ impl ScrollSheet {
             // changed on its own". The distinction is the HUD's whole
             // message — "slow down" versus "this area will not sit still".
             if estimate.dy.abs() >= estimate.window - 2 {
-                sheet_log(&format!(
+                sheet_log(format_args!(
                     "#{} Refused(NoOverlap) dy={} cost={:.2} at window edge {}",
                     self.frames_pushed, estimate.dy, estimate.cost, estimate.window
                 ));
                 return Placement::Reject(Refusal::NoOverlap);
             }
-            sheet_log(&format!(
+            sheet_log(format_args!(
                 "#{} Refused(Mismatch) dy={} cost={:.2}",
                 self.frames_pushed, estimate.dy, estimate.cost
             ));
@@ -907,7 +884,7 @@ impl ScrollSheet {
                 && estimate.runner_up > estimate.cost
         });
         if !coherent_column && estimate.runner_up - estimate.cost < self.options.ambiguity_margin {
-            sheet_log(&format!(
+            sheet_log(format_args!(
                 "#{} Refused(Unclear) dy={} cost={:.2} runner={:.2} margin={:.2}",
                 self.frames_pushed,
                 estimate.dy,
@@ -1361,7 +1338,7 @@ impl ScrollSheet {
         self.last_dy = effective_dy;
         // The accepted frame is the new stable base (see `place`).
         self.stable_profile = profile.clone();
-        sheet_log(&format!(
+        sheet_log(format_args!(
             "#{} Match dy={} sub_dy={:.3} carry={:.3} cost={:.2} margin={:.2} branch={branch:?} growth={growth} pos={} top={} seed_top={} prefix={} fixed_backdrop={}",
             self.frames_pushed,
             effective_dy,

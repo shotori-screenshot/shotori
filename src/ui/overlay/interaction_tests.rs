@@ -481,8 +481,13 @@ fn custom_palette_applies_to_selected_marks_and_live_text(cx: &mut TestAppContex
                 "palette-4-5"
             };
             let target = cx.debug_bounds(selector).unwrap().center();
+            let snapshot = crate::model::settings::current();
+            let old = Arc::downgrade(&snapshot);
             cx.simulate_click(target, Default::default());
             cx.run_until_parked();
+            assert!(!Arc::ptr_eq(&snapshot, &crate::model::settings::current()));
+            drop(snapshot);
+            assert!(old.upgrade().is_none(), "old settings snapshot retained");
             cx.update(|_, cx| {
                 let a = session.read(cx).annotations();
                 assert_eq!(a.selected_index(), Some(0), "{kind:?}");

@@ -307,7 +307,8 @@ pub fn save_to_dir_with(
 /// Save directly into the configured default folder without opening a file
 /// dialog (issue #42).
 pub fn save_to_default_dir(w: u32, h: u32, rgba: &[u8]) -> anyhow::Result<PathBuf> {
-    let export = crate::model::settings::current().export();
+    let settings = crate::model::settings::current();
+    let export = settings.export();
     let dir = export.resolved_save_dir()?;
     let stem = format_filename_stem(&export.filename_template, chrono::Local::now(), w, h);
     save_to_dir_with(&dir, &stem, w, h, rgba, export)

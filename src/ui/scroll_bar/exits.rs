@@ -83,7 +83,7 @@ pub(super) fn scroll_copy_exit(
     cx: &mut App,
 ) {
     if let Some(sibling) = sibling {
-        drop(sibling.update(cx, |_, window, _| window.remove_window()));
+        close_surface(sibling, cx);
     }
     cx.spawn(async move |cx| {
         let result = cx
@@ -112,7 +112,7 @@ pub(super) fn scroll_copy_exit(
                 );
             }
         }
-        drop(host.update(cx, |_, window, _| window.remove_window()));
+        cx.update(|cx| close_surface(host, cx));
     })
     .detach();
 }
@@ -130,40 +130,24 @@ pub(super) fn scroll_save_exit(
     sibling: Option<AnyWindowHandle>,
     cx: &mut App,
 ) {
-    let debug_save = std::env::var_os("SHOTORI_DEBUG_SAVE_PATH").is_some();
-    if !debug_save && crate::model::settings::current().export().auto_save {
-        cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
-        if let Some(sibling) = sibling {
-            drop(sibling.update(cx, |_, window, _| window.remove_window()));
-        }
-        drop(host.update(cx, |_, window, _| window.remove_window()));
+    cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
+    if let Some(sibling) = sibling {
+        close_surface(sibling, cx);
+    }
+    close_surface(host, cx);
+    if crate::save_dialog::auto_save() {
         let work = cx.background_executor().spawn(async move {
             crate::save_dialog::save_direct_and_notify(width, height, &rgba);
         });
         cx.spawn(async move |cx| {
             work.await;
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(150))
-                .await;
-            cx.update(|cx| cx.quit());
+            cx.update(crate::save_dialog::quit_after_flush);
         })
         .detach();
-        return;
+    } else {
+        crate::save_dialog::stash(width, height, Arc::unwrap_or_clone(rgba));
+        crate::save_dialog::quit_after_flush(cx);
     }
-
-    crate::save_dialog::stash(width, height, Arc::unwrap_or_clone(rgba));
-    cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
-    if let Some(sibling) = sibling {
-        drop(sibling.update(cx, |_, window, _| window.remove_window()));
-    }
-    drop(host.update(cx, |_, window, _| window.remove_window()));
-    cx.spawn(async move |cx| {
-        cx.background_executor()
-            .timer(std::time::Duration::from_millis(150))
-            .await;
-        cx.update(|cx| cx.quit());
-    })
-    .detach();
 }
 
 /// Pin exit: hand the stitched RGBA image to `ui::pin` at native logical
@@ -210,9 +194,9 @@ pub(super) fn scroll_pin_exit(
                 cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
             }
             if let Some(sibling) = sibling {
-                drop(sibling.update(cx, |_, window, _| window.remove_window()));
+                close_surface(sibling, cx);
             }
-            drop(host.update(cx, |_, window, _| window.remove_window()));
+            close_surface(host, cx);
             match opened {
                 Ok(()) => {
                     println!("[shotori] long screenshot {width}x{height} pinned");
@@ -226,15 +210,15 @@ pub(super) fn scroll_pin_exit(
                 }
             }
             if !local_pin_opened {
-                cx.spawn(async move |cx| {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(150))
-                        .await;
-                    cx.update(|cx| cx.quit());
-                })
-                .detach();
+                crate::save_dialog::quit_after_flush(cx);
             }
         });
     })
     .detach();
+}
+
+fn close_surface(handle: AnyWindowHandle, cx: &mut App) {
+    if let Err(error) = handle.update(cx, |_, window, _| window.remove_window()) {
+        eprintln!("[shotori] closing scroll window failed: {error}");
+    }
 }

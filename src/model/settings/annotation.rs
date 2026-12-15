@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use super::PALETTE;
+use super::{AnnotationSettings, PALETTE};
 use crate::annotation::text::TextWrap;
 use crate::annotation::{ArrowStyle, HighlightBlend, NumberFormat};
 
@@ -38,18 +38,6 @@ pub(crate) fn arrow_style_from_id(id: &str) -> Option<ArrowStyle> {
         .find(|s| arrow_style_id(*s) == id.trim())
 }
 
-pub(crate) fn arrow_style_label(style: ArrowStyle) -> std::borrow::Cow<'static, str> {
-    match style {
-        ArrowStyle::Open => crate::i18n::t!("toolbar.arrow_open"),
-        ArrowStyle::DoubleOpen => crate::i18n::t!("toolbar.arrow_double_open"),
-        ArrowStyle::Outline => crate::i18n::t!("toolbar.arrow_outline"),
-        ArrowStyle::Filled => crate::i18n::t!("toolbar.arrow_filled"),
-        ArrowStyle::Dimension => crate::i18n::t!("toolbar.arrow_dimension"),
-        ArrowStyle::Triangle => crate::i18n::t!("toolbar.arrow_triangle"),
-        ArrowStyle::DoubleTriangle => crate::i18n::t!("toolbar.arrow_double_triangle"),
-    }
-}
-
 pub(crate) const HIGHLIGHT_BLENDS: [HighlightBlend; 2] =
     [HighlightBlend::Multiply, HighlightBlend::Translucent];
 
@@ -65,13 +53,6 @@ pub(crate) fn highlight_blend_from_id(id: &str) -> Option<HighlightBlend> {
         .iter()
         .copied()
         .find(|b| highlight_blend_id(*b) == id.trim())
-}
-
-pub(crate) fn highlight_blend_label(blend: HighlightBlend) -> std::borrow::Cow<'static, str> {
-    match blend {
-        HighlightBlend::Multiply => crate::i18n::t!("toolbar.highlighter_multiply"),
-        HighlightBlend::Translucent => crate::i18n::t!("toolbar.highlighter_translucent"),
-    }
 }
 
 pub(crate) const NUMBER_FORMATS: [NumberFormat; 3] = [
@@ -93,94 +74,6 @@ pub(crate) fn number_format_from_id(id: &str) -> Option<NumberFormat> {
         .iter()
         .copied()
         .find(|f| number_format_id(*f) == id.trim())
-}
-
-pub(crate) fn number_format_label(format: NumberFormat) -> std::borrow::Cow<'static, str> {
-    match format {
-        NumberFormat::Decimal => crate::i18n::t!("settings.annotation.number_format.decimal"),
-        NumberFormat::Alphabetic => crate::i18n::t!("settings.annotation.number_format.alphabetic"),
-        NumberFormat::Roman => crate::i18n::t!("settings.annotation.number_format.roman"),
-    }
-}
-
-/// `[annotation]` configuration block.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AnnotationSettings {
-    pub text_wrap: TextWrap,
-    pub renumber_on_delete: bool,
-    /// Initial swatch index (`0..PALETTE`, default `0` = Red) for strokes,
-    /// shapes, badges, and text.
-    pub default_color_index: usize,
-    /// Initial swatch index (`0..PALETTE`, default `2` = Yellow) for highlighter.
-    pub highlighter_color_index: usize,
-    /// Initial width (`1..=20`, default `3`) for shapes, lines, arrows, and pencil.
-    pub stroke_width: u8,
-    /// Initial highlighter brush width (`8..=60`, default `20`).
-    pub highlighter_width: u8,
-    pub highlighter_blend: HighlightBlend,
-    /// Initial mosaic / blur strength (`4..=48`, default `16`).
-    pub mosaic_strength: u8,
-    /// Initial eraser brush diameter (`8..=96`, default `32`).
-    pub eraser_size: u8,
-    /// Initial text font size (`12..=72`, default `24`).
-    pub text_size: u8,
-    /// Initial sequence badge diameter (`16..=64`, default `32`).
-    pub number_size: u8,
-    /// Fill sequence badges by default (`true` = solid circle, `false` = outline ring).
-    pub number_fill: bool,
-    pub number_format: NumberFormat,
-    pub arrow_style: ArrowStyle,
-    /// Smooth freehand pencil strokes (`true` by default).
-    pub smooth_pencil: bool,
-    /// Initial spotlight backdrop opacity percentage (`0..=100`, default `55`).
-    pub spotlight_opacity: u8,
-    /// Default spotlight cutout shape (`false` = rectangle, `true` = ellipse).
-    pub spotlight_ellipse: bool,
-    /// Initial magnifier lens zoom (`1..=8`, default `2`).
-    pub magnifier_zoom: u8,
-    /// Default magnifier lens shape (`false` = rectangle, `true` = circle/ellipse).
-    pub magnifier_ellipse: bool,
-    /// Default drop shadow on magnifier lenses.
-    pub magnifier_shadow: bool,
-    /// Default rectangle corner radius (`0..=48`, default `0`).
-    pub geometry_radius: u8,
-    /// Default filled geometry mode for rectangles and ellipses.
-    pub geometry_fill: bool,
-    /// Default bold text annotations.
-    pub text_bold: bool,
-    /// Default high-contrast white outline around text annotations.
-    pub text_outline: bool,
-}
-
-impl Default for AnnotationSettings {
-    fn default() -> Self {
-        Self {
-            text_wrap: TextWrap::default(),
-            renumber_on_delete: false,
-            default_color_index: 0,
-            highlighter_color_index: 2,
-            stroke_width: 3,
-            highlighter_width: 20,
-            highlighter_blend: HighlightBlend::Multiply,
-            mosaic_strength: 16,
-            eraser_size: 32,
-            text_size: 24,
-            number_size: 32,
-            number_fill: true,
-            number_format: NumberFormat::Decimal,
-            arrow_style: ArrowStyle::Open,
-            smooth_pencil: true,
-            spotlight_opacity: 55,
-            spotlight_ellipse: false,
-            magnifier_zoom: 2,
-            magnifier_ellipse: false,
-            magnifier_shadow: false,
-            geometry_radius: 0,
-            geometry_fill: false,
-            text_bold: false,
-            text_outline: false,
-        }
-    }
 }
 
 #[derive(Deserialize, Default)]

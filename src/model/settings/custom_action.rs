@@ -79,15 +79,6 @@ impl CustomActionInput {
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|v| v.id() == id)
     }
-
-    pub fn label(self) -> std::borrow::Cow<'static, str> {
-        match self {
-            Self::File => crate::i18n::t!("settings.custom_actions.input.file"),
-            Self::Stdin => crate::i18n::t!("settings.custom_actions.input.stdin"),
-            Self::OcrText => crate::i18n::t!("settings.custom_actions.input.ocr_text"),
-            Self::None => crate::i18n::t!("settings.custom_actions.input.none"),
-        }
-    }
 }
 
 /// Which pixel buffer to feed into a custom action.
@@ -112,13 +103,6 @@ impl CustomActionSource {
 
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|v| v.id() == id)
-    }
-
-    pub fn label(self) -> std::borrow::Cow<'static, str> {
-        match self {
-            Self::Annotated => crate::i18n::t!("settings.custom_actions.source.annotated"),
-            Self::Raw => crate::i18n::t!("settings.custom_actions.source.raw"),
-        }
     }
 }
 
@@ -163,17 +147,6 @@ impl CustomActionOutput {
 
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|v| v.id() == id)
-    }
-
-    pub fn label(self) -> std::borrow::Cow<'static, str> {
-        match self {
-            Self::CopyText => crate::i18n::t!("settings.custom_actions.output.copy_text"),
-            Self::CopyImage => crate::i18n::t!("settings.custom_actions.output.copy_image"),
-            Self::Pin => crate::i18n::t!("settings.custom_actions.output.pin"),
-            Self::Notify => crate::i18n::t!("settings.custom_actions.output.notify"),
-            Self::Json => crate::i18n::t!("settings.custom_actions.output.json"),
-            Self::Ignore => crate::i18n::t!("settings.custom_actions.output.ignore"),
-        }
     }
 }
 

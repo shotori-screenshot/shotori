@@ -964,7 +964,7 @@ fn capsule_toolbar_centers_and_grips_align_with_render(cx: &mut TestAppContext) 
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
     // Verify centered placement & exact Capsule basis width
-    let expected_w = crate::model::placement::row1_basis(crate::model::settings::current());
+    let expected_w = crate::model::placement::row1_basis(&crate::model::settings::current());
     vcx.update(|_, cx| {
         let b = session.read(cx).toolbar_bounds("main").unwrap();
         assert_eq!(b.size.width, px(expected_w));
@@ -1161,7 +1161,7 @@ fn toolbar_drag_works_through_the_event_pipeline(cx: &mut TestAppContext) {
                 px(1000.
                     - crate::model::placement::toolbar_size(
                         true,
-                        crate::model::settings::current()
+                        &crate::model::settings::current()
                     )
                     .0
                     - 8.),

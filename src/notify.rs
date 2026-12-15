@@ -65,7 +65,8 @@ pub fn send_test(summary: &str, body: &str, timeout_secs: u8) {
 /// detached child from the same file (see `STDIN_IMAGE`). Cache failures
 /// must not turn a successful clipboard copy into an error.
 pub fn copied(png: &[u8]) {
-    let cfg = crate::model::settings::current().notify();
+    let settings = crate::model::settings::current();
+    let cfg = settings.notify();
     if !cfg.enabled || !cfg.on_copy {
         return;
     }
@@ -107,7 +108,8 @@ fn write_clipboard_image(dir: &std::path::Path, png: &[u8]) -> std::io::Result<P
 /// already on the clipboard — a cache failure only loses the click target,
 /// never the primary result.
 pub fn ocr_copied(text: &str, preview: &str) {
-    let cfg = crate::model::settings::current().notify();
+    let settings = crate::model::settings::current();
+    let cfg = settings.notify();
     text_copied(
         cfg.enabled && cfg.on_ocr,
         "ocr-",
@@ -141,7 +143,8 @@ pub fn short_error_reason(error: &anyhow::Error) -> String {
 /// Decoded QR code text → clipboard notification: same click-to-open `.txt`
 /// contract as [`ocr_copied`], gated by `[notify].on_qr`.
 pub fn qr_copied(text: &str, preview: &str) {
-    let cfg = crate::model::settings::current().notify();
+    let settings = crate::model::settings::current();
+    let cfg = settings.notify();
     text_copied(
         cfg.enabled && cfg.on_qr,
         "qr-",
@@ -155,7 +158,8 @@ pub fn qr_copied(text: &str, preview: &str) {
 /// clicking the notification opens that URL via `xdg-open`; otherwise it
 /// caches the text as a `.txt` file just like OCR/QR notifications.
 pub fn custom_text_copied(action_name: &str, text: &str, open_url: Option<&str>) {
-    let cfg = crate::model::settings::current().notify();
+    let settings = crate::model::settings::current();
+    let cfg = settings.notify();
     if !cfg.enabled {
         return;
     }
@@ -215,7 +219,8 @@ fn write_text_cache(dir: &std::path::Path, prefix: &str, text: &str) -> std::io:
 /// The thumbnail renders in the child from the file the user just saved —
 /// the parent has nothing left to do (no pixels, no copy).
 pub fn saved(path: &std::path::Path) {
-    let cfg = crate::model::settings::current().notify();
+    let settings = crate::model::settings::current();
+    let cfg = settings.notify();
     if !cfg.enabled || !cfg.on_save {
         return;
     }

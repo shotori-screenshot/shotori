@@ -59,14 +59,6 @@ impl ExportFormat {
             _ => None,
         }
     }
-
-    pub fn label(self) -> std::borrow::Cow<'static, str> {
-        match self {
-            Self::Png => crate::i18n::t!("settings.export.format.png"),
-            Self::Jpeg => crate::i18n::t!("settings.export.format.jpeg"),
-            Self::Webp => crate::i18n::t!("settings.export.format.webp"),
-        }
-    }
 }
 
 /// Compression effort for saved PNG files.
@@ -98,14 +90,6 @@ impl PngCompression {
             Self::Fast => png::Compression::Fast,
             Self::Balanced => png::Compression::Balanced,
             Self::Best => png::Compression::High,
-        }
-    }
-
-    pub fn label(self) -> std::borrow::Cow<'static, str> {
-        match self {
-            Self::Fast => crate::i18n::t!("settings.export.png_compression.fast"),
-            Self::Balanced => crate::i18n::t!("settings.export.png_compression.balanced"),
-            Self::Best => crate::i18n::t!("settings.export.png_compression.best"),
         }
     }
 }

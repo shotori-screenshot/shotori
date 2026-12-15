@@ -553,6 +553,7 @@ impl SettingsWindow {
     fn upright_switch(&self, window: &mut Window, cx: &mut Context<Self>) -> Switch {
         let entity = cx.entity();
         super::layout::settings_switch(
+            self.settings.capture().reduce_motion,
             "ocr-upright",
             self.settings.ocr_assume_upright(),
             crate::i18n::t!("settings.ocr_page.upright.title").to_string(),
@@ -570,6 +571,7 @@ impl SettingsWindow {
     fn join_lines_switch(&self, window: &mut Window, cx: &mut Context<Self>) -> Switch {
         let entity = cx.entity();
         super::layout::settings_switch(
+            self.settings.capture().reduce_motion,
             "ocr-join-lines",
             self.settings.ocr_join_lines(),
             crate::i18n::t!("settings.ocr_page.join_lines.title").to_string(),

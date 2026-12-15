@@ -15,10 +15,11 @@ use std::sync::{Arc, OnceLock};
 use gpui_kit::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
 use gpui_kit::*;
 
-pub use crate::actions::{ClosePin, CopyPin, DismissPinMenu, OpenPinMenu, ResetPinZoom};
 use crate::annotation::{Annotations, Shape, ShapeKind};
+#[cfg(test)]
+use crate::model::pin::MIN_VISIBLE;
 use crate::model::pin::{CollapsedPin, apply_color_effects, center_square_crop, expand_bounds};
-pub use crate::model::pin::{MIN_VISIBLE, clamp_origin, snap_pin_origin};
+use crate::model::pin::{clamp_origin, snap_pin_origin};
 use crate::model::pin_history::PinHistoryStore;
 use crate::ui::image_util;
 use crate::ui::toolbar::{hsla_to_u32, u32_to_hsla};
@@ -202,7 +203,7 @@ impl Pin {
         Self {
             id,
             base_crop,
-            annotations: Annotations::from_settings(),
+            annotations: crate::model::settings::current().new_annotations(),
             composited_crop,
             image,
             thumb_image,
@@ -372,7 +373,8 @@ impl PinBoard {
         let mut rect = spec.rect;
         rect.origin = clamp_origin(rect.origin, rect.size, &self.outputs);
         let base = explicit_base.unwrap_or(spec.rect.size);
-        let pin_cfg = crate::model::settings::current().pin();
+        let settings = crate::model::settings::current();
+        let pin_cfg = settings.pin();
         let opacity = spec.opacity.unwrap_or(pin_cfg.opacity).clamp(20, 100);
 
         let history_id = if record_history {
@@ -470,7 +472,8 @@ impl PinBoard {
             .filter(|p| p.id != drag.id && !self.hidden)
             .map(|p| p.rect)
             .collect();
-        let cfg = crate::model::settings::current().pin();
+        let settings = crate::model::settings::current();
+        let cfg = settings.pin();
         if let Some(pin) = self.pins.iter_mut().find(|pin| pin.id == drag.id) {
             let mut raw = position - drag.grab;
             if !bypass_snap && (cfg.snap_to_edge || cfg.snap_to_pins) {
@@ -593,7 +596,10 @@ impl PinSurface {
                     }
                     crate::model::settings::set_annotation_color(ix, color);
                     session.update(cx, |s, cx| {
-                        s.edit_annotation_settings(|a| a.set_color(ix));
+                        s.edit_annotation_settings(|a| {
+                            a.set_palette(*crate::model::settings::current().annotation_colors());
+                            a.set_color(ix);
+                        });
                         cx.notify();
                     });
                     cx.notify();

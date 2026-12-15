@@ -4,24 +4,34 @@ Read alongside the crate header in [`src/lib.rs`](../../src/lib.rs).
 
 ## 1. Dependency DAG
 
-Imports flow strictly top-down; cycles and upward reaches are forbidden:
+The principal capture dependencies are shown below. Keep assembly and
+presentation above the state machines they drive.
 
 ```text
-main.rs / commands.rs / args.rs
-        │
-        ▼
-      ui/* ──────────────► annotation/* (private crate module tree)
-        │                        │
-        ▼                        ▼
-     model/* ────────────► render_image.rs  (leaf: RGBA → BGRA RenderImage)
-        │
-        ▼
-   platform/*
+main.rs / commands.rs                  CLI assembly with args.rs
+  ├─ ui/* → model/* → platform/*        capture, display, window geometry
+  │    ├─ platform/*                    direct display and overlay integration
+  │    └─ desktop services              OCR, clipboard, save, custom actions
+  ├─ ui/* and model/* → annotation/*    private canvas engine and tool defaults
+  └─ bench.rs / perf.rs                 developer harnesses (perf feature for perf.rs)
 
-actions.rs  (pure leaf: zero `crate::*` imports; referenced by main, ui, model)
-Desktop exits / services: clipboard.rs, custom_action.rs, notify.rs, ocr.rs, qr.rs, save_dialog.rs, tray.rs, i18n.rs
-Dev harnesses: bench.rs (`--bench`), perf.rs (`--perf`, behind `--features perf`)
+Shared leaves     actions.rs, render_image.rs
+Presentation      i18n.rs and i18n/settings.rs → model/settings
+Desktop services  clipboard, custom_action, notify, ocr, qr, save_dialog, tray
 ```
+
+The model accepts CLI vocabulary in session presets and settings startup.
+Presentation adapters in `i18n/settings.rs` keep translated methods on
+settings types without importing the locale engine into model code.
+The live scroll coordinator is the existing exception to the platform
+boundary. It consumes session rectangles and scroll settings, drives the
+sheet and translates capture failures. Other platform modules must stay
+independent of the model and UI.
+
+`settings::current()` returns an owned `Arc<Settings>` snapshot. Keep it
+alive while borrowing fields. Capture palette edits use copy-on-write.
+The settings editor uses its own working copy for controls and persists
+edits for the next capture. Its file codec lives in `model/settings/file.rs`.
 
 ### Boundary Rules
 
@@ -108,7 +118,7 @@ function boundary must know which of the three spaces its numbers inhabit:
    (`src/ui/overlay.rs` / `exits.rs`), **not** on `App::on_action`.
 4. If exposed on the toolbar, add the variant to `ToolbarButton` in
    `src/model/settings/toolbar.rs`, wire its icon/dispatch in
-   `src/ui/toolbar/`, and add UI labels/tooltips in `locales/ui.yml`.
+   `src/ui/toolbar/buttons.rs`, and add UI labels/tooltips in `locales/ui.yml`.
 5. Mirror the key in [`docs/settings.example.toml`](../settings.example.toml)
    under `[keys]` (and `[toolbar] items` comment if applicable).
 

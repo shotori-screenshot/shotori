@@ -41,54 +41,108 @@ use crate::actions::{
 use crate::model::selection::Selection;
 use crate::ui::overlay::Overlay;
 
-/// Does the backdoor target this overlay? Unset = enabled everywhere.
-pub(crate) fn debug_targeted(output_name: &str) -> bool {
-    std::env::var("SHOTORI_DEBUG_TARGET")
-        .map(|t| t == output_name)
-        .unwrap_or(true)
+use std::path::PathBuf;
+use std::sync::LazyLock;
+
+struct Scene {
+    target: Option<String>,
+    appearance: Option<WindowAppearance>,
+    selection: Selection,
+    editing: Option<String>,
+    action: Option<String>,
+    scroll: Option<f32>,
 }
 
-/// The appearance a window resolves the theme follow pair with: the
-/// `SHOTORI_DEBUG_APPEARANCE` override when it parses, else the real
-/// one. Read at every creation and flip, never cached — the value is
-/// only meaningful while the process runs.
-pub(crate) fn window_appearance(window: &Window) -> WindowAppearance {
-    match std::env::var("SHOTORI_DEBUG_APPEARANCE").as_deref() {
-        Ok("dark") => WindowAppearance::Dark,
-        Ok("light") => WindowAppearance::Light,
-        _ => window.appearance(),
-    }
-}
-
-/// Inject a ready-made selection (no-op unless targeted).
-pub(crate) fn debug_selection(targeted: bool) -> Selection {
-    if !targeted {
-        return Selection::Idle;
-    }
-    std::env::var("SHOTORI_DEBUG_SELECTION")
+static SCENE: LazyLock<Scene> = LazyLock::new(|| Scene {
+    target: std::env::var("SHOTORI_DEBUG_TARGET").ok(),
+    appearance: match std::env::var("SHOTORI_DEBUG_APPEARANCE").as_deref() {
+        Ok("dark") => Some(WindowAppearance::Dark),
+        Ok("light") => Some(WindowAppearance::Light),
+        _ => None,
+    },
+    selection: std::env::var("SHOTORI_DEBUG_SELECTION")
         .ok()
-        .and_then(|s| {
-            let v: Vec<f32> = s.split(',').filter_map(|n| n.trim().parse().ok()).collect();
-            (v.len() == 4).then(|| Selection::Selected {
-                bounds: Bounds {
-                    origin: point(px(v[0]), px(v[1])),
-                    size: size(px(v[2]), px(v[3])),
-                },
-            })
-        })
-        .unwrap_or(Selection::Idle)
+        .as_deref()
+        .and_then(parse_selection)
+        .unwrap_or(Selection::Idle),
+    editing: std::env::var("SHOTORI_DEBUG_EDITING_SCENE").ok(),
+    action: std::env::var("SHOTORI_DEBUG_ACTION").ok(),
+    scroll: std::env::var("SHOTORI_DEBUG_SETTINGS_SCROLL")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .filter(|v| v.is_finite()),
+});
+
+fn parse_selection(s: &str) -> Option<Selection> {
+    let mut parts = s.split(',');
+    let mut next = || {
+        parts
+            .next()?
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite())
+    };
+    let (x, y, w, h) = (next()?, next()?, next()?, next()?);
+    (parts.next().is_none() && w > 0. && h > 0.).then(|| Selection::Selected {
+        bounds: Bounds::new(point(px(x), px(y)), size(px(w), px(h))),
+    })
 }
 
-/// Seed crop editing and hover states on a private headless display.
-pub(crate) fn debug_editing_scene(
-    targeted: bool,
-    session: &mut crate::model::session::ScreenshotSession,
+/// Install non-UI overrides before dispatching a capture or pin command.
+/// The sheet only receives a sink, keeping file I/O outside the matcher.
+pub fn init() {
+    if let Some(path) = std::env::var_os("SHOTORI_DEBUG_SAVE_PATH") {
+        crate::save_dialog::set_fixed_path(path.into());
+    }
+    if let Some(path) = std::env::var_os("SHOTORI_DEBUG_SHEET_LOG") {
+        use std::io::Write;
+        let path = PathBuf::from(path);
+        crate::model::scroll_sheet::set_log_sink(move |msg| {
+            if let Err(error) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .and_then(|mut file| writeln!(file, "{msg}"))
+            {
+                eprintln!("[shotori] sheet log {}: {error}", path.display());
+            }
+        });
+    }
+}
+
+pub(crate) fn window_appearance(window: &Window) -> WindowAppearance {
+    SCENE.appearance.unwrap_or_else(|| window.appearance())
+}
+
+pub(crate) fn configure_overlay(
     output: &str,
+    session: &Entity<crate::model::session::ScreenshotSession>,
+    window: &mut Window,
+    cx: &mut Context<Overlay>,
 ) {
-    if !targeted {
+    if SCENE
+        .target
+        .as_deref()
+        .is_some_and(|target| target != output)
+    {
         return;
     }
-    let Ok(scene) = std::env::var("SHOTORI_DEBUG_EDITING_SCENE") else {
+    spawn_debug_action(window, cx);
+    if SCENE.selection.bounds().is_some() || SCENE.editing.is_some() {
+        session.update(cx, |session, cx| {
+            if let Selection::Selected { bounds } = SCENE.selection {
+                session.begin(output, bounds.origin);
+                session.end(output, bounds.bottom_right());
+            }
+            debug_editing_scene(session, output);
+            cx.notify();
+        });
+    }
+}
+
+fn debug_editing_scene(session: &mut crate::model::session::ScreenshotSession, output: &str) {
+    let Some(scene) = SCENE.editing.as_deref() else {
         return;
     };
     let Some(bounds) = session.selection().bounds() else {
@@ -240,7 +294,7 @@ pub(crate) fn debug_editing_scene(
         session.pointer_move(output, br + point(px(14.), px(14.)), false);
         return;
     }
-    if !matches!(scene.as_str(), "hover" | "selected" | "reselect" | "cancel") {
+    if !matches!(scene, "hover" | "selected" | "reselect" | "cancel") {
         return;
     }
     let p = |x, y| bounds.origin + point(px(x), px(y));
@@ -272,65 +326,53 @@ pub(crate) fn debug_editing_scene(
     }
 }
 
-/// Which settings page to open on. `None` (unset or unknown name) keeps
-/// the normal default — the settings window maps the name itself.
-pub(crate) fn debug_settings_page() -> Option<String> {
-    std::env::var("SHOTORI_DEBUG_SETTINGS_PAGE")
+pub(crate) struct SettingsScene {
+    pub page: Option<String>,
+    pub color: Option<(String, bool)>,
+    pub custom_colors: bool,
+    pub recording: Option<String>,
+    pub query: String,
+    pub font: Option<f32>,
+}
+
+pub(crate) static SETTINGS: LazyLock<SettingsScene> = LazyLock::new(|| {
+    let color = std::env::var("SHOTORI_DEBUG_SETTINGS_COLOR")
         .ok()
-        .filter(|page| !page.is_empty())
-}
-
-/// Open a settings color editor for headless inspection (`accent` or
-/// `accent:hsla`). Kept here with the rest of the runtime test backdoors.
-pub(crate) fn debug_settings_color() -> Option<(String, bool)> {
-    let value = std::env::var("SHOTORI_DEBUG_SETTINGS_COLOR")
-        .ok()
-        .filter(|value| !value.is_empty())?;
-    let (key, tab) = value.split_once(':').unwrap_or((&value, "palette"));
-    Some((key.to_owned(), tab == "hsla"))
-}
-
-/// Inspect expanded colors and the shortcut recorder without a headless input seat.
-pub(crate) fn debug_settings_custom_colors() -> bool {
-    std::env::var("SHOTORI_DEBUG_SETTINGS_CUSTOM_COLORS").as_deref() == Ok("1")
-}
-
-pub(crate) fn debug_settings_recording() -> Option<String> {
-    std::env::var("SHOTORI_DEBUG_SETTINGS_RECORDING")
-        .ok()
-        .filter(|id| {
-            crate::actions::CONFIGURABLE_KEYS
-                .iter()
-                .any(|(key, _)| key == id)
-        })
-}
-
-/// Seed search and scale in an isolated settings review session.
-pub(crate) fn debug_settings_query() -> String {
-    std::env::var("SHOTORI_DEBUG_SETTINGS_QUERY").unwrap_or_default()
-}
-
-pub(crate) fn debug_settings_font() -> Option<f32> {
-    std::env::var("SHOTORI_DEBUG_SETTINGS_FONT")
-        .ok()?
-        .parse::<f32>()
-        .ok()
-        .filter(|value| value.is_finite() && (12.0..=24.0).contains(value))
-}
+        .filter(|v| !v.is_empty())
+        .map(|value| {
+            let (key, tab) = value.split_once(':').unwrap_or((&value, "palette"));
+            (key.to_owned(), tab == "hsla")
+        });
+    SettingsScene {
+        page: std::env::var("SHOTORI_DEBUG_SETTINGS_PAGE").ok(),
+        custom_colors: color.is_some()
+            || std::env::var("SHOTORI_DEBUG_SETTINGS_CUSTOM_COLORS").as_deref() == Ok("1"),
+        color,
+        recording: std::env::var("SHOTORI_DEBUG_SETTINGS_RECORDING")
+            .ok()
+            .filter(|id| {
+                crate::actions::CONFIGURABLE_KEYS
+                    .iter()
+                    .any(|(key, _)| key == id)
+            }),
+        query: std::env::var("SHOTORI_DEBUG_SETTINGS_QUERY").unwrap_or_default(),
+        font: std::env::var("SHOTORI_DEBUG_SETTINGS_FONT")
+            .ok()
+            .and_then(|value| value.parse::<f32>().ok())
+            .filter(|value| value.is_finite() && (12.0..=24.0).contains(value)),
+    }
+});
 
 /// Inspect the lower part of a settings page on a seat without input.
 pub(crate) fn debug_settings_scroll(scroll: &ScrollHandle) {
-    if let Ok(value) = std::env::var("SHOTORI_DEBUG_SETTINGS_SCROLL")
-        && let Ok(offset) = value.parse::<f32>()
-        && offset.is_finite()
-    {
+    if let Some(offset) = SCENE.scroll {
         scroll.set_offset(point(px(0.), px(-offset.max(0.))));
     }
 }
 
 /// Fire the configured action(s) after 1.5s.
-pub(crate) fn spawn_debug_action(window: &mut Window, cx: &mut Context<Overlay>) {
-    let Some(action) = std::env::var("SHOTORI_DEBUG_ACTION").ok().filter(|a| {
+fn spawn_debug_action(window: &mut Window, cx: &mut Context<Overlay>) {
+    let Some(action) = SCENE.action.as_ref().filter(|&a| {
         a == "copy"
             || a == "quit"
             || a == "save"
@@ -356,7 +398,7 @@ pub(crate) fn spawn_debug_action(window: &mut Window, cx: &mut Context<Overlay>)
             .timer(std::time::Duration::from_millis(1500))
             .await;
         if action == "spotlightdraw" || action == "lensdrag" {
-            let Some(bounds) = debug_selection(true).bounds() else {
+            let Some(bounds) = SCENE.selection.bounds() else {
                 eprintln!("[shotori] drag review requires a debug selection");
                 return;
             };
@@ -446,11 +488,12 @@ pub(crate) fn spawn_debug_action(window: &mut Window, cx: &mut Context<Overlay>)
             // (`[keys]` overrides included): a keystroke that never
             // reaches the handler leaves the crop untouched, which is
             // exactly the regression this review must catch.
-            if debug_selection(true).bounds().is_none() {
+            if SCENE.selection.bounds().is_none() {
                 eprintln!("[shotori] edge-step review requires a debug selection");
                 return;
             }
-            let keys = crate::model::settings::current().keys();
+            let settings = crate::model::settings::current();
+            let keys = settings.keys();
             for (id, presses) in [("expand_right", 3), ("expand_bottom", 2), ("shrink_top", 2)] {
                 let Some(chord) = keys.get(id).map(String::as_str) else {
                     eprintln!("[shotori] edge-step review: no chord for {id}");
@@ -479,7 +522,7 @@ pub(crate) fn spawn_debug_action(window: &mut Window, cx: &mut Context<Overlay>)
             action.as_str(),
             "textnew" | "textmiddle" | "textedit" | "textempty"
         ) {
-            let Some(bounds) = debug_selection(true).bounds() else {
+            let Some(bounds) = SCENE.selection.bounds() else {
                 eprintln!("[shotori] text review requires a debug selection");
                 return;
             };
@@ -626,4 +669,23 @@ pub(crate) fn spawn_debug_action(window: &mut Window, cx: &mut Context<Overlay>)
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_selection;
+
+    #[test]
+    fn debug_selection_requires_exact_finite_geometry() {
+        assert!(parse_selection("-4,0,1.25,2").is_some());
+        for invalid in [
+            "NaN,0,1,2",
+            "1,2,3,inf",
+            "1,bad,2,3,4",
+            "1,2,3,0",
+            "0,0,1,2,3",
+        ] {
+            assert!(parse_selection(invalid).is_none());
+        }
+    }
 }

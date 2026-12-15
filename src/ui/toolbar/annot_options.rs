@@ -515,13 +515,16 @@ pub(super) fn annot_options_items(
 
     items.push(row::OverflowItem::separator());
     let active_ix = annotations.active_swatch_index();
-    for (ix, color) in crate::model::settings::current()
-        .annotation_colors()
-        .iter()
-        .copied()
-        .enumerate()
-    {
-        let name = crate::model::settings::PALETTE_NAMES[ix];
+    for (ix, color) in annotations.palette().iter().copied().enumerate() {
+        let name_key = [
+            "toolbar.swatch.red",
+            "toolbar.swatch.orange",
+            "toolbar.swatch.yellow",
+            "toolbar.swatch.green",
+            "toolbar.swatch.blue",
+            "toolbar.swatch.black",
+            "toolbar.swatch.white",
+        ][ix];
         if active_ix == Some(ix)
             && let Some(picker) = swatch_picker.clone()
         {
@@ -531,7 +534,11 @@ pub(super) fn annot_options_items(
                 move |_, _, _| {
                     ColorPicker::new(
                         &picker,
-                        crate::i18n::t!("toolbar.color_edit_aria", name = name).to_string(),
+                        crate::i18n::t!(
+                            "toolbar.color_edit_aria",
+                            name = crate::i18n::t!(name_key)
+                        )
+                        .to_string(),
                     )
                     .opaque()
                     .selected(true)
@@ -552,7 +559,9 @@ pub(super) fn annot_options_items(
                 let popup = popup.clone();
                 let t = theme::c();
                 let selector = format!("tb-color-{ix}");
-                let label = crate::i18n::t!("toolbar.color_label", name = name).to_string();
+                let label =
+                    crate::i18n::t!("toolbar.color_label", name = crate::i18n::t!(name_key))
+                        .to_string();
                 let tooltip: SharedString = label.clone().into();
                 Button::new(SharedString::from(selector.clone()))
                     .debug_selector(move || selector)

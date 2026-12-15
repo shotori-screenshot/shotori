@@ -368,7 +368,7 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         sync_theme_for(e2e::window_appearance(window), cx);
-        if let Some(font) = e2e::debug_settings_font() {
+        if let Some(font) = e2e::SETTINGS.font {
             gpui_kit::component::Theme::global_mut(cx).font_size = px(font);
             gpui_kit::component::Theme::sync_base(cx);
             window.set_rem_size(px(font));
@@ -390,15 +390,15 @@ impl SettingsWindow {
         let compact = window.viewport_size().width < window.rem_size() * 48.;
         let search = cx.new(|cx| {
             InputState::new(window, cx)
-                .default_value(e2e::debug_settings_query())
+                .default_value(e2e::SETTINGS.query.clone())
                 .placeholder(crate::i18n::t!("settings.preferences.search").to_string())
         });
         let appearance = AppearanceState::new(window, cx);
-        if let Some((key, hsla)) = e2e::debug_settings_color()
+        if let Some((ref key, hsla)) = e2e::SETTINGS.color
             && let Some((_, state)) = appearance
                 .pickers
                 .iter()
-                .find(|(color, _)| color.key() == key)
+                .find(|(color, _)| color.key() == key.as_str())
         {
             state.update(cx, |state, cx| {
                 state.set_active_tab(usize::from(hsla), cx);
@@ -458,12 +458,14 @@ impl SettingsWindow {
             section: initial_page
                 .map(Section::from_page)
                 .or_else(|| {
-                    e2e::debug_settings_page().and_then(|page| Section::from_debug_name(&page))
+                    e2e::SETTINGS
+                        .page
+                        .as_deref()
+                        .and_then(Section::from_debug_name)
                 })
                 .unwrap_or(Section::Appearance),
             search,
-            custom_colors: e2e::debug_settings_custom_colors()
-                || e2e::debug_settings_color().is_some(),
+            custom_colors: e2e::SETTINGS.custom_colors,
             sidebar_collapsed: settings.sidebar_collapsed(),
             compact,
             settings,
@@ -486,7 +488,7 @@ impl SettingsWindow {
             rail_has_overflow: None,
             rail_hovered: false,
             rail_grab: None,
-            recording: e2e::debug_settings_recording(),
+            recording: e2e::SETTINGS.recording.clone(),
             record_error: None,
             record_focus: cx.focus_handle(),
             edge_scroll: AutoScroll::default(),
@@ -801,7 +803,13 @@ pub(super) fn open_external(target: impl Into<std::ffi::OsString>) {
 
 /// Decode an embedded PNG into a RenderImage via the img() BGRA path.
 fn png_render_image(bytes: &'static [u8]) -> std::sync::Arc<RenderImage> {
-    let png = image::load_from_memory(bytes).expect("an embedded PNG asset must decode");
+    let png = match image::load_from_memory(bytes) {
+        Ok(png) => png,
+        Err(error) => {
+            eprintln!("[shotori] invalid embedded settings logo: {error}");
+            return crate::ui::image_util::rgba_to_render_image(vec![0; 4], 1, 1);
+        }
+    };
     crate::ui::image_util::rgba_to_render_image(
         png.to_rgba8().into_raw(),
         png.width(),
@@ -842,6 +850,20 @@ mod color_surface_tests {
     use super::{Section, SettingsWindow};
     use crate::model::settings::{ExportFormat, Settings};
     use gpui_kit::{Focusable, TestAppContext};
+
+    #[test]
+    fn embedded_logos_decode_and_corrupt_data_has_a_transparent_fallback() {
+        for asset in [
+            include_bytes!("../../assets/app/shotori-64.png").as_slice(),
+            include_bytes!("../../assets/app/shotori-256.png").as_slice(),
+        ] {
+            assert!(image::load_from_memory(asset).is_ok());
+        }
+        assert_eq!(
+            super::png_render_image(b"invalid").as_bytes(0).unwrap(),
+            &[0; 4]
+        );
+    }
 
     #[gpui_kit::test]
     fn editor_surfaces_are_opaque_even_when_screenshot_chips_are_translucent(

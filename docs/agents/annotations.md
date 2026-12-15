@@ -12,6 +12,7 @@ before editing `src/annotation*`, `src/model/session/annotations.rs`,
 
 | Module | Owns |
 | --- | --- |
+| `annotation/defaults.rs` | Tool defaults and factory swatches. `Settings::new_annotations` seeds each session. A pin refreshes its palette on entry to annotation mode. |
 | `src/annotation.rs` | `ShapeKind`, `Shape`, `SizeSpec` / `size_spec`, `Annotations` container, active tool state |
 | `annotation/parameters.rs` | `ShapeParameters`, `ArrowStyle`, `LineStyle`, `LineEnds`, `EndMarker`, `FilterArea`, `NumberFormat` |
 | `annotation/geometry.rs` | Bounds math, rotation (`ROTATION_HANDLE`), corner/sector/arc handles, square/circle & angle constraints |

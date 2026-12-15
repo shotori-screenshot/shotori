@@ -600,7 +600,7 @@ pub fn run_pin(args: &PinArgs) -> i32 {
                     for (cap, did) in targets {
                         let (lw, lh) = cap.logical_size_f32();
                         let logical = size(px(lw), px(lh));
-                        let physical_scale = (cap.width as f32 / lw.max(1.)).max(1.);
+                        let physical_scale = cap.display_scale(lw);
                         crate::ui::pin::register_output(
                             Bounds::new(
                                 point(px(cap.logical_pos.0 as f32), px(cap.logical_pos.1 as f32)),

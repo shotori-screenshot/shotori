@@ -78,6 +78,7 @@ fn main() {
     // which take free-form trailing arguments and must not be flag-parsed).
     // clap handles --help/--version and bad arguments.
     let args = shotori::args::Cli::parse();
+    shotori::ui::e2e::init();
 
     // Capture and export already need the full settings snapshot. Only
     // early exits use the standalone locale loader.
@@ -135,7 +136,7 @@ fn main() {
         }
         Some(Command::Gui(g)) => g.clone(),
         None => GuiArgs::default(),
-        Some(Command::Tray | Command::Settings(_) | Command::Outputs(_)) => unreachable!(),
+        Some(Command::Tray | Command::Settings(_) | Command::Outputs(_)) => return,
     };
 
     shotori::commands::sleep_delay(gui_args.delay);
@@ -265,7 +266,8 @@ fn main() {
             shotori::actions::bind_keys(cx, shotori::model::settings::current().keys())
                 .into_iter()
                 .for_each(|id| eprintln!("[shotori] keys: {id} could not be bound"));
-            let custom_bindings: Vec<(&str, &str)> = shotori::model::settings::current()
+            let settings = shotori::model::settings::current();
+            let custom_bindings: Vec<(&str, &str)> = settings
                 .custom_actions()
                 .iter()
                 .filter_map(|a| Some((a.id.as_str(), a.shortcut.as_deref()?)))
@@ -363,7 +365,7 @@ fn main() {
                         // for the layer surface request; see window_options
                         let (lw, lh) = cap.logical_size_f32();
                         let logical = size(px(lw), px(lh));
-                        let physical_scale = (cap.width as f32 / lw.max(1.)).max(1.);
+                        let physical_scale = cap.display_scale(lw);
                         // The GLOBAL logical rect (the session's space):
                         // pins span outputs through it (see ui::pin)
                         shotori::ui::pin::register_output(

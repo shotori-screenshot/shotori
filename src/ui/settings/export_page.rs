@@ -270,6 +270,7 @@ impl SettingsWindow {
     ) -> Switch {
         let entity = cx.entity();
         super::layout::settings_switch(
+            self.settings.capture().reduce_motion,
             id,
             checked,
             crate::i18n::t!(title_key).to_string(),

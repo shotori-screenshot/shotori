@@ -92,21 +92,11 @@ impl Overlay {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
 
-        let debug_targeted = crate::ui::e2e::debug_targeted(&capture.output_name);
-        if debug_targeted {
-            crate::ui::e2e::spawn_debug_action(window, cx);
-        }
-
         session.update(cx, |session, cx| {
             session.set_size(&capture.output_name, window.bounds().size);
-            if let Selection::Selected { bounds } = crate::ui::e2e::debug_selection(debug_targeted)
-            {
-                session.begin(&capture.output_name, bounds.origin);
-                session.end(&capture.output_name, bounds.bottom_right());
-            }
-            crate::ui::e2e::debug_editing_scene(debug_targeted, session, &capture.output_name);
             cx.notify();
         });
+        crate::ui::e2e::configure_overlay(&capture.output_name, &session, window, cx);
         let mut overlay = Self {
             focus_handle,
             frozen,
@@ -157,7 +147,10 @@ impl Overlay {
                 }
                 crate::model::settings::set_annotation_color(ix, color);
                 this.session.update(cx, |s, cx| {
-                    s.edit_annotation_settings(|a| a.set_color(ix));
+                    s.edit_annotation_settings(|a| {
+                        a.set_palette(*crate::model::settings::current().annotation_colors());
+                        a.set_color(ix);
+                    });
                     cx.notify();
                 });
                 cx.notify();
