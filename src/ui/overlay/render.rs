@@ -203,7 +203,7 @@ impl Render for Overlay {
         // Physical-to-logical crop scale derived from captured physical width ÷
         // window logical width (`window.scale_factor()` can misreport across
         // mixed-DPI outputs).
-        let phys_scale = (self.capture.width as f32 / f32::from(ws.width).max(1.)).max(1.);
+        let phys_scale = self.capture.display_scale(f32::from(ws.width));
         let global_origin = selection.bounds().map(|b| b.origin).unwrap_or_default();
         let crosshair_ptr = if self.ocr_setup.is_none() && self.text_editing.is_none() {
             shared.local_crosshair(&self.capture.output_name)

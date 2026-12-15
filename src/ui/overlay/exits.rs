@@ -94,10 +94,7 @@ impl Overlay {
                 });
                 cx.spawn(async move |_, cx| {
                     work.await;
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(150))
-                        .await;
-                    cx.update(|cx| cx.quit());
+                    cx.update(crate::save_dialog::quit_after_flush);
                 })
                 .detach();
             }
@@ -137,7 +134,7 @@ impl Overlay {
         // The bar lives on the output that hosts the selection (mixed-DPI
         // placement is a lottery otherwise — AGENTS "the 240Hz case").
         let (lw, lh) = self.capture.logical_size_f32();
-        let output_scale = (self.capture.width as f32 / lw.max(1.)).max(1.);
+        let output_scale = self.capture.display_scale(lw);
         let center = point(
             px(self.capture.logical_pos.0 as f32 + lw / 2.),
             px(self.capture.logical_pos.1 as f32 + lh / 2.),
@@ -491,7 +488,7 @@ impl Overlay {
                                         crate::i18n::t!("notify.pin.failed.title").as_ref(),
                                         crate::i18n::t!("notify.pin.failed.body").as_ref(),
                                     );
-                                    quit_after_osd_flush(cx);
+                                    crate::save_dialog::quit_after_flush(cx);
                                 }
                             }
                         });
@@ -504,7 +501,7 @@ impl Overlay {
                         }
                         cx.update(|cx| {
                             close_osd(osd, cx);
-                            quit_after_osd_flush(cx);
+                            crate::save_dialog::quit_after_flush(cx);
                         });
                     }
                 }
@@ -556,17 +553,6 @@ fn close_osd(osd: Option<AnyWindowHandle>, cx: &mut App) {
     {
         eprintln!("[shotori] could not close progress window: {error}");
     }
-}
-
-// Give the compositor a chance to receive the OSD destroy before exiting.
-fn quit_after_osd_flush(cx: &mut App) {
-    cx.spawn(async move |cx| {
-        cx.background_executor()
-            .timer(std::time::Duration::from_millis(150))
-            .await;
-        cx.update(|cx| cx.quit());
-    })
-    .detach();
 }
 
 /// Enter/Ctrl+C exit path: PNG-encode (fast tier) + clipboard handoff run
@@ -753,7 +739,7 @@ fn exit_into_background_ocr(
         work.await;
         cx.update(|cx| {
             close_osd(osd, cx);
-            quit_after_osd_flush(cx);
+            crate::save_dialog::quit_after_flush(cx);
         });
     })
     .detach();

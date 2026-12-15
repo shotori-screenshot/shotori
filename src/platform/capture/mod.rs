@@ -120,6 +120,12 @@ pub struct Capture {
 }
 
 impl Capture {
+    /// UI density for output chrome and scroll handoffs. Precise crop
+    /// ratios can be below one and must not use this display floor.
+    pub fn display_scale(&self, logical_width: f32) -> f32 {
+        (self.width as f32 / logical_width.max(1.)).max(1.)
+    }
+
     /// Whether the output has a rotation transform (for logs/debugging)
     pub fn rotated(&self) -> bool {
         self.transform != Transform::Normal
