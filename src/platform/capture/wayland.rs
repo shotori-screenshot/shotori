@@ -351,6 +351,12 @@ impl Dispatch<wl_output::WlOutput, usize> for App {
     }
 }
 
+// Invalid xdg geometry must take the same fallback as a missing
+// extension, for both output probing and captured frames.
+fn logical_size(width: i32, height: i32) -> Option<(i32, i32)> {
+    (width > 0 && height > 0).then_some((width, height))
+}
+
 impl Dispatch<ZxdgOutputV1, usize> for App {
     fn event(
         state: &mut Self,
@@ -370,7 +376,7 @@ impl Dispatch<ZxdgOutputV1, usize> for App {
             }
             zxdg_output_v1::Event::LogicalPosition { x, y } => o.logical_pos = (x, y),
             zxdg_output_v1::Event::LogicalSize { width, height } => {
-                o.logical_size = Some((width, height))
+                o.logical_size = logical_size(width, height)
             }
             _ => {}
         }
@@ -513,6 +519,13 @@ mod tests {
     use super::{Connection, FrameState, PreparedBuffer, wl_buffer, wl_shm};
     use std::os::unix::net::UnixStream;
     use wayland_client::Proxy;
+
+    #[test]
+    fn invalid_output_size_falls_back_on_both_axes() {
+        assert_eq!(super::logical_size(0, 800), None);
+        assert_eq!(super::logical_size(1280, -1), None);
+        assert_eq!(super::logical_size(1, 1), Some((1, 1)));
+    }
 
     fn mapped_frame() -> anyhow::Result<FrameState> {
         let (socket, _peer) = UnixStream::pair()?;
