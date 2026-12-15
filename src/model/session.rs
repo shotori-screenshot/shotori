@@ -21,6 +21,7 @@ const CLICK_SLOP: f32 = 4.;
 // One inset for placement, editing and movement; the outline is painted inside
 // the text bounds, so no separate border outset may consume this breathing room.
 
+#[derive(Clone)]
 struct Screen {
     capture: Arc<Capture>,
     logical_size: Size<Pixels>,
@@ -97,6 +98,16 @@ pub(crate) struct EraserChrome {
 }
 
 impl Screen {
+    fn pixel_scale(&self) -> Option<f32> {
+        let width = f32::from(self.logical_size.width);
+        let height = f32::from(self.logical_size.height);
+        if !width.is_finite() || !height.is_finite() || width < 1. || height < 1. {
+            return None;
+        }
+        let scale = self.capture.width as f32 / width;
+        (scale > 0.).then_some(scale)
+    }
+
     fn bounds(&self) -> Bounds<Pixels> {
         Bounds {
             origin: point(
@@ -432,7 +443,10 @@ impl ScreenshotSession {
     }
 
     pub(crate) fn set_size(&mut self, name: &str, logical_size: Size<Pixels>) -> bool {
-        if logical_size.width <= px(0.) || logical_size.height <= px(0.) {
+        if [logical_size.width, logical_size.height]
+            .into_iter()
+            .any(|v| !f32::from(v).is_finite() || v < px(1.))
+        {
             return false;
         }
         // An unknown name (stale configure after an unmap) is a no-op, not
@@ -1679,6 +1693,18 @@ mod tests {
         s.end("right", point(px(-50.), px(60.)));
         assert!(s.active_on("left"), "largest-intersection output wins");
         assert!(s.toolbar_bounds("left").is_some());
+    }
+
+    #[test]
+    fn invalid_output_sizes_do_not_poison_the_composite() {
+        let mut s = session();
+        s.select_all();
+        let before = s.crop("left").unwrap();
+        for invalid in [0., f32::NAN, f32::INFINITY, 0.001] {
+            assert!(!s.set_size("left", size(px(invalid), px(100.))));
+            assert!(!s.set_size("left", size(px(100.), px(invalid))));
+        }
+        assert_eq!(s.crop("left").unwrap(), before);
     }
 
     #[test]
