@@ -135,7 +135,7 @@ fn quit_tray(_: &QuitTray, cx: &mut App) {
     if let Err(e) = tray.close(cx) {
         eprintln!("[shotori] tray: close failed: {e}");
     }
-    cx.quit();
+    crate::save_dialog::quit_after_flush(cx);
 }
 
 /// Decode the checked-in raster asset; tray hosts scale its RGBA pixels to
