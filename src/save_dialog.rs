@@ -216,7 +216,7 @@ fn maybe_copy_on_save(w: u32, h: u32, rgba: &[u8]) {
     if !crate::model::settings::current().export().copy_on_save {
         return;
     }
-    match export::encode_png_fast(w, h, rgba)
+    match export::encode_clipboard_png(w, h, rgba)
         .and_then(|png| crate::clipboard::copy_image(w, h, rgba, &png))
     {
         Ok(()) => println!("[shotori] also copied {w}x{h} to clipboard (copy_on_save)"),

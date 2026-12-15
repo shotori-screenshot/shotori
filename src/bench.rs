@@ -172,6 +172,11 @@ pub fn bench_main() -> i32 {
                 crate::model::export::encode_png as fn(u32, u32, &[u8]) -> anyhow::Result<Vec<u8>>,
             ),
             (
+                "-clipboard",
+                crate::model::export::encode_clipboard_png
+                    as fn(u32, u32, &[u8]) -> anyhow::Result<Vec<u8>>,
+            ),
+            (
                 "-fast",
                 crate::model::export::encode_png_fast
                     as fn(u32, u32, &[u8]) -> anyhow::Result<Vec<u8>>,

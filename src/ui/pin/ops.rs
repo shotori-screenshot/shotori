@@ -443,7 +443,7 @@ impl PinSurface {
                 .background_executor()
                 .spawn(async move {
                     let (w, h, ref rgba) = *crop;
-                    let png = crate::model::export::encode_png_fast(w, h, rgba)?;
+                    let png = crate::model::export::encode_clipboard_png(w, h, rgba)?;
                     crate::clipboard::copy_image(w, h, rgba, &png)?;
                     Ok::<(u32, u32, Vec<u8>), anyhow::Error>((w, h, png))
                 })

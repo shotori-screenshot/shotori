@@ -10,8 +10,7 @@ impl Overlay {
     /// Enter / Ctrl+C / toolbar [Copy]: crop → PNG (fast, background) →
     /// clipboard (resident daemon) → exit. The primary exit of daily use.
     /// The encode + clipboard handoff run on the background executor so the
-    /// overlay never blocks on compression (the balanced-tier 4K encode cost
-    /// ~1.4 s; the fast tier is ~45 ms).
+    /// overlay never blocks on compression or daemon startup.
     pub(super) fn copy_selection(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.session.update(cx, |s, cx| {
             s.edit_annotations(|a| a.finish_polyline());
@@ -548,8 +547,7 @@ fn quit_after_osd_flush(cx: &mut App) {
 
 /// Enter/Ctrl+C exit path: PNG-encode (fast tier) + clipboard handoff run
 /// on the background executor so the frozen overlay never blocks on
-/// compression (the balanced-tier 4K encode cost ~1.4 s; the fast tier is
-/// ~45 ms). The daemon spawn (Linux) is blocking I/O
+/// compression. The daemon spawn (Linux) is blocking I/O
 /// and rides the same background task.
 async fn copy_to_clipboard(
     w: u32,
@@ -562,7 +560,7 @@ async fn copy_to_clipboard(
     let result = cx
         .background_executor()
         .spawn(async move {
-            let png = crate::model::export::encode_png_fast(w, h, &rgba)?;
+            let png = crate::model::export::encode_clipboard_png(w, h, &rgba)?;
             crate::clipboard::copy_image(w, h, &rgba, &png)?;
             if crate::model::settings::current().export().save_on_copy
                 && let Err(e) = crate::model::export::save_to_default_dir(w, h, &rgba)
