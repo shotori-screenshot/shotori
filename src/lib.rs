@@ -5,7 +5,9 @@
 //! ```text
 //! main.rs / commands.rs       entry point, CLI subcommand runners
 //! actions.rs / args.rs        shared action contract & clap CLI vocabulary
+//! ├─ bench.rs / perf.rs       microbenchmarks and feature-gated performance harness
 //! ├─ model/                   pure logic & state (unit-tested)
+//! │  ├─ geometry / color      shared bounds and opaque RGB parsing
 //! │  ├─ selection             Idle → Dragging → Selected lifecycle
 //! │  ├─ session               state shared by all overlays (multi-monitor
 //! │  │                        selections, hover, click-snap, cropping)
@@ -44,12 +46,13 @@
 //!      plus the UI string tables (rust-i18n, shared engine with gpui-component)
 //! ```
 //!
-//! Dependency direction: `ui → model`, `model → platform` (session holds
-//! captures and snap rects); `platform` and `ui` never reach back up
-//! (save for `platform::scroll_capture` driving `model::scroll_sheet`).
-//! `actions` is referenced by everyone but references no one — it is the
-//! shared vocabulary between keybindings (main), buttons (toolbar) and
-//! handlers (overlay, scroll_bar, pin).
+//! The capture path flows from UI to model to platform. UI also opens
+//! platform windows and invokes desktop services directly. UI and model
+//! both use annotation, which owns its defaults and has no model imports.
+//! The live scroll coordinator in platform drives model::scroll_sheet
+//! with session geometry and scroll settings. Localized presentation
+//! (including settings labels) lives in i18n. Actions and render_image
+//! are shared leaves. See docs/agents/architecture.md for the boundaries.
 
 // The i18n table lives at the CRATE ROOT (lib.rs) — rust-i18n's `t!`
 // expands to `crate::_rust_i18n_translate`, so the declaration must be

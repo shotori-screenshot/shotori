@@ -67,8 +67,11 @@ Always run headless settings checks with isolated `HOME`,
 
 | Variable | Accepted Values | Behavior |
 | --- | --- | --- |
+| `SHOTORI_PERF_WARM` | `1` | Perf child only. Reopens an overlay in the same process to measure warm startup |
+| `SHOTORI_TEST_PIN_SOCKET` | socket path | Test child only. Connects to the isolated pin forwarding socket |
+| `SHOTORI_TEST_PALETTE_CHILD` | `1` | Internal marker for the palette test subprocess with an isolated config directory |
 | `SHOTORI_BOOT` | `1` | Prints cumulative millisecond startup phase traces (`[boot] ... ms`) to stderr |
-| `SHOTORI_DEBUG_SHEET_LOG` | `/abs/path/sheet.log` | Logs every pushed frame and stitch decision in `model::scroll_sheet` |
+| `SHOTORI_DEBUG_SHEET_LOG` | `/abs/path/sheet.log` | Installs an append-only decision log sink for `model::scroll_sheet` |
 | `SHOTORI_SCROLL_TEST_ARTIFACTS` | `/abs/path/dir` | Writes diagnostic PNGs from `model/scroll_sheet/scene_tests.rs` |
 | `SHOTORI_NOTIFY_TIMEOUT_SECS` | `<seconds>` | Overrides notification child auto-exit timeout (`src/notify.rs`) |
 | `SHOTORI_PIN_HISTORY_DIR` | `/abs/path/dir` | Overrides the persistent pin history store directory (`$XDG_DATA_HOME/shotori/pin-history`) for isolated E2E runs |

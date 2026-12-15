@@ -82,7 +82,7 @@ the same commit/branch:
 | `Settings` schema, defaults, or `[keys]` / `[toolbar]` ids (`src/model/settings/`) | [`docs/settings.example.toml`](../settings.example.toml) |
 | `Theme` fields or `ColorKey` / `ThemeFile` (`src/ui/theme/`) | [`docs/theme.example.toml`](../theme.example.toml) |
 | Custom OCR TOML handling (`src/ocr.rs`) | [`docs/ocr-custom-model.md`](../ocr-custom-model.md) |
-| `SHOTORI_DEBUG_*` env vars (`src/ui/e2e.rs`, `src/ui/settings.rs`) | [`docs/agents/testing-and-verification.md`](testing-and-verification.md) and [`docs/headless-e2e.md`](../headless-e2e.md) |
+| `SHOTORI_DEBUG_*` env vars (`src/ui/e2e.rs` owns environment reads) | [`docs/agents/testing-and-verification.md`](testing-and-verification.md) and [`docs/headless-e2e.md`](../headless-e2e.md) |
 | Annotation tool parity or interaction rules | [`docs/annotation-parity.md`](../annotation-parity.md) and [`docs/agents/annotations.md`](annotations.md) |
 | Long-capture resolved open questions (`src/model/scroll_sheet*`) | Delete resolved items from [`docs/long-capture.md`](../long-capture.md) and move durable war stories into inline code comments |
 | Top-level modules in `src/` | Crate-root diagram in [`src/lib.rs`](../../src/lib.rs) and [`docs/agents/architecture.md`](architecture.md) |

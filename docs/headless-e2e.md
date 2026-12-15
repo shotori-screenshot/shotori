@@ -9,6 +9,11 @@ screencopy, and — when paired with `vptr keep` — real pointer clicks, drags,
 wheel scrolling, and keyboard shortcuts in a compositor that exists only in
 memory.
 
+Set `SHOTORI_DEBUG_*` before launching each process. `ui/e2e.rs` caches
+scene and settings inputs on first use. It installs the fixed save path
+and optional sheet logger at startup. A fixed path overrides automatic
+saving. These hooks also support release-mode reviews and the perf harness.
+
 ## The whole thing
 
 Run it from the compositor's session (see "Why the `niri msg action spawn`

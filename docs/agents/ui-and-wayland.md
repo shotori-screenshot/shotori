@@ -91,15 +91,22 @@ Shotori separates **chrome appearance** from **brush configuration**:
      Shotori palette instead of `gpui-component`'s stock theme. Always
      read the appearance through `e2e::window_appearance` so the
      `SHOTORI_DEBUG_APPEARANCE` backdoor works for headless reviews.
-3. **Annotation Swatch Board (`src/model/settings.rs`)**:
+3. **Annotation Swatch Board (`src/annotation/defaults.rs`, re-exported by `model/settings.rs`)**:
    - The 7 brush colors (`PALETTE = 7`, `DEFAULT_ANNOTATION_COLORS`,
      `[toolbar] colors` in `settings.toml`) are user tool configuration,
      **not** theme fields. Palette slots are opaque (`0xRRGGBBFF`) so
      exported strokes stay solid; only text outlines/backgrounds expose
      alpha (`HSLA` picker tab).
 
+Overlay pointer listeners live in `ui/overlay/render/pointer.rs`. Pin image
+bodies and gestures live in `ui/pin/render/images.rs`. The custom action
+manager delegates row controls, editing and SVG imports to
+`ui/settings/custom_actions/{row,editor,icons}.rs`. The SVG picker is tied
+to the originating window and draft input identity.
+
 ## 4. Internationalization (`src/i18n.rs` & `locales/ui.yml`)
 
+- Settings labels live in `src/i18n/settings.rs`. Search checks both language columns of `settings.search_terms` without changing the process locale.
 - **Zero inline UI copy**: every user-visible label, tooltip, placeholder,
   notification body, and status string belongs in `locales/ui.yml` with
   both `en` and `zh-CN` entries, resolved through `crate::i18n::t!("key")`.
