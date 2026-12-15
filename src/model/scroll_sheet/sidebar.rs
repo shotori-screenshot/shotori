@@ -36,6 +36,7 @@ pub(super) struct Sidebar {
 /// Retaining them also prevents an old pinned column from painting over them
 /// when revisiting an earlier viewport.
 struct FlowTail {
+    max_rows: usize,
     start: i64,
     pixels: Vec<u8>,
     observed: Vec<bool>,
@@ -49,13 +50,19 @@ enum ColumnStatus {
 }
 
 impl Sidebar {
-    pub(super) fn new(
+    #[cfg(test)]
+    fn new(width: u32, height: u32, frame: &[u8], options: SheetLimits) -> Option<Box<Self>> {
+        let left = separator(frame, width as usize, height as usize)?;
+        Self::at(left, width, height, frame, options)
+    }
+
+    pub(super) fn at(
+        left: usize,
         width: u32,
         height: u32,
         frame: &[u8],
         options: SheetLimits,
     ) -> Option<Box<Self>> {
-        let left = separator(frame, width as usize, height as usize)?;
         let pixels = crop(frame, width as usize, left);
         let sheet = ScrollSheet::new_internal(
             width - left as u32,
@@ -147,6 +154,7 @@ impl Sidebar {
                 self.flow_boundary(frame, width, document_dy, content.clone(), column_position)
         {
             self.flow = Some(FlowTail {
+                max_rows: self.sheet.options.max_height as usize,
                 start: position + first as i64,
                 pixels: Vec::new(),
                 observed: Vec::new(),
@@ -764,10 +772,20 @@ impl Sidebar {
         let rows = (canvas.len() / row).saturating_sub(bottom);
         let top = self.origin - self.parent_origin;
         let height = i64::from(self.sheet.height());
+        // The flow tail replaces the column. Avoid painting those rows twice.
+        let flow = self.flow.as_ref().map(|tail| {
+            let start = (tail.start - self.parent_origin).max(0) as usize;
+            (start, tail.pixels.as_slice())
+        });
         for (y, target) in canvas.chunks_exact_mut(row).take(rows).enumerate() {
             let source_y = y as i64 - top;
             let target = &mut target[self.left * 4..];
-            if (0..height).contains(&source_y) {
+            if let Some((start, pixels)) = flow
+                && let Some(index) = y.checked_sub(start)
+                && let Some(source) = pixels.get(index * side_row..(index + 1) * side_row)
+            {
+                target.copy_from_slice(source);
+            } else if (0..height).contains(&source_y) {
                 let source_y = source_y as usize;
                 target.copy_from_slice(
                     &self.sheet.canvas[source_y * side_row..(source_y + 1) * side_row],
@@ -778,16 +796,6 @@ impl Sidebar {
                 for pixel in target.as_chunks_mut::<4>().0 {
                     pixel.copy_from_slice(&self.gutter_color);
                 }
-            }
-        }
-        if let Some(flow) = &self.flow {
-            let start = (flow.start - self.parent_origin).max(0) as usize;
-            for (source, target) in flow
-                .pixels
-                .chunks_exact(side_row)
-                .zip(canvas.chunks_exact_mut(row).take(rows).skip(start))
-            {
-                target[self.left * 4..].copy_from_slice(source);
             }
         }
     }
@@ -812,9 +820,10 @@ impl FlowTail {
             return;
         }
         let new_end = end.max(position + content.end as i64);
-        self.pixels
-            .resize((new_end - self.start) as usize * side_row, 0);
-        self.observed.resize(self.pixels.len() / 4, false);
+        let len = (new_end - self.start) as usize * side_row;
+        let limit = self.max_rows * side_row;
+        super::resize_bounded(&mut self.pixels, len, limit, 0);
+        super::resize_bounded(&mut self.observed, len / 4, limit / 4, false);
         for y in content.start.max((self.start - position).max(0) as usize)..content.end {
             let target_row = (position + y as i64 - self.start) as usize * (width - left);
             for x in left..width {
@@ -862,7 +871,7 @@ fn crop(frame: &[u8], width: usize, left: usize) -> Vec<u8> {
 /// A uniform vertical gutter separates substantial content on its right from
 /// the main document. The rightmost qualifying gutter avoids splitting within
 /// the wide blank interior of a bordered article. Outer scrollbars cannot vote.
-fn separator(frame: &[u8], width: usize, height: usize) -> Option<usize> {
+pub(super) fn separator(frame: &[u8], width: usize, height: usize) -> Option<usize> {
     if width < 160 || height < 160 {
         return None;
     }

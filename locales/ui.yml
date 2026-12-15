@@ -1725,6 +1725,9 @@ scroll:
     capture_lost:
       en: "The compositor stopped delivering frames: %{error}"
       zh-CN: "合成器停止返回画面：%{error}"
+    region_moved:
+      en: The capture area moved. Capture stopped at the last matching frame.
+      zh-CN: 取景框已移动，长截图已保留到移动前的最后一帧。
     region_changed:
       en: The capture region changed size mid-session.
       zh-CN: 捕获区域尺寸在截图过程中发生了变化。

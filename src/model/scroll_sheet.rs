@@ -154,11 +154,26 @@ pub use preview::{
     preview_scale_for, preview_slice, preview_window,
 };
 
-/// Ceiling on the contiguous RGBA sheet allocation (~512 MiB) when
-/// scaling [`SheetLimits::max_height`] for HiDPI outputs: keeps a 2× or
-/// 3× display able to capture ~20 000 logical px of a normal article
-/// without letting a full-width 6K selection allocate multi-GB buffers.
+/// Shared by growing pixel buffers, including horizontal delivery scratch.
+/// Viewport-sized matcher inputs and downstream encoders are separate.
 const MAX_SHEET_BYTES: u64 = 512 * 1024 * 1024;
+
+// Preserve amortized growth without Vec doubling past the buffer's budget.
+fn resize_bounded<T: Clone>(data: &mut Vec<T>, len: usize, limit: usize, fill: T) {
+    debug_assert!(len <= limit);
+    if len > data.capacity() {
+        let capacity = data.capacity().saturating_mul(2).min(limit).max(len);
+        data.reserve_exact(capacity - data.len());
+    }
+    data.resize(len, fill);
+}
+
+fn frame_matches(frame: &[u8], (width, height): (u32, u32)) -> bool {
+    (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(4))
+        == Some(frame.len())
+}
 
 /// Tuning knobs for [`ScrollSheet`]. Defaults are tuned for text
 /// content under manual scrolling (the step is whatever the user's
@@ -209,12 +224,25 @@ impl SheetLimits {
     /// scaling into physical sheet rows for an output at `scale`,
     /// bounded by [`MAX_SHEET_BYTES`] against `sheet_width` (the
     /// cross-axis physical width in the internal sheet orientation).
-    pub fn with_display_scale(mut self, scale: f32, sheet_width: u32) -> Self {
-        let scale = f64::from(scale.clamp(1.0, 4.0));
-        let scaled = (f64::from(self.max_height) * scale).round() as u64;
-        let row_bytes = u64::from(sheet_width.max(1)) * 4;
-        let byte_cap = (MAX_SHEET_BYTES / row_bytes).max(u64::from(self.max_height));
-        self.max_height = scaled.min(byte_cap).clamp(1, u64::from(u32::MAX)) as u32;
+    pub fn with_display_scale(self, scale: f32, sheet_width: u32) -> Self {
+        self.scaled_for_display(scale)
+            .with_row_budget(u64::from(sheet_width.max(1)) * 4)
+    }
+
+    /// Keep the requested length independent of the initial direction.
+    /// The actual row cost is only known after column detection.
+    pub(crate) fn scaled_for_display(mut self, scale: f32) -> Self {
+        let scale = if scale.is_finite() {
+            f64::from(scale.clamp(1.0, 4.0))
+        } else {
+            1.0
+        };
+        self.max_height = (f64::from(self.max_height) * scale).round() as u32;
+        self
+    }
+
+    fn with_row_budget(mut self, bytes: u64) -> Self {
+        self.max_height = self.max_height.min((MAX_SHEET_BYTES / bytes) as u32);
         self
     }
 }
@@ -397,6 +425,7 @@ pub(crate) struct ScrollSheet {
     /// Once a non-seed frame is accepted the canvas is no longer a
     /// single frame, so switching axes can no longer be lossless.
     axis_locked: bool,
+    requested_limits: SheetLimits,
     options: SheetLimits,
     /// The sheet so far: RGBA, `height()` rows of `width` px.
     canvas: Vec<u8>,
@@ -481,14 +510,30 @@ impl ScrollSheet {
             Axis::Vertical => (width, viewport_height),
             Axis::Horizontal => (viewport_height, width),
         };
-        if sheet_w < 16 || sheet_h <= options.min_overlap + 32 {
+        if sheet_w < 16
+            || sheet_h <= options.min_overlap.saturating_add(32)
+            || !frame_matches(first_frame, (width, viewport_height))
+        {
             return Err(Refusal::TooSmall);
         }
-        debug_assert_eq!(
-            first_frame.len(),
-            width as usize * viewport_height as usize * 4,
-            "frame size must match the declared viewport"
-        );
+        // Budget all growing planes before allocating the seed. A column
+        // can retain its entire history plus a flow tail and validity mask.
+        let requested_limits = options;
+        let left = if detect_sidebar && axis == Axis::Vertical {
+            sidebar::separator(first_frame, sheet_w as usize, sheet_h as usize)
+        } else {
+            None
+        };
+        let row_bytes = match axis {
+            Axis::Horizontal => u64::from(sheet_w) * 8,
+            Axis::Vertical => {
+                u64::from(sheet_w) * 4 + left.map_or(0, |x| 9 * (u64::from(sheet_w) - x as u64))
+            }
+        };
+        let options = options.with_row_budget(row_bytes);
+        if sheet_h > options.max_height {
+            return Err(Refusal::TooTall);
+        }
         let seed = match axis {
             Axis::Vertical => first_frame.to_vec(),
             Axis::Horizontal => transpose_rgba(first_frame, width, viewport_height),
@@ -500,17 +545,14 @@ impl ScrollSheet {
             frame_size: (width, viewport_height),
             axis,
             axis_locked: false,
+            requested_limits,
             options,
             canvas: seed.clone(),
             state: ViewportState {
                 position: 0,
                 max_position: 0,
             },
-            sidebar: if detect_sidebar && axis == Axis::Vertical {
-                Sidebar::new(sheet_w, sheet_h, &seed, options)
-            } else {
-                None
-            },
+            sidebar: left.and_then(|x| Sidebar::at(x, sheet_w, sheet_h, &seed, options)),
             floating: FloatingOverlays::new(&seed, sheet_w),
             prev_raw: seed,
             prev_profile: profile.clone(),
@@ -527,6 +569,20 @@ impl ScrollSheet {
         })
     }
 
+    pub(crate) fn height_limit(&self) -> u32 {
+        self.options.max_height
+    }
+
+    fn grow_canvas(&mut self, bytes: usize) {
+        let len = self.canvas.len() + bytes;
+        resize_bounded(
+            &mut self.canvas,
+            len,
+            self.options.max_height as usize * self.width as usize * 4,
+            0,
+        );
+    }
+
     /// The long image's growth direction.
     pub(crate) fn axis(&self) -> Axis {
         self.axis
@@ -536,6 +592,17 @@ impl ScrollSheet {
     /// seed frame; after the first accepted frame it is locked.
     pub(crate) fn axis_locked(&self) -> bool {
         self.axis_locked
+    }
+
+    /// Moving an uncommitted selection replaces its seed. Once locked,
+    /// a different viewport cannot prove continuity with the existing sheet.
+    pub(crate) fn reseed(&mut self, frame: &[u8]) -> Result<(), Refusal> {
+        if self.axis_locked {
+            return Err(Refusal::LayoutShift);
+        }
+        let (w, h) = self.frame_size;
+        *self = Self::new_with_axis(w, h, frame, self.requested_limits, self.axis)?;
+        Ok(())
     }
 
     /// Switch growth direction before the first accepted frame. Returns
@@ -548,35 +615,23 @@ impl ScrollSheet {
             self.axis_locked = true;
             return false;
         }
-        let (old_w, old_h) = (self.width, self.height());
-        // The transposed viewport must still clear the matcher's size
-        // gate (the original width becomes the sheet height).
-        let (new_w, new_h) = (old_h, old_w);
-        if new_w < 16 || new_h <= self.options.min_overlap + 32 {
-            return false;
-        }
-        let seed = transpose_rgba(&self.canvas, old_w, old_h);
-        self.canvas = seed.clone();
-        self.width = old_h;
-        self.viewport_height = old_w;
-        self.prev_raw = seed.clone();
-        self.prev_profile = RowProfile::from_rgba(&seed, self.width, self.viewport_height);
-        self.stable_profile = self.prev_profile.clone();
-        self.floating = FloatingOverlays::new(&seed, self.width);
-        self.sidebar = if axis == Axis::Vertical {
-            Sidebar::new(self.width, self.viewport_height, &seed, self.options)
-        } else {
-            None
+        // Rebuild from the untouched seed so changing direction also
+        // recomputes column detection and the per-row memory budget.
+        let (w, h) = self.frame_size;
+        let original;
+        let seed = match self.axis {
+            Axis::Vertical => &self.canvas,
+            Axis::Horizontal => {
+                original = transpose_rgba(&self.canvas, self.width, self.height());
+                &original
+            }
         };
-        self.sticky = StickyBands::new();
-        self.motion = MotionMask::default();
-        self.last_dy = 0;
-        self.subpixel_carry = 0.0;
-        self.horizontal_offset = 0;
-        self.fixed_backdrop = false;
-        self.state = ViewportState::default();
-        self.axis = axis;
-        self.top_shifts = self.top_shifts.saturating_add(1);
+        let Ok(mut next) = Self::new_internal(w, h, seed, self.requested_limits, axis, true) else {
+            return false;
+        };
+        next.top_shifts = self.top_shifts.saturating_add(1);
+        next.frames_pushed = self.frames_pushed;
+        *self = next;
         true
     }
 
@@ -660,12 +715,10 @@ impl ScrollSheet {
     }
 
     fn push_with_document_motion(&mut self, frame: &[u8], document_motion: Option<i32>) -> Fold {
+        if !frame_matches(frame, self.frame_size) {
+            return Fold::Refused(Refusal::TooSmall);
+        }
         self.frames_pushed += 1;
-        debug_assert_eq!(
-            frame.len(),
-            self.frame_size.0 as usize * self.frame_size.1 as usize * 4,
-            "frame size must match the declared viewport"
-        );
         // Horizontal sessions are vertical sessions over transposed
         // frames; the transpose is the only axis-specific code in the
         // whole sheet.
@@ -1125,7 +1178,7 @@ impl ScrollSheet {
             // write. The band area at the physical top stays put.
             let shift = growth as usize * row;
             self.floating.insert_rows(top, growth as usize);
-            self.canvas.resize(self.canvas.len() + shift, 0);
+            self.grow_canvas(shift);
             let len = self.canvas.len();
             self.canvas
                 .copy_within(top * row..len - shift, top * row + shift);
@@ -1138,8 +1191,7 @@ impl ScrollSheet {
                 .copy_from_slice(&frame[top * row..exposed_end * row]);
             self.top_shifts = self.top_shifts.saturating_add(1);
         } else if branch == Branch::Below && growth > 0 {
-            self.canvas
-                .resize(self.canvas.len() + growth as usize * row, 0);
+            self.grow_canvas(growth as usize * row);
         }
         // The live still prefix protects earlier content from a fixed bar.
         // Only seed chrome owns a reserved header; a late bar does not shift
@@ -1235,7 +1287,7 @@ impl ScrollSheet {
 
         if branch == Branch::Above && growth > 0 {
             let shift = growth as usize * row;
-            self.canvas.resize(self.canvas.len() + shift, 0);
+            self.grow_canvas(shift);
             let len = self.canvas.len();
             self.canvas
                 .copy_within(top * row..len - shift, top * row + shift);
@@ -1243,8 +1295,7 @@ impl ScrollSheet {
             self.canvas[top * row..exposed_end * row]
                 .copy_from_slice(&frame[top * row..exposed_end * row]);
         } else if branch == Branch::Below && growth > 0 {
-            self.canvas
-                .resize(self.canvas.len() + growth as usize * row, 0);
+            self.grow_canvas(growth as usize * row);
         }
 
         let live_top =

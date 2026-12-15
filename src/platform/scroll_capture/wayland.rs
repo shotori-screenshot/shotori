@@ -5,7 +5,6 @@
 //! adjusted [`SheetLimits`], and feeds physical RGBA frames into
 //! [`super::session::run_session`].
 
-use std::fs::File;
 use std::os::fd::AsFd;
 use std::time::{Duration, Instant};
 
@@ -24,7 +23,7 @@ use super::super::capture::{convert_to_rgba, shm_bytes_per_pixel};
 use super::compositor::EffectsGuard;
 use super::session::{FrameSource, Preview, SessionTimings, run_session};
 use super::{Cmd, ScrollEvent, ScrollSpec};
-use crate::model::scroll_sheet::{Axis as ScrollAxis, ScrollSheet, SheetLimits};
+use crate::model::scroll_sheet::{Axis as ScrollAxis, Refusal, ScrollSheet, SheetLimits};
 use crate::model::session::ScrollRect;
 
 /// One screencopy frame must arrive within this.
@@ -36,6 +35,7 @@ pub(super) enum StartupError {
     RotatedOutput,
     OutsideOutput,
     SelectionTooSmall,
+    SelectionTooLarge,
     Other(anyhow::Error),
 }
 
@@ -44,6 +44,7 @@ impl StartupError {
         match self {
             Self::RotatedOutput => crate::i18n::t!("scroll.fail.rotated_output").into_owned(),
             Self::OutsideOutput => crate::i18n::t!("scroll.fail.outside_output").into_owned(),
+            Self::SelectionTooLarge => crate::i18n::t!("scroll.fail.max_length").into_owned(),
             Self::SelectionTooSmall => {
                 crate::i18n::t!("scroll.fail.selection_too_small").into_owned()
             }
@@ -205,6 +206,7 @@ pub(super) fn run(
         screencopy: &screencopy,
         output: target.output.clone(),
         rect: &spec.rect,
+        sampled_rect: initial_rect,
         frame_size: (0, 0),
     };
     let first = capturer.capture_once()?;
@@ -216,11 +218,7 @@ pub(super) fn run(
     // express `SheetLimits::max_height` in logical px with a 512 MiB
     // physical ceiling.
     let display_scale = (fw as f32 / initial_rect.width.max(1) as f32).max(1.0);
-    let sheet_width = match spec.axis {
-        ScrollAxis::Vertical => fw,
-        ScrollAxis::Horizontal => fh,
-    };
-    let scaled_options = options.with_display_scale(display_scale, sheet_width);
+    let scaled_options = options.scaled_for_display(display_scale);
 
     let sheet = match spec.axis {
         ScrollAxis::Vertical => ScrollSheet::new(fw, fh, &first, scaled_options),
@@ -229,14 +227,19 @@ pub(super) fn run(
         }
     }
     .map_err(|r| {
-        eprintln!("[shotori] scroll: selection too small ({r:?})");
-        StartupError::SelectionTooSmall
+        eprintln!("[shotori] scroll: cannot seed selection ({r:?})");
+        if r == Refusal::TooTall {
+            StartupError::SelectionTooLarge
+        } else {
+            StartupError::SelectionTooSmall
+        }
     })?;
 
     let axis = spec.axis;
     println!(
         "[shotori] scroll: started {fw}x{fh} (scale {display_scale:.2}x, cap {}) on {}",
-        scaled_options.max_height, spec.output
+        sheet.height_limit(),
+        spec.output
     );
     drop(events.try_send(ScrollEvent::Started {
         width: fw,
@@ -268,15 +271,19 @@ struct WaylandCapturer<'a> {
     screencopy: &'a zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
     output: wl_output::WlOutput,
     rect: &'a std::sync::Arc<std::sync::Mutex<ScrollRect>>,
+    sampled_rect: ScrollRect,
     /// The physical (buffer-space) frame size, filled by the first
     /// capture — the sheet's viewport geometry.
     frame_size: (u32, u32),
 }
 
 impl FrameSource for WaylandCapturer<'_> {
-    /// Capture the region once, RGBA (physical px). The frame proxy is
-    /// destroyed on drop at the end of the request — one frame object
-    /// per capture, per the screencopy lifecycle.
+    fn geometry(&self) -> (ScrollRect, (u32, u32)) {
+        (self.sampled_rect, self.frame_size)
+    }
+
+    /// Snapshot the region at request time. A drag can update the shared
+    /// coordinates while the compositor is still copying the previous frame.
     fn capture_once(&mut self) -> anyhow::Result<Vec<u8>> {
         self.state.cur = Some(FrameCapture::default());
         let (x, y, w, h) = {
@@ -284,9 +291,10 @@ impl FrameSource for WaylandCapturer<'_> {
                 .rect
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            self.sampled_rect = *rect;
             (rect.x, rect.y, rect.width, rect.height)
         };
-        let _frame = self.screencopy.capture_output_region(
+        let frame = self.screencopy.capture_output_region(
             0,
             &self.output,
             x,
@@ -296,7 +304,9 @@ impl FrameSource for WaylandCapturer<'_> {
             &self.queue.handle(),
             (),
         );
-        wait_frame(self.conn, self.queue, self.state)?;
+        let result = wait_frame(self.conn, self.queue, self.state);
+        frame.destroy();
+        result?;
         let cur = self
             .state
             .cur
@@ -420,10 +430,6 @@ struct FrameCapture {
 }
 
 struct BufferCtx {
-    /// Held (never read) to keep the mapping's backing alive; closing it
-    /// while the pool lives would be UB-adjacent.
-    #[allow(dead_code)]
-    file: File,
     mmap: memmap2::MmapMut,
     buffer: wl_buffer::WlBuffer,
     fmt: Format,
@@ -466,6 +472,7 @@ impl EngineState {
                 || size <= 0
                 || size > i64::from(i32::MAX))
         {
+            self.fail_cur();
             eprintln!(
                 "[shotori] scroll: impossible buffer geometry {w}x{h} stride {stride} ({fmt:?})"
             );
@@ -501,8 +508,11 @@ impl EngineState {
             };
             let pool = shm.create_pool(file.as_fd(), size as i32, qh, ());
             let buffer = pool.create_buffer(0, w, h, stride, fmt, qh, ());
+            pool.destroy();
+            if let Some(previous) = self.buffer.take() {
+                previous.buffer.destroy();
+            }
             self.buffer = Some(BufferCtx {
-                file,
                 mmap,
                 buffer,
                 fmt,

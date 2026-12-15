@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
 
-use super::{Cmd, ScrollEvent};
+use super::{Cmd, ScrollEvent, ScrollRect};
 use crate::model::scroll_sheet::{
     Axis, Fold, Phase, PreviewGeometry, Refusal, ScrollSheet, phase_of, preview_scale_for,
     preview_window,
@@ -60,6 +60,8 @@ impl Default for SessionTimings {
 /// Source of physical-pixel RGBA frames for [`run_session`].
 pub(super) trait FrameSource {
     fn capture_once(&mut self) -> anyhow::Result<Vec<u8>>;
+    /// Logical rectangle and physical dimensions of the last completed frame.
+    fn geometry(&self) -> (ScrollRect, (u32, u32));
 }
 
 /// Terminal failure that PRESERVES the capture so far: send one
@@ -313,6 +315,7 @@ pub(super) fn run_session(
     preview.push(&sheet, events, true);
     let mut streak: Option<(u32, Refusal)> = None;
     let mut last_accept = Instant::now();
+    let mut geometry = capturer.geometry();
     let mut paused = false;
     loop {
         let tick = Instant::now();
@@ -390,7 +393,29 @@ pub(super) fn run_session(
                 return;
             }
         };
-        let outcome = sheet.push(&frame);
+        let sampled = capturer.geometry();
+        let outcome = if sampled == geometry {
+            sheet.push(&frame)
+        } else if sampled.1 != geometry.1
+            || sampled.0.width != geometry.0.width
+            || sampled.0.height != geometry.0.height
+        {
+            Fold::Refused(Refusal::TooSmall)
+        } else if sheet.reseed(&frame).is_ok() {
+            geometry = sampled;
+            last_accept = Instant::now();
+            streak = None;
+            preview.resume_follow();
+            preview.push(&sheet, events, true);
+            Fold::Still
+        } else {
+            fail_with_partial(
+                events,
+                sheet,
+                crate::i18n::t!("scroll.fail.region_moved").into_owned(),
+            );
+            return;
+        };
         if !matches!(outcome, Fold::Unchanged) {
             println!(
                 "[shotori] scroll: frame #{} → {outcome:?} ({}ms)",
@@ -511,8 +536,110 @@ mod tests {
     }
 
     impl FrameSource for ScriptedFrames {
+        fn geometry(&self) -> (ScrollRect, (u32, u32)) {
+            (
+                ScrollRect {
+                    x: 0,
+                    y: 0,
+                    width: W as i32,
+                    height: H as i32,
+                },
+                (W, H),
+            )
+        }
+
         fn capture_once(&mut self) -> anyhow::Result<Vec<u8>> {
             Ok(self.frames.pop_front().unwrap_or_else(|| self.last.clone()))
+        }
+    }
+
+    #[test]
+    fn terminal_controls_survive_a_full_scrub_queue() {
+        for finish in [false, true] {
+            let (tx, rx) = async_channel::bounded(2);
+            let controls = super::super::ScrollControls { tx };
+            controls.peek_ratio(0.2);
+            controls.peek_ratio(0.6);
+            if finish {
+                controls.finish()
+            } else {
+                controls.cancel()
+            }
+            assert!(matches!(rx.try_recv(), Ok(Cmd::PeekRatio(_))));
+            assert!(matches!(
+                (finish, rx.try_recv()),
+                (true, Ok(Cmd::Finish)) | (false, Ok(Cmd::Cancel))
+            ));
+        }
+    }
+
+    #[test]
+    fn moving_or_resizing_a_locked_region_preserves_the_last_canvas() {
+        struct ChangedRegion {
+            resized: bool,
+            captured: bool,
+        }
+        impl FrameSource for ChangedRegion {
+            fn geometry(&self) -> (ScrollRect, (u32, u32)) {
+                let moved = self.captured && !self.resized;
+                let rect = ScrollRect {
+                    x: 0,
+                    y: i32::from(moved),
+                    width: W as i32,
+                    height: H as i32,
+                };
+                // Even identical byte lengths can describe different rows.
+                let size = if self.captured && self.resized {
+                    (W * 2, H / 2)
+                } else {
+                    (W, H)
+                };
+                (rect, size)
+            }
+            fn capture_once(&mut self) -> anyhow::Result<Vec<u8>> {
+                anyhow::ensure!(!self.captured);
+                self.captured = true;
+                Ok(frame_at(48))
+            }
+        }
+        for resized in [false, true] {
+            let mut sheet = ScrollSheet::new(W, H, &frame_at(0), SheetLimits::default()).unwrap();
+            assert!(matches!(sheet.push(&frame_at(24)), Fold::GrewBottom { .. }));
+            let expected = sheet.canvas().to_vec();
+            let (tx, rx) = async_channel::unbounded();
+            let (_commands, cmds) = async_channel::bounded(2);
+            run_session(
+                sheet,
+                &mut ChangedRegion {
+                    resized,
+                    captured: false,
+                },
+                &tx,
+                &cmds,
+                &mut Preview::new(PreviewGeometry::new()),
+                SessionTimings::default(),
+            );
+            drop(tx);
+            let mut delivered = false;
+            while let Ok(event) = rx.try_recv() {
+                if let ScrollEvent::Failed {
+                    reason,
+                    partial: Some((_, _, pixels)),
+                } = event
+                {
+                    assert_eq!(
+                        reason,
+                        if resized {
+                            crate::i18n::t!("scroll.fail.region_changed")
+                        } else {
+                            crate::i18n::t!("scroll.fail.region_moved")
+                        }
+                    );
+                    assert!(pixels.as_slice() == expected);
+                    delivered = true;
+                }
+            }
+            assert!(delivered);
         }
     }
 
