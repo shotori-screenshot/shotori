@@ -222,7 +222,7 @@ pub(super) fn run(
     };
     let scaled_options = options.with_display_scale(display_scale, sheet_width);
 
-    let mut sheet = match spec.axis {
+    let sheet = match spec.axis {
         ScrollAxis::Vertical => ScrollSheet::new(fw, fh, &first, scaled_options),
         ScrollAxis::Horizontal => {
             ScrollSheet::new_with_axis(fw, fh, &first, scaled_options, ScrollAxis::Horizontal)
@@ -249,7 +249,7 @@ pub(super) fn run(
 
     let mut preview = Preview::new(spec.preview.clone());
     run_session(
-        &mut sheet,
+        sheet,
         &mut capturer,
         events,
         cmds,

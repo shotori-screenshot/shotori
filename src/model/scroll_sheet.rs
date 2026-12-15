@@ -620,13 +620,12 @@ impl ScrollSheet {
         }
     }
 
-    /// The finished image: RGBA in output orientation. Vertical sessions
-    /// copy the canvas as-is; horizontal ones transpose it once, at
-    /// delivery (never per preview frame).
-    pub(crate) fn output(&mut self) -> (u32, u32, Vec<u8>) {
+    /// Consume the sheet on terminal delivery. A vertical canvas can be
+    /// hundreds of MiB and is already in output orientation.
+    pub(crate) fn into_output(self) -> (u32, u32, Vec<u8>) {
         let (w, h) = self.output_dimensions();
         let rgba = match self.axis {
-            Axis::Vertical => self.canvas.clone(),
+            Axis::Vertical => self.canvas,
             Axis::Horizontal => transpose_rgba(&self.canvas, self.width, self.height()),
         };
         (w, h, rgba)
