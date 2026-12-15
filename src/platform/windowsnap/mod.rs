@@ -105,18 +105,43 @@ impl CompositorSnapshot {
     }
 }
 
-/// Query the running compositor once for both window rects and the focused
-/// output name. None = no supported compositor.
-/// The whole IPC exchange runs on a helper thread with a hard 1s cap:
-/// a wedged socket must never freeze startup.
+/// Start IPC alongside screencopy. The timeout includes time spent
+/// freezing the displays, even if the caller collects the result later.
+pub struct SnapshotQuery {
+    receiver: std::sync::mpsc::Receiver<Option<CompositorSnapshot>>,
+    deadline: std::time::Instant,
+}
+
+impl SnapshotQuery {
+    pub fn start() -> Option<Self> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        let (tx, receiver) = std::sync::mpsc::channel();
+        if let Err(error) = std::thread::Builder::new()
+            .name("shotori-window-snap".into())
+            .spawn(move || {
+                // A timed-out caller has already fallen back to manual selection.
+                drop(tx.send(detect_and_query(deadline)));
+            })
+        {
+            eprintln!("[shotori] window snapshot unavailable: {error}");
+            return None;
+        }
+        Some(Self { receiver, deadline })
+    }
+
+    pub fn finish(self) -> Option<CompositorSnapshot> {
+        self.receiver
+            .recv_timeout(
+                self.deadline
+                    .saturating_duration_since(std::time::Instant::now()),
+            )
+            .ok()
+            .flatten()
+    }
+}
+
 pub fn query_snapshot() -> Option<CompositorSnapshot> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        drop(tx.send(detect_and_query()));
-    });
-    rx.recv_timeout(std::time::Duration::from_secs(1))
-        .ok()
-        .flatten()
+    SnapshotQuery::start()?.finish()
 }
 
 /// Query the running compositor once. None = no supported compositor.
@@ -126,20 +151,23 @@ pub fn query() -> Option<Vec<SnapRect>> {
     query_snapshot().map(|s| s.rects)
 }
 
-fn detect_and_query() -> Option<CompositorSnapshot> {
+fn detect_and_query(deadline: std::time::Instant) -> Option<CompositorSnapshot> {
     #[cfg(target_os = "linux")]
     {
-        if std::env::var_os("NIRI_SOCKET").is_some()
+        if std::time::Instant::now() < deadline
+            && std::env::var_os("NIRI_SOCKET").is_some()
             && let Some(snap) = niri::query()
         {
             return Some(snap);
         }
-        if std::env::var_os("SWAYSOCK").is_some()
+        if std::time::Instant::now() < deadline
+            && std::env::var_os("SWAYSOCK").is_some()
             && let Some(snap) = sway::query()
         {
             return Some(snap);
         }
-        if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+        if std::time::Instant::now() < deadline
+            && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
             && let Some(snap) = hyprland::query()
         {
             return Some(snap);
@@ -201,6 +229,24 @@ mod tests {
 
     fn at(x: f32, y: f32) -> Point<Pixels> {
         point(px(x), px(y))
+    }
+
+    #[test]
+    fn expired_snapshot_returns_queued_results_without_waiting_for_late_ones() {
+        let (tx, receiver) = std::sync::mpsc::channel();
+        let deadline = std::time::Instant::now();
+        tx.send(Some(super::CompositorSnapshot::default())).unwrap();
+        assert!(
+            super::SnapshotQuery { receiver, deadline }
+                .finish()
+                .is_some()
+        );
+        let (_tx, receiver) = std::sync::mpsc::channel();
+        assert!(
+            super::SnapshotQuery { receiver, deadline }
+                .finish()
+                .is_none()
+        );
     }
 
     #[test]

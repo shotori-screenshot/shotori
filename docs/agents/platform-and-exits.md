@@ -70,6 +70,8 @@ per-compositor IPC sockets (`first env var hit wins`):
 | **Other compositors** | — | Returns `None` silently; hover/click degrades cleanly to smart-region / manual drag. |
 
 All backends return `SnapRect` in **desktop-global logical coordinates**.
+The overlay starts `SnapshotQuery` alongside screencopy. Its one-second
+startup budget starts at dispatch, including time spent freezing outputs.
 
 ### Scroll-Capture Transparency & Blur Guard (`src/platform/scroll_capture/compositor.rs`)
 
