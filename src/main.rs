@@ -78,6 +78,7 @@ fn main() {
     // which take free-form trailing arguments and must not be flag-parsed).
     // clap handles --help/--version and bad arguments.
     let args = shotori::args::Cli::parse();
+    shotori::ui::e2e::init();
 
     // Capture and export already need the full settings snapshot. Only
     // early exits use the standalone locale loader.

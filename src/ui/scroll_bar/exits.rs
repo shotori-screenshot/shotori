@@ -130,8 +130,7 @@ pub(super) fn scroll_save_exit(
     sibling: Option<AnyWindowHandle>,
     cx: &mut App,
 ) {
-    let debug_save = std::env::var_os("SHOTORI_DEBUG_SAVE_PATH").is_some();
-    if !debug_save && crate::model::settings::current().export().auto_save {
+    if crate::save_dialog::auto_save() {
         cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
         if let Some(sibling) = sibling {
             drop(sibling.update(cx, |_, window, _| window.remove_window()));

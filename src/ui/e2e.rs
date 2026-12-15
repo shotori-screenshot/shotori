@@ -41,42 +41,93 @@ use crate::actions::{
 use crate::model::selection::Selection;
 use crate::ui::overlay::Overlay;
 
-/// Does the backdoor target this overlay? Unset = enabled everywhere.
-pub(crate) fn debug_targeted(output_name: &str) -> bool {
-    std::env::var("SHOTORI_DEBUG_TARGET")
-        .map(|t| t == output_name)
-        .unwrap_or(true)
+use std::path::PathBuf;
+use std::sync::LazyLock;
+
+struct Scene {
+    target: Option<String>,
+    appearance: Option<WindowAppearance>,
+    selection: Selection,
+    editing: Option<String>,
+    action: Option<String>,
+    scroll: Option<f32>,
 }
 
-/// The appearance a window resolves the theme follow pair with: the
-/// `SHOTORI_DEBUG_APPEARANCE` override when it parses, else the real
-/// one. Read at every creation and flip, never cached — the value is
-/// only meaningful while the process runs.
-pub(crate) fn window_appearance(window: &Window) -> WindowAppearance {
-    match std::env::var("SHOTORI_DEBUG_APPEARANCE").as_deref() {
-        Ok("dark") => WindowAppearance::Dark,
-        Ok("light") => WindowAppearance::Light,
-        _ => window.appearance(),
-    }
-}
-
-/// Inject a ready-made selection (no-op unless targeted).
-pub(crate) fn debug_selection(targeted: bool) -> Selection {
-    if !targeted {
-        return Selection::Idle;
-    }
-    std::env::var("SHOTORI_DEBUG_SELECTION")
+static SCENE: LazyLock<Scene> = LazyLock::new(|| Scene {
+    target: std::env::var("SHOTORI_DEBUG_TARGET").ok(),
+    appearance: match std::env::var("SHOTORI_DEBUG_APPEARANCE").as_deref() {
+        Ok("dark") => Some(WindowAppearance::Dark),
+        Ok("light") => Some(WindowAppearance::Light),
+        _ => None,
+    },
+    selection: std::env::var("SHOTORI_DEBUG_SELECTION")
         .ok()
-        .and_then(|s| {
-            let v: Vec<f32> = s.split(',').filter_map(|n| n.trim().parse().ok()).collect();
-            (v.len() == 4).then(|| Selection::Selected {
-                bounds: Bounds {
-                    origin: point(px(v[0]), px(v[1])),
-                    size: size(px(v[2]), px(v[3])),
-                },
-            })
-        })
-        .unwrap_or(Selection::Idle)
+        .as_deref()
+        .and_then(parse_selection)
+        .unwrap_or(Selection::Idle),
+    editing: std::env::var("SHOTORI_DEBUG_EDITING_SCENE").ok(),
+    action: std::env::var("SHOTORI_DEBUG_ACTION").ok(),
+    scroll: std::env::var("SHOTORI_DEBUG_SETTINGS_SCROLL")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .filter(|v| v.is_finite()),
+});
+
+fn parse_selection(s: &str) -> Option<Selection> {
+    let mut parts = s.split(',');
+    let mut next = || {
+        parts
+            .next()?
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite())
+    };
+    let (x, y, w, h) = (next()?, next()?, next()?, next()?);
+    (parts.next().is_none() && w > 0. && h > 0.).then(|| Selection::Selected {
+        bounds: Bounds::new(point(px(x), px(y)), size(px(w), px(h))),
+    })
+}
+
+/// Install non-UI overrides before dispatching a capture or pin command.
+/// The sheet only receives a sink, keeping file I/O outside the matcher.
+pub fn init() {
+    if let Some(path) = std::env::var_os("SHOTORI_DEBUG_SAVE_PATH") {
+        crate::save_dialog::set_fixed_path(path.into());
+    }
+    if let Some(path) = std::env::var_os("SHOTORI_DEBUG_SHEET_LOG") {
+        use std::io::Write;
+        let path = PathBuf::from(path);
+        crate::model::scroll_sheet::set_log_sink(move |msg| {
+            if let Err(error) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .and_then(|mut file| writeln!(file, "{msg}"))
+            {
+                eprintln!("[shotori] sheet log {}: {error}", path.display());
+            }
+        });
+    }
+}
+
+pub(crate) fn debug_targeted(output_name: &str) -> bool {
+    SCENE
+        .target
+        .as_deref()
+        .is_none_or(|target| target == output_name)
+}
+
+pub(crate) fn window_appearance(window: &Window) -> WindowAppearance {
+    SCENE.appearance.unwrap_or_else(|| window.appearance())
+}
+
+pub(crate) fn debug_selection(targeted: bool) -> Selection {
+    if targeted {
+        SCENE.selection
+    } else {
+        Selection::Idle
+    }
 }
 
 /// Seed crop editing and hover states on a private headless display.
@@ -88,7 +139,7 @@ pub(crate) fn debug_editing_scene(
     if !targeted {
         return;
     }
-    let Ok(scene) = std::env::var("SHOTORI_DEBUG_EDITING_SCENE") else {
+    let Some(scene) = SCENE.editing.as_deref() else {
         return;
     };
     let Some(bounds) = session.selection().bounds() else {
@@ -240,7 +291,7 @@ pub(crate) fn debug_editing_scene(
         session.pointer_move(output, br + point(px(14.), px(14.)), false);
         return;
     }
-    if !matches!(scene.as_str(), "hover" | "selected" | "reselect" | "cancel") {
+    if !matches!(scene, "hover" | "selected" | "reselect" | "cancel") {
         return;
     }
     let p = |x, y| bounds.origin + point(px(x), px(y));
@@ -320,17 +371,14 @@ pub(crate) fn debug_settings_font() -> Option<f32> {
 
 /// Inspect the lower part of a settings page on a seat without input.
 pub(crate) fn debug_settings_scroll(scroll: &ScrollHandle) {
-    if let Ok(value) = std::env::var("SHOTORI_DEBUG_SETTINGS_SCROLL")
-        && let Ok(offset) = value.parse::<f32>()
-        && offset.is_finite()
-    {
+    if let Some(offset) = SCENE.scroll {
         scroll.set_offset(point(px(0.), px(-offset.max(0.))));
     }
 }
 
 /// Fire the configured action(s) after 1.5s.
 pub(crate) fn spawn_debug_action(window: &mut Window, cx: &mut Context<Overlay>) {
-    let Some(action) = std::env::var("SHOTORI_DEBUG_ACTION").ok().filter(|a| {
+    let Some(action) = SCENE.action.as_ref().filter(|&a| {
         a == "copy"
             || a == "quit"
             || a == "save"
@@ -627,4 +675,23 @@ pub(crate) fn spawn_debug_action(window: &mut Window, cx: &mut Context<Overlay>)
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_selection;
+
+    #[test]
+    fn debug_selection_requires_exact_finite_geometry() {
+        assert!(parse_selection("-4,0,1.25,2").is_some());
+        for invalid in [
+            "NaN,0,1,2",
+            "1,2,3,inf",
+            "1,bad,2,3,4",
+            "1,2,3,0",
+            "0,0,1,2,3",
+        ] {
+            assert!(parse_selection(invalid).is_none());
+        }
+    }
 }

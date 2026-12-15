@@ -159,7 +159,7 @@ impl Sidebar {
                 pixels: Vec::new(),
                 observed: Vec::new(),
             });
-            sheet_log(&format!(
+            sheet_log(format_args!(
                 "column at {} joins document at {} (column position {column_position:?})",
                 self.left,
                 position + first as i64,
@@ -275,7 +275,7 @@ impl Sidebar {
             Fold::Refused(reason) => {
                 // The body has its own verified position. A column refusal
                 // must neither freeze it nor write unaligned column pixels.
-                sheet_log(&format!("column at {} retained: {reason:?}", self.left));
+                sheet_log(format_args!("column at {} retained: {reason:?}", self.left));
                 0
             }
         };

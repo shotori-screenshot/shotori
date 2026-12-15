@@ -491,8 +491,7 @@ impl PinSurface {
             return;
         };
         let board = self.board.clone();
-        let interactive = std::env::var_os("SHOTORI_DEBUG_SAVE_PATH").is_none()
-            && !crate::model::settings::current().export().auto_save;
+        let interactive = crate::save_dialog::needs_picker();
         if interactive {
             // A Top-layer pin can occlude the portal on a small screen.
             board.update(cx, |b, cx| {

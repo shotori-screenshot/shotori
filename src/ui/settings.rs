@@ -394,11 +394,12 @@ impl SettingsWindow {
                 .placeholder(crate::i18n::t!("settings.preferences.search").to_string())
         });
         let appearance = AppearanceState::new(window, cx);
-        if let Some((key, hsla)) = e2e::debug_settings_color()
+        let debug_color = e2e::debug_settings_color();
+        if let Some((ref key, hsla)) = debug_color
             && let Some((_, state)) = appearance
                 .pickers
                 .iter()
-                .find(|(color, _)| color.key() == key)
+                .find(|(color, _)| color.key() == key.as_str())
         {
             state.update(cx, |state, cx| {
                 state.set_active_tab(usize::from(hsla), cx);
@@ -462,8 +463,7 @@ impl SettingsWindow {
                 })
                 .unwrap_or(Section::Appearance),
             search,
-            custom_colors: e2e::debug_settings_custom_colors()
-                || e2e::debug_settings_color().is_some(),
+            custom_colors: e2e::debug_settings_custom_colors() || debug_color.is_some(),
             sidebar_collapsed: settings.sidebar_collapsed(),
             compact,
             settings,

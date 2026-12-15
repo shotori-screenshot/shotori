@@ -76,8 +76,7 @@ impl Overlay {
 
     fn save_crop(&mut self, crop: RasterSelection, window: &mut Window, cx: &mut Context<Self>) {
         let (w, h, rgba) = (crop.width, crop.height, crop.rgba);
-        let debug_save = std::env::var_os("SHOTORI_DEBUG_SAVE_PATH").is_some();
-        if !debug_save && crate::model::settings::current().export().auto_save {
+        if crate::save_dialog::auto_save() {
             if crate::model::settings::current()
                 .capture()
                 .keep_open_after_save
