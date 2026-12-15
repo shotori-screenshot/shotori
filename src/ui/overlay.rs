@@ -431,10 +431,6 @@ impl Overlay {
             ..Default::default()
         }
     }
-
-    fn crop(&self, cx: &App) -> Option<(u32, u32, Vec<u8>)> {
-        self.session.read(cx).crop(&self.capture.output_name)
-    }
 }
 
 /// The cursor affordance of an annotation handle, shared by its hover

@@ -610,21 +610,15 @@ impl ScreenshotSession {
         Self::crop_composite(self, output, true, false).map(|r| (r.width, r.height, r.rgba))
     }
 
-    fn crop_composite(
-        &self,
-        fallback_output: &str,
-        marked: bool,
-        include_draft: bool,
-    ) -> Option<RasterSelection> {
+    fn cached_crop(&self) -> Option<impl FnOnce() -> RasterSelection + Send + use<>> {
         // Export shortcut: the preview cache holds exactly this composite
         // (full-selection crop + committed annotations) whenever the
         // selection and history are unchanged since the last render.
-        // Reusing it makes copy/save/pin/OCR O(memcpy) instead of a full
+        // Reusing it makes copy/save/pin O(memcpy) instead of a full
         // re-rasterization — decisive for long pencil strokes. The cache
         // only exists while `uses_raster_preview()` is true (it is taken
         // when that flips off), so no extra predicate is needed.
-        if marked
-            && let Some(cached) = self.filter_preview.borrow().as_ref()
+        if let Some(cached) = self.filter_preview.borrow().as_ref()
             && let Some(selection) = self.selection.bounds()
             && cached.selection == Some(selection)
             && cached.draft.is_none()
@@ -632,13 +626,65 @@ impl ScreenshotSession {
             && cached.committed == self.annotations.committed()
             && cached.draft_generation == self.annotations.draft_generation()
         {
-            return Some(RasterSelection {
-                scale: cached.original.scale,
-                width: cached.original.width,
-                height: cached.original.height,
-                rgba: cached.pixels.clone(),
-                bounds: cached.original.bounds,
+            let RasterSelection {
+                scale,
+                width,
+                height,
+                bounds,
+                ..
+            } = cached.original;
+            let pixels = cached.pixels.clone();
+            return Some(move || RasterSelection {
+                scale,
+                width,
+                height,
+                bounds,
+                rgba: Arc::unwrap_or_clone(pixels),
             });
+        }
+        None
+    }
+
+    /// Freeze the selection at dispatch. The worker owns shared captures
+    /// and visible marks only, so later edits cannot change the export.
+    pub(crate) fn crop_job(
+        &self,
+        output: &str,
+        marked: bool,
+    ) -> impl FnOnce() -> Option<RasterSelection> + Send + use<> {
+        let cached = if marked { self.cached_crop() } else { None };
+        let selected = self
+            .selection
+            .bounds()
+            .unwrap_or_else(|| self.screen(output).bounds());
+        let screens = self.screens.clone();
+        let annotations = (marked && cached.is_none()).then(|| self.annotations.render_snapshot());
+        move || {
+            if let Some(cached) = cached {
+                return Some(cached());
+            }
+            let mut raster = crop_pixels(&screens, selected)?;
+            if let Some(annotations) = annotations {
+                annotations.rasterize(
+                    &mut raster.rgba,
+                    raster.width,
+                    raster.height,
+                    raster.bounds.origin,
+                    raster.scale,
+                );
+            }
+            Some(raster)
+        }
+    }
+
+    fn crop_composite(
+        &self,
+        fallback_output: &str,
+        marked: bool,
+        include_draft: bool,
+    ) -> Option<RasterSelection> {
+        if marked && let Some(cached) = self.cached_crop() {
+            return Some(cached());
         }
         let selected = self
             .selection
@@ -859,7 +905,7 @@ impl FilterPreview {
             draft: None,
             draft_generation,
             original,
-            pixels,
+            pixels: Arc::new(pixels),
             image,
             stroke: None,
             moved: None,
@@ -972,10 +1018,11 @@ impl FilterPreview {
             )
         });
         let moved = self.moved.as_mut()?;
+        let pixels = Arc::make_mut(&mut self.pixels);
         if !base_stale
             && !has_full_canvas_effect
             && self.committed.len() == committed.len()
-            && self.pixels.len() == moved.base.len()
+            && pixels.len() == moved.base.len()
             && let Some(old_dirty) = moved.prev_dirty
         {
             // Restore only the physical pixel bounding box dirtied by the
@@ -987,13 +1034,13 @@ impl FilterPreview {
             } else {
                 old_dirty
             };
-            restore_rgba_rect(&mut self.pixels, &moved.base, dims.0 as usize, dirty);
+            restore_rgba_rect(pixels, &moved.base, dims.0 as usize, dirty);
         } else {
-            self.pixels.clone_from(&moved.base);
+            pixels.clone_from(&moved.base);
         }
         crate::annotation::Annotations::rasterize_shapes(
             replay.iter().map(|&ix| &committed[ix]),
-            &mut self.pixels,
+            pixels,
             dims.0,
             dims.1,
             origin,
@@ -1038,9 +1085,11 @@ impl FilterPreview {
                 self.original.scale,
             ));
         }
-        self.magnifier
-            .as_ref()?
-            .render(committed, &self.original.rgba, &mut self.pixels);
+        self.magnifier.as_ref()?.render(
+            committed,
+            &self.original.rgba,
+            Arc::make_mut(&mut self.pixels),
+        );
         Some(())
     }
 
@@ -1056,27 +1105,29 @@ impl FilterPreview {
         }
         .filter(|(_, shape)| shape.is_freehand());
         if let Some((stroke, last)) = suffix {
-            self.pixels = stroke
-                .render(
-                    last,
-                    &self.pixels,
-                    (self.original.width, self.original.height),
-                    self.original.bounds.origin,
-                    self.original.scale,
-                )
-                .to_vec();
+            self.pixels = Arc::new(
+                stroke
+                    .render(
+                        last,
+                        &self.pixels,
+                        (self.original.width, self.original.height),
+                        self.original.bounds.origin,
+                        self.original.scale,
+                    )
+                    .to_vec(),
+            );
             return;
         }
         // Spotlight masks need the entire union without repeated dimming.
         if committed.iter().any(|s| s.kind == ShapeKind::Spotlight)
             || !committed.starts_with(&self.committed)
         {
-            self.pixels.clone_from(&self.original.rgba);
+            Arc::make_mut(&mut self.pixels).clone_from(&self.original.rgba);
             self.committed.clear();
         }
         crate::annotation::Annotations::rasterize_shapes(
             committed[self.committed.len()..].iter(),
-            &mut self.pixels,
+            Arc::make_mut(&mut self.pixels).as_mut_slice(),
             self.original.width,
             self.original.height,
             self.original.bounds.origin,
@@ -1115,7 +1166,7 @@ impl FilterPreview {
             return;
         }
         self.stroke = None;
-        let mut pixels = self.pixels.clone();
+        let mut pixels = (*self.pixels).clone();
         let has_lens = committed.iter().any(|s| s.kind == ShapeKind::Magnifier);
         if draft.is_some_and(|s| matches!(s.kind, ShapeKind::Magnifier | ShapeKind::Spotlight))
             || (draft.is_some() && has_lens)
@@ -1434,7 +1485,7 @@ mod tests {
                 "{filter_kind:?} disjoint step"
             );
             assert_eq!(
-                s.filter_preview.borrow().as_ref().unwrap().pixels,
+                *s.filter_preview.borrow().as_ref().unwrap().pixels,
                 fresh_reference_rgba(&s, "primary"),
                 "{filter_kind:?} disjoint pixels"
             );
@@ -1458,7 +1509,7 @@ mod tests {
                 );
                 let expected = fresh_reference_rgba(&s, "primary");
                 assert_eq!(
-                    s.filter_preview.borrow().as_ref().unwrap().pixels,
+                    *s.filter_preview.borrow().as_ref().unwrap().pixels,
                     expected,
                     "{filter_kind:?} mid-drag cached.pixels mismatch at dx={dx}"
                 );
@@ -1525,6 +1576,13 @@ mod tests {
 
             s.filtered_preview("primary").unwrap();
 
+            let before = fresh_reference_rgba(&s, "primary");
+            let export = s.crop_job("primary", true);
+            assert_eq!(
+                std::sync::Arc::strong_count(&s.filter_preview.borrow().as_ref().unwrap().pixels),
+                2
+            );
+
             let press = point(px(40.), px(40.));
             s.pointer_down("primary", press, false, false);
 
@@ -1532,9 +1590,10 @@ mod tests {
             // heap pointer so subsequent dirty-rect frames prove zero reallocation.
             s.pointer_move("primary", press + point(px(10.), px(0.)), false);
             s.filtered_preview("primary").unwrap();
+            assert_eq!(export().unwrap().rgba, before);
             let initial_ptr = s.filter_preview.borrow().as_ref().unwrap().pixels.as_ptr();
             assert_eq!(
-                s.filter_preview.borrow().as_ref().unwrap().pixels,
+                *s.filter_preview.borrow().as_ref().unwrap().pixels,
                 fresh_reference_rgba(&s, "primary")
             );
 
@@ -1557,7 +1616,7 @@ mod tests {
                     "scale={scale} step={step}: cached.pixels reallocated during drag"
                 );
                 assert_eq!(
-                    s.filter_preview.borrow().as_ref().unwrap().pixels,
+                    *s.filter_preview.borrow().as_ref().unwrap().pixels,
                     fresh_reference_rgba(&s, "primary"),
                     "scale={scale} step={step}: ghost pixels left behind"
                 );
@@ -1709,7 +1768,7 @@ mod tests {
             Some(vec![0])
         );
         assert_eq!(
-            s.filter_preview.borrow().as_ref().unwrap().pixels,
+            *s.filter_preview.borrow().as_ref().unwrap().pixels,
             fresh_reference_rgba(&s, "primary")
         );
 
@@ -1724,7 +1783,7 @@ mod tests {
                 "step={step}: cached.pixels reallocated during keyboard nudge"
             );
             assert_eq!(
-                s.filter_preview.borrow().as_ref().unwrap().pixels,
+                *s.filter_preview.borrow().as_ref().unwrap().pixels,
                 fresh_reference_rgba(&s, "primary"),
                 "step={step}: pixel mismatch or ghost trail during keyboard nudge"
             );
@@ -1770,7 +1829,7 @@ mod tests {
                 a.finish_interaction();
             });
             s.filtered_preview("primary").unwrap();
-            let committed_snapshot = s.filter_preview.borrow().as_ref().unwrap().pixels.clone();
+            let committed_snapshot = s.filter_preview.borrow().as_ref().unwrap().pixels.to_vec();
             let pixels_ptr = s.filter_preview.borrow().as_ref().unwrap().pixels.as_ptr();
             let committed_vec_ptr = s
                 .filter_preview
@@ -1802,7 +1861,7 @@ mod tests {
                     committed_vec_ptr,
                     "{lens_kind:?}: cached.committed reallocated during freehand draft where history_changed is false"
                 );
-                assert_eq!(cached.pixels, committed_snapshot);
+                assert_eq!(*cached.pixels, committed_snapshot);
             }
 
             s.edit_annotations(|a| a.end());
