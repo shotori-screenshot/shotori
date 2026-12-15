@@ -488,6 +488,15 @@ fn utf16_byte(text: &str, offset: usize) -> usize {
     }
     text.len()
 }
+// GPUI addresses the original preedit in UTF-16. TextInput::value joins
+// Cosmic's lines with a single LF, including after CRLF and LFCR.
+fn preedit_byte(text: &str, offset: usize) -> usize {
+    let prefix = &text[..utf16_byte(text, offset)];
+    cosmic_text::LineIter::new(prefix)
+        .map(|(range, ending)| range.len() + usize::from(ending != cosmic_text::LineEnding::None))
+        .sum()
+}
+
 impl EntityInputHandler for TextInput {
     fn text_for_range(
         &mut self,
@@ -498,7 +507,7 @@ impl EntityInputHandler for TextInput {
     ) -> Option<String> {
         let range = self.byte_range_for_utf16(range);
         *actual = Some(self.to_utf16(range.clone()));
-        Some(self.value()[range].into())
+        self.value().get(range).map(str::to_owned)
     }
     fn selected_text_range(
         &mut self,
@@ -585,10 +594,10 @@ impl EntityInputHandler for TextInput {
         // Keep the full preedit range even when its phonetic spelling is wider
         // than the final candidate. Only committed text is fitted to the crop.
         self.composition_start.get_or_insert(before);
-        self.marked = Some(range.start..range.start + value.len());
+        self.marked = Some(range.start..self.byte(self.editor.cursor()));
         if let Some(selection) = selection {
-            let start = self.cursor_for(range.start + utf16_byte(value, selection.start));
-            let end = self.cursor_for(range.start + utf16_byte(value, selection.end));
+            let start = self.cursor_for(range.start + preedit_byte(value, selection.start));
+            let end = self.cursor_for(range.start + preedit_byte(value, selection.end));
             self.editor.set_selection(if start == end {
                 Selection::None
             } else {
@@ -996,6 +1005,33 @@ mod tests {
                 // typed character appends, not prepends
                 s.replace_text_in_range(None, "1", window, cx);
                 assert_eq!(s.value(), "421");
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn ime_offsets_follow_normalized_line_endings(cx: &mut TestAppContext) {
+        let (input, cx) = cx.add_window_view(|_, cx| TextInput::new(160., 400., 24., cx));
+        cx.update(|window, cx| {
+            input.update(cx, |s, cx| {
+                s.replace_text_in_range(None, "🙂界", window, cx);
+                let mut actual = None;
+                assert_eq!(
+                    s.text_for_range(1..usize::MAX, &mut actual, window, cx)
+                        .as_deref(),
+                    Some("界")
+                );
+                assert_eq!(actual, Some(2..3));
+                s.replace_and_mark_text_in_range(Some(2..2), "中\r\n文", Some(3..3), window, cx);
+                assert_eq!(s.value(), "🙂中\n文界");
+                assert_eq!(s.marked_text_range(window, cx), Some(2..5));
+                assert_eq!(
+                    s.selected_text_range(false, window, cx).unwrap().range,
+                    4..4
+                );
+                s.unmark_text(window, cx);
+                assert_eq!(s.value(), "🙂中\n文界");
+                assert!(s.marked.is_none());
             })
         });
     }
