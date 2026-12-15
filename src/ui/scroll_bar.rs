@@ -65,7 +65,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
 use gpui_kit::*;
 
-pub use crate::actions::{ScrollCancel, ScrollFinish, ScrollPause, ScrollPin, ScrollSave};
+use crate::actions::{ScrollCancel, ScrollFinish, ScrollPause, ScrollPin, ScrollSave};
 use crate::model::placement::{
     SCROLL_PANEL_MARGIN, ScrollPanelDock, plan_scroll_panel, scroll_panel_margins,
     scroll_panel_width,

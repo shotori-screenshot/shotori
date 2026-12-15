@@ -15,10 +15,11 @@ use std::sync::{Arc, OnceLock};
 use gpui_kit::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
 use gpui_kit::*;
 
-pub use crate::actions::{ClosePin, CopyPin, DismissPinMenu, OpenPinMenu, ResetPinZoom};
 use crate::annotation::{Annotations, Shape, ShapeKind};
+#[cfg(test)]
+use crate::model::pin::MIN_VISIBLE;
 use crate::model::pin::{CollapsedPin, apply_color_effects, center_square_crop, expand_bounds};
-pub use crate::model::pin::{MIN_VISIBLE, clamp_origin, snap_pin_origin};
+use crate::model::pin::{clamp_origin, snap_pin_origin};
 use crate::model::pin_history::PinHistoryStore;
 use crate::ui::image_util;
 use crate::ui::toolbar::{hsla_to_u32, u32_to_hsla};
