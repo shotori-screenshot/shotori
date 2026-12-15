@@ -106,6 +106,41 @@ mod tests {
     }
 
     #[test]
+    fn configuration_and_shortcut_diagnostics_render_in_both_languages() {
+        for (locale, capture, invalid, confirm) in [
+            ("en", "Couldn’t capture screen", "Invalid", "again"),
+            ("zh-CN", "截图失败", "无效", "再次"),
+        ] {
+            assert_eq!(t!("notify.capture_failed.title", locale = locale), capture);
+            let color = t!(
+                "settings.config.invalid_color",
+                locale = locale,
+                field = "accent",
+                value = "bad"
+            );
+            assert!(
+                color.contains(invalid) && color.contains("accent") && color.contains("bad"),
+                "{color}"
+            );
+            let warning = t!(
+                "settings.keys_page.canvas_override",
+                locale = locale,
+                keys = "Ctrl+D"
+            );
+            assert!(
+                warning.contains(confirm) && warning.contains("Ctrl+D"),
+                "{warning}"
+            );
+        }
+        for query in ["快捷键", "keybindings"] {
+            assert!(super::settings::search_matches(
+                &["settings.search_terms.shortcut_group"],
+                query
+            ));
+        }
+    }
+
+    #[test]
     fn interpolation_placeholders_substitute() {
         // rust-i18n 4 substitutes `%{var}` — a `{{var}}` literal in the
         // table renders raw (the "保存至 {{path}}" footer bug). Guard
@@ -169,6 +204,14 @@ mod key_audit {
             };
             let indent = line.len() - trimmed.len();
             let name = name.trim();
+            assert!(
+                !matches!(
+                    name.to_ascii_lowercase().as_str(),
+                    "yes" | "no" | "on" | "off" | "true" | "false"
+                ),
+                "quote YAML boolean key {name}"
+            );
+            let name = name.trim_matches(['"', '\'']);
             while stack.last().is_some_and(|(d, _)| *d >= indent) {
                 stack.pop();
             }

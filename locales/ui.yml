@@ -72,6 +72,9 @@ settings:
     desktop:
       en: "notification notify toast test thumbnail timeout pin zoom opacity double click border shadow edge snap qr"
       zh-CN: "通知 气泡 测试 缩略图 超时 贴图 悬浮 缩放 透明度 双击 边框 阴影 边缘 吸附 二维码"
+    shortcut_group:
+      en: "shortcuts keys keybindings"
+      zh-CN: "快捷键 按键"
     keys:
       en: "shortcuts keys keybindings undo redo clear delete tools qr ctrl shift alt enter esc wheel resize expand shrink"
       zh-CN: "快捷键 按键 撤销 重做 清空 删除 二维码 滚轮 方向键 扩大 收缩 边界"
@@ -110,8 +113,8 @@ settings:
       en: No matching settings
       zh-CN: 没有匹配的设置
     config_error:
-      en: Configuration could not be read or saved; view details
-      zh-CN: 配置读取或保存遇到问题，点击查看详情
+      en: Configuration warning · View details
+      zh-CN: 配置警告，点击查看详情
   title:
     en: Shotori Settings
     zh-CN: Shotori 设置
@@ -128,7 +131,35 @@ settings:
     collapse:
       en: Collapse navigation
       zh-CN: 折叠导航
+  config:
+    unknown_theme:
+      en: "Unknown theme “%{name}”. Choose one of %{names}."
+      zh-CN: "未找到主题「%{name}」。可选主题有 %{names}。"
+    invalid_color:
+      en: "Invalid %{field} value “%{value}”. Use an opaque color such as #336699 or #336699FF."
+      zh-CN: "「%{field}」的值「%{value}」无效。请使用不透明的颜色，例如 #336699 或 #336699FF。"
+    opacity:
+      en: "dim_opacity must be between 0 and 1. Received %{value}."
+      zh-CN: "dim_opacity 应在 0 到 1 之间，当前值为 %{value}。"
+    theme_file:
+      en: "Check the TOML syntax and field types in %{path}. See docs/theme.example.toml.\n%{detail}"
+      zh-CN: "请检查 %{path} 的 TOML 语法及字段类型，可参考 docs/theme.example.toml。\n%{detail}"
+    read:
+      en: "Couldn’t read %{path}. Check file permissions.\n%{detail}"
+      zh-CN: "无法读取 %{path}，请检查文件权限。\n%{detail}"
+    settings_warning:
+      en: "Check the settings file and custom actions. Some options may have been ignored or overridden.\n%{detail}"
+      zh-CN: "请检查设置文件和自定义动作，部分配置可能已被忽略或覆盖。\n技术详情：%{detail}"
+    save:
+      en: "Couldn’t save changes. Check the configuration file and write permissions.\n%{detail}"
+      zh-CN: "无法保存更改，请检查配置文件和写入权限。\n技术详情：%{detail}"
   picker:
+    hsl:
+      en: HSL
+      zh-CN: HSL
+    hsla:
+      en: HSLA
+      zh-CN: HSLA
     palette:
       en: Palette
       zh-CN: 调色板
@@ -463,6 +494,12 @@ settings:
     default:
       en: "Default %{keys}"
       zh-CN: "默认 %{keys}"
+    canvas_override:
+      en: "Press %{keys} again to override the canvas shortcut"
+      zh-CN: "再次按下 %{keys} 以覆盖画布快捷键"
+    canvas_save:
+      en: "%{keys} is a canvas shortcut. Save again to override it."
+      zh-CN: "%{keys} 已用于画布操作。再次保存即可覆盖。"
     reserved:
       en: Esc and Enter are reserved
       zh-CN: Esc 与 Enter 为保留键
@@ -497,6 +534,12 @@ settings:
       alt_click:
         en: Place sequence badge repeating the previous number
         zh-CN: 序号工具下重复放置上一个编号
+      enter_key:
+        en: Enter
+        zh-CN: Enter
+      escape_key:
+        en: Esc
+        zh-CN: Esc
       arrows_key:
         en: "↑ ↓ ← →"
         zh-CN: "↑ ↓ ← →"
@@ -583,7 +626,7 @@ settings:
       title:
         en: Custom model
         zh-CN: 自定义模型
-      off:
+      "off":
         # hand edits to settings.toml still work, but a window left open
         # persists its open-time snapshot on every toggle, which would
         # erase such an edit — the reopen clause stays
@@ -2279,6 +2322,13 @@ tray:
     en: Quit
     zh-CN: 退出
 notify:
+  capture_failed:
+    title:
+      en: Couldn’t capture screen
+      zh-CN: 截图失败
+    body:
+      en: Try taking the screenshot again.
+      zh-CN: 请重新截图。
   copied:
     title:
       en: Screenshot copied

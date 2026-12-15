@@ -32,17 +32,17 @@ use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
     disable_help_subcommand = true
 )]
 pub struct Cli {
-    /// Preinstalled theme (shotori-dark, shotori-light, catppuccin-*,
+    /// Preinstalled theme (shotori-dark, shotori-light, capsule-light, capsule-dark, catppuccin-*,
     /// dracula, gruvbox-*, nord, rose-pine*, tokyo-night*, solarized-light,
     /// github-light) or a TOML theme file
     #[arg(long, value_name = "NAME|FILE")]
     pub theme: Option<String>,
 
-    /// Print resolved colors (both palettes for auto) and exit
+    /// Print resolved colors and exit. Shows both palettes when follow_system is enabled
     #[arg(long)]
     pub print_theme: bool,
 
-    /// Skip the config-file theme/settings auto-pickup (~/.config/shotori/)
+    /// Skip startup theme and settings files and use the system language. The settings editor still opens your files
     #[arg(long)]
     pub no_config: bool,
 
@@ -1066,6 +1066,14 @@ mod tests {
         let help = String::from_utf8(buf).unwrap();
         assert!(help.contains("Usage: shotori"));
         assert!(help.contains("--theme"));
+        for term in [
+            "capsule-light",
+            "capsule-dark",
+            "follow_system",
+            "system language",
+        ] {
+            assert!(help.contains(term), "{help}");
+        }
         for sub in [
             "gui", "full", "ocr", "qr", "pin", "outputs", "tray", "settings",
         ] {

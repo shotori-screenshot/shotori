@@ -11,7 +11,7 @@ use gpui_kit::*;
 use super::{SettingsWindow, card_group, page_body, page_header};
 
 /// The localized display name of a configurable shortcut id.
-fn key_label(id: &str) -> String {
+pub(super) fn key_label(id: &str) -> String {
     match id {
         "copy" => crate::i18n::t!("settings.keys_page.copy").to_string(),
         "save" => crate::i18n::t!("settings.keys_page.save").to_string(),
@@ -51,36 +51,8 @@ fn key_label(id: &str) -> String {
     }
 }
 
-/// Canonical stored form of a captured chord (`"ctrl-alt-p"`).
-fn canonical_chord(keystroke: &gpui_kit::Keystroke) -> String {
-    let mut chord = String::new();
-    let m = &keystroke.modifiers;
-    if m.control {
-        chord.push_str("ctrl-");
-    }
-    if m.alt {
-        chord.push_str("alt-");
-    }
-    if m.platform {
-        chord.push_str("super-");
-    }
-    if m.shift {
-        chord.push_str("shift-");
-    }
-    if m.function {
-        chord.push_str("fn-");
-    }
-    chord.push_str(&keystroke.key);
-    chord
-}
-
 fn row_matches_query(id: &str, label: &str, keystroke: &str, query: &str) -> bool {
     if query.is_empty() {
-        return true;
-    }
-    // Generic section-level queries ("快捷键", "shortcuts", "keys") keep all rows visible.
-    let page_title = crate::i18n::t!("settings.keys_page.title").to_lowercase();
-    if page_title.contains(query) || "shortcuts keys keybindings 快捷键 按键".contains(query) {
         return true;
     }
     let pretty = crate::actions::pretty_keystroke(keystroke).to_lowercase();
@@ -110,7 +82,19 @@ const KEY_GROUPS: &[(&str, &[(&str, &str)])] = &[
 
 impl SettingsWindow {
     pub(super) fn page_keys(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let query = self.search.read(cx).value().trim().to_lowercase();
+        let mut query = self.search.read(cx).value().trim().to_lowercase();
+        // Generic searches should keep every row, including custom actions.
+        if !query.is_empty()
+            && crate::i18n::settings::search_matches(
+                &[
+                    "settings.keys_page.title",
+                    "settings.search_terms.shortcut_group",
+                ],
+                &query,
+            )
+        {
+            query.clear();
+        }
 
         let grouped_rows: Vec<(&str, Vec<Div>)> = KEY_GROUPS
             .iter()
@@ -232,14 +216,14 @@ impl SettingsWindow {
                 crate::i18n::t!("settings.keys_page.builtin.enter").to_string(),
                 None,
                 None,
-                static_cap("Enter".into()),
+                static_cap(crate::i18n::t!("settings.keys_page.builtin.enter_key").to_string()),
             ),
             super::layout::compact_row(
                 cx,
                 crate::i18n::t!("settings.keys_page.builtin.escape").to_string(),
                 None,
                 None,
-                static_cap("Esc".into()),
+                static_cap(crate::i18n::t!("settings.keys_page.builtin.escape_key").to_string()),
             ),
             super::layout::compact_row(
                 cx,
@@ -520,6 +504,7 @@ impl SettingsWindow {
         }
         self.recording = Some(id.to_owned());
         self.record_error = None;
+        self.pending_canvas_key = None;
         window.focus(&self.record_focus, cx);
         cx.notify();
     }
@@ -527,6 +512,7 @@ impl SettingsWindow {
     fn stop_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.recording = None;
         self.record_error = None;
+        self.pending_canvas_key = None;
         window.blur(cx);
         cx.notify();
     }
@@ -549,7 +535,11 @@ impl SettingsWindow {
         ) {
             return;
         }
-        let chord = canonical_chord(keystroke);
+        if event.is_held {
+            return;
+        }
+        let chord = crate::actions::canonical_chord(keystroke);
+        let pending = self.pending_canvas_key.take();
         let custom_target = id.strip_prefix(crate::model::settings::CUSTOM_TOOLBAR_PREFIX);
         let taken_builtin = self
             .settings
@@ -571,6 +561,15 @@ impl SettingsWindow {
                 Some(crate::i18n::t!("settings.keys_page.conflict", action = other).to_string());
         } else if crate::actions::RESERVED_KEYS.contains(&chord.as_str()) {
             self.record_error = Some(crate::i18n::t!("settings.keys_page.reserved").to_string());
+        } else if crate::actions::shadows_canvas_key(&chord) && pending.as_ref() != Some(&chord) {
+            self.record_error = Some(
+                crate::i18n::t!(
+                    "settings.keys_page.canvas_override",
+                    keys = crate::actions::pretty_keystroke(&chord)
+                )
+                .to_string(),
+            );
+            self.pending_canvas_key = Some(chord);
         } else {
             if let Some(custom_id) = custom_target {
                 self.settings
@@ -619,7 +618,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn recorder_refuses_enter_and_records_space_without_button_activation(cx: &mut TestAppContext) {
+    fn recorder_rejects_enter_confirms_canvas_overrides_and_records_space(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::base::init(cx);
             gpui_kit::component::init(cx);
@@ -647,6 +646,23 @@ mod tests {
                     view.settings.keys().get("copy").map(String::as_str),
                     Some("ctrl-c")
                 );
+            });
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes("shift-left");
+        cx.update(|window, cx| {
+            view.update(cx, |view, _| {
+                assert_eq!(view.pending_canvas_key.as_deref(), Some("shift-left"));
+                assert_eq!(view.settings.keys()["copy"], "ctrl-c");
+            });
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes("shift-left");
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                assert!(view.recording.is_none());
+                assert_eq!(view.settings.keys()["copy"], "shift-left");
+                view.toggle_recording("copy", window, cx);
             });
             window.draw(cx).clear(cx);
         });

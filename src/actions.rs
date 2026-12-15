@@ -550,11 +550,13 @@ pub fn keystroke_releases(chord: &str, keystroke: &Keystroke) -> bool {
 /// named keys. ([`Keystroke::parse`] stays the authority on the
 /// modifier syntax; the recorder never produces garbage chords.)
 pub fn keystroke_valid(keystroke: &str) -> bool {
-    let Ok(parsed) = parse_keystroke(keystroke) else {
-        return false;
-    };
+    normalized_chord(keystroke).is_some()
+}
+
+pub(crate) fn normalized_chord(source: &str) -> Option<String> {
+    let parsed = parse_keystroke(source).ok()?;
     let key = parsed.key.as_str();
-    key.chars().count() == 1
+    let valid = key.chars().count() == 1
         || (key.len() >= 2
             && key.len() <= 3
             && key.starts_with('f')
@@ -577,7 +579,31 @@ pub fn keystroke_valid(keystroke: &str) -> bool {
                 | "left"
                 | "right"
                 | "menu"
-        )
+        );
+    valid.then(|| canonical_chord(&parsed))
+}
+
+/// Canonical stored form of a captured chord (`"ctrl-alt-p"`).
+pub(crate) fn canonical_chord(keystroke: &gpui_kit::Keystroke) -> String {
+    let mut chord = String::new();
+    let m = &keystroke.modifiers;
+    if m.control {
+        chord.push_str("ctrl-");
+    }
+    if m.alt {
+        chord.push_str("alt-");
+    }
+    if m.platform {
+        chord.push_str("super-");
+    }
+    if m.shift {
+        chord.push_str("shift-");
+    }
+    if m.function {
+        chord.push_str("fn-");
+    }
+    chord.push_str(&keystroke.key);
+    chord
 }
 
 /// Resolve the user's `[keys]` overrides against the factory defaults.
@@ -591,7 +617,7 @@ pub fn resolve_keys(
     errors: &mut Vec<String>,
 ) -> BTreeMap<String, String> {
     let mut keys = default_keys();
-    let mut valid: Vec<(&str, &str, &str)> = Vec::new();
+    let mut valid = Vec::new();
     for (id, keystroke) in overrides {
         let Some(&(static_id, factory)) = CONFIGURABLE_KEYS.iter().find(|(k, _)| *k == id) else {
             errors.push(format!(
@@ -601,13 +627,13 @@ pub fn resolve_keys(
             ));
             continue;
         };
-        if !keystroke_valid(keystroke) {
+        let Some(keystroke) = normalized_chord(keystroke) else {
             errors.push(format!(
                 "{}: shortcut {id} = {keystroke:?} is not a valid keystroke (using {factory:?})",
                 path.display()
             ));
             continue;
-        }
+        };
         if RESERVED_KEYS.contains(&keystroke.as_str()) {
             errors.push(format!(
                 "{}: shortcut {id} = {keystroke:?} is reserved (using {factory:?})",
@@ -615,27 +641,41 @@ pub fn resolve_keys(
             ));
             continue;
         }
-        valid.push((static_id, keystroke.as_str(), factory));
+        valid.push((static_id, keystroke, factory));
     }
-    // keystroke → id, to keep two commands off one binding (including
-    // clashes between a partial `[keys]` table and untouched defaults).
-    let mut claimed: BTreeMap<&str, &str> = BTreeMap::new();
-    for &(id, factory) in CONFIGURABLE_KEYS {
-        if !valid.iter().any(|(vid, _, _)| *vid == id) {
-            claimed.insert(factory, id);
+    // A rejected override reclaims its factory key, which may invalidate
+    // an earlier override. Recheck until stable so cycles (swaps) still work.
+    loop {
+        let mut claimed = BTreeMap::new();
+        for &(id, factory) in CONFIGURABLE_KEYS {
+            if !valid.iter().any(|(vid, _, _)| *vid == id) {
+                claimed.insert(factory.to_owned(), id);
+            }
+        }
+        let before = valid.len();
+        valid.retain(|(id, chord, factory)| {
+            if let Some(other) = claimed.get(chord) {
+                errors.push(format!(
+                    "{}: shortcuts {id} and {other} share {chord:?} — {id} keeps {factory:?}",
+                    path.display()
+                ));
+                return false;
+            }
+            claimed.insert(chord.clone(), *id);
+            true
+        });
+        if valid.len() == before {
+            break;
         }
     }
-    for (id, keystroke, factory) in valid {
-        if let Some(&other) = claimed.get(keystroke) {
+    for (id, chord, _) in valid {
+        if shadows_canvas_key(&chord) {
             errors.push(format!(
-                "{}: shortcuts {id} and {other} share {keystroke:?} — {id} keeps {factory:?}",
+                "{}: shortcut {id} overrides canvas binding {chord:?}",
                 path.display()
             ));
-            claimed.insert(factory, id);
-            continue;
         }
-        claimed.insert(keystroke, id);
-        keys.insert(id.to_owned(), keystroke.to_owned());
+        keys.insert(id.to_owned(), chord);
     }
     keys
 }
@@ -693,33 +733,45 @@ fn known_key_ids() -> String {
         .join(", ")
 }
 
-/// Fixed non-configurable annotation bindings: arrow nudges, sub-context
-/// escape/enter, and secondary convenience aliases (`ctrl-shift-z`,
-/// `backspace`, `ctrl-shift-backspace`). Bound inside [`bind_keys`]
-/// BEFORE `CONFIGURABLE_KEYS` so user overrides shadow them cleanly.
+// Keep conflict detection and dispatch on the same list. The secondary
+// redo/delete/clear aliases below intentionally remain freely replaceable.
+macro_rules! canvas_keys {
+    ($($key:literal => $action:expr,)+) => {
+        pub(crate) fn shadows_canvas_key(chord: &str) -> bool {
+            matches!(chord, $($key)|+)
+        }
+
+        fn bind_canvas_keys(cx: &mut App, context: &'static str) {
+            cx.bind_keys([$(KeyBinding::new($key, $action, Some(context)),)+]);
+        }
+    };
+}
+
+canvas_keys! {
+    "left" => Nudge { dx: -1, dy: 0 },
+    "right" => Nudge { dx: 1, dy: 0 },
+    "up" => Nudge { dx: 0, dy: -1 },
+    "down" => Nudge { dx: 0, dy: 1 },
+    "shift-left" => Nudge { dx: -10, dy: 0 },
+    "shift-right" => Nudge { dx: 10, dy: 0 },
+    "shift-up" => Nudge { dx: 0, dy: -10 },
+    "shift-down" => Nudge { dx: 0, dy: 10 },
+    "ctrl-d" => DuplicateAnnotation,
+    "ctrl-]" => BringForward,
+    "ctrl-[" => SendBackward,
+    "ctrl-shift-]" => BringToFront,
+    "ctrl-shift-[" => SendToBack,
+    "[" => StepSizeDown,
+    "]" => StepSizeUp,
+}
+
 fn bind_fixed_annotation_keys(cx: &mut App) {
     for context in ["ShotoriOverlay", "ShotoriPinAnnotate"] {
+        bind_canvas_keys(cx, context);
         cx.bind_keys([
-            KeyBinding::new("left", Nudge { dx: -1, dy: 0 }, Some(context)),
-            KeyBinding::new("right", Nudge { dx: 1, dy: 0 }, Some(context)),
-            KeyBinding::new("up", Nudge { dx: 0, dy: -1 }, Some(context)),
-            KeyBinding::new("down", Nudge { dx: 0, dy: 1 }, Some(context)),
-            KeyBinding::new("shift-left", Nudge { dx: -10, dy: 0 }, Some(context)),
-            KeyBinding::new("shift-right", Nudge { dx: 10, dy: 0 }, Some(context)),
-            KeyBinding::new("shift-up", Nudge { dx: 0, dy: -10 }, Some(context)),
-            KeyBinding::new("shift-down", Nudge { dx: 0, dy: 10 }, Some(context)),
             KeyBinding::new("ctrl-shift-z", RedoAnnotation, Some(context)),
             KeyBinding::new("backspace", DeleteAnnotation, Some(context)),
-            // Ctrl+Shift mirrors the Delete/Backspace pair without touching
-            // the plain keys' shape-granular delete (issue #15)
             KeyBinding::new("ctrl-shift-backspace", ClearAnnotations, Some(context)),
-            KeyBinding::new("ctrl-d", DuplicateAnnotation, Some(context)),
-            KeyBinding::new("ctrl-]", BringForward, Some(context)),
-            KeyBinding::new("ctrl-[", SendBackward, Some(context)),
-            KeyBinding::new("ctrl-shift-]", BringToFront, Some(context)),
-            KeyBinding::new("ctrl-shift-[", SendToBack, Some(context)),
-            KeyBinding::new("[", StepSizeDown, Some(context)),
-            KeyBinding::new("]", StepSizeUp, Some(context)),
         ]);
     }
     cx.bind_keys([
@@ -893,6 +945,44 @@ mod tests {
         assert_eq!(keys.get("copy").unwrap(), "ctrl-s");
         assert_eq!(keys.get("save").unwrap(), "ctrl-c");
         assert!(errors.is_empty(), "unexpected swap errors: {errors:?}");
+    }
+
+    #[test]
+    fn canvas_conflicts_warn_without_disabling_aliases_or_explicit_overrides() {
+        for chord in ["left", "shift-down", "ctrl-d", "[", "shift-ctrl-]"] {
+            let mut errors = Vec::new();
+            let keys = resolve_keys(
+                Path::new("s.toml"),
+                &[("copy".into(), chord.into())].into(),
+                &mut errors,
+            );
+            assert_eq!(errors.len(), 1, "{chord}");
+            assert!(super::shadows_canvas_key(&keys["copy"]));
+        }
+        for chord in [
+            "backspace",
+            "ctrl-shift-z",
+            "ctrl-shift-backspace",
+            "alt-left",
+        ] {
+            assert!(!super::shadows_canvas_key(chord));
+        }
+    }
+
+    #[test]
+    fn rejected_overrides_reclaim_their_factory_chords() {
+        let mut errors = Vec::new();
+        let keys = resolve_keys(
+            Path::new("s.toml"),
+            &[
+                ("copy".into(), "ctrl-s".into()),
+                ("save".into(), "ctrl-p".into()),
+            ]
+            .into(),
+            &mut errors,
+        );
+        assert_eq!(keys, default_keys());
+        assert_eq!(errors.len(), 2);
     }
 
     #[test]

@@ -107,8 +107,11 @@ function boundary must know which of the three spaces its numbers inhabit:
 2. If user-rebindable, add `("<id>", "<default_chord>")` to the
    matching table in `src/actions.rs` (`CAPTURE_KEYS`, `SELECTION_KEYS`,
    or `ANNOTATION_KEYS`) AND to `CONFIGURABLE_KEYS`, and give
-   `overlay_action` an arm building it (`escape` and `enter` stay in
-   `RESERVED_KEYS`; `tests::registry_ids_have_bindings` pins the sync).
+   `overlay_action` an arm building it. `tests::registry_ids_have_bindings`
+   checks the registry. Keep `escape` and `enter` in `RESERVED_KEYS`.
+   Register fixed canvas operations in `canvas_keys!` so both editors
+   and TOML validation warn on overrides. Keep replaceable aliases in
+   `bind_fixed_annotation_keys`.
 2b. Add a `key_label` arm in `src/ui/settings/keys.rs` (and include any new
    group table in `KEY_GROUPS`) plus the `settings.keys_page.<id>` entry
    in `locales/ui.yml` (`en` + `zh-CN`); `every_configurable_key_has_a_localized_label`

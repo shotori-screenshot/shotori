@@ -326,6 +326,7 @@ struct SettingsWindow {
     /// Why the last captured chord was refused (still recording — the
     /// message shows inside the badge until the next attempt).
     record_error: Option<String>,
+    pending_canvas_key: Option<String>,
     /// The recording badge's focus target: the keydown listener lives
     /// on that element, and focusing it routes the chord there (where
     /// stop_propagation keeps the window's own bindings out of the way).
@@ -354,6 +355,20 @@ struct AppearanceState {
     pickers: Vec<(ColorKey, Entity<ColorPickerState>)>,
     opacity: Entity<SliderState>,
     _subscriptions: Vec<Subscription>,
+}
+
+fn save_failure(detail: String) -> String {
+    crate::i18n::t!("settings.config.save", detail = detail).to_string()
+}
+
+fn settings_warning(warnings: &[String]) -> Option<String> {
+    (!warnings.is_empty()).then(|| {
+        crate::i18n::t!(
+            "settings.config.settings_warning",
+            detail = warnings.join("\n")
+        )
+        .to_string()
+    })
 }
 
 impl SettingsWindow {
@@ -470,7 +485,7 @@ impl SettingsWindow {
             compact,
             settings,
             path: crate::model::settings::config_path(),
-            error: warnings.first().cloned(),
+            error: settings_warning(&warnings),
             config_error_expanded: false,
             drag: None,
             appearance,
@@ -490,6 +505,7 @@ impl SettingsWindow {
             rail_grab: None,
             recording: e2e::SETTINGS.recording.clone(),
             record_error: None,
+            pending_canvas_key: None,
             record_focus: cx.focus_handle(),
             edge_scroll: AutoScroll::default(),
             focus,
@@ -550,7 +566,7 @@ impl SettingsWindow {
     /// Write-through save: the file is the single source of truth.
     fn persist(&mut self, cx: &mut Context<Self>) {
         self.error = match &self.path {
-            Some(path) => self.settings.save(path).err(),
+            Some(path) => self.settings.save(path).err().map(save_failure),
             None => Some(crate::i18n::t!("settings.no_config_dir").to_string()),
         };
         cx.notify();
@@ -579,8 +595,8 @@ impl SettingsWindow {
             return;
         }
         self.settings.set_language(language);
-        self.persist(cx);
         crate::i18n::set(language);
+        self.persist(cx);
         self.search.update(cx, |search, cx| {
             search.set_placeholder(
                 crate::i18n::t!("settings.preferences.search").to_string(),
@@ -612,13 +628,13 @@ impl SettingsWindow {
         let (settings, warnings) = Settings::load(self.path.as_deref());
         self.settings = settings;
         self.sidebar_collapsed = self.settings.sidebar_collapsed();
-        self.error = warnings.first().cloned();
+        crate::i18n::set(self.settings.language());
+        self.error = settings_warning(&warnings);
         let (file, theme_errors) = theme::load::load_editable(self.appearance.path.as_deref());
         self.appearance.file = file;
         let palette_errors = theme::reinstall(&self.appearance.file);
         self.appearance.error = theme_errors.into_iter().chain(palette_errors).next();
         sync_shell_palette(cx);
-        crate::i18n::set(self.settings.language());
         self.search.update(cx, |search, cx| {
             search.set_placeholder(
                 crate::i18n::t!("settings.preferences.search").to_string(),
@@ -1033,11 +1049,14 @@ mod color_surface_tests {
                         i.set_value("echo https://example.com/a.png", window, cx)
                     });
                     ed.shortcut_input
-                        .update(cx, |i, cx| i.set_value("ctrl-u", window, cx));
+                        .update(cx, |i, cx| i.set_value("ctrl-d", window, cx));
                 }
             });
             window.draw(cx).clear(cx);
             view.update(cx, |this, cx| {
+                this.save_editing_custom_action(cx);
+                assert!(this.custom_actions_page.editing.is_some());
+                assert!(this.settings.custom_actions().is_empty());
                 this.save_editing_custom_action(cx);
                 assert!(this.custom_actions_page.editing.is_none());
                 assert_eq!(this.settings.custom_actions().len(), 1);
@@ -1054,12 +1073,13 @@ mod color_surface_tests {
         });
 
         let (loaded, warnings) = Settings::load(Some(&path));
-        assert!(warnings.is_empty(), "warnings: {warnings:?}");
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("ctrl-d"));
         assert_eq!(loaded.custom_actions().len(), 1);
         assert_eq!(loaded.custom_actions()[0].name, "Upload R2");
         assert_eq!(
             loaded.custom_actions()[0].shortcut.as_deref(),
-            Some("ctrl-u")
+            Some("ctrl-d")
         );
     }
 }
