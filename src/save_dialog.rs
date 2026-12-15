@@ -134,7 +134,8 @@ pub(crate) fn quit_after_flush(cx: &mut App) {
 /// enabled, otherwise `[export].save_dir` (`~/Pictures/Shotori` by default,
 /// created on demand because portals reject a non-existent default folder).
 fn default_dir() -> PathBuf {
-    let export = crate::model::settings::current().export();
+    let settings = crate::model::settings::current();
+    let export = settings.export();
     let dir = if export.remember_last_dir
         && let Some(last) = crate::model::settings::read_last_save_dir()
     {
@@ -184,7 +185,8 @@ pub fn complete_pending() {
 }
 
 fn image_path(w: u32, h: u32) -> Option<PathBuf> {
-    let export_cfg = crate::model::settings::current().export();
+    let settings = crate::model::settings::current();
+    let export_cfg = settings.export();
     let mut path =
         Picker::Image(export_cfg.format).choose(Some(&default_dir()), &suggested_name_for(w, h))?;
     // If the user drops the extension while renaming, append the configured format

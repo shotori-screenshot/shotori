@@ -30,6 +30,7 @@ impl SettingsWindow {
         let reduce_motion = {
             let entity = cx.entity();
             super::layout::settings_switch(
+                self.settings.capture().reduce_motion,
                 "appearance-reduce-motion",
                 self.settings.capture().reduce_motion,
                 crate::i18n::t!("settings.appearance.reduce_motion.title").to_string(),
@@ -47,6 +48,7 @@ impl SettingsWindow {
         let follow_system = {
             let entity = cx.entity();
             super::layout::settings_switch(
+                self.settings.capture().reduce_motion,
                 "appearance-follow-system",
                 self.appearance.file.follow_system,
                 crate::i18n::t!("settings.appearance.follow_system.title").to_string(),

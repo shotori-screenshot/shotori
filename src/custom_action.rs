@@ -110,7 +110,8 @@ struct CommandOutput {
 }
 
 fn run_process(action: &CustomAction, payload: &ActionPayload) -> anyhow::Result<CommandOutput> {
-    let export_cfg = crate::model::settings::current().export();
+    let settings = crate::model::settings::current();
+    let export_cfg = settings.export();
     let format = export_cfg.format;
     let ext = format.extension();
 

@@ -450,7 +450,8 @@ pub(crate) fn spawn_debug_action(window: &mut Window, cx: &mut Context<Overlay>)
                 eprintln!("[shotori] edge-step review requires a debug selection");
                 return;
             }
-            let keys = crate::model::settings::current().keys();
+            let settings = crate::model::settings::current();
+            let keys = settings.keys();
             for (id, presses) in [("expand_right", 3), ("expand_bottom", 2), ("shrink_top", 2)] {
                 let Some(chord) = keys.get(id).map(String::as_str) else {
                     eprintln!("[shotori] edge-step review: no chord for {id}");

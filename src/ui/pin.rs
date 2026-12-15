@@ -372,7 +372,8 @@ impl PinBoard {
         let mut rect = spec.rect;
         rect.origin = clamp_origin(rect.origin, rect.size, &self.outputs);
         let base = explicit_base.unwrap_or(spec.rect.size);
-        let pin_cfg = crate::model::settings::current().pin();
+        let settings = crate::model::settings::current();
+        let pin_cfg = settings.pin();
         let opacity = spec.opacity.unwrap_or(pin_cfg.opacity).clamp(20, 100);
 
         let history_id = if record_history {
@@ -470,7 +471,8 @@ impl PinBoard {
             .filter(|p| p.id != drag.id && !self.hidden)
             .map(|p| p.rect)
             .collect();
-        let cfg = crate::model::settings::current().pin();
+        let settings = crate::model::settings::current();
+        let cfg = settings.pin();
         if let Some(pin) = self.pins.iter_mut().find(|pin| pin.id == drag.id) {
             let mut raw = position - drag.grab;
             if !bypass_snap && (cfg.snap_to_edge || cfg.snap_to_pins) {

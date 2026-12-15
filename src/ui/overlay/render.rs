@@ -198,7 +198,8 @@ impl Render for Overlay {
         let eraser = shared.eraser_chrome(&self.capture.output_name);
         let input_view = cx.entity().downgrade();
         let ws = window.bounds().size; // window logical size (= output logical size)
-        let capture_cfg = crate::model::settings::current().capture();
+        let settings = crate::model::settings::current();
+        let capture_cfg = settings.capture();
         // Physical-to-logical crop scale derived from captured physical width ÷
         // window logical width (`window.scale_factor()` can misreport across
         // mixed-DPI outputs).
@@ -398,11 +399,9 @@ impl Render for Overlay {
                     event.keystroke.key.as_str(),
                     "left" | "right" | "up" | "down"
                 );
+                let settings = current_settings();
                 let edge_step = SELECTION_KEYS.iter().copied().any(|(id, factory)| {
-                    let chord = current_settings()
-                        .keys()
-                        .get(id)
-                        .map_or(factory, String::as_str);
+                    let chord = settings.keys().get(id).map_or(factory, String::as_str);
                     keystroke_releases(chord, &event.keystroke)
                 });
                 if arrows || edge_step {

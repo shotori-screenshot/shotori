@@ -627,7 +627,7 @@ impl Annotations {
     /// Tests build `default()` instead — factory behavior, no global
     /// state, no cross-test races.
     pub(crate) fn from_settings() -> Self {
-        Self::from_settings_with(crate::model::settings::current())
+        Self::from_settings_with(&crate::model::settings::current())
     }
 
     pub(crate) fn from_settings_with(settings: &crate::model::settings::Settings) -> Self {

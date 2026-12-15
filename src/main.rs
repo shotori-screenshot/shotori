@@ -265,7 +265,8 @@ fn main() {
             shotori::actions::bind_keys(cx, shotori::model::settings::current().keys())
                 .into_iter()
                 .for_each(|id| eprintln!("[shotori] keys: {id} could not be bound"));
-            let custom_bindings: Vec<(&str, &str)> = shotori::model::settings::current()
+            let settings = shotori::model::settings::current();
+            let custom_bindings: Vec<(&str, &str)> = settings
                 .custom_actions()
                 .iter()
                 .filter_map(|a| Some((a.id.as_str(), a.shortcut.as_deref()?)))

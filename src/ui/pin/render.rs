@@ -153,7 +153,8 @@ impl Render for PinSurface {
         .absolute()
         .size_full();
 
-        let pin_cfg = crate::model::settings::current().pin();
+        let settings = crate::model::settings::current();
+        let pin_cfg = settings.pin();
         let show_border = pin_cfg.show_border;
         let show_shadow = pin_cfg.shadow;
         let double_click_action = pin_cfg.double_click;
@@ -522,7 +523,8 @@ impl Render for PinSurface {
                                     cx.propagate();
                                     return;
                                 }
-                                let cfg = crate::model::settings::current().pin();
+                                let settings = crate::model::settings::current();
+                                let cfg = settings.pin();
                                 let Some(wheel_action) = resolve_pin_wheel_action(
                                     &event.modifiers,
                                     cfg.zoom_modifier,

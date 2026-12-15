@@ -550,6 +550,7 @@ impl SettingsWindow {
         );
 
         let close_overlay_switch = super::layout::settings_switch(
+            self.settings.capture().reduce_motion,
             "ca-close-overlay",
             editor.close_overlay,
             crate::i18n::t!("settings.custom_actions.form.close_overlay").to_string(),
@@ -570,6 +571,7 @@ impl SettingsWindow {
 
         let add_to_bar_row = editor.original_id.is_none().then(|| {
             let sw = super::layout::settings_switch(
+                self.settings.capture().reduce_motion,
                 "ca-add-to-bar",
                 editor.add_to_toolbar,
                 crate::i18n::t!("settings.custom_actions.form.add_to_bar").to_string(),

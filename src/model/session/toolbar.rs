@@ -43,7 +43,7 @@ impl ScreenshotSession {
             // selected, so keying on the lit tool would under- or
             // over-reserve the toolbar's height
             self.annotations.edit_kind().is_some(),
-            crate::model::settings::current(),
+            &crate::model::settings::current(),
         );
         let mut b = crate::model::placement::toolbar_bounds(&sel, ws, width, height);
         if let Some(pos) = self.toolbar_pos {
@@ -89,7 +89,7 @@ impl ScreenshotSession {
             px(crate::model::placement::ROW_H),
         );
         let pad = px(crate::model::placement::BAR_PAD);
-        let row1_w = crate::model::placement::row1_basis(crate::model::settings::current())
+        let row1_w = crate::model::placement::row1_basis(&crate::model::settings::current())
             .min(f32::from(b.size.width));
         let inset = (f32::from(b.size.width) - row1_w).max(0.) * 0.5;
         let bar_left = b.left() + px(inset);
@@ -172,7 +172,7 @@ impl ScreenshotSession {
         self.pointer_global = Some(self.to_global(name, local));
         let (base_w, height) = crate::model::placement::toolbar_size(
             self.annotations.edit_kind().is_some(),
-            crate::model::settings::current(),
+            &crate::model::settings::current(),
         );
         let w = base_w.min((f32::from(ws.width) - 16.).max(1.));
         let next = point(
@@ -342,7 +342,7 @@ mod tests {
         s.end("right", point(px(900.), px(300.)));
 
         let b = s.toolbar_bounds("right").unwrap();
-        let expected_w = crate::model::placement::row1_basis(crate::model::settings::current());
+        let expected_w = crate::model::placement::row1_basis(&crate::model::settings::current());
         assert_eq!(
             b.size,
             size(px(expected_w), px(crate::model::placement::ROW_H))

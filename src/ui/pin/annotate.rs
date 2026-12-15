@@ -64,7 +64,7 @@ impl PinBoard {
         }
         let settings = crate::model::settings::current();
         let has_options = annot.session.read(cx).annotations().edit_kind().is_some();
-        let (pref_w, pref_h) = pin_toolbar_size(has_options, settings);
+        let (pref_w, pref_h) = pin_toolbar_size(has_options, &settings);
         let w = pref_w.min((f32::from(output.size.width) - 16.).max(1.));
         let h = pref_h.min((f32::from(output.size.height) - 16.).max(1.));
         let out_l = f32::from(output.left());
@@ -110,7 +110,7 @@ impl PinBoard {
         pin.ghost = false;
         let mut annotations = std::mem::take(&mut pin.annotations);
         if annotations.tool().is_none() {
-            let initial = crate::ui::toolbar::initial_pin_tool(crate::model::settings::current());
+            let initial = crate::ui::toolbar::initial_pin_tool(&crate::model::settings::current());
             annotations.toggle(initial);
         }
         let (w, h, ref orig) = *pin.base_crop;

@@ -856,7 +856,7 @@ pub(crate) fn selection_toolbar(
                 "toolbar-actions-more",
                 focus.clone(),
                 row1_bottom,
-                row_items(settings.row(), annotations, &focus, settings),
+                row_items(settings.row(), annotations, &focus, &settings),
             )
             .leading(
                 GRIP_W,
@@ -921,7 +921,7 @@ pub(crate) fn pin_annotation_toolbar(
             "pin-toolbar-actions-more",
             focus.clone(),
             row1_bottom,
-            row_items(&pin_row, annotations, &focus, settings),
+            row_items(&pin_row, annotations, &focus, &settings),
         ))
         .children(edit_kind.is_some().then(|| {
             row::ToolbarRow::new(

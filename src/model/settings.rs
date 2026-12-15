@@ -26,7 +26,7 @@
 //! [`ocr`] (the model-set table).
 
 use std::path::{Path, PathBuf};
-use std::sync::{OnceLock, RwLock};
+use std::sync::{Arc, LazyLock, RwLock};
 
 use crate::annotation::text::TextWrap;
 use serde::Deserialize;
@@ -991,15 +991,10 @@ pub fn config_path() -> Option<PathBuf> {
     config_dir().map(|dir| dir.join(FILE_NAME))
 }
 
-// The installed settings as a leaked box: `current()` hands out
-// &'static Settings (every read site borrows it), so a runtime edit
-// swaps the pointer instead of mutating in place. Each edit leaks one
-// Settings (~a hundred bytes) — the overlay is run-and-exit and the
-// settings window edits at human speed, so this is bounded and
-// deliberate; the alternative (current() returning a clone per read)
-// taxes every render frame to save nothing.
-static ACTIVE: RwLock<Option<&'static Settings>> = RwLock::new(None);
-static FACTORY: OnceLock<Settings> = OnceLock::new();
+// Readers own their snapshot, so changing a swatch cannot invalidate
+// outstanding borrows or retain obsolete settings for the process lifetime.
+static ACTIVE: LazyLock<RwLock<Arc<Settings>>> =
+    LazyLock::new(|| RwLock::new(Arc::new(Settings::default())));
 
 /// The overlay path: update the ACTIVE annotation board in-process
 /// and write the file through. A failed save keeps the in-memory edit
@@ -1009,11 +1004,13 @@ pub fn set_annotation_color(ix: usize, color: u32) {
     if ix >= PALETTE {
         return;
     }
-    let mut next = current().clone();
-    next.annotation_colors[ix] = color;
-    install(next);
+    let snapshot = {
+        let mut active = ACTIVE.write().unwrap_or_else(|e| e.into_inner());
+        Arc::make_mut(&mut active).annotation_colors[ix] = color;
+        Arc::clone(&active)
+    };
     if let Some(path) = config_path()
-        && let Err(e) = current().save(&path)
+        && let Err(e) = snapshot.save(&path)
     {
         eprintln!("[shotori] settings: {e}");
     }
@@ -1021,10 +1018,7 @@ pub fn set_annotation_color(ix: usize, color: u32) {
 
 /// Install a settings value as the process's active one.
 fn install(settings: Settings) {
-    let leaked: &'static Settings = Box::leak(Box::new(settings));
-    if let Ok(mut guard) = ACTIVE.write() {
-        *guard = Some(leaked);
-    }
+    *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(settings);
 }
 
 /// Parse the `[toolbar] colors` array: exactly [`PALETTE`] opaque hex
@@ -1062,14 +1056,9 @@ fn parse_hex_color(s: &str) -> Result<u32, String> {
     Ok(value)
 }
 
-/// The process-wide settings, installed once at startup ([`init`]).
-/// Before/without init: the factory row (lazily materialized — a
-/// `Vec`-backed default is not const-constructible with its content).
-pub fn current() -> &'static Settings {
-    if let Some(settings) = ACTIVE.read().ok().and_then(|guard| *guard) {
-        return settings;
-    }
-    FACTORY.get_or_init(Settings::default)
+/// Snapshot the active settings without holding a lock across UI or I/O.
+pub fn current() -> Arc<Settings> {
+    Arc::clone(&ACTIVE.read().unwrap_or_else(|e| e.into_inner()))
 }
 
 /// Startup pickup: read the config file (unless `--no-config`), report
