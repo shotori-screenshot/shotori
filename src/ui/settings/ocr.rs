@@ -692,28 +692,15 @@ fn notify_template_failed(e: anyhow::Error) {
 }
 
 fn run_file_dialog(entity: Entity<SettingsWindow>, template: Option<String>, cx: &mut App) {
-    let title_key = if template.is_some() {
-        "settings.ocr_page.custom.new_title"
-    } else {
-        "settings.ocr_page.custom.pick_title"
-    };
-    let mut dialog = rfd::FileDialog::new()
-        .set_title(crate::i18n::t!(title_key).as_ref())
-        .add_filter(
-            crate::i18n::t!("settings.ocr_page.custom.toml_filter").as_ref(),
-            &["toml"],
-        );
-    if let Some(dir) = dialog_start_dir() {
-        dialog = dialog.set_directory(dir);
-    }
-    let (tx, rx) = async_channel::bounded::<Option<anyhow::Result<PathBuf>>>(1);
+    let dir = dialog_start_dir();
+    let (tx, rx) = async_channel::bounded(1);
     std::thread::spawn(move || {
+        use crate::save_dialog::Picker;
         let outcome = match template {
-            Some(text) => dialog
-                .set_file_name(CUSTOM_CONFIG_FILE_NAME)
-                .save_file()
+            Some(text) => Picker::SaveTemplate
+                .choose(dir.as_deref(), CUSTOM_CONFIG_FILE_NAME)
                 .map(|path| write_template(&path, text)),
-            None => dialog.pick_file().map(Ok),
+            None => Picker::OpenTemplate.choose(dir.as_deref(), "").map(Ok),
         };
         drop(tx.send_blocking(outcome));
     });

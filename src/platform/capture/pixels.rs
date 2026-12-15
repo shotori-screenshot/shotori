@@ -1,7 +1,7 @@
 //! # Pure pixel processing: format conversion + transform rotation
 //!
 //! No wayland/gpui dependencies; everything is unit-testable (rotation
-//! semantics were calibrated against grim; small matrices lock them in here).
+//! semantics are checked with small asymmetric matrices).
 
 use super::Transform;
 
@@ -236,16 +236,24 @@ fn swap_axes<const REVERSE_X: bool, const REVERSE_Y: bool>(rgba: &[u8], w: u32, 
 /// rotating the buffer **clockwise** 90° (opposite of the protocol wording;
 /// pinned down by comparing against grim).
 ///
-/// The 180° family is row-reversal (one memcpy per row pair); only the
-/// 90°/270° family pays the per-pixel transpose. `Flipped` stays
-/// identity-mapped exactly as before (an unverified rare case — the
-/// protocol says it should mirror, but no real output has been
-/// calibrated against it; see the grim-calibration note above).
+/// Wayland defines reflections as a horizontal flip followed by the
+/// specified CCW rotation. Each reflection is its own inverse, unlike
+/// the pure quarter turns above. Flipped90 reflects across the main
+/// diagonal and Flipped270 across the other diagonal.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn rotate_rgba(rgba: Vec<u8>, w: u32, h: u32, t: Transform) -> Vec<u8> {
     use Transform::*;
     match t {
-        Normal | Flipped => rgba,
+        Normal => rgba,
+        Flipped => {
+            let mut out = rgba;
+            for row in out.chunks_exact_mut((w as usize * 4).max(1)) {
+                reverse_row_pixels(row);
+            }
+            out
+        }
+        Flipped90 => transpose_rgba(&rgba, w, h),
+        Flipped270 => swap_axes::<true, true>(&rgba, w, h),
         Rot180 | Flipped180 => {
             let mut out = rgba;
             let row_len = (w * 4) as usize;
@@ -255,21 +263,23 @@ pub(crate) fn rotate_rgba(rgba: Vec<u8>, w: u32, h: u32, t: Transform) -> Vec<u8
             while i < n / 2 {
                 let a = i * row_len;
                 let b = (n - 1 - i) * row_len;
-                // out[a] = reverse(src[b]); out[b] = reverse(src[a])
+                // Flipped180 swaps rows without reversing their pixels.
                 tmp.copy_from_slice(&out[a..a + row_len]);
                 out.copy_within(b..b + row_len, a);
-                reverse_row_pixels(&mut out[a..a + row_len]);
                 out[b..b + row_len].copy_from_slice(&tmp);
-                reverse_row_pixels(&mut out[b..b + row_len]);
+                if t == Rot180 {
+                    reverse_row_pixels(&mut out[a..a + row_len]);
+                    reverse_row_pixels(&mut out[b..b + row_len]);
+                }
                 i += 1;
             }
-            if n % 2 == 1 {
+            if t == Rot180 && n % 2 == 1 {
                 let m = (n / 2) * row_len;
                 reverse_row_pixels(&mut out[m..m + row_len]);
             }
             out
         }
-        Rot90 | Flipped90 | Flipped270 => rotate_clockwise(&rgba, w, h),
+        Rot90 => rotate_clockwise(&rgba, w, h),
         Rot270 => swap_axes::<false, true>(&rgba, w, h),
     }
 }
@@ -348,6 +358,25 @@ mod tests {
         assert_eq!(px_at(&out, 3, 2, 1), 0); // original top-left
         assert_eq!(px_at(&out, 3, 2, 0), 1); // original bottom-left
         assert_eq!(px_at(&out, 3, 0, 1), 20); // original top-right
+    }
+
+    #[test]
+    fn reflected_output_matrices_and_inverse() {
+        use Transform::*;
+        for (transform, size, expected) in [
+            (Flipped, (3, 2), [20, 10, 0, 21, 11, 1]),
+            (Flipped90, (2, 3), [0, 1, 10, 11, 20, 21]),
+            (Flipped180, (3, 2), [1, 11, 21, 0, 10, 20]),
+            (Flipped270, (2, 3), [21, 20, 11, 10, 1, 0]),
+        ] {
+            let pixels = rotate_rgba(grid(3, 2), 3, 2, transform);
+            assert_eq!(rotated_size(3, 2, transform), size);
+            assert_eq!(
+                pixels.iter().step_by(4).copied().collect::<Vec<_>>(),
+                expected
+            );
+            assert_eq!(rotate_rgba(pixels, size.0, size.1, transform), grid(3, 2));
+        }
     }
 
     #[test]

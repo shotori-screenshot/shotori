@@ -14,6 +14,15 @@ text_input:
     en: Some text was not inserted — the selection is full.
     zh-CN: 已到选区边界，部分文字未放入
 save:
+  picker_title:
+    en: File dialog
+    zh-CN: 文件选择窗口
+  picker_timeout:
+    en: The dialog timed out after two minutes. Please try again.
+    zh-CN: 文件选择已超过两分钟，请重试。
+  picker_failed:
+    en: Could not open the file dialog.
+    zh-CN: 无法打开文件选择窗口。
   dialog_title:
     en: Save screenshot
     zh-CN: 保存截图

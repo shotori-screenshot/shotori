@@ -36,6 +36,14 @@ fn main() {
         std::env::args_os().nth(1)
     }
 
+    if first_arg().as_deref() == Some(std::ffi::OsStr::new(shotori::save_dialog::PICKER_ARG)) {
+        if let Err(error) = shotori::save_dialog::picker_main() {
+            eprintln!("[shotori] dialog: {error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     // Notification child: `shotori --notify <summary> <body>` (see notify.rs)
     if first_arg().as_deref() == Some(std::ffi::OsStr::new(shotori::notify::NOTIFY_ARG)) {
         std::process::exit(shotori::notify::notify_main());

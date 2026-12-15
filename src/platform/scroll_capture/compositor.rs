@@ -29,7 +29,9 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(test)]
+use std::time::Instant;
 
 use niri_ipc::{Action, Output, Reply, Request, Response, Window, Workspace};
 use serde_json::Value;
@@ -585,13 +587,7 @@ fn run_shell_command(phase: &str, script: &str, env: &CommandEnv, timeout: Durat
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     env.apply(&mut cmd);
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt as _;
-        cmd.process_group(0);
-    }
-
-    let mut child = match cmd.spawn() {
+    let mut child = match crate::platform::process::spawn_group(&mut cmd) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("[shotori] scroll: failed to spawn {phase} command `{script}`: {e}");
@@ -599,53 +595,33 @@ fn run_shell_command(phase: &str, script: &str, env: &CommandEnv, timeout: Durat
         }
     };
 
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                if status.success() {
-                    return true;
-                }
-                let mut stderr_buf = String::new();
-                if let Some(mut err) = child.stderr.take() {
-                    use std::io::Read as _;
-                    drop(err.read_to_string(&mut stderr_buf));
-                }
-                let detail = stderr_buf.trim();
-                if detail.is_empty() {
-                    eprintln!("[shotori] scroll: {phase} command `{script}` exited with {status}");
-                } else {
-                    eprintln!(
-                        "[shotori] scroll: {phase} command `{script}` exited with {status}: {detail}"
-                    );
-                }
-                return false;
-            }
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    eprintln!(
-                        "[shotori] scroll: {phase} command `{script}` timed out after {}ms — killing",
-                        timeout.as_millis()
-                    );
-                    if let Some(pgid) = rustix::process::Pid::from_raw(child.id() as i32)
-                        && let Err(err) =
-                            rustix::process::kill_process_group(pgid, rustix::process::Signal::KILL)
-                        && err != rustix::io::Errno::SRCH
-                    {
-                        eprintln!("[shotori] scroll: killpg failed: {err}");
-                    }
-                    drop(child.kill());
-                    drop(child.wait());
-                    return false;
-                }
-                std::thread::sleep(Duration::from_millis(15));
-            }
-            Err(e) => {
-                eprintln!("[shotori] scroll: waiting for {phase} command `{script}` failed: {e}");
-                return false;
-            }
+    let stderr = child.stderr.take();
+    let status = match crate::platform::process::wait_group(child, timeout) {
+        Ok(status) if status.success() => return true,
+        Ok(status) => status,
+        Err(error) => {
+            eprintln!("[shotori] scroll: {phase} command failed: {error}");
+            return false;
+        }
+    };
+    // A background descendant may still hold the pipe open after the
+    // shell exits. Only collect diagnostics already available.
+    let mut detail = Vec::new();
+    if let Some(stderr) = stderr {
+        use std::io::Read;
+        if let Err(error) = rustix::io::ioctl_fionbio(&stderr, true)
+            .map_err(std::io::Error::from)
+            .and_then(|()| stderr.take(4096).read_to_end(&mut detail))
+            && error.kind() != std::io::ErrorKind::WouldBlock
+        {
+            eprintln!("[shotori] scroll: stderr read failed: {error}");
         }
     }
+    eprintln!(
+        "[shotori] scroll: {phase} command exited with {status}: {}",
+        String::from_utf8_lossy(&detail).trim()
+    );
+    false
 }
 
 #[cfg(test)]

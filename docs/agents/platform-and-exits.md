@@ -13,6 +13,12 @@ Read before modifying `src/platform/`, `src/clipboard.rs`,
     `buffer_done`. Never issue `copy` before `buffer_done` on v3+, and
     guard with `copied: bool` so duplicate buffer batches never copy
     twice.
+  - Dedicated capture and clipboard queues share `platform/wayland_wait.rs`.
+    Each setup sync has a 3 s deadline. Flush requests again after
+    dispatch because a buffer event can enqueue the copy that unblocks
+    the compositor. A 10 s one-shot deadline drops unfinished frames
+    individually. Long capture has a 2 s per-frame deadline and destroys
+    the frame proxy on both success and failure.
   - **One-shot buffer lifetime**: request all outputs together. Close the
     dedicated connection after the frames finish. Consume each mapping in
     `FrameState::into_rgba` before rotating, so a quarter-turn does not
@@ -23,9 +29,12 @@ Read before modifying `src/platform/`, `src/clipboard.rs`,
     transform applied); `wl_output` only reports integer `ceil` scale and
     unrotated mode size.
 - **Format swizzling & rotation (`capture/pixels.rs`)**:
-  - Kept Wayland/GPUI-free so every pixel format and all 8
-    `wl_output::Transform` orientations (`Normal`, `Rot90/180/270`,
-    `Flipped*`, calibrated against `grim`) are pure unit tests.
+  - Shotori targets little-endian Linux. The crate rejects other targets
+    explicitly because of Wayland dependencies and native pixel swizzles.
+  - Asymmetric matrix tests cover all eight output orientations. A headless
+    Sway run with a four-color background verified all four reflections
+    against their unreflected counterparts. The pure quarter turns use
+    inverse rotations. Each reflected transform is its own inverse.
   - **`wl_shm::Format` byte-order trap**: format names describe pixel
     MSB→LSB words, so on little-endian hosts `Xrgb8888`/`Argb8888` sit in
     memory as `B, G, R, X/A`, `Bgr888` as `R, G, B` (3 bpp, announced by
@@ -105,7 +114,9 @@ startup budget starts at dispatch, including time spent freezing outputs.
   64 KiB pipe buffer and truncates large PNG pastes.
 - `read_clipboard` reads `image/*` or UTF-8 `text/plain*` offers via
   `zwlr_data_control_device_v1` + `std::io::pipe` (capped at `128 MiB` and 10 s) to
-  power `shotori pin --clipboard` and `Ctrl+V` paste-as-pin.
+  power `shotori pin --clipboard` and `Ctrl+V` paste-as-pin. Compare
+  media types case-insensitively but echo the exact advertised string to
+  `receive`.
 - Error reporting distinguishes missing `WAYLAND_DISPLAY` from a
   compositor lacking `zwlr_data_control_manager_v1`.
 
@@ -116,11 +127,20 @@ startup budget starts at dispatch, including time spent freezing outputs.
   2. `close_overlays(window, cx)` removes the active window via
      `window.remove_window()` (because `handle.update()` on the active
      window is a GPUI no-op) and removes sibling overlays via handles.
+     Failed updates retry after dispatch if the registered window still exists.
   3. After a ~150 ms flush timer, `cx.quit()` exits the GPUI loop.
-  4. `main.rs` calls `save_dialog::complete_pending()`, opening `rfd`
-     (`xdg-portal` / `ashpd`, zero GTK link dependency; `zenity`
-     fallback) once layer-shell surfaces are gone, then encodes
-     PNG/JPEG/WebP and triggers notification / optional `copy_on_save`.
+  4. `save_dialog::complete_pending()` starts a `--file-dialog` child
+     after the loop returns. The child runs rfd (portal or zenity) and
+     returns only a path. The parent encodes PNG/JPEG/WebP, notifies
+     and optionally copies the result.
+- Screenshots, pins, history and settings share `save_dialog/picker.rs`.
+  The parent stops the picker process group after 120 s and discards
+  any late reply. Pin boards restore visibility on every completion,
+  including cancellation and worker startup failure. Path bytes travel
+  through an anonymous file so neither UTF-8 nor pipe capacity is assumed.
+- `platform/process.rs` also owns process-group cleanup for custom actions
+  and compositor hooks. Desktop openers may exec a user's viewer directly.
+  Wait up to 5 s for launch errors and hand longer lifetimes to a reaper.
 - **Direct save** (`[export] auto_save = true`) or
   `SHOTORI_DEBUG_SAVE_PATH`: writes directly without opening the portal
   and supports `keep_open_after_save`.
@@ -165,7 +185,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
 
 - `shotori tray` acquires an OS single-instance lock, runs under
   `QuitMode::Explicit` (zero windows), and hosts a `StatusNotifierItem`
-  icon via `gpui-tray`.
+  icon via `gpui-tray`. On quit, allow 150 ms after closing the tray for teardown.
 - Menu actions launch isolated `shotori gui` or `shotori settings`
   processes via `crate::launch_detached`, which spawns a lightweight
   `child.wait()` reaper thread so long-lived tray sessions never leak

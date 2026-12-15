@@ -108,6 +108,20 @@ mod imp {
         "STRING",
     ];
 
+    // Preference is ours, but receive must echo the owner's exact spelling.
+    fn preferred_offer(offered: &[String]) -> Option<(&str, bool)> {
+        [(IMAGE_MIMES, true), (TEXT_MIMES, false)]
+            .into_iter()
+            .find_map(|(preferences, image)| {
+                preferences.iter().find_map(|want| {
+                    offered
+                        .iter()
+                        .find(|name| name.eq_ignore_ascii_case(want))
+                        .map(|name| (name.as_str(), image))
+                })
+            })
+    }
+
     pub fn read_clipboard() -> anyhow::Result<super::ClipboardData> {
         let conn = Connection::connect_to_env().context(
             "cannot connect to the Wayland display (is WAYLAND_DISPLAY set?), cannot read clipboard",
@@ -117,7 +131,7 @@ mod imp {
         conn.display().get_registry(&qh, ());
 
         let mut reader = ClipReader::default();
-        queue.roundtrip(&mut reader)?;
+        crate::platform::wayland_wait::roundtrip(&conn, &mut queue, &mut reader)?;
 
         let seat = reader
             .seat
@@ -130,7 +144,7 @@ mod imp {
         })?;
 
         let device = manager.get_data_device(&seat, &qh, ());
-        queue.roundtrip(&mut reader)?;
+        crate::platform::wayland_wait::roundtrip(&conn, &mut queue, &mut reader)?;
 
         let cleanup = |reader: &mut ClipReader, device: ZwlrDataControlDeviceV1| {
             for (offer, _) in reader.offers.drain(..) {
@@ -152,20 +166,7 @@ mod imp {
             .map(|(_, m)| m.clone())
             .unwrap_or_default();
 
-        // Prefer image offers over plain text when both are advertised (e.g. browser copy).
-        let chosen_image = IMAGE_MIMES
-            .iter()
-            .copied()
-            .find(|want| offered_mimes.iter().any(|m| m.eq_ignore_ascii_case(want)));
-        let chosen_text = TEXT_MIMES
-            .iter()
-            .copied()
-            .find(|want| offered_mimes.iter().any(|m| m == want));
-
-        let Some((mime, is_image)) = chosen_image
-            .map(|m| (m, true))
-            .or_else(|| chosen_text.map(|m| (m, false)))
-        else {
+        let Some((mime, is_image)) = preferred_offer(&offered_mimes) else {
             cleanup(&mut reader, device);
             anyhow::bail!(
                 "clipboard contains no supported image or text (offered: {})",
@@ -635,7 +636,7 @@ mod imp {
             writers: Vec::new(),
             cancelled: false,
         };
-        queue.roundtrip(&mut app)?;
+        crate::platform::wayland_wait::roundtrip(&conn, &mut queue, &mut app)?;
 
         let seat = app
             .seat
@@ -653,7 +654,7 @@ mod imp {
         device.set_selection(Some(&source));
         app.device = Some(device);
         app.source = Some(source);
-        queue.roundtrip(&mut app)?;
+        crate::platform::wayland_wait::roundtrip(&conn, &mut queue, &mut app)?;
         anyhow::ensure!(!app.cancelled, "clipboard offer was immediately cancelled");
         std::io::stdout().write_all(&[1])?;
         std::io::stdout().flush()?;
@@ -919,6 +920,14 @@ mod imp {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn preserve_offer_spelling_and_image_priority() {
+            let offers = ["Text/Plain".into(), "image/JPEG".into(), "IMAGE/PNG".into()];
+            assert_eq!(preferred_offer(&offers), Some(("IMAGE/PNG", true)));
+            assert_eq!(preferred_offer(&offers[..1]), Some(("Text/Plain", false)));
+            assert_eq!(preferred_offer(&[]), None);
+        }
 
         #[test]
         fn clipboard_offer_requires_eof_and_times_out_on_stalled_owner() {

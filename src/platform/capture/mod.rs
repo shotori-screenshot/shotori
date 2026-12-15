@@ -189,7 +189,6 @@ pub fn capture_all_outputs() -> anyhow::Result<Vec<Capture>> {
 /// Keep all copy requests concurrent, then close the dedicated connection
 /// before converting pixels. Only our mappings need to survive the capture.
 fn capture_frames() -> anyhow::Result<Vec<wayland::OutputState>> {
-    use std::os::fd::AsFd;
     use wayland::*;
 
     let conn = wayland_client::Connection::connect_to_env()?;
@@ -198,7 +197,7 @@ fn capture_frames() -> anyhow::Result<Vec<wayland::OutputState>> {
     conn.display().get_registry(&qh, ());
 
     let mut app = App::default();
-    queue.roundtrip(&mut app)?; // globals in hand (including all wl_outputs)
+    super::wayland_wait::roundtrip(&conn, &mut queue, &mut app)?; // globals in hand (including all wl_outputs)
 
     let manager = app
         .manager
@@ -214,55 +213,30 @@ fn capture_frames() -> anyhow::Result<Vec<wayland::OutputState>> {
             xdg.get_xdg_output(&o.output, &qh, i);
         }
     }
-    queue.roundtrip(&mut app)?; // each output's name/geometry/scale/logical-size in hand
+    super::wayland_wait::roundtrip(&conn, &mut queue, &mut app)?; // each output's name/geometry/scale/logical-size in hand
 
     // One capture frame per output
     for (i, output) in app.outputs.iter_mut().enumerate() {
         manager.capture_output(0, &output.output, &qh, i);
         output.frame = Some(FrameState::default());
     }
-    queue.roundtrip(&mut app)?; // buffer events → create shm buffers, request copy
-
-    // A stuck screencopy frame (compositor killed mid-capture, protocol
-    // violation) must not hang shotori forever: wait against a 10 s
-    // deadline. The loop must BOTH read the socket and dispatch —
-    // dispatch_pending alone never reads the socket (so the compositor's
-    // ready events would never arrive), and blocking_dispatch has no
-    // deadline. Per pass: flush pending requests → dispatch what's
-    // already queued → bounded poll on the socket → synchronized read.
-    const FRAME_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
-    let deadline = std::time::Instant::now() + FRAME_DEADLINE;
-    while !app.all_frames_done() {
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        if remaining.is_zero() {
-            anyhow::bail!("screencopy frame timed out (compositor not responding)");
-        }
-        conn.flush()?; // push the frame.copy requests out
-        queue.dispatch_pending(&mut app)?;
-        if app.all_frames_done() {
-            break;
-        }
-        // Bounded wait for the socket to become readable
-        let ts = rustix::event::Timespec {
-            tv_sec: remaining.as_secs() as _,
-            tv_nsec: remaining.subsec_nanos() as _,
-        };
-        let fd = conn.as_fd();
-        let mut fds = [rustix::event::PollFd::new(
-            &fd,
-            rustix::event::PollFlags::IN,
-        )];
-        match rustix::event::poll(&mut fds, Some(&ts)) {
-            Err(rustix::io::Errno::INTR) => continue,
-            Err(e) => return Err(e.into()),
-            Ok(_) => {}
-        }
-        // Read what arrived; events land in the queue for the next pass
-        if let Some(guard) = queue.prepare_read() {
-            guard.read()?;
+    // Buffer announcements are part of the same deadline. An extra
+    // blocking roundtrip here would bypass the frame timeout entirely.
+    if !super::wayland_wait::dispatch_until(
+        &conn,
+        &mut queue,
+        &mut app,
+        std::time::Duration::from_secs(10),
+        App::all_frames_done,
+    )? {
+        for output in &mut app.outputs {
+            if let Some(frame) = &mut output.frame
+                && frame.expire()
+            {
+                eprintln!("[shotori] screencopy timed out on {}", output.name);
+            }
         }
     }
-
     Ok(app.outputs)
 }
 
@@ -278,7 +252,7 @@ pub fn probe_outputs() -> anyhow::Result<Vec<OutputInfo>> {
     conn.display().get_registry(&qh, ());
 
     let mut app = App::default();
-    queue.roundtrip(&mut app)?;
+    super::wayland_wait::roundtrip(&conn, &mut queue, &mut app)?;
     if app.outputs.is_empty() {
         anyhow::bail!("no wl_output available");
     }
@@ -287,7 +261,7 @@ pub fn probe_outputs() -> anyhow::Result<Vec<OutputInfo>> {
             xdg.get_xdg_output(&o.output, &qh, i);
         }
     }
-    queue.roundtrip(&mut app)?;
+    super::wayland_wait::roundtrip(&conn, &mut queue, &mut app)?;
 
     Ok(app
         .outputs

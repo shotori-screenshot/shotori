@@ -473,6 +473,10 @@ impl PinSurface {
     /// `SHOTORI_DEBUG_SAVE_PATH` is set; otherwise temporarily hides layer-shell
     /// pins while running the `rfd` portal Save dialog on a background OS thread).
     pub(super) fn save_selected(&mut self, cx: &mut Context<Self>) {
+        if self.board.read(cx).save_dialog_open {
+            return;
+        }
+
         let target = self.board.update(cx, |board, cx| {
             let id = board.selected_id()?;
             if board.annotating_id() == Some(id) {
@@ -485,111 +489,39 @@ impl PinSurface {
         let Some((id, crop)) = target else {
             return;
         };
-        let debug_path = std::env::var("SHOTORI_DEBUG_SAVE_PATH").ok();
-        let auto_save = crate::model::settings::current().export().auto_save;
         let board = self.board.clone();
-
-        if debug_path.is_some() || auto_save {
-            cx.spawn(async move |_, cx| {
-                cx.background_executor()
-                    .spawn(async move {
-                        let (w, h, ref rgba) = *crop;
-                        if let Some(fixed) = debug_path {
-                            if let Err(e) = crate::model::export::save_image(
-                                std::path::Path::new(&fixed),
-                                w,
-                                h,
-                                rgba,
-                            ) {
-                                eprintln!("[shotori] pin save failed: {e:#}");
-                            }
-                        } else {
-                            crate::save_dialog::save_direct_and_notify(w, h, rgba);
-                        }
-                    })
-                    .await;
-                board.update(cx, |b, cx| {
-                    b.show_hud(id, crate::i18n::t!("pin.hud.saved").into_owned(), cx);
-                });
-            })
-            .detach();
-            return;
+        let interactive = std::env::var_os("SHOTORI_DEBUG_SAVE_PATH").is_none()
+            && !crate::model::settings::current().export().auto_save;
+        if interactive {
+            // A Top-layer pin can occlude the portal on a small screen.
+            board.update(cx, |b, cx| {
+                b.save_dialog_open = true;
+                cx.notify();
+            });
         }
-
-        // Portal dialog path: hide layer-shell pin surfaces while the native
-        // portal dialog is open so a large Top-layer pin never occludes it.
-        self.board.update(cx, |b, cx| {
-            b.save_dialog_open = true;
-            cx.notify();
-        });
-        let (tx, rx) = async_channel::bounded::<bool>(1);
-        std::thread::Builder::new()
+        let (tx, rx) = async_channel::bounded(1);
+        if let Err(error) = std::thread::Builder::new()
             .name("shotori-pin-save".into())
             .spawn(move || {
                 let (w, h, ref rgba) = *crop;
-                let export_cfg = crate::model::settings::current().export();
-                let dir = if export_cfg.remember_last_dir
-                    && let Some(last) = crate::model::settings::read_last_save_dir()
+                if tx
+                    .send_blocking(crate::save_dialog::save_pin(w, h, rgba))
+                    .is_err()
                 {
-                    last
-                } else {
-                    export_cfg
-                        .resolved_save_dir()
-                        .unwrap_or_else(|_| std::path::PathBuf::from("."))
-                };
-                drop(std::fs::create_dir_all(&dir));
-                let mut dialog = rfd::FileDialog::new()
-                    .set_title(crate::i18n::t!("save.dialog_title").as_ref())
-                    .set_directory(dir)
-                    .set_file_name(crate::save_dialog::suggested_name_for(w, h))
-                    .set_can_create_directories(true);
-                for fmt in crate::model::settings::ExportFormat::ALL {
-                    let label = match fmt {
-                        crate::model::settings::ExportFormat::Png => {
-                            crate::i18n::t!("save.png_filter")
-                        }
-                        crate::model::settings::ExportFormat::Jpeg => {
-                            crate::i18n::t!("save.jpeg_filter")
-                        }
-                        crate::model::settings::ExportFormat::Webp => {
-                            crate::i18n::t!("save.webp_filter")
-                        }
-                    };
-                    dialog = dialog.add_filter(label.as_ref(), fmt.filter_extensions());
+                    eprintln!("[shotori] pin closed during save");
                 }
-                let mut saved = false;
-                if let Some(mut path) = dialog.save_file() {
-                    if path.extension().is_none() {
-                        path.set_extension(export_cfg.format.extension());
-                    }
-                    if export_cfg.remember_last_dir
-                        && let Some(parent) = path.parent()
-                        && !parent.as_os_str().is_empty()
-                    {
-                        crate::model::settings::write_last_save_dir(parent);
-                    }
-                    match crate::model::export::save_image(&path, w, h, rgba) {
-                        Ok(()) => {
-                            crate::notify::saved(&path);
-                            saved = true;
-                        }
-                        Err(e) => {
-                            eprintln!("[shotori] pin save failed: {e:#}");
-                            crate::notify::send(
-                                crate::i18n::t!("save.failed.title").as_ref(),
-                                crate::i18n::t!("save.failed.body").as_ref(),
-                            );
-                        }
-                    }
-                }
-                tx.send_blocking(saved).ok();
             })
-            .ok();
+        {
+            // Dropping tx wakes the receiver below to restore the board.
+            eprintln!("[shotori] spawning pin save worker failed: {error}");
+        }
 
         cx.spawn(async move |_, cx| {
             let saved = rx.recv().await.unwrap_or(false);
             board.update(cx, |b, cx| {
-                b.save_dialog_open = false;
+                if interactive {
+                    b.save_dialog_open = false;
+                }
                 if saved {
                     b.show_hud(id, crate::i18n::t!("pin.hud.saved").into_owned(), cx);
                 }

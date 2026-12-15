@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, anyhow, bail};
 use async_channel::{Receiver, Sender};
-use wayland_client::globals::{Global, GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_buffer, wl_output, wl_registry, wl_shm, wl_shm_pool};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1, zxdg_output_v1};
@@ -68,63 +67,20 @@ pub(super) fn run(
     cmds: &Receiver<Cmd>,
 ) -> Result<(), StartupError> {
     let conn = Connection::connect_to_env().context("connecting to the compositor")?;
-    let (globals, mut queue) =
-        registry_queue_init::<EngineState>(&conn).context("wayland registry")?;
+    // registry_queue_init performs its own blocking sync. Bind globals
+    // during dispatch so the same deadline covers startup and geometry.
+    let mut queue = conn.new_event_queue();
     let qh = queue.handle();
+    conn.display().get_registry(&qh, ());
     let mut state = EngineState::default();
-    for Global {
-        name,
-        interface,
-        version,
-    } in globals.contents().clone_list()
-    {
-        match interface.as_str() {
-            "wl_shm" => {
-                state.shm = Some(
-                    globals
-                        .bind(&qh, version.min(1)..=1, ())
-                        .context("binding wl_shm")?,
-                );
-            }
-            "zwlr_screencopy_manager_v1" => {
-                let v = version.min(3);
-                state.screencopy_version = v;
-                state.screencopy = Some(
-                    globals
-                        .bind(&qh, v..=v, ())
-                        .context("binding zwlr_screencopy_manager_v1")?,
-                );
-            }
-            "zxdg_output_manager_v1" => {
-                state.xdg_manager = Some(
-                    globals
-                        .bind(&qh, version.min(3)..=3, ())
-                        .context("binding zxdg_output_manager_v1")?,
-                );
-            }
-            "wl_output" => {
-                let idx = state.outputs.len();
-                let output = globals
-                    .registry()
-                    .bind::<wl_output::WlOutput, usize, EngineState>(
-                        name,
-                        version.min(4),
-                        &qh,
-                        idx,
-                    );
-                state.outputs.push(OutputInfo::new(output));
-            }
-            _ => {}
-        }
-    }
-    queue.roundtrip(&mut state).context("first roundtrip")?;
+    crate::platform::wayland_wait::roundtrip(&conn, &mut queue, &mut state)
+        .context("discovering Wayland globals")?;
     if let Some(xdg) = state.xdg_manager.clone() {
         for (i, o) in state.outputs.iter().enumerate() {
             xdg.get_xdg_output(&o.output, &qh, i);
         }
     }
-    queue
-        .roundtrip(&mut state)
+    crate::platform::wayland_wait::roundtrip(&conn, &mut queue, &mut state)
         .context("output geometry roundtrip")?;
 
     let screencopy = state
@@ -335,52 +291,22 @@ impl FrameSource for WaylandCapturer<'_> {
     }
 }
 
-/// The bounded socket wait from `capture_all_outputs`, tightened: flush →
-/// dispatch what's queued → poll for readability → read. A frame must
-/// land within [`FRAME_DEADLINE`].
 fn wait_frame(
     conn: &Connection,
     queue: &mut wayland_client::EventQueue<EngineState>,
     state: &mut EngineState,
 ) -> anyhow::Result<()> {
-    let deadline = Instant::now() + FRAME_DEADLINE;
-    loop {
-        if state.cur.as_ref().is_some_and(|c| c.ready || c.failed) {
-            return Ok(());
-        }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            bail!("screencopy frame timed out");
-        }
-        conn.flush()?;
-        queue.dispatch_pending(state)?;
-        // Load-bearing second flush: requests queued by event handlers
-        // (the screencopy `copy`!) must reach the wire before poll()
-        // blocks — without it the loop deadlocks against a server
-        // waiting for a request still sitting in the out-buffer
-        // (measured on niri).
-        conn.flush()?;
-        if state.cur.as_ref().is_some_and(|c| c.ready || c.failed) {
-            return Ok(());
-        }
-        let ts = rustix::event::Timespec {
-            tv_sec: remaining.as_secs() as _,
-            tv_nsec: remaining.subsec_nanos() as _,
-        };
-        let fd = conn.as_fd();
-        let mut fds = [rustix::event::PollFd::new(
-            &fd,
-            rustix::event::PollFlags::IN,
-        )];
-        match rustix::event::poll(&mut fds, Some(&ts)) {
-            Err(rustix::io::Errno::INTR) => continue,
-            Err(e) => return Err(e.into()),
-            Ok(_) => {}
-        }
-        if let Some(guard) = queue.prepare_read() {
-            guard.read()?;
-        }
-    }
+    anyhow::ensure!(
+        crate::platform::wayland_wait::dispatch_until(
+            conn,
+            queue,
+            state,
+            FRAME_DEADLINE,
+            |state| state.cur.as_ref().is_some_and(|c| c.ready || c.failed)
+        )?,
+        "screencopy frame timed out"
+    );
+    Ok(())
 }
 
 #[derive(Default)]
@@ -573,15 +499,38 @@ noop_dispatch!(
     zxdg_output_manager_v1::ZxdgOutputManagerV1,
 );
 
-impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for EngineState {
+impl Dispatch<wl_registry::WlRegistry, ()> for EngineState {
     fn event(
-        _: &mut Self,
-        _: &wl_registry::WlRegistry,
-        _: wl_registry::Event,
-        _: &GlobalListContents,
+        state: &mut Self,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        _: &(),
         _: &Connection,
-        _: &QueueHandle<Self>,
+        qh: &QueueHandle<Self>,
     ) {
+        let wl_registry::Event::Global {
+            name,
+            interface,
+            version,
+        } = event
+        else {
+            return;
+        };
+        match interface.as_str() {
+            "wl_shm" => state.shm = Some(registry.bind(name, 1, qh, ())),
+            "zwlr_screencopy_manager_v1" => {
+                state.screencopy_version = version.min(3);
+                state.screencopy = Some(registry.bind(name, state.screencopy_version, qh, ()));
+            }
+            "zxdg_output_manager_v1" => {
+                state.xdg_manager = Some(registry.bind(name, version.min(3), qh, ()))
+            }
+            "wl_output" => {
+                let output = registry.bind(name, version.min(4), qh, state.outputs.len());
+                state.outputs.push(OutputInfo::new(output));
+            }
+            _ => {}
+        }
     }
 }
 
