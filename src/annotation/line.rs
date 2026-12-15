@@ -281,12 +281,9 @@ fn patterned_stroke(
     style: super::LineStyle,
     ends: super::LineEnds,
 ) -> Vec<Vec<Point<Pixels>>> {
-    if style == super::LineStyle::Solid {
-        return stroke_polygons(points, width, ends);
-    }
     let unit = width.max(1.);
     let marks: &[(f32, f32)] = match style {
-        super::LineStyle::Solid => unreachable!(),
+        super::LineStyle::Solid => return stroke_polygons(points, width, ends),
         super::LineStyle::Dashed => &[(4., 3.)],
         super::LineStyle::Dotted => &[(0., 3.)],
         super::LineStyle::DashDot => &[(4., 3.), (0., 3.)],

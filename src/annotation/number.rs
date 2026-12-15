@@ -160,19 +160,40 @@ impl Shape {
     }
 }
 
-fn font() -> &'static FontRef<'static> {
-    static FONT: OnceLock<FontRef<'static>> = OnceLock::new();
-    FONT.get_or_init(|| {
+fn outlines(
+    label: &str,
+    diameter: f32,
+    filled: bool,
+    center: ab_glyph::Point,
+) -> impl Iterator<Item = ab_glyph::OutlinedGlyph> {
+    static FONT: OnceLock<Option<FontRef<'static>>> = OnceLock::new();
+    let font = FONT.get_or_init(|| {
         FontRef::try_from_slice(include_bytes!("../../assets/Rubik-SemiBold.ttf"))
-            .expect("bundled Rubik SemiBold is a valid font")
+            .or_else(|error| {
+                eprintln!("[shotori] invalid number font: {error}, using DejaVu Sans");
+                FontRef::try_from_slice(include_bytes!("../../assets/DejaVuSans-Bold.ttf"))
+            })
+            .map_err(|error| eprintln!("[shotori] invalid fallback font: {error}"))
+            .ok()
+    });
+    font.iter().flat_map(move |font| {
+        layout(font, label, diameter, filled, center)
+            .into_iter()
+            .filter_map(|glyph| font.outline_glyph(glyph))
     })
 }
 
-fn layout(label: &str, diameter: f32, filled: bool, center: ab_glyph::Point) -> Vec<Glyph> {
+fn layout(
+    font: &FontRef<'_>,
+    label: &str,
+    diameter: f32,
+    filled: bool,
+    center: ab_glyph::Point,
+) -> Vec<Glyph> {
     // 128 px keeps whole-pixel ink-bound rounding below 0.1 px at badge sizes
     // while staying cheap enough (~4k samples) to integrate exact ink mass.
     const MEASURE_PX: f32 = 128.;
-    let scaled = font().as_scaled(MEASURE_PX);
+    let scaled = font.as_scaled(MEASURE_PX);
     let mut advance = 0.;
     let mut previous = None;
     let mut min = ab_glyph::point(f32::INFINITY, f32::INFINITY);
@@ -398,10 +419,7 @@ fn render(shape: &super::Shape, origin: Point<Pixels>, scale: f32) -> Badge {
         }
         let fg = foreground(shape.color).to_be_bytes();
         let fg_rgb = [fg[0], fg[1], fg[2]];
-        for glyph in layout(&label, diameter, true, center) {
-            let Some(outline) = font().outline_glyph(glyph) else {
-                continue;
-            };
+        for outline in outlines(&label, diameter, true, center) {
             let bounds = outline.px_bounds();
             outline.draw(|gx, gy, coverage| {
                 let px_x = gx as i32 + bounds.min.x as i32;
@@ -442,10 +460,7 @@ fn render(shape: &super::Shape, origin: Point<Pixels>, scale: f32) -> Badge {
                 ink[(row * width + col) as usize] = (outer - inner).clamp(0., 1.);
             }
         }
-        for glyph in layout(&label, diameter, false, center) {
-            let Some(outline) = font().outline_glyph(glyph) else {
-                continue;
-            };
+        for outline in outlines(&label, diameter, false, center) {
             let bounds = outline.px_bounds();
             outline.draw(|gx, gy, coverage| {
                 let px_x = gx as i32 + bounds.min.x as i32;
@@ -678,6 +693,7 @@ mod tests {
     }
     #[test]
     fn font_covers_all_digits_and_multidigit_text_fits_each_size() {
+        assert!(FontRef::try_from_slice(include_bytes!("../../assets/Rubik-SemiBold.ttf")).is_ok());
         let samples = (0..=12)
             .chain([99, 100, 1000, u32::MAX])
             .map(|n| n.to_string())
@@ -688,13 +704,12 @@ mod tests {
                 for diameter in [16., 24., 32., 40.] {
                     for scale in [1., 1.25, 1.73, 2.] {
                         let diameter = diameter * scale;
-                        for glyph in layout(
+                        for outline in outlines(
                             &label,
                             diameter,
                             filled,
                             ab_glyph::point(diameter / 2., diameter / 2.),
                         ) {
-                            let outline = font().outline_glyph(glyph).unwrap();
                             let bounds = outline.px_bounds();
                             assert!(bounds.min.x >= 0. && bounds.min.y >= 0.);
                             assert!(
@@ -721,13 +736,12 @@ mod tests {
     fn asymmetric_labels_are_optically_centered_by_ink_mass() {
         for label in ["1", "11", "14", "15", "IV"] {
             let center = ab_glyph::point(32., 32.);
-            let glyphs = layout(label, 64., true, center);
+            let glyphs = outlines(label, 64., true, center);
             let mut mass = 0.0_f32;
             let mut weighted_x = 0.0_f32;
             let mut min_x = f32::INFINITY;
             let mut max_x = f32::NEG_INFINITY;
-            for glyph in glyphs {
-                let outline = font().outline_glyph(glyph).unwrap();
+            for outline in glyphs {
                 let bounds = outline.px_bounds();
                 min_x = min_x.min(bounds.min.x);
                 max_x = max_x.max(bounds.max.x);

@@ -801,7 +801,13 @@ pub(super) fn open_external(target: impl Into<std::ffi::OsString>) {
 
 /// Decode an embedded PNG into a RenderImage via the img() BGRA path.
 fn png_render_image(bytes: &'static [u8]) -> std::sync::Arc<RenderImage> {
-    let png = image::load_from_memory(bytes).expect("an embedded PNG asset must decode");
+    let png = match image::load_from_memory(bytes) {
+        Ok(png) => png,
+        Err(error) => {
+            eprintln!("[shotori] invalid embedded settings logo: {error}");
+            return crate::ui::image_util::rgba_to_render_image(vec![0; 4], 1, 1);
+        }
+    };
     crate::ui::image_util::rgba_to_render_image(
         png.to_rgba8().into_raw(),
         png.width(),
@@ -842,6 +848,20 @@ mod color_surface_tests {
     use super::{Section, SettingsWindow};
     use crate::model::settings::{ExportFormat, Settings};
     use gpui_kit::{Focusable, TestAppContext};
+
+    #[test]
+    fn embedded_logos_decode_and_corrupt_data_has_a_transparent_fallback() {
+        for asset in [
+            include_bytes!("../../assets/app/shotori-64.png").as_slice(),
+            include_bytes!("../../assets/app/shotori-256.png").as_slice(),
+        ] {
+            assert!(image::load_from_memory(asset).is_ok());
+        }
+        assert_eq!(
+            super::png_render_image(b"invalid").as_bytes(0).unwrap(),
+            &[0; 4]
+        );
+    }
 
     #[gpui_kit::test]
     fn editor_surfaces_are_opaque_even_when_screenshot_chips_are_translucent(

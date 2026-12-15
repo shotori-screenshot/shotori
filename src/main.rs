@@ -136,7 +136,7 @@ fn main() {
         }
         Some(Command::Gui(g)) => g.clone(),
         None => GuiArgs::default(),
-        Some(Command::Tray | Command::Settings(_) | Command::Outputs(_)) => unreachable!(),
+        Some(Command::Tray | Command::Settings(_) | Command::Outputs(_)) => return,
     };
 
     shotori::commands::sleep_delay(gui_args.delay);
