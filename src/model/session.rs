@@ -374,23 +374,12 @@ impl ScreenshotSession {
         std::mem::take(&mut self.annotations)
     }
 
-    /// Resolve an output name to its screen. Names come from the calling
-    /// overlay's own capture, so a miss means a stale/racing unmap — a
-    /// programming bug, not user input. Panicking on the input path would
-    /// kill the in-flight screenshot, so degrade to the first screen
-    /// instead (visibly wrong geometry the user retakes) and flag the
-    /// breach under debug builds.
-    fn screen(&self, name: &str) -> &Screen {
-        debug_assert!(
-            self.screens.iter().any(|s| s.capture.output_name == name),
-            "unregistered output {name}"
-        );
-        match self.screens.iter().find(|s| s.capture.output_name == name) {
-            Some(screen) => screen,
-            // Structurally unreachable: a session without captures opens
-            // no overlays, so no event can reach this lookup.
-            None => self.screens.first().expect("session has no screens"),
-        }
+    /// A stale overlay must never substitute another output for its crop.
+    fn screen_bounds(&self, name: &str) -> Option<Bounds<Pixels>> {
+        self.screens
+            .iter()
+            .find(|s| s.capture.output_name == name)
+            .map(Screen::bounds)
     }
 
     /// Full-screen selection: the union of every screen's bounds — the
@@ -538,7 +527,7 @@ impl ScreenshotSession {
     }
 
     pub(crate) fn local_bounds(&self, name: &str) -> Option<Bounds<Pixels>> {
-        let screen = self.screen(name).bounds();
+        let screen = self.screen_bounds(name)?;
         let mut bounds = self.selection.bounds()?.intersect(&screen);
         if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
             return None;
@@ -550,7 +539,7 @@ impl ScreenshotSession {
     pub(crate) fn backdrop_bounds(&self, name: &str) -> Option<Bounds<Pixels>> {
         self.local_bounds(name)?;
         let mut bounds = self.selection.bounds()?;
-        bounds.origin -= self.screen(name).bounds().origin;
+        bounds.origin -= self.screen_origin(name);
         Some(bounds)
     }
 
@@ -558,7 +547,7 @@ impl ScreenshotSession {
         if self.blocked {
             return;
         }
-        let global = local + self.screen(name).bounds().origin;
+        let global = local + self.screen_origin(name);
         self.press = Some(global);
         self.hovered = None; // the outline steps aside for the real interaction
         self.finish_nudge();
@@ -584,11 +573,14 @@ impl ScreenshotSession {
 
     /// Window-local → global logical coordinates for one output.
     pub(crate) fn to_global(&self, name: &str, local: Point<Pixels>) -> Point<Pixels> {
-        local + self.screen(name).bounds().origin
+        local + self.screen_origin(name)
     }
 
     pub(crate) fn screen_origin(&self, name: &str) -> Point<Pixels> {
-        self.screen(name).bounds().origin
+        // Infallible coordinate transforms use identity after an unmap.
+        self.screen_bounds(name)
+            .map(|b| b.origin)
+            .unwrap_or_default()
     }
 
     /// The pointer's last known global position — see the field docs.
@@ -601,17 +593,15 @@ impl ScreenshotSession {
     /// output, in which case the mapped point lies outside this
     /// window — hit-tests simply miss).
     pub(crate) fn pointer_in(&self, name: &str) -> Option<Point<Pixels>> {
-        Some(self.pointer_global? - self.screen(name).bounds().origin)
+        Some(self.pointer_global? - self.screen_bounds(name)?.origin)
     }
 
     /// This output's overlay window size (logical px), as last reported by
     /// [`ScreenshotSession::set_size`]. Chrome geometry (toolbar anchor)
     /// needs it outside render — e.g. the cursor's toolbar hit-test.
     pub(crate) fn overlay_size(&self, name: &str) -> Option<Size<Pixels>> {
-        self.screens
-            .iter()
-            .find(|s| s.capture.output_name == name)
-            .map(|s| s.logical_size)
+        self.screen_bounds(name)
+            .map(|b| b.size)
             .filter(|s| s.width > px(0.) && s.height > px(0.))
     }
 
@@ -699,7 +689,7 @@ impl ScreenshotSession {
         {
             return false;
         }
-        let global = local + self.screen(name).bounds().origin;
+        let global = local + self.screen_origin(name);
         let next = self.smart_region_at(global).or_else(|| {
             crate::platform::windowsnap::hit_test(&self.snaps, global)
                 .map(|hit| self.snaps[hit].bounds)
@@ -719,7 +709,7 @@ impl ScreenshotSession {
         if self.blocked || self.selection.is_selected() {
             return None;
         }
-        let screen = self.screen(name).bounds();
+        let screen = self.screen_bounds(name)?;
         let mut b = self.hovered?.intersect(&screen);
         if b.size.width <= px(0.) || b.size.height <= px(0.) {
             return None;
@@ -1576,6 +1566,18 @@ mod tests {
         let mut s = session();
         assert!(!s.cycle_select_all("nope"));
         assert!(s.selection().bounds().is_none());
+    }
+
+    #[test]
+    fn absent_outputs_have_no_pointer_or_fallback_crop() {
+        for mut s in [ScreenshotSession::new(vec![], vec![]), session()] {
+            let local = point(px(5.), px(10.));
+            s.pointer_global = Some(local);
+            assert_eq!(s.to_global("missing", local), local);
+            assert_eq!(s.pointer_in("missing"), None);
+            assert!(s.crop_original("missing").is_none());
+            assert!(s.crop_job("missing", false)().is_none());
+        }
     }
 
     #[test]
@@ -3217,7 +3219,7 @@ mod tests {
         });
         for output in ["left", "right"] {
             let mut expected = global.clone();
-            expected.translate(-s.screen(output).bounds().origin);
+            expected.translate(-s.screen_origin(output));
             assert_eq!(s.local_annotations(output), vec![expected.clone()]);
             assert_eq!(s.selected_shapes_local(output), vec![expected]);
         }
