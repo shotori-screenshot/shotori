@@ -144,7 +144,9 @@ struct FilterPreview {
     draft: Option<crate::annotation::Shape>,
     draft_generation: u64,
     original: RasterSelection,
-    pixels: Vec<u8>,
+    // Background exports retain a snapshot. Editing stays in-place
+    // unless an export is still reading the same frame.
+    pixels: Arc<Vec<u8>>,
     image: Arc<RenderImage>,
     stroke: Option<crate::annotation::StrokePreview>,
     /// Split-plane state for a live move/handle drag (see export.rs):
@@ -1693,6 +1695,17 @@ mod tests {
         s.end("right", point(px(-50.), px(60.)));
         assert!(s.active_on("left"), "largest-intersection output wins");
         assert!(s.toolbar_bounds("left").is_some());
+    }
+
+    #[test]
+    fn background_crop_keeps_the_requested_geometry_across_later_edits() {
+        let mut s = session();
+        s.select_all();
+        let before = s.crop("left").unwrap();
+        let job = s.crop_job("left", true);
+        s.set_size("left", size(px(40.), px(40.)));
+        let result = job().unwrap();
+        assert_eq!((result.width, result.height, result.rgba), before);
     }
 
     #[test]

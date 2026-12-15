@@ -71,10 +71,19 @@ fn main() {
     // clap handles --help/--version and bad arguments.
     let args = shotori::args::Cli::parse();
 
-    // Locale pickup runs before EVERY later branch (tray, settings
-    // window, CLI subcommands, overlay) — they all return before
-    // `settings::init` would run, so the language gets its own early read.
-    shotori::i18n::init(args.no_config);
+    // Capture and export already need the full settings snapshot. Only
+    // early exits use the standalone locale loader.
+    if args.print_theme
+        || matches!(
+            args.command,
+            Some(Command::Tray | Command::Settings(_) | Command::Outputs(_))
+        )
+    {
+        shotori::i18n::init(args.no_config);
+    } else {
+        shotori::model::settings::init(&args);
+        shotori::i18n::set(shotori::model::settings::current().language());
+    }
 
     // Tray mode: a resident launcher, not a screenshot session — bail
     // out before theme init / capture. Returns when the user quits the tray.
@@ -86,6 +95,7 @@ fn main() {
     // ⓪ Theme resolution (--theme / --print-theme / XDG config file);
     // must run before any window opens. --print-theme exits inside.
     shotori::ui::theme::load::init(&args);
+    shotori::boot_mark("settings and theme ready");
 
     // ⓪" The settings window: a regular toplevel, not a capture
     // session — nothing below (settings pickup, capture, overlays)
@@ -100,10 +110,6 @@ fn main() {
     if let Some(Command::Outputs(outputs_args)) = &args.command {
         std::process::exit(shotori::commands::run_outputs(outputs_args));
     }
-
-    // ⓪''' Settings pickup (settings.toml in the config dir; --no-config
-    // skips it, like the theme). Errors are warnings, never fatal.
-    shotori::model::settings::init(&args);
 
     // ⓪' Non-overlay CLI subcommands (`full`, `ocr`, `qr`, `pin`)
     let gui_args = match &args.command {
@@ -125,6 +131,19 @@ fn main() {
     };
 
     shotori::commands::sleep_delay(gui_args.delay);
+
+    // Window snapping + focused-output hint: ask the compositor (niri / sway /
+    // Hyprland IPC) where every visible window is and which monitor holds focus.
+    // Skipped completely when `capture.window_snap` is disabled unless an
+    // explicit CLI target (`--window` / `--screen`) needs compositor IPC.
+    let window_snap_enabled = shotori::model::settings::current().capture().window_snap;
+    let target_needs_ipc = gui_args
+        .target()
+        .as_ref()
+        .is_some_and(|t| t.uses_compositor_ipc());
+    let pending_snapshot = (window_snap_enabled || target_needs_ipc)
+        .then(shotori::platform::windowsnap::SnapshotQuery::start)
+        .flatten();
 
     // ① Freeze all screens (must complete before the overlays appear)
     let caps = match capture::capture_all_outputs() {
@@ -152,25 +171,16 @@ fn main() {
     shotori::boot_mark("capture done (screencopy frozen)");
 
     // Warm the shared OCR engine once per screenshot session.
-    std::thread::Builder::new()
+    if let Err(err) = std::thread::Builder::new()
         .name("shotori-ocr-warmup".into())
         .spawn(shotori::ocr::warmup)
-        .ok();
+    {
+        eprintln!("[shotori] OCR warmup unavailable: {err}");
+    }
 
-    // Window snapping + focused-output hint: ask the compositor (niri / sway /
-    // Hyprland IPC) where every visible window is and which monitor holds focus.
-    // Skipped completely when `capture.window_snap` is disabled unless an
-    // explicit CLI target (`--window` / `--screen`) needs compositor IPC.
-    let window_snap_enabled = shotori::model::settings::current().capture().window_snap;
-    let target_needs_ipc = gui_args
-        .target()
-        .as_ref()
-        .is_some_and(|t| t.uses_compositor_ipc());
-    let snapshot = if window_snap_enabled || target_needs_ipc {
-        shotori::platform::windowsnap::query_snapshot()
-    } else {
-        None
-    };
+    shotori::boot_mark("windowsnap wait");
+    let snapshot = pending_snapshot.and_then(|query| query.finish());
+    shotori::boot_mark("windowsnap received");
     println!(
         "[shotori] window snap: {}",
         if !window_snap_enabled {

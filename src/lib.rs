@@ -116,8 +116,7 @@ pub fn boot_mark(label: &str) {
 }
 
 /// Re-exec ourselves with a subcommand, detached: the child outlives
-/// this call and this process (dropping the handle leaves it running —
-/// same pattern as the notify child). The tray uses it to launch
+/// this call and can outlive this process. The tray uses it to launch
 /// sessions; the overlay's settings button uses it to hand off to the
 /// settings window before the capture process exits.
 pub fn launch_detached(subcommand: &str) {
@@ -137,17 +136,25 @@ pub fn launch_detached_args(args: &[&str]) {
     };
     let summary = args.join(" ");
     match Command::new(exe).args(args).spawn() {
-        Ok(mut child) => {
-            // Reap in a detached thread: the tray and pin windows are resident
-            // processes, so every launched helper would otherwise pile up as a
-            // zombie when it exits.
-            std::thread::spawn(move || {
-                if let Err(e) = child.wait() {
-                    eprintln!("[shotori] reaping detached child failed: {e}");
-                }
-            });
+        Ok(child) => {
+            reap_child(child);
             println!("[shotori] launched `{summary}`");
         }
         Err(e) => eprintln!("[shotori] failed to launch `{summary}`: {e}"),
+    }
+}
+
+/// A tray or pin board can outlive many helpers. Wait without holding up
+/// the UI; on parent exit the OS adopts any children still serving data.
+pub(crate) fn reap_child(mut child: std::process::Child) {
+    if let Err(error) = std::thread::Builder::new()
+        .name("shotori-reaper".into())
+        .spawn(move || {
+            if let Err(error) = child.wait() {
+                eprintln!("[shotori] reaping child failed: {error}");
+            }
+        })
+    {
+        eprintln!("[shotori] starting child reaper failed: {error}");
     }
 }

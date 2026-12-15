@@ -111,3 +111,12 @@ tracked in [`docs/annotation-parity.md`](../annotation-parity.md):
   reuses `text_editing` gates (blocking canvas drags), live-previews valid
   positive integers, keeps the last valid preview on invalid input, and
   restores the original value if committed empty/invalid.
+
+
+## Export snapshots
+
+Overlay copy, save, pin, OCR and QR use `ScreenshotSession::crop_job`.
+Capture the selection geometry and visible marks before dispatch. A matching
+preview shares its committed pixels until the worker consumes them. Use
+`Arc::make_mut` for subsequent edits to keep in-flight exports immutable.
+Only the triggering window performs the final UI handoff.

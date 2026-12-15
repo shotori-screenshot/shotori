@@ -136,9 +136,8 @@ mod imp {
             for (offer, _) in reader.offers.drain(..) {
                 offer.destroy();
             }
-            if let Some(sel) = reader.selection.take() {
-                sel.destroy();
-            }
+            // The selection is another handle to one of the offers.
+            reader.selection = None;
             device.destroy();
         };
 
@@ -188,10 +187,7 @@ mod imp {
             .context("flushing Wayland clipboard receive request")?;
         drop(pipe_writer);
 
-        let mut bytes = Vec::new();
-        (&mut pipe_reader)
-            .take(MAX_CLIPBOARD_READ + 1)
-            .read_to_end(&mut bytes)
+        let bytes = read_offer(&mut pipe_reader, Duration::from_secs(10))
             .context("reading clipboard bytes from owner")?;
         cleanup(&mut reader, device);
         drop(conn);
@@ -218,6 +214,26 @@ mod imp {
             anyhow::ensure!(!text.trim().is_empty(), "clipboard text is blank");
             Ok(super::ClipboardData::Text(text))
         }
+    }
+
+    fn read_offer(pipe: &mut std::io::PipeReader, timeout: Duration) -> std::io::Result<Vec<u8>> {
+        let deadline = Instant::now() + timeout;
+        let mut bytes = Vec::new();
+        let mut chunk = [0; 16384];
+        while bytes.len() as u64 <= MAX_CLIPBOARD_READ {
+            wait_pipe(
+                pipe.as_fd(),
+                rustix::event::PollFlags::IN,
+                deadline.saturating_duration_since(Instant::now()),
+            )?;
+            match pipe.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => bytes.extend_from_slice(&chunk[..n]),
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(bytes)
     }
 
     #[derive(Default)]
@@ -497,25 +513,12 @@ mod imp {
         if data.is_empty() {
             anyhow::bail!("refusing to copy empty data");
         }
-        // Two failure modes with different fixes: no Wayland connection
-        // is the environment (WAYLAND_DISPLAY), a missing manager is the
-        // compositor — blaming the wrong one sends users chasing ghosts.
-        match manager_support() {
-            Some(true) => {}
-            Some(false) => anyhow::bail!(
-                "compositor does not support zwlr_data_control_manager_v1, cannot copy to clipboard"
-            ),
-            None => anyhow::bail!(
-                "cannot connect to the Wayland display (is WAYLAND_DISPLAY set?), cannot copy to clipboard"
-            ),
-        }
-
         let exe = std::env::current_exe().context("cannot locate own executable")?;
         let mut cmd = Command::new(exe);
         cmd.arg(DAEMON_ARG)
             .arg(mime) // the daemon decides what to offer based on this
             .stdin(Stdio::piped())
-            .stdout(Stdio::null());
+            .stdout(Stdio::piped());
         if offer_file_uri {
             cmd.arg(FILE_URI_ARG);
         }
@@ -525,67 +528,38 @@ mod imp {
         // fixable environment problem into an unobservable one.
         let mut child = cmd.spawn().context("failed to spawn clipboard daemon")?;
 
-        // Write then close (drop) — the daemon reads stdin to EOF, then offers.
-        // A multi-MB payload exceeding the pipe buffer is fine: the daemon is
-        // reading concurrently, no deadlock.
-        child
-            .stdin
-            .take()
-            .expect("stdin was just set to piped")
-            .write_all(data)
-            .context("failed to send data to clipboard daemon")?;
-        // Detect a daemon that dies at startup (compositor gone, no seat,
-        // manager vanished between probe and offer): without this check the
-        // user would get a "copied" notification for an empty clipboard.
-        // A healthy daemon never exits on its own (it serves until the
-        // selection is taken), so a live process after this window = success.
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        if let Some(status) = child
-            .try_wait()
-            .context("waiting for clipboard daemon startup")?
+        let result = handoff(&mut child, data);
+        if result.is_err()
+            && let Err(err) = child.kill()
         {
-            anyhow::bail!("clipboard daemon exited with {status} at startup");
+            eprintln!("[shotori] stopping failed clipboard daemon: {err}");
         }
+        crate::reap_child(child);
+        result
+    }
+
+    // stdout is a one-byte acknowledgement, never the clipboard payload.
+    // EOF means the child failed before the compositor accepted the offer.
+    fn handoff(child: &mut std::process::Child, data: &[u8]) -> anyhow::Result<()> {
+        let stdin = child.stdin.take().context("missing clipboard input pipe")?;
+        write_all_nonblock(stdin.into(), data, WRITE_STALL_TIMEOUT)
+            .context("sending clipboard data")?;
+        let mut stdout = child
+            .stdout
+            .take()
+            .context("missing clipboard status pipe")?;
+        wait_pipe(
+            stdout.as_fd(),
+            rustix::event::PollFlags::IN,
+            Duration::from_secs(5),
+        )
+        .context("waiting for clipboard daemon startup")?;
+        let mut status = [0];
+        stdout
+            .read_exact(&mut status)
+            .context("clipboard daemon exited before offering data")?;
+        anyhow::ensure!(status == [1], "invalid clipboard daemon acknowledgement");
         Ok(())
-    }
-
-    /// A quick probe for data-control support (one roundtrip, ~1ms) so that
-    /// "unsupported" becomes a human-readable error at copy time instead of
-    /// failing silently inside the daemon. `None` = cannot reach a Wayland
-    /// display at all (environment, e.g. WAYLAND_DISPLAY unset) — a
-    /// different problem from a compositor without the protocol, and the
-    /// copy-time error must not blame the compositor for it.
-    fn manager_support() -> Option<bool> {
-        let Ok(conn) = Connection::connect_to_env() else {
-            return None;
-        };
-        let mut queue = conn.new_event_queue();
-        let qh = queue.handle();
-        conn.display().get_registry(&qh, ());
-        let mut probe = Probe::default();
-        Some(queue.roundtrip(&mut probe).is_ok() && probe.manager)
-    }
-
-    #[derive(Default)]
-    struct Probe {
-        manager: bool,
-    }
-
-    impl Dispatch<wl_registry::WlRegistry, ()> for Probe {
-        fn event(
-            state: &mut Self,
-            _registry: &wl_registry::WlRegistry,
-            event: wl_registry::Event,
-            _: &(),
-            _: &Connection,
-            _: &QueueHandle<Self>,
-        ) {
-            if let wl_registry::Event::Global { interface, .. } = event
-                && interface == "zwlr_data_control_manager_v1"
-            {
-                state.manager = true;
-            }
-        }
     }
 
     // ── The daemon itself ────────────────────────────────────────────
@@ -679,7 +653,10 @@ mod imp {
         device.set_selection(Some(&source));
         app.device = Some(device);
         app.source = Some(source);
-        queue.roundtrip(&mut app)?; // make sure set_selection has been sent
+        queue.roundtrip(&mut app)?;
+        anyhow::ensure!(!app.cancelled, "clipboard offer was immediately cancelled");
+        std::io::stdout().write_all(&[1])?;
+        std::io::stdout().flush()?;
 
         while !app.cancelled {
             queue.blocking_dispatch(&mut app)?;
@@ -725,6 +702,7 @@ mod imp {
         stall_timeout: Duration,
     ) -> std::io::Result<()> {
         let mut file = std::fs::File::from(fd); // fd closed on drop
+        rustix::io::ioctl_fionbio(&file, true)?;
         while !data.is_empty() {
             match file.write(data) {
                 Ok(0) => {
@@ -738,7 +716,7 @@ mod imp {
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                    wait_writable(file.as_fd(), stall_timeout)?;
+                    wait_pipe(file.as_fd(), rustix::event::PollFlags::OUT, stall_timeout)?;
                 }
                 Err(err) => return Err(err),
             }
@@ -746,10 +724,10 @@ mod imp {
         Ok(())
     }
 
-    /// Poll `fd` until it becomes writable (or reports an error/hangup so the
-    /// subsequent `write` surfaces `EPIPE`), bounded by `stall_timeout`.
-    fn wait_writable(
+    /// Hangup is also readiness: the next I/O sees EOF or EPIPE.
+    fn wait_pipe(
         fd: std::os::fd::BorrowedFd<'_>,
+        interest: rustix::event::PollFlags,
         stall_timeout: Duration,
     ) -> std::io::Result<()> {
         let deadline = Instant::now() + stall_timeout;
@@ -758,22 +736,19 @@ mod imp {
             if remaining.is_zero() {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
-                    "clipboard receiver stalled",
+                    "clipboard pipe stalled",
                 ));
             }
             let ts = rustix::event::Timespec {
                 tv_sec: remaining.as_secs() as _,
                 tv_nsec: remaining.subsec_nanos() as _,
             };
-            let mut fds = [rustix::event::PollFd::new(
-                &fd,
-                rustix::event::PollFlags::OUT,
-            )];
+            let mut fds = [rustix::event::PollFd::new(&fd, interest)];
             match rustix::event::poll(&mut fds, Some(&ts)) {
                 Ok(0) => {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::TimedOut,
-                        "clipboard receiver stalled",
+                        "clipboard pipe stalled",
                     ));
                 }
                 Ok(_) => return Ok(()),
@@ -944,6 +919,20 @@ mod imp {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn clipboard_offer_requires_eof_and_times_out_on_stalled_owner() {
+            let (mut reader, mut writer) = std::io::pipe().unwrap();
+            writer.write_all(b"partial").unwrap();
+            let error = read_offer(&mut reader, Duration::from_millis(30)).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+            writer.write_all(b"complete").unwrap();
+            drop(writer);
+            assert_eq!(
+                read_offer(&mut reader, Duration::from_secs(1)).unwrap(),
+                b"complete"
+            );
+        }
 
         #[test]
         fn write_all_nonblock_streams_multi_buffer_payload_over_nonblocking_pipe() {

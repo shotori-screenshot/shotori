@@ -3,23 +3,62 @@
 //! its first-run model-setup dialog.
 
 use super::Overlay;
+use crate::model::session::RasterSelection;
 use crate::platform::capture::Capture;
 use gpui_kit::*;
 
 impl Overlay {
+    /// Keep the triggering window for portal teardown and restore the
+    /// shared session even if that output disappears during the crop.
+    fn with_crop(
+        &mut self,
+        marked: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Self, RasterSelection, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        if self.session.read(cx).blocked() {
+            return;
+        }
+        let session = self.session.clone();
+        let job = session.update(cx, |s, cx| {
+            if marked {
+                s.edit_annotations(|a| a.finish_polyline());
+            }
+            s.set_blocked(true);
+            cx.notify();
+            s.crop_job(&self.capture.output_name, marked)
+        });
+        let work = cx.background_spawn(async move { job() });
+        cx.spawn_in(window, async move |this, cx| {
+            let crop = work.await;
+            session.update(cx, |s, cx| {
+                s.set_blocked(false);
+                cx.notify();
+            });
+            let Some(crop) = crop else {
+                eprintln!("[shotori] empty crop, ignoring");
+                return;
+            };
+            if let Err(err) =
+                this.update_in(cx, |overlay, window, cx| done(overlay, crop, window, cx))
+            {
+                eprintln!("[shotori] crop output closed: {err}");
+            }
+        })
+        .detach();
+    }
+
     /// Enter / Ctrl+C / toolbar [Copy]: crop → PNG (fast, background) →
     /// clipboard (resident daemon) → exit. The primary exit of daily use.
     /// The encode + clipboard handoff run on the background executor so the
     /// overlay never blocks on compression or daemon startup.
-    pub(super) fn copy_selection(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.session.update(cx, |s, cx| {
-            s.edit_annotations(|a| a.finish_polyline());
-            cx.notify();
-        });
-        let Some((w, h, rgba)) = self.crop(cx) else {
-            println!("[shotori] empty selection, ignoring");
-            return;
-        };
+    pub(super) fn copy_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_crop(true, window, cx, Self::copy_crop);
+    }
+
+    fn copy_crop(&mut self, crop: RasterSelection, _: &mut Window, cx: &mut Context<Self>) {
+        let (w, h, rgba) = (crop.width, crop.height, crop.rgba);
         let name = self.capture.output_name.clone();
         let entity = cx.entity();
         cx.spawn(async move |_, cx| {
@@ -32,14 +71,11 @@ impl Overlay {
     /// (`auto_save = true`, issue #42) or stash pixels and quit the overlay so
     /// the native portal Save dialog can open without layer-shell occlusion.
     pub(super) fn save_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.session.update(cx, |s, cx| {
-            s.edit_annotations(|a| a.finish_polyline());
-            cx.notify();
-        });
-        let Some((w, h, rgba)) = self.crop(cx) else {
-            println!("[shotori] empty selection, ignoring");
-            return;
-        };
+        self.with_crop(true, window, cx, Self::save_crop);
+    }
+
+    fn save_crop(&mut self, crop: RasterSelection, window: &mut Window, cx: &mut Context<Self>) {
+        let (w, h, rgba) = (crop.width, crop.height, crop.rgba);
         let debug_save = std::env::var_os("SHOTORI_DEBUG_SAVE_PATH").is_some();
         if !debug_save && crate::model::settings::current().export().auto_save {
             if crate::model::settings::current()
@@ -154,18 +190,10 @@ impl Overlay {
     /// compositor IPC. The app stays alive on pins and exits when the
     /// last one closes — no `cx.quit()` here, unlike copy/save.
     pub(super) fn pin_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.session.update(cx, |s, cx| {
-            s.edit_annotations(|a| a.finish_polyline());
-            cx.notify();
-        });
-        let Some(crop) = self
-            .session
-            .read(cx)
-            .crop_for_pin(&self.capture.output_name)
-        else {
-            println!("[shotori] empty selection, ignoring");
-            return;
-        };
+        self.with_crop(true, window, cx, Self::pin_crop);
+    }
+
+    fn pin_crop(&mut self, crop: RasterSelection, window: &mut Window, cx: &mut Context<Self>) {
         let (w, h) = (crop.width, crop.height);
         let spec = crate::ui::pin::PinSpec::new(w, h, crop.rgba, crop.bounds);
         self.session.update(cx, |session, cx| {
@@ -175,7 +203,7 @@ impl Overlay {
         let prepared = cx.background_spawn(async move { crate::ui::pin::prepare(spec) });
         cx.spawn_in(window, async move |this, cx| {
             let prepared = prepared.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            if let Err(err) = this.update_in(cx, |this, window, cx| {
                 this.session.update(cx, |session, cx| {
                     session.set_blocked(false);
                     cx.notify();
@@ -193,7 +221,9 @@ impl Overlay {
                         );
                     }
                 }
-            });
+            }) {
+                eprintln!("[shotori] pin output closed: {err}");
+            }
         })
         .detach();
     }
@@ -202,17 +232,11 @@ impl Overlay {
     /// the very first use it opens the setup dialog (confirm → progress →
     /// cancel) instead — [`crate::ui::ocr_setup`].
     pub(super) fn ocr_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.session.read(cx).blocked() {
-            return; // dialog open or an OCR already running
-        }
-        let Some((w, h, rgba)) = self
-            .session
-            .read(cx)
-            .crop_original(&self.capture.output_name)
-        else {
-            println!("[shotori] empty selection, ignoring");
-            return;
-        };
+        self.with_crop(false, window, cx, Self::ocr_crop);
+    }
+
+    fn ocr_crop(&mut self, crop: RasterSelection, window: &mut Window, cx: &mut Context<Self>) {
+        let (w, h, rgba) = (crop.width, crop.height, crop.rgba);
         let snapshot = crate::ui::ocr_setup::Snapshot { w, h, rgba };
 
         self.session.update(cx, |s, cx| {
@@ -232,18 +256,12 @@ impl Overlay {
     /// copy decoded payload(s) to the clipboard, and notify. Every failure
     /// outcome tears the overlay down too — behind the frozen mask a failed
     /// scan leaves nothing to do, so lingering reads as a hang (issue #54).
-    pub(super) fn qr_selection(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.session.read(cx).blocked() {
-            return;
-        }
-        let Some((w, h, rgba)) = self
-            .session
-            .read(cx)
-            .crop_original(&self.capture.output_name)
-        else {
-            println!("[shotori] empty selection, ignoring");
-            return;
-        };
+    pub(super) fn qr_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_crop(false, window, cx, Self::qr_crop);
+    }
+
+    fn qr_crop(&mut self, crop: RasterSelection, _: &mut Window, cx: &mut Context<Self>) {
+        let (w, h, rgba) = (crop.width, crop.height, crop.rgba);
         self.session.update(cx, |s, cx| {
             s.edit_annotations(|a| a.finish_polyline());
             s.set_blocked(true);

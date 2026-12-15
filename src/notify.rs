@@ -267,18 +267,15 @@ fn spawn_child_with_timeout(
     if let Some(path) = open_path {
         cmd.arg(path);
     }
-    if let Err(e) = cmd
+    match cmd
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         // stderr inherited: real failures stay visible in the terminal
         .spawn()
     {
-        // Silent-by-design covers missing daemons, not a broken exec
-        // path — without this line a bad install fails invisibly.
-        eprintln!("[shotori] notify: spawn failed: {e:#}");
+        Ok(child) => crate::reap_child(child),
+        Err(e) => eprintln!("[shotori] notify: spawn failed: {e:#}"),
     }
-    // Detached: dropping the handle leaves the child running; the parent
-    // usually exits a moment later and the OS reaps it.
 }
 
 /// Child entry point: `shotori --notify <summary> <body> [image] [open path]`
@@ -396,8 +393,7 @@ fn show(
             .spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(watchdog_secs));
                 std::process::exit(0);
-            })
-            .ok();
+            })?;
         handle.wait_for_action(|action| {
             if action == "default"
                 && let Err(error) = open_target(path)

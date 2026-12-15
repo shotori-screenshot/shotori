@@ -70,6 +70,8 @@ per-compositor IPC sockets (`first env var hit wins`):
 | **Other compositors** | — | Returns `None` silently; hover/click degrades cleanly to smart-region / manual drag. |
 
 All backends return `SnapRect` in **desktop-global logical coordinates**.
+The overlay starts `SnapshotQuery` alongside screencopy. Its one-second
+startup budget starts at dispatch, including time spent freezing outputs.
 
 ### Scroll-Capture Transparency & Blur Guard (`src/platform/scroll_capture/compositor.rs`)
 
@@ -87,6 +89,9 @@ All backends return `SnapRect` in **desktop-global logical coordinates**.
   (`text/plain;charset=utf-8`) spawn `shotori --clipboard-daemon <mime> [--file-uri]`
   via `Command::new(current_exe())` (never `fork()` inside a
   multithreaded GPUI/Vulkan process) and pipe bytes over `stdin`.
+  The daemon acknowledges on stdout after the selection roundtrip.
+  Clipboard and notification children use `crate::reap_child` so resident
+  pin windows can collect them without blocking the UI.
 - When `[export] clipboard_file_uri = true` (opt-in, default `false`),
   `copy_image` passes `--file-uri` so the daemon also writes the PNG to
   a private `0600` file under `$XDG_RUNTIME_DIR/shotori/clipboard/`
@@ -99,7 +104,7 @@ All backends return `SnapRect` in **desktop-global logical coordinates**.
   pipe fd, so bare `write_all` fails with `EAGAIN` after the first
   64 KiB pipe buffer and truncates large PNG pastes.
 - `read_clipboard` reads `image/*` or UTF-8 `text/plain*` offers via
-  `zwlr_data_control_device_v1` + `std::io::pipe` (capped at `128 MiB`) to
+  `zwlr_data_control_device_v1` + `std::io::pipe` (capped at `128 MiB` and 10 s) to
   power `shotori pin --clipboard` and `Ctrl+V` paste-as-pin.
 - Error reporting distinguishes missing `WAYLAND_DISPLAY` from a
   compositor lacking `zwlr_data_control_manager_v1`.
