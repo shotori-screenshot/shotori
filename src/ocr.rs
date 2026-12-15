@@ -770,9 +770,7 @@ fn engine() -> anyhow::Result<MutexGuard<'static, rapidocr_core::RapidOcr>> {
     let eng = init_engine()?;
     // Race backstop: a concurrent initializer may have set ENG first — ours
     // gets dropped, theirs is used (the two engines are equivalent)
-    let _ = ENG.set(eng);
-    ENG.get()
-        .context("OCR engine vanished after init")?
+    ENG.get_or_init(|| eng)
         .lock()
         .map_err(|_| anyhow::anyhow!("OCR engine lock poisoned"))
 }

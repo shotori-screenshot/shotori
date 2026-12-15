@@ -584,8 +584,15 @@ fn cleanup_old_previews(dir: &std::path::Path) {
             || name.starts_with("clipboard-")
             || name.starts_with("ocr-")
             || name.starts_with("qr-");
-        if stale && is_cache_entry {
-            let _ = std::fs::remove_file(&path);
+        if stale
+            && is_cache_entry
+            && let Err(error) = std::fs::remove_file(&path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!(
+                "[shotori] could not remove stale preview {}: {error}",
+                path.display()
+            );
         }
     }
 }
