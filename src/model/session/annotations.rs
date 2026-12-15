@@ -123,7 +123,7 @@ impl ScreenshotSession {
         {
             return false;
         }
-        let p = local + self.screen(name).bounds().origin;
+        let p = local + self.screen_origin(name);
         self.finish_nudge();
         self.annotations.straighten_curved_handle(p)
     }
@@ -195,7 +195,7 @@ impl ScreenshotSession {
             return None;
         }
         let bounds = self.selection.bounds()?;
-        let origin = local + self.screen(output).bounds().origin;
+        let origin = local + self.screen_origin(output);
         if !bounds.contains(&origin) {
             return None;
         }
@@ -223,7 +223,7 @@ impl ScreenshotSession {
         if !self.annotations.parks_click_select() || self.selection.bounds().is_none() {
             return None;
         }
-        let origin = self.screen(name).bounds().origin;
+        let origin = self.screen_origin(name);
         let p = local + origin;
         let ix = self.annotations.hit_test(p)?;
         let shape = self.annotations.committed().get(ix)?;
@@ -285,7 +285,7 @@ impl ScreenshotSession {
         self.finish_nudge();
         self.pointer_global = Some(self.to_global(name, local));
         if let Some(selection) = self.selection.bounds() {
-            let p = local + self.screen(name).bounds().origin;
+            let p = local + self.screen_origin(name);
             // a handle of the SELECTED shape grabs first (phase C);
             // the handles sit on the shape's body, so this must run
             // before the shape hit-test parks a click. A multi-selection
@@ -376,10 +376,7 @@ impl ScreenshotSession {
         // A finalized selection is editable in place: an edge/corner
         // band grabs a resize handle, the interior starts a move. A
         // press outside waits for a deliberate drag before reselecting.
-        if self
-            .selection
-            .begin_edit(local + self.screen(name).bounds().origin)
-        {
+        if self.selection.begin_edit(local + self.screen_origin(name)) {
             if let Some(before) = before {
                 self.selection_gesture = Some(super::editing::SelectionGesture::Edit(before));
             }
@@ -443,7 +440,7 @@ impl ScreenshotSession {
             || self.pending_click.is_some()
         {
             if let Some(selection) = self.selection.bounds() {
-                let p = local + self.screen(name).bounds().origin;
+                let p = local + self.screen_origin(name);
                 // handle grab wins over everything: handles only exist
                 // for the selected shape, and catching one must not
                 // fall through to selecting/drawing on the body
@@ -551,7 +548,7 @@ impl ScreenshotSession {
                 return false;
             };
             self.selection
-                .edit_to(local + self.screen(name).bounds().origin, desktop)
+                .edit_to(local + self.screen_origin(name), desktop)
         } else {
             self.drag_to(name, local)
         }
@@ -769,7 +766,7 @@ impl ScreenshotSession {
     }
 
     pub(crate) fn local_annotations(&self, name: &str) -> Vec<crate::annotation::Shape> {
-        let origin = self.screen(name).bounds().origin;
+        let origin = self.screen_origin(name);
         self.annotations
             .visible()
             .cloned()
@@ -787,7 +784,7 @@ impl ScreenshotSession {
     /// the whole crop to the atlas on every pointer move, and that
     /// per-frame cost is what broke strokes into visible dots.
     pub(crate) fn local_draft(&self, name: &str) -> Option<crate::annotation::Shape> {
-        let origin = self.screen(name).bounds().origin;
+        let origin = self.screen_origin(name);
         let mut shape = self.annotations.draft_shape()?.clone();
         if !shape.is_freehand() || self.annotations.composite_draft() {
             return None;
@@ -799,7 +796,7 @@ impl ScreenshotSession {
     /// Immediate source geometry; independent of background preview jobs.
     pub(crate) fn local_lens_draft_outline(&self, name: &str) -> Option<crate::annotation::Shape> {
         let mut shape = self.annotations.draft_shape()?.lens_source_outline()?;
-        shape.translate(-self.screen(name).bounds().origin);
+        shape.translate(-self.screen_origin(name));
         Some(shape)
     }
 
@@ -808,7 +805,7 @@ impl ScreenshotSession {
     /// Selection order is preserved, so the PRIMARY (the one that owns
     /// handle dots and size/number edits) is the last element.
     pub(crate) fn selected_shapes_local(&self, name: &str) -> Vec<crate::annotation::Shape> {
-        let origin = self.screen(name).bounds().origin;
+        let origin = self.screen_origin(name);
         self.annotations
             .selected_shapes()
             .into_iter()
@@ -825,7 +822,7 @@ impl ScreenshotSession {
     /// another output — each overlay paints only what it froze.
     pub(crate) fn marquee_bounds_local(&self, name: &str) -> Option<Bounds<Pixels>> {
         let marquee = self.marquee.as_ref()?;
-        let screen = self.screen(name).bounds();
+        let screen = self.screen_bounds(name)?;
         let rect = global_rect(marquee.start, marquee.current);
         // clip to this output: a marquee dragged across monitors keeps
         // the band it actually covers here instead of vanishing
@@ -883,7 +880,7 @@ impl ScreenshotSession {
 
     pub(crate) fn annotation_hover_bounds(&self, name: &str) -> Option<[Point<Pixels>; 4]> {
         let ix = self.hovered_annotation()?;
-        let origin = self.screen(name).bounds().origin;
+        let origin = self.screen_origin(name);
         Some(
             self.annotations
                 .shape(ix)?
@@ -917,7 +914,7 @@ impl ScreenshotSession {
             return None;
         }
         let global = self.pointer_global?;
-        let screen = self.screen(name).bounds();
+        let screen = self.screen_bounds(name)?;
         if !screen.contains(&global) {
             return None;
         }
@@ -945,7 +942,7 @@ impl ScreenshotSession {
     /// froze, so the loupe renders on the output that owns the focus.
     pub(crate) fn local_loupe(&self, name: &str) -> Option<Loupe> {
         let mut loupe = self.loupe()?;
-        let screen = self.screen(name).bounds();
+        let screen = self.screen_bounds(name)?;
         if !screen.contains(&loupe.focus) {
             return None;
         }

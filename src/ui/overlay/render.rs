@@ -955,7 +955,10 @@ fn pointer_event_sink(input_view: WeakEntity<Overlay>) -> impl IntoElement {
                 {
                     return;
                 }
-                let _ = view.update(cx, |this, cx| {
+                let Some(view) = view.upgrade() else {
+                    return;
+                };
+                view.update(cx, |this, cx| {
                     // Why window-level and not an element handler: after a
                     // cross-screen release the compositor may keep pointer
                     // focus on the PRESS window while the pointer sits over
@@ -1091,7 +1094,10 @@ fn pointer_event_sink(input_view: WeakEntity<Overlay>) -> impl IntoElement {
                 if phase != DispatchPhase::Bubble || GlobalState::is_in_deferred_context(cx) {
                     return;
                 }
-                let _ = view.update(cx, |this, cx| {
+                let Some(view) = view.upgrade() else {
+                    return;
+                };
+                view.update(cx, |this, cx| {
                     // Apply the event to the session FIRST — state and the
                     // tracked pointer position both current — THEN derive
                     // the cursor. Deriving first would compute the
@@ -1139,7 +1145,10 @@ fn pointer_event_sink(input_view: WeakEntity<Overlay>) -> impl IntoElement {
                 {
                     return;
                 }
-                let _ = input_view.update(cx, |this, cx| {
+                let Some(input_view) = input_view.upgrade() else {
+                    return;
+                };
+                input_view.update(cx, |this, cx| {
                     this.session.update(cx, |s, cx| {
                         if s.toolbar_drag_active() {
                             s.toolbar_drag_end();

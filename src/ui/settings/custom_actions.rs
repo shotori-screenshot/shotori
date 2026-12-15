@@ -1064,7 +1064,10 @@ impl SettingsWindow {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(1600))
                 .await;
-            let _ = this.update(cx, |view, cx| {
+            let Some(this) = this.upgrade() else {
+                return;
+            };
+            this.update(cx, |view, cx| {
                 view.custom_actions_page.reload_flash = false;
                 cx.notify();
             });

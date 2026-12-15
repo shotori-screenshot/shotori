@@ -35,6 +35,7 @@ pub fn sleep_delay(delay: f32) {
 /// Failure modes when resolving a [`SelectionTarget`] against captured screens.
 #[derive(Debug, PartialEq)]
 pub enum TargetError {
+    NoOutputs,
     UnknownOutput {
         requested: String,
         available: Vec<String>,
@@ -49,6 +50,7 @@ pub enum TargetError {
 impl fmt::Display for TargetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NoOutputs => write!(f, "no outputs available"),
             Self::UnknownOutput {
                 requested,
                 available,
@@ -93,7 +95,10 @@ pub fn apply_target(
     match target {
         SelectionTarget::AllScreens => {
             session.select_all_on(snapshot.focused_output.as_deref());
-            Ok(())
+            session
+                .active_output_name()
+                .map(|_| ())
+                .ok_or(TargetError::NoOutputs)
         }
         SelectionTarget::FocusedScreen => {
             if let Some(focused) = snapshot.focused_output.as_deref()
@@ -113,7 +118,7 @@ pub fn apply_target(
             {
                 return Ok(());
             }
-            Ok(())
+            Err(TargetError::NoOutputs)
         }
         SelectionTarget::Output(name) => {
             if session.select_output(name) {
@@ -181,7 +186,6 @@ pub fn run_full(args: &FullArgs) -> i32 {
             return 1;
         }
     };
-    let fallback_host = caps[0].output_name.clone();
     let mut session = ScreenshotSession::new(
         caps.into_iter().map(Arc::new).collect(),
         snapshot.rects.clone(),
@@ -190,11 +194,10 @@ pub fn run_full(args: &FullArgs) -> i32 {
         eprintln!("[shotori] {err}");
         return 1;
     }
-    let host = session
+    let Some((w, h, rgba)) = session
         .active_output_name()
-        .unwrap_or(&fallback_host)
-        .to_owned();
-    let Some((w, h, rgba)) = session.crop_original(&host) else {
+        .and_then(|host| session.crop_original(host))
+    else {
         eprintln!("[shotori] capture produced an empty region");
         return 1;
     };
@@ -321,7 +324,6 @@ fn load_or_capture_rgba(
         eprintln!("[shotori] capture failed: {e:#}");
         1
     })?;
-    let fallback_host = caps[0].output_name.clone();
     let mut session = ScreenshotSession::new(
         caps.into_iter().map(Arc::new).collect(),
         snapshot.rects.clone(),
@@ -330,11 +332,10 @@ fn load_or_capture_rgba(
         eprintln!("[shotori] {err}");
         return Err(1);
     }
-    let host = session
+    let Some(crop) = session
         .active_output_name()
-        .unwrap_or(&fallback_host)
-        .to_owned();
-    let Some(crop) = session.crop_original(&host) else {
+        .and_then(|host| session.crop_original(host))
+    else {
         eprintln!("[shotori] {cmd}: capture produced an empty region");
         return Err(1);
     };
@@ -636,11 +637,12 @@ fn select_target_output_info<'a>(
             .into()
         })
     } else {
+        let first = infos.first().ok_or(TargetError::NoOutputs)?;
         let focused = windowsnap::query_snapshot().and_then(|s| s.focused_output);
         Ok(focused
             .as_deref()
             .and_then(|name| infos.iter().find(|o| o.name == name))
-            .unwrap_or(&infos[0]))
+            .unwrap_or(first))
     }
 }
 
@@ -718,16 +720,12 @@ fn build_pin_payload(args: &PinArgs) -> anyhow::Result<(crate::ui::pin::PinSpec,
         CompositorSnapshot::default()
     };
     let caps = capture::capture_all_outputs()?;
-    let fallback_host = caps[0].output_name.clone();
     let arc_caps: Vec<Arc<Capture>> = caps.into_iter().map(Arc::new).collect();
     let mut session = ScreenshotSession::new(arc_caps.clone(), snapshot.rects.clone());
     apply_target(&mut session, &target, &snapshot)?;
-    let host = session
-        .active_output_name()
-        .unwrap_or(&fallback_host)
-        .to_owned();
     let mut crop = session
-        .crop_for_pin(&host)
+        .active_output_name()
+        .and_then(|host| session.crop_for_pin(host))
         .context("capture produced an empty pin crop")?;
     if let Some(at) = args.at {
         crop.bounds.origin = point(px(at.x), px(at.y));
@@ -936,6 +934,18 @@ mod tests {
             vec![screen("DP-1", (0, 0), 1.), screen("eDP-1", (200, 0), 2.)],
             Vec::new(),
         )
+    }
+
+    #[test]
+    fn empty_output_sets_are_not_valid_capture_targets() {
+        let mut session = ScreenshotSession::new(vec![], vec![]);
+        for target in [SelectionTarget::AllScreens, SelectionTarget::FocusedScreen] {
+            assert_eq!(
+                apply_target(&mut session, &target, &CompositorSnapshot::default()),
+                Err(TargetError::NoOutputs)
+            );
+        }
+        assert!(super::select_target_output_info(&[], None).is_err());
     }
 
     #[test]

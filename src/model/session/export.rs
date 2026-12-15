@@ -109,7 +109,7 @@ impl ScreenshotSession {
         }
         let selection = self.selection.bounds()?;
         let committed = self.annotations.committed();
-        let screen_origin = self.screen(output).bounds().origin;
+        let screen_origin = self.screen_origin(output);
 
         let project = |cache: &DragOverlayCache| -> Option<DragPreviewPlanes> {
             let anchor_shape = committed.get(cache.anchor_ix)?;
@@ -419,10 +419,12 @@ impl ScreenshotSession {
             // Reusing the frozen crop needs no output handles at all. A
             // cache miss snapshots only capture geometry and shared pixels.
             let cache = cache.filter(|cached| cached.selection == selection);
-            let source = cache.is_none().then(|| {
-                let selected = selection.unwrap_or_else(|| self.screen(output).bounds());
-                (self.screens.clone(), selected)
-            });
+            let source = if cache.is_none() {
+                let selected = selection.or_else(|| self.screen_bounds(output))?;
+                Some((self.screens.clone(), selected))
+            } else {
+                None
+            };
             let annotations = self.annotations.render_snapshot();
             let output = output.to_owned();
             self.preview_busy = true;
@@ -532,7 +534,7 @@ impl ScreenshotSession {
     }
 
     fn local_preview_bounds(&self, output: &str, mut bounds: Bounds<Pixels>) -> Bounds<Pixels> {
-        bounds.origin -= self.screen(output).bounds().origin;
+        bounds.origin -= self.screen_origin(output);
         bounds
     }
 
@@ -665,14 +667,14 @@ impl ScreenshotSession {
         let selected = self
             .selection
             .bounds()
-            .unwrap_or_else(|| self.screen(output).bounds());
+            .or_else(|| self.screen_bounds(output));
         let screens = self.screens.clone();
         let annotations = (marked && cached.is_none()).then(|| self.annotations.render_snapshot());
         move || {
             if let Some(cached) = cached {
                 return Some(cached());
             }
-            let mut raster = crop_pixels(&screens, selected)?;
+            let mut raster = crop_pixels(&screens, selected?)?;
             if let Some(annotations) = annotations {
                 annotations.rasterize(
                     &mut raster.rgba,
@@ -698,7 +700,7 @@ impl ScreenshotSession {
         let selected = self
             .selection
             .bounds()
-            .unwrap_or_else(|| self.screen(fallback_output).bounds());
+            .or_else(|| self.screen_bounds(fallback_output))?;
         let mut raster = crop_pixels(&self.screens, selected)?;
         if marked {
             let (w, h, origin, scale) = (

@@ -493,15 +493,6 @@ impl Theme {
     }
 
     #[cfg(test)]
-    pub(crate) fn accent_text(&self) -> u32 {
-        if contrast(0xFFFFFFFF, self.accent) >= 4.5 {
-            0xFFFFFFFF
-        } else {
-            0x000000FF
-        }
-    }
-
-    #[cfg(test)]
     pub(crate) fn selected_text(&self) -> u32 {
         if contrast(self.accent, self.toolbar_selected) >= 4.5 {
             self.accent
@@ -549,15 +540,16 @@ impl Theme {
         alpha(self.toolbar_hover, 0xD8)
     }
 
-    /// Foreground ink over solid `accent` fills in Capsule style: uses crisp
-    /// white across saturated dark/mid accents (including `#0A84FF` /
-    /// `#007AFF` blue where APCA favors white even though WCAG 2.1 ratio is
-    /// ~3.8–4.4), switching to near-black only on genuinely bright pastels.
+    /// Preserve the Capsule inks where they meet 4.5:1. Near the
+    /// crossover neither white nor charcoal suffices, but black does.
     pub(crate) fn capsule_on_accent(&self) -> u32 {
-        if luminance(self.accent) < 0.36 {
+        let bg = luminance(self.accent);
+        if contrast_ratio(1., bg) >= 4.5 {
             0xFFFFFFFF
-        } else {
+        } else if contrast_ratio(luminance(0x1D1D1FFF), bg) >= 4.5 {
             0x1D1D1FFF
+        } else {
+            0x000000FF
         }
     }
 }
@@ -827,7 +819,10 @@ fn luminance(color: u32) -> f32 {
 
 #[cfg(test)]
 fn contrast(a: u32, b: u32) -> f32 {
-    let (a, b) = (luminance(a), luminance(b));
+    contrast_ratio(luminance(a), luminance(b))
+}
+
+fn contrast_ratio(a: f32, b: f32) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
@@ -923,11 +918,14 @@ mod tests {
     #[test]
     fn custom_accents_keep_all_control_text_readable() {
         for mut theme in [Theme::dark(), Theme::light(), Theme::high_contrast()] {
-            for accent in [0xFFFFFFFF, 0x000000FF, 0xFF6A00FF, 0x00FF00FF, 0x202028FF] {
+            for accent in [
+                0xFFFFFFFF, 0x000000FF, 0xFF6A00FF, 0x00FF00FF, 0x202028FF, 0x0A84FFFF, 0x808080FF,
+                0x777777FF,
+            ] {
                 theme.accent = accent;
                 theme.adapt_accent();
                 assert!(contrast(theme.selected_text(), theme.toolbar_selected) >= 4.5);
-                assert!(contrast(theme.accent_text(), theme.accent) >= 4.5);
+                assert!(contrast(theme.capsule_on_accent(), theme.accent) >= 4.5);
                 assert!(contrast(theme.toolbar_text, theme.toolbar_bg) >= 4.5);
                 assert!(contrast(theme.toolbar_text, theme.toolbar_hover) >= 4.5);
             }

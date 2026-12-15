@@ -23,7 +23,7 @@ use gpui_kit::{Bounds, Pixels};
 use serde::Deserialize;
 
 use crate::model::export;
-use crate::model::settings::{CustomAction, CustomActionInput, CustomActionOutput, ExportFormat};
+use crate::model::settings::{CustomAction, CustomActionInput, CustomActionOutput};
 
 /// Upper bound on captured stdout bytes (64 MiB — plenty for a 4K PNG).
 const MAX_STDOUT_BYTES: usize = 64 * 1024 * 1024;
@@ -239,16 +239,18 @@ fn run_process(action: &CustomAction, payload: &ActionPayload) -> anyhow::Result
 
     // Drain stdin, stdout, and stderr on helper threads so large payloads
     // never deadlock on full OS pipe buffers.
-    let stdin_handle = stdin_bytes.and_then(|bytes| {
-        child.stdin.take().map(|mut pipe| {
-            std::thread::spawn(move || {
-                if let Err(error) = pipe.write_all(&bytes)
-                    && error.kind() != std::io::ErrorKind::BrokenPipe
-                {
-                    eprintln!("[shotori] custom action input failed: {error}");
+    let stdin_handle = stdin_bytes.map(|bytes| {
+        let pipe = child.stdin.take();
+        std::thread::spawn(move || {
+            let mut pipe = pipe.context("missing custom action stdin")?;
+            match pipe.write_all(&bytes) {
+                // OCR actions can consume SHOTORI_TEXT_PATH instead of stdin.
+                Err(e) if text_path_env.is_some() && e.kind() == std::io::ErrorKind::BrokenPipe => {
+                    eprintln!("[shotori] OCR action closed stdin early: {e}");
+                    Ok(())
                 }
-                drop(pipe);
-            })
+                result => result.context("writing custom action stdin"),
+            }
         })
     });
     let stdout_handle = child
@@ -265,17 +267,12 @@ fn run_process(action: &CustomAction, payload: &ActionPayload) -> anyhow::Result
     // Joining them there could block on an escaped descendant's pipe.
     let status = crate::platform::process::wait_group(child, timeout)?;
 
-    if let Some(h) = stdin_handle {
-        drop(h.join());
-    }
+    // Prefer the command's diagnostic if it rejected the input and exited.
+    let input = stdin_handle.map(join_pipe).transpose();
     let stdout = stdout_handle
-        .and_then(|h| h.join().ok())
-        .transpose()?
-        .unwrap_or_default();
-    let stderr = stderr_handle
-        .and_then(|h| h.join().ok())
-        .transpose()?
-        .unwrap_or_default();
+        .context("missing custom action stdout")
+        .and_then(join_pipe);
+    let stderr = join_pipe(stderr_handle.context("missing custom action stderr")?)?;
 
     if !status.success() {
         let stderr_text = String::from_utf8_lossy(&stderr);
@@ -287,7 +284,14 @@ fn run_process(action: &CustomAction, payload: &ActionPayload) -> anyhow::Result
         }
     }
 
-    Ok(CommandOutput { stdout })
+    input?;
+    Ok(CommandOutput { stdout: stdout? })
+}
+
+fn join_pipe<T>(handle: std::thread::JoinHandle<anyhow::Result<T>>) -> anyhow::Result<T> {
+    handle
+        .join()
+        .map_err(|_| anyhow::anyhow!("custom action pipe worker panicked"))?
 }
 
 fn read_bounded<R: Read>(mut reader: R, cap: usize) -> anyhow::Result<Vec<u8>> {
@@ -470,10 +474,6 @@ fn apply_json_response(action: &CustomAction, resp: JsonResponse) -> anyhow::Res
     Ok(pin_outcome.unwrap_or(ActionOutcome::Done))
 }
 
-/// Extension helper to keep format naming consistent with `[export] format`.
-#[allow(dead_code)]
-fn _assert_export_format(_: ExportFormat) {}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -540,6 +540,35 @@ mod tests {
             !std::path::Path::new(parts[0]).exists(),
             "temporary image file must be cleaned up after action finishes"
         );
+    }
+
+    #[test]
+    fn early_exit_cannot_silently_truncate_image_input() {
+        let mut payload = synthetic_payload();
+        payload.width = 768;
+        payload.height = 768;
+        // Incompressible input larger than a pipe even with PNG filtering.
+        let mut seed = 17u32;
+        payload.rgba = (0..768 * 768 * 4)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed >> 24) as u8
+            })
+            .collect();
+        for (command, reason) in [
+            ("exit 0", "writing custom action stdin"),
+            ("echo rejected >&2; exit 1", "rejected"),
+        ] {
+            let action = test_action(
+                command,
+                CustomActionInput::Stdin,
+                CustomActionOutput::Ignore,
+            );
+            let error = run_process(&action, &payload)
+                .err()
+                .expect("expected failure");
+            assert!(error.to_string().contains(reason), "{error:#}");
+        }
     }
 
     #[test]

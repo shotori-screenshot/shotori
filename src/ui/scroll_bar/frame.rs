@@ -548,7 +548,10 @@ fn pointer_sink(weak: gpui_kit::WeakEntity<FrameView>, output: Size<Pixels>) -> 
                 if phase != DispatchPhase::Bubble {
                     return;
                 }
-                let _ = sink.update(cx, |this, cx| {
+                let Some(sink) = sink.upgrade() else {
+                    return;
+                };
+                sink.update(cx, |this, cx| {
                     let Some((start, origin)) = this.drag else {
                         return;
                     };
@@ -570,7 +573,10 @@ fn pointer_sink(weak: gpui_kit::WeakEntity<FrameView>, output: Size<Pixels>) -> 
                 if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
                     return;
                 }
-                let _ = sink.update(cx, |this, cx| {
+                let Some(sink) = sink.upgrade() else {
+                    return;
+                };
+                sink.update(cx, |this, cx| {
                     if this.drag.take().is_some() {
                         cx.notify();
                     }

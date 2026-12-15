@@ -356,13 +356,15 @@ impl Overlay {
                     // Not inside this window's action handler, so the
                     // handle update works here (the no-op trap only hits
                     // action handlers)
-                    let _ = window_handle.update(cx, |_, window, cx| {
+                    if let Err(error) = window_handle.update(cx, |_, window, cx| {
                         exit_into_background_ocr(snapshot, &capture, window, cx);
-                    });
+                    }) {
+                        eprintln!("[shotori] could not start OCR: {error}");
+                    }
                 }
             } else {
                 let err = progress.error();
-                let _ = window_handle.update(cx, |_, window, cx| {
+                if let Err(error) = window_handle.update(cx, |_, window, cx| {
                     entity.update(cx, |this, cx| {
                         if let Some(setup) = this.ocr_setup.as_mut()
                             && setup.owns_download(&progress)
@@ -372,7 +374,9 @@ impl Overlay {
                             cx.notify();
                         }
                     });
-                });
+                }) {
+                    eprintln!("[shotori] could not show OCR download error: {error}");
+                }
             }
         })
         .detach();
@@ -477,9 +481,7 @@ impl Overlay {
                             .spawn(async move { crate::ui::pin::prepare(spec) })
                             .await;
                         cx.update(|cx| {
-                            if let Some(osd) = osd {
-                                let _ = osd.update(cx, |_, window, _| window.remove_window());
-                            }
+                            close_osd(osd, cx);
                             match prepared.and_then(|p| crate::ui::pin::open(p, cx)) {
                                 Ok(()) => {
                                     cx.set_quit_mode(gpui_kit::QuitMode::LastWindowClosed);
@@ -495,20 +497,14 @@ impl Overlay {
                             }
                         });
                     }
-                    crate::custom_action::ActionOutcome::Failed { title, reason } => {
-                        crate::notify::send(&title, &reason);
+                    outcome => {
+                        if let crate::custom_action::ActionOutcome::Failed { title, reason } =
+                            outcome
+                        {
+                            crate::notify::send(&title, &reason);
+                        }
                         cx.update(|cx| {
-                            if let Some(osd) = osd {
-                                let _ = osd.update(cx, |_, window, _| window.remove_window());
-                            }
-                            quit_after_osd_flush(cx);
-                        });
-                    }
-                    crate::custom_action::ActionOutcome::Done => {
-                        cx.update(|cx| {
-                            if let Some(osd) = osd {
-                                let _ = osd.update(cx, |_, window, _| window.remove_window());
-                            }
+                            close_osd(osd, cx);
                             quit_after_osd_flush(cx);
                         });
                     }
@@ -530,7 +526,7 @@ impl Overlay {
                         .background_executor()
                         .spawn(async move { crate::ui::pin::prepare(spec) })
                         .await;
-                    let _ = this.update_in(cx, |_, window, cx| {
+                    if let Err(error) = this.update_in(cx, |_, window, cx| {
                         match prepared.and_then(|p| crate::ui::pin::open(p, cx)) {
                             Ok(()) => crate::save_dialog::close_overlays(window, cx),
                             Err(error) => {
@@ -541,7 +537,9 @@ impl Overlay {
                                 );
                             }
                         }
-                    });
+                    }) {
+                        eprintln!("[shotori] could not open custom action pin: {error}");
+                    }
                 }
                 crate::custom_action::ActionOutcome::Failed { title, reason } => {
                     crate::notify::send(&title, &reason);
@@ -553,6 +551,15 @@ impl Overlay {
     }
 }
 
+fn close_osd(osd: Option<AnyWindowHandle>, cx: &mut App) {
+    if let Some(osd) = osd
+        && let Err(error) = osd.update(cx, |_, window, _| window.remove_window())
+    {
+        eprintln!("[shotori] could not close progress window: {error}");
+    }
+}
+
+// Give the compositor a chance to receive the OSD destroy before exiting.
 fn quit_after_osd_flush(cx: &mut App) {
     cx.spawn(async move |cx| {
         cx.background_executor()
@@ -746,19 +753,8 @@ fn exit_into_background_ocr(
     cx.spawn(async move |cx| {
         work.await;
         cx.update(|cx| {
-            if let Some(osd) = osd {
-                let _ = osd.update(cx, |_, window, _| window.remove_window());
-            }
-            // The usual flush lag (quit_after_close's measured details):
-            // the compositor learns of the OSD's destroy only when the
-            // loop pumps, so quit waits a beat
-            cx.spawn(async move |cx| {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(150))
-                    .await;
-                cx.update(|cx| cx.quit());
-            })
-            .detach();
+            close_osd(osd, cx);
+            quit_after_osd_flush(cx);
         });
     })
     .detach();

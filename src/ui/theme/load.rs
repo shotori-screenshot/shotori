@@ -321,12 +321,24 @@ pub fn built_in(name: &str) -> Result<Theme, String> {
     })
 }
 
+fn validate_opacity(value: f32) -> Result<(), String> {
+    if (0.0..=1.0).contains(&value) {
+        Ok(())
+    } else {
+        Err("dim_opacity must be between 0 and 1".into())
+    }
+}
+
 fn apply(theme: &mut Theme, file: &ThemeFile) -> Vec<String> {
     let mut errors = Vec::new();
+    let mut accent_applied = false;
     for key in ColorKey::ALL {
         if let Some(value) = file.color(key) {
             match hex(value) {
-                Ok(color) => key.set(theme, color),
+                Ok(color) => {
+                    key.set(theme, color);
+                    accent_applied |= key == ColorKey::Accent;
+                }
                 Err(e) => errors.push(format!("{}: {e}", key.key())),
             }
         }
@@ -335,14 +347,13 @@ fn apply(theme: &mut Theme, file: &ThemeFile) -> Vec<String> {
     // single-knob behavior) unless pin_border is set explicitly, and
     // recolors toolbar_selected unless that was set explicitly — an
     // explicit override always wins over the derivation.
-    if file.accent.is_some() && file.pin_border.is_none() {
+    if accent_applied && file.pin_border.is_none() {
         theme.pin_border = (theme.accent & 0xffffff00) | 0x99;
     }
     if let Some(value) = file.dim_opacity {
-        if (0.0..=1.0).contains(&value) {
-            theme.dim_opacity = value;
-        } else {
-            errors.push("dim_opacity must be between 0 and 1".into());
+        match validate_opacity(value) {
+            Ok(()) => theme.dim_opacity = value,
+            Err(error) => errors.push(error),
         }
     }
     // annotation_colors: deprecated, parsed for compatibility and
@@ -447,7 +458,17 @@ pub fn load_editable(path: Option<&Path>) -> (ThemeFile, Vec<String>) {
     match path {
         Some(path) if !path.exists() => (ThemeFile::default(), Vec::new()),
         Some(path) => match load_file(path) {
-            Ok(file) => (file, Vec::new()),
+            Ok(mut file) => {
+                // Keep the slider and the working copy in sync. A bad
+                // override would otherwise block every unrelated edit.
+                if let Some(value) = file.dim_opacity
+                    && let Err(error) = validate_opacity(value)
+                {
+                    file.dim_opacity = None;
+                    return (file, vec![error]);
+                }
+                (file, Vec::new())
+            }
             Err(error) => (ThemeFile::default(), vec![error]),
         },
         None => (ThemeFile::default(), Vec::new()),
@@ -470,6 +491,7 @@ pub fn save(path: &Path, file: &ThemeFile) -> Result<(), String> {
         }
     }
     if let Some(opacity) = file.dim_opacity {
+        validate_opacity(opacity)?;
         table.insert("dim_opacity".into(), toml::Value::Float(opacity as f64));
     }
     if file.follow_system {
@@ -556,7 +578,13 @@ pub fn init(args: &crate::args::Cli) {
         eprintln!("[shotori] theme: {error}");
     }
     if args.print_theme {
-        print_theme(&file, &source);
+        // A reader such as head may legitimately close the pipe early.
+        if let Err(error) = print_theme(&file, &source, &mut std::io::stdout().lock())
+            && error.kind() != std::io::ErrorKind::BrokenPipe
+        {
+            eprintln!("[shotori] could not print theme: {error}");
+            std::process::exit(1);
+        }
         std::process::exit(i32::from(!errors.is_empty()));
     }
 }
@@ -564,56 +592,63 @@ pub fn init(args: &crate::args::Cli) {
 /// `--print-theme` output: source line, then one block per palette —
 /// the fixed palette, or both halves of the follow pair under their
 /// `[light appearance]` / `[dark appearance]` headings.
-fn print_theme(file: &ThemeFile, source: &Source) {
-    use std::io::Write;
-    // writeln + ignore errors: piping into `head` must not panic on the
-    // broken pipe, a truncated dump is the expected outcome there
-    let mut out = std::io::stdout().lock();
+fn print_theme(
+    file: &ThemeFile,
+    source: &Source,
+    out: &mut impl std::io::Write,
+) -> std::io::Result<()> {
     let src = match source {
         Source::Default => "default (shotori-dark)".to_string(),
         Source::BuiltIn(n) => format!("built-in {n}"),
         Source::File(p) => p.display().to_string(),
     };
-    let _ = writeln!(out, "shotori theme — source: {src}");
+    writeln!(out, "shotori theme — source: {src}")?;
     if file.follow_system {
-        let _ = writeln!(
+        writeln!(
             out,
             "follow_system = true; both halves of the pair are shown below"
-        );
+        )?;
         for half in [Half::Light, Half::Dark] {
-            let _ = writeln!(out, "[{} appearance]", half.key());
-            print_palette(&file.palette_for(half).0, &mut out);
+            writeln!(out, "[{} appearance]", half.key())?;
+            print_palette(&file.palette_for(half).0, out)?;
         }
     } else {
-        print_palette(&file.palette().0, &mut out);
+        print_palette(&file.palette().0, out)?;
     }
+    Ok(())
 }
 
-fn print_palette(theme: &Theme, out: &mut std::io::StdoutLock<'_>) {
-    use std::io::Write;
-    let _ = writeln!(
-        out,
-        "dim            {} @ opacity {:.2}",
-        to_hex(theme.dim_color),
-        theme.dim_opacity
-    );
-    let _ = writeln!(out, "accent         {}", to_hex(theme.accent));
-    let _ = writeln!(out, "pin_border     {}", to_hex(theme.pin_border));
-    let _ = writeln!(out, "chip_bg        {}", to_hex(theme.chip_bg));
-    let _ = writeln!(out, "hint_text      {}", to_hex(theme.hint_text));
-    let _ = writeln!(out, "btn_text       {}", to_hex(theme.btn_text));
-    let _ = writeln!(out, "btn_hover_bg   {}", to_hex(theme.btn_hover_bg));
-    let _ = writeln!(out, "toolbar_bg     {}", to_hex(theme.toolbar_bg));
-    let _ = writeln!(out, "toolbar_text   {}", to_hex(theme.toolbar_text));
-    let _ = writeln!(out, "toolbar_border {}", to_hex(theme.toolbar_border));
-    let _ = writeln!(out, "toolbar_hover  {}", to_hex(theme.toolbar_hover));
-    let _ = writeln!(out, "toolbar_selected {}", to_hex(theme.toolbar_selected));
-    let _ = writeln!(out, "swatch_border   {}", to_hex(theme.swatch_border));
+fn print_palette(theme: &Theme, out: &mut impl std::io::Write) -> std::io::Result<()> {
+    for key in ColorKey::ALL {
+        let color = to_hex(key.get(theme));
+        match key {
+            ColorKey::DimColor => writeln!(
+                out,
+                "dim            {color} @ opacity {:.2}",
+                theme.dim_opacity
+            )?,
+            _ => writeln!(out, "{:<14} {color}", key.key())?,
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_dump_reports_short_writes() {
+        let mut buf = [0; 64];
+        let error = print_theme(
+            &ThemeFile::default(),
+            &Source::Default,
+            &mut buf.as_mut_slice(),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::WriteZero);
+    }
+
     #[test]
     fn default_and_legacy_palettes() {
         // no base = shotori-dark, one fixed palette (the
@@ -680,6 +715,25 @@ mod tests {
         assert_eq!(theme.accent, Theme::dark().accent);
         assert_eq!(theme.dim_opacity, 0.55);
     }
+    #[test]
+    fn invalid_opacity_is_reported_and_repaired_only_on_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("theme.toml");
+        for value in ["nan", "inf", "-0.1", "2.0"] {
+            let src = format!("base = 'light'\ndim_opacity = {value}");
+            std::fs::write(&path, &src).unwrap();
+            let raw = load_file(&path).unwrap();
+            assert!(save(&path, &raw).is_err());
+            let (mut file, errors) = load_editable(Some(&path));
+            assert_eq!(errors.len(), 1);
+            assert_eq!(file.dim_opacity, None);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), src);
+            file.accent = Some("#123456".into());
+            save(&path, &file).unwrap();
+            assert_eq!(load_file(&path).unwrap(), file);
+        }
+    }
+
     #[test]
     fn toml_comments_palette_and_precedence() {
         let dir = tempfile::tempdir().unwrap();

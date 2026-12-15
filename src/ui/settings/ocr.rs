@@ -66,11 +66,15 @@ impl SettingsWindow {
                     progress.total.load(Ordering::Relaxed),
                     progress.file_idx.load(Ordering::Relaxed),
                 );
+                let Some(view) = this.upgrade() else {
+                    progress.cancel.store(true, Ordering::Relaxed);
+                    break;
+                };
                 let running = progress.is_running();
                 if !running {
                     let ok = progress.finished_ok();
                     let err_msg = (!ok).then(|| progress.error());
-                    let _ = this.update(cx, |view, cx| {
+                    view.update(cx, |view, cx| {
                         let still_same = view
                             .ocr_page
                             .downloading
@@ -90,10 +94,7 @@ impl SettingsWindow {
                 }
                 if snap != last {
                     last = snap;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
-                        progress.cancel.store(true, Ordering::Relaxed);
-                        break;
-                    }
+                    view.update(cx, |_, cx| cx.notify());
                 }
             }
         })

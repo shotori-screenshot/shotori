@@ -878,6 +878,16 @@ mod tests {
     }
 
     #[test]
+    fn extreme_wheel_steps_saturate_at_geometry_limits() {
+        let mut s = selected();
+        let desktop = desk(0., 0., 300., 300.);
+        assert!(s.zoom(i32::MAX, desktop));
+        assert_eq!(s.bounds(), Some(desktop));
+        assert!(s.zoom(i32::MIN, desktop));
+        assert_eq!(s.bounds(), Some(desk(149., 149., 2., 2.)));
+    }
+
+    #[test]
     fn wheel_zoom_out_floors_at_min_size() {
         let mut s = selected();
         for _ in 0..80 {
