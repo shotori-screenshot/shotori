@@ -149,7 +149,7 @@ impl FrameView {
                 cx.notify();
                 dispatch_exit(
                     exit,
-                    (width, height, &rgba),
+                    (width, height, rgba),
                     &self.pin_ctx,
                     *window,
                     None,
@@ -172,7 +172,7 @@ impl FrameView {
                         )
                         .as_ref(),
                     );
-                    dispatch_exit(exit, (w, h, &rgba), &self.pin_ctx, *window, None, cx);
+                    dispatch_exit(exit, (w, h, rgba), &self.pin_ctx, *window, None, cx);
                 } else {
                     eprintln!("[shotori] scroll failed: {reason}");
                     crate::notify::send(

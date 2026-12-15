@@ -599,7 +599,17 @@ fn sidebar_that_stops_scrolling_remains_one_complete_column() {
         }
         frame
     };
-    let mut sheet = ScrollSheet::new(WIDTH, HEIGHT, &capture(0), SheetLimits::default()).unwrap();
+    let limits = SheetLimits {
+        max_height: u32::MAX,
+        ..SheetLimits::default()
+    };
+    let mut sheet = ScrollSheet::new(WIDTH, HEIGHT, &capture(0), limits).unwrap();
+    let column = u64::from(WIDTH) - sheet.sidebar.as_ref().unwrap().left() as u64;
+    let bytes = u64::from(WIDTH) * 4 + column * 9;
+    assert_eq!(
+        u64::from(sheet.options.max_height),
+        super::MAX_SHEET_BYTES / bytes
+    );
     for top in (step..=end).step_by(step as usize) {
         let result = sheet.push(&capture(top));
         assert!(

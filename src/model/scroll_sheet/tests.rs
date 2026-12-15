@@ -598,6 +598,27 @@ fn oversized_jump_is_high_residual() {
     // fine: the scroll loop reacts the same way).
     let out = s.push(&frame_at((H as f32 * 0.95) as u32));
     assert_eq!(out, Fold::Refused(Refusal::Mismatch));
+    // A jump during pause must not replace the position anchor. Returning
+    // within overlap after resume can still bridge the missing interval.
+    assert_eq!(s.canvas(), frame_at(0));
+    assert!(matches!(
+        s.push(&frame_at(24)),
+        Fold::GrewBottom { growth: 24, .. }
+    ));
+    assert_eq!(s.canvas(), expected_canvas(0, 24));
+}
+
+#[test]
+fn moving_an_unlocked_selection_replaces_all_seed_pixels() {
+    let mut s = sheet();
+    s.reseed(&frame_at(500)).unwrap();
+    assert_eq!(s.canvas(), frame_at(500));
+    assert!(matches!(
+        s.push(&frame_at(524)),
+        Fold::GrewBottom { growth: 24, .. }
+    ));
+    assert_eq!(s.reseed(&frame_at(0)), Err(Refusal::LayoutShift));
+    assert_eq!(s.canvas(), expected_canvas(500, 524));
 }
 
 #[test]
@@ -701,10 +722,20 @@ fn structured_header_from_the_first_frame_pins_once() {
     };
 
     let mut s = ScrollSheet::new(W, H2, &frame(0), SheetLimits::default()).unwrap();
+    // In horizontal capture this same band is a fixed left rail.
+    let horizontal = |top| transpose_rgba(&frame(top), W, H2);
+    let mut across = ScrollSheet::new_with_axis(
+        H2,
+        W,
+        &horizontal(0),
+        SheetLimits::default(),
+        Axis::Horizontal,
+    )
+    .unwrap();
     // The verified-persistence bar (COMMIT_FRAMES) needs six moving
     // frames before the band commits.
     for top in [30u32, 60, 90, 120, 150, 180] {
-        s.push(&frame(top));
+        assert_eq!(s.push(&frame(top)), across.push(&horizontal(top)));
     }
     // Band written ONCE at the top (the seed frame already had it
     // there — no splice), content stream exact beneath it.
@@ -712,6 +743,9 @@ fn structured_header_from_the_first_frame_pins_once() {
     assert_eq!(s.canvas(), expected(180).as_slice());
     // The highlight reports the CONTENT segment, below the band.
     assert_eq!(s.viewport_span(), (HDR + 180, H2 - HDR));
+    let (w, h, pixels) = across.into_output();
+    assert_eq!((w, h), (H2 + 180, W));
+    assert!(pixels == transpose_rgba(&expected(180), W, H2 + 180));
 }
 
 /// Flat page margins match both stationary and translated coordinates;
@@ -2114,4 +2148,102 @@ fn fractional_smooth_flick_and_micro_scroll_accumulate_without_drift() {
     }
     assert_eq!(micro.captured_extent(), 6);
     assert_eq!(micro.dimensions(), (TW, 246));
+}
+
+#[test]
+fn malformed_frames_and_tiny_viewports_never_touch_the_anchor() {
+    let limits = SheetLimits::default();
+    let h = limits.min_overlap + 33;
+    assert!(ScrollSheet::new(16, h, &striped(16, h, source_row), limits).is_ok());
+    for (w, h) in [(1, H), (15, H), (16, 1), (16, limits.min_overlap + 32)] {
+        assert!(matches!(
+            ScrollSheet::new(w, h, &striped(w, h, source_row), limits),
+            Err(Refusal::TooSmall)
+        ));
+    }
+    assert!(matches!(
+        ScrollSheet::new(u32::MAX, u32::MAX, &[], limits),
+        Err(Refusal::TooSmall)
+    ));
+    let mut s = sheet();
+    let mut pixels = frame_at(0);
+    for len in [pixels.len() + 1, pixels.len() - 1, 0] {
+        pixels.resize(len, 0);
+        assert!(matches!(
+            ScrollSheet::new(W, H, &pixels, limits),
+            Err(Refusal::TooSmall)
+        ));
+        assert_eq!(s.push(&pixels), Fold::Refused(Refusal::TooSmall));
+    }
+    assert_eq!(s.stats(), (1, 1));
+    assert_eq!(s.canvas(), frame_at(0));
+    assert!(matches!(
+        s.push(&frame_at(24)),
+        Fold::GrewBottom { growth: 24, .. }
+    ));
+}
+
+#[test]
+fn extreme_width_and_axis_changes_respect_pixel_budget() {
+    let limits = SheetLimits::default();
+    assert_eq!(limits.with_display_scale(1., 8192).max_height, 16384);
+    assert_eq!(limits.with_display_scale(f32::NAN, 1200), limits);
+    let limits = SheetLimits {
+        max_height: u32::MAX,
+        ..limits
+    };
+    let mut s = ScrollSheet::new(120, H, &striped(120, H, source_row), limits).unwrap();
+    assert_eq!(s.options.max_height as u64, MAX_SHEET_BYTES / (120 * 4));
+    assert!(s.set_axis(Axis::Horizontal));
+    assert_eq!(
+        s.options.max_height as u64,
+        MAX_SHEET_BYTES / (H as u64 * 8)
+    );
+    assert!(s.set_axis(Axis::Vertical));
+    assert_eq!(s.options.max_height as u64, MAX_SHEET_BYTES / (120 * 4));
+}
+
+#[test]
+fn narrow_horizontal_walk_stays_exact_to_twenty_thousand_pixels() {
+    let width = 17;
+    let frame = |top| transpose_rgba(&striped(width, H, |y| source_row(y + top)), width, H);
+    let mut s = ScrollSheet::new_with_axis(
+        H,
+        width,
+        &frame(0),
+        SheetLimits::default(),
+        Axis::Horizontal,
+    )
+    .unwrap();
+    for top in (32..=20_000 - H).step_by(32) {
+        assert!(
+            matches!(s.push(&frame(top)), Fold::GrewBottom { growth: 32, .. }),
+            "{top}"
+        );
+    }
+    assert_eq!(
+        s.push(&frame(20_000 - H + 32)),
+        Fold::Refused(Refusal::TooTall)
+    );
+    assert!(s.canvas.capacity() <= 20_000 * width as usize * 4);
+    let (w, h, pixels) = s.into_output();
+    assert_eq!((w, h), (20_000, width));
+    assert!(pixels == transpose_rgba(&striped(width, w, source_row), width, w));
+}
+
+#[test]
+fn lateral_profiles_match_shifted_pixels_including_sticky_edges() {
+    for width in [16, 17, 128, 257] {
+        let mut frame = striped(width, H, source_row);
+        for (i, p) in frame.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            p.copy_from_slice(&source_row(i as u32));
+        }
+        let trim = (7, 11);
+        let profile = RowProfile::lateral_candidates(&frame, width, trim, 16);
+        for offset in -16..=16 {
+            let shifted = alignment::shift_pixels(&frame, width as usize, offset, trim);
+            let expected = RowProfile::from_rgba(&shifted, width, H);
+            assert_eq!(profile(offset).data, expected.data);
+        }
+    }
 }

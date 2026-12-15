@@ -221,7 +221,7 @@ const SWEEP_STEP: i32 = 3;
 ///
 /// Small ranges are enumerated fully so tiny test/toolbar-sized frames
 /// keep exact behaviour.
-fn candidate_offsets(max_admissible: i32, prediction: i32) -> Vec<i32> {
+fn candidate_offsets(max_admissible: i32, prediction: i32) -> (Vec<i32>, Vec<bool>) {
     let mut seen = vec![false; (max_admissible as usize) * 2 + 1];
     let mut candidates = Vec::new();
     let mut push = |d: i32, out: &mut Vec<i32>| {
@@ -253,7 +253,46 @@ fn candidate_offsets(max_admissible: i32, prediction: i32) -> Vec<i32> {
         push(max_admissible, &mut candidates);
         push(-max_admissible, &mut candidates);
     }
-    candidates
+    (candidates, seen)
+}
+
+/// Keep the coarse scores and their membership map. Refinement adds at
+/// most 21 samples and must preserve the original order for tied costs.
+fn rank_offsets(
+    window: i32,
+    prediction: i32,
+    mut cost: impl FnMut(i32) -> Option<f32>,
+) -> Vec<(i32, f32)> {
+    let (candidates, mut seen) = candidate_offsets(window, prediction);
+    let mut ranked: Vec<_> = candidates
+        .into_iter()
+        .filter_map(|d| cost(d).map(|value| (d, value)))
+        .collect();
+    let order =
+        |a: &(i32, f32), b: &(i32, f32)| a.1.total_cmp(&b.1).then(a.0.abs().cmp(&b.0.abs()));
+    ranked.sort_by(order);
+    let mut basins: Vec<i32> = Vec::with_capacity(3);
+    for &(d, _) in &ranked {
+        if basins.iter().all(|other| (other - d).abs() > 6) {
+            basins.push(d);
+            if basins.len() == 3 {
+                break;
+            }
+        }
+    }
+    for basin in basins {
+        for d in (basin - 3).max(-window)..=(basin + 3).min(window) {
+            let index = (d + window) as usize;
+            if !seen[index] {
+                seen[index] = true;
+                if let Some(value) = cost(d) {
+                    ranked.push((d, value));
+                }
+            }
+        }
+    }
+    ranked.sort_by(order);
+    ranked
 }
 
 /// Find the offset with a two-stage search: rank every candidate with
@@ -331,44 +370,12 @@ pub(super) fn estimate_offset(
         });
     }
 
-    let mut candidates = candidate_offsets(max_admissible, prediction);
-    let sig = |d: i32, prev: &RowProfile, cur: &RowProfile| {
+    let ranked = rank_offsets(max_admissible, prediction, |d| {
         band_cost(prev, cur, d, weights, trim_top, trim_bot, min_overlap)
-    };
-
-    // Stage 1: rank with the band signature and pick the three best
-    // basins (separated by 6 rows so one valley is not counted thrice).
-    let mut ranked: Vec<(i32, f32)> = candidates
-        .iter()
-        .filter_map(|&d| sig(d, prev, cur).map(|cost| (d, cost)))
-        .collect();
+    });
     if ranked.is_empty() {
         return None;
     }
-    ranked.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.abs().cmp(&b.0.abs())));
-    let mut basins: Vec<i32> = Vec::with_capacity(3);
-    for &(d, _) in &ranked {
-        if basins.len() == 3 {
-            break;
-        }
-        if basins.iter().all(|other| (other - d).abs() > 6) {
-            basins.push(d);
-        }
-    }
-    // Stage 2: refine each basin at ±3 rows (the coarse sweep is step 3).
-    for &basin in &basins {
-        for delta in -3..=3 {
-            let d = basin + delta;
-            if d.abs() <= max_admissible && !candidates.contains(&d) {
-                candidates.push(d);
-            }
-        }
-    }
-    let mut ranked: Vec<(i32, f32)> = candidates
-        .iter()
-        .filter_map(|&d| sig(d, prev, cur).map(|cost| (d, cost)))
-        .collect();
-    ranked.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.abs().cmp(&b.0.abs())));
 
     // Stage 3: verify up to 12 offsets at least 3 rows apart with the
     // full-row cost. d = 0 stays in the pool so flat-content ties still

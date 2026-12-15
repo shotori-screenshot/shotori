@@ -58,7 +58,7 @@ pub(super) fn frame_stroke_color(phase: Phase, paused: bool) -> u32 {
 /// Route a finished or partial long image to the chosen exit.
 pub(super) fn dispatch_exit(
     target: ExitTarget,
-    image: (u32, u32, &Arc<Vec<u8>>),
+    image: (u32, u32, Arc<Vec<u8>>),
     pin_ctx: &PinContext,
     host: AnyWindowHandle,
     sibling: Option<AnyWindowHandle>,
@@ -75,14 +75,13 @@ pub(super) fn dispatch_exit(
 /// Clipboard exit: PNG → clipboard on the background executor → notify →
 /// close host window last so the run loop stays alive until copy finishes.
 pub(super) fn scroll_copy_exit(
-    rgba: &Arc<Vec<u8>>,
+    rgba: Arc<Vec<u8>>,
     width: u32,
     height: u32,
     host: AnyWindowHandle,
     sibling: Option<AnyWindowHandle>,
     cx: &mut App,
 ) {
-    let rgba = rgba.clone();
     if let Some(sibling) = sibling {
         drop(sibling.update(cx, |_, window, _| window.remove_window()));
     }
@@ -124,7 +123,7 @@ pub(super) fn scroll_copy_exit(
 /// surfaces, flush Wayland destroys over a short timer, and quit so
 /// `save_dialog::complete_pending` opens the portal dialog cleanly.
 pub(super) fn scroll_save_exit(
-    rgba: &Arc<Vec<u8>>,
+    rgba: Arc<Vec<u8>>,
     width: u32,
     height: u32,
     host: AnyWindowHandle,
@@ -133,7 +132,6 @@ pub(super) fn scroll_save_exit(
 ) {
     let debug_save = std::env::var_os("SHOTORI_DEBUG_SAVE_PATH").is_some();
     if !debug_save && crate::model::settings::current().export().auto_save {
-        let rgba = rgba.clone();
         cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
         if let Some(sibling) = sibling {
             drop(sibling.update(cx, |_, window, _| window.remove_window()));
@@ -153,7 +151,7 @@ pub(super) fn scroll_save_exit(
         return;
     }
 
-    crate::save_dialog::stash(width, height, rgba.to_vec());
+    crate::save_dialog::stash(width, height, Arc::unwrap_or_clone(rgba));
     cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
     if let Some(sibling) = sibling {
         drop(sibling.update(cx, |_, window, _| window.remove_window()));
@@ -175,7 +173,7 @@ pub(super) fn scroll_save_exit(
 /// when forwarded over IPC to an existing pin process, flush surface
 /// unmaps before quitting.
 pub(super) fn scroll_pin_exit(
-    rgba: &Arc<Vec<u8>>,
+    rgba: Arc<Vec<u8>>,
     width: u32,
     height: u32,
     pin_ctx: &PinContext,
@@ -198,7 +196,7 @@ pub(super) fn scroll_pin_exit(
             px((height as f32 / scale).max(1.0)),
         ),
     );
-    let spec = crate::ui::pin::PinSpec::new(width, height, rgba.to_vec(), pin_bounds);
+    let spec = crate::ui::pin::PinSpec::new(width, height, Arc::unwrap_or_clone(rgba), pin_bounds);
     let prepared = cx
         .background_executor()
         .spawn(async move { crate::ui::pin::prepare(spec) });

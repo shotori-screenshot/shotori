@@ -184,16 +184,16 @@ pub struct ScrollControls {
 
 impl ScrollControls {
     pub fn finish(&self) {
-        drop(self.tx.try_send(Cmd::Finish));
+        drop(self.tx.force_send(Cmd::Finish));
     }
 
     pub fn cancel(&self) {
-        drop(self.tx.try_send(Cmd::Cancel));
+        drop(self.tx.force_send(Cmd::Cancel));
     }
 
     /// Freeze the capture without ending the session. The engine keeps
-    /// the sheet and its canvas; the next frame after resume
-    /// re-anchors against whatever the page shows then.
+    /// matching against the last accepted frame after resume. An
+    /// unverified jump must never become the next anchor.
     pub fn set_paused(&self, paused: bool) {
         drop(
             self.tx

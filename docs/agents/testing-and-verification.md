@@ -10,7 +10,7 @@ Match the verification tier to what your change touches.
 | **1. Pure Unit Tests** | `cargo test` (`mod tests` in `model/`, `annotation/`, `args.rs`, `i18n.rs`, `ocr.rs`) | No | State machines, placement sweep, smart-region detection, `scroll_sheet` pixel-prefix invariants, rasterizer math, config round-trips, CLI parsing |
 | **2. Headless Widget Tests** | `cargo test` (`#[gpui_kit::test]` + `gpui_kit::test::TestWindowExt`) | No | Real GPUI widget layout, hit-testing, menu clicks, focus restoration, shortcut dispatch, `TextInput` / `TextEditor` / `Overlay` interaction |
 | **3. Private Headless Wayland E2E** | Headless `sway` (`WLR_RENDERER=vulkan`) + `grim` via `niri msg action spawn` + `vptr keep` or `SHOTORI_DEBUG_*` ([`docs/headless-e2e.md`](../headless-e2e.md)) | Private in-memory `sway` (`WLR_BACKENDS=headless`) | Real Vulkan (`blade`) rendering, `BGRA` swap, `wlr-layer-shell` geometry, `wlr-screencopy`, real pointer drag/click/wheel & keyboard focus, fractional HiDPI (`1.25×`) |
-| **4. Perf & Live Protocol Probes** | `--bench`, `--perf` (`--features perf`), `SHOTORI_BOOT=1`, `tools/scrollprobe`, `tools/vptr` | `--bench`: No · `--perf` / `scrollprobe` / `vptr`: Yes | Pixel/PNG throughput, cold-start phase latency & RSS, screencopy/pointer protocol diagnostics |
+| **4. Perf & Live Protocol Probes** | `--bench`, `--perf` (`--features perf`), `SHOTORI_BOOT=1`, `tools/scrollprobe`, `tools/vptr` | `--bench`: No · `--perf` / `scrollprobe` / `vptr`: Yes | Pixel/PNG throughput, long-capture matching and preview (`--bench stitch`), cold-start phase latency & RSS, screencopy/pointer protocol diagnostics |
 
 > **Important notes on `cargo test`:**
 > - `Cargo.toml` scopes `[profile.test] opt-level = 2` to the workspace and
