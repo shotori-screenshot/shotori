@@ -500,7 +500,7 @@ pub(crate) fn render_text_card(
     let max_content_w = (560.0 * scale).round();
     let max_content_h = (900.0 * scale).round();
 
-    let (measured_w, measured_h, glyphs, gw, gh) = FONTS.with_borrow_mut(|(fonts, cache)| {
+    Ok(FONTS.with_borrow_mut(|(fonts, cache)| {
         let mut buffer = Buffer::new(fonts, Metrics::new(font_px, line_h));
         buffer.set_size(Some(max_content_w), Some(max_content_h));
         buffer.set_wrap(cosmic_text::Wrap::WordOrGlyph);
@@ -556,10 +556,8 @@ pub(crate) fn render_text_card(
                 }
             },
         );
-        (card_w as u32, card_h as u32, out, content_w, content_h)
-    });
-    let _ = (gw, gh);
-    Ok((measured_w, measured_h, glyphs))
+        (card_w as u32, card_h as u32, out)
+    }))
 }
 
 #[cfg(test)]

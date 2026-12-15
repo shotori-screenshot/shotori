@@ -829,7 +829,7 @@ mod imp {
     impl Dispatch<ZwlrDataControlDeviceV1, ()> for Daemon {
         fn event(
             _state: &mut Self,
-            device: &ZwlrDataControlDeviceV1,
+            _: &ZwlrDataControlDeviceV1,
             event: zwlr_data_control_device_v1::Event,
             _: &(),
             _: &Connection,
@@ -841,7 +841,6 @@ mod imp {
             // that DataOffer event arrives too — destroy it politely as well.
             if let zwlr_data_control_device_v1::Event::DataOffer { id } = event {
                 id.destroy();
-                let _ = device;
             }
         }
 
@@ -989,7 +988,9 @@ mod imp {
             let payload = vec![0xAB; 512 * 1024];
             let reader_thread = std::thread::spawn(move || {
                 let mut buf = [0u8; 1024];
-                let _ = reader.read(&mut buf);
+                reader
+                    .read_exact(&mut buf)
+                    .expect("read initial clipboard chunk");
                 // Close read end while writer still has >500 KiB left.
                 drop(reader);
             });

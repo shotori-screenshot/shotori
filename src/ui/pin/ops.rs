@@ -112,13 +112,11 @@ impl PinBoard {
     pub(super) fn restore_last_closed(&mut self, cx: &mut Context<Self>) -> bool {
         self.menu = None;
         if let Some(closed) = self.closed_stack.pop() {
-            let zoom = f32::from(closed.rect.size.width) / f32::from(closed.base.width).max(1.);
             let mut spec = PinSpec::new(closed.w, closed.h, closed.rgba, closed.rect);
             spec.opacity = Some(closed.opacity);
             spec.history_id = closed.history_id;
             spec.label = closed.label;
             let new_id = self.add_internal(spec, Some(closed.base), false, cx);
-            let _ = zoom;
             self.show_hud(new_id, crate::i18n::t!("pin.hud.restored").into_owned(), cx);
             return true;
         }
