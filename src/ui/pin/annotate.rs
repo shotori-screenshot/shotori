@@ -144,7 +144,7 @@ impl PinBoard {
         let annotations = session.update(cx, |s, _| s.take_annotations());
         if let Some(pin) = self.pins.iter_mut().find(|p| p.id == pin_id) {
             pin.annotations = annotations;
-            pin.dirty_raster = true;
+
             pin.rebuild_visuals();
             self.sync_pin_to_history(pin_id);
         }
@@ -172,7 +172,6 @@ impl PinBoard {
             if live {
                 pin.rebuild_live_preview_from(annotations);
             } else {
-                pin.dirty_raster = true;
                 pin.rebuild_visuals_from(annotations);
             }
         }
@@ -190,7 +189,6 @@ impl PinBoard {
         let session = annot.session.clone();
         let annotations = session.read(cx).annotations();
         if let Some(pin) = self.pins.iter_mut().find(|p| p.id == pin_id) {
-            pin.dirty_raster = true;
             pin.rebuild_visuals_from(annotations);
         }
     }

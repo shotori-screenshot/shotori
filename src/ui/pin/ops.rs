@@ -45,11 +45,11 @@ impl PinBoard {
         .detach();
     }
 
-    pub(super) fn sync_pin_to_history(&self, id: u64) {
+    pub(super) fn sync_pin_to_history(&mut self, id: u64) {
         let Some(store) = &self.history_store else {
             return;
         };
-        let Some(pin) = self.pins.iter().find(|p| p.id == id) else {
+        let Some(pin) = self.pins.iter_mut().find(|p| p.id == id) else {
             return;
         };
         let Some(hist_id) = pin.history_id.as_deref() else {
@@ -63,8 +63,10 @@ impl PinBoard {
             let (w, h, ref rgba) = *pin.composited_crop;
             (w, h, rgba.as_slice())
         });
-        if let Err(e) = store.update_entry(hist_id, effective_rect, pin.opacity, updated_raster) {
-            eprintln!("[shotori] pin history update failed: {e:#}");
+        match store.update_entry(hist_id, effective_rect, pin.opacity, updated_raster) {
+            Ok(true) => pin.dirty_raster = false,
+            Ok(false) => {} // Removed or evicted from history.
+            Err(e) => eprintln!("[shotori] pin history update failed: {e:#}"),
         }
     }
 
@@ -194,7 +196,7 @@ impl PinBoard {
                 clamp_origin(origin, swapped_size, &self.outputs),
                 swapped_size,
             );
-            pin.dirty_raster = true;
+
             pin.rebuild_visuals();
             let msg = if cw { "90° ↻" } else { "90° ↺" }.to_owned();
             self.show_hud(id, msg, cx);
@@ -218,7 +220,7 @@ impl PinBoard {
                 flip_rgba_vertical(w, h, &mut flipped);
             }
             pin.base_crop = Arc::new((w, h, flipped));
-            pin.dirty_raster = true;
+
             pin.rebuild_visuals();
             let msg = if horizontal {
                 crate::i18n::t!("pin.hud.flipped_h").into_owned()
@@ -270,7 +272,6 @@ impl PinBoard {
         self.menu = None;
         let is_annot = self.annotating_id() == Some(id);
         let msg = if let Some(pin) = self.pins.iter_mut().find(|p| p.id == id) {
-            pin.dirty_raster = true;
             let msg = flip(pin);
             if !is_annot {
                 pin.rebuild_visuals();
