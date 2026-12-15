@@ -131,6 +131,14 @@ impl PreparedBuffer {
 }
 
 impl FrameState {
+    pub(super) fn expire(&mut self) -> bool {
+        if self.ready || self.failed {
+            return false;
+        }
+        self.fail();
+        true
+    }
+
     fn fail(&mut self) {
         self.failed = true;
         self.buffer = None;
@@ -156,11 +164,13 @@ impl FrameState {
 }
 
 impl App {
-    /// Are all frames done (succeeded or failed)?
+    /// Ignore outputs plugged in after the capture requests were issued.
+    /// They have no frame and can never signal completion for this batch.
     pub fn all_frames_done(&self) -> bool {
         self.outputs
             .iter()
-            .all(|o| o.frame.as_ref().is_some_and(|f| f.ready || f.failed))
+            .filter_map(|o| o.frame.as_ref())
+            .all(|f| f.ready || f.failed)
     }
 
     fn frame_mut(&mut self, idx: usize) -> Option<&mut FrameState> {
@@ -253,7 +263,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for App {
         } = event
         {
             match interface.as_str() {
-                "wl_shm" => state.shm = Some(registry.bind(name, version, qh, ())),
+                "wl_shm" => state.shm = Some(registry.bind(name, 1, qh, ())),
                 "zwlr_screencopy_manager_v1" => {
                     state.screencopy_version = version.min(3);
                     state.manager = Some(registry.bind(name, version.min(3), qh, ()))
@@ -528,6 +538,19 @@ mod tests {
         let mut frame = mapped_frame()?;
         frame.ready = true;
         assert_eq!(frame.into_rgba()?, (1, 2, vec![4, 5, 6, 255, 1, 2, 3, 255]));
+        Ok(())
+    }
+
+    #[test]
+    fn timeout_preserves_completed_outputs_only() -> anyhow::Result<()> {
+        let mut ready = mapped_frame()?;
+        ready.ready = true;
+        let mut pending = mapped_frame()?;
+        assert!(!ready.expire());
+        assert!(pending.expire());
+        assert!(!pending.expire());
+        assert!(pending.into_rgba().is_err());
+        assert!(ready.into_rgba().is_ok());
         Ok(())
     }
 
