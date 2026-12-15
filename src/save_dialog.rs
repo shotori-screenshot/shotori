@@ -5,8 +5,8 @@
 //! surface on the Overlay layer with exclusive keyboard — a portal dialog is
 //! a regular window and would be covered by it. So the overlay quits first,
 //! then the main thread (after the app loop exits — we deliberately do not
-//! rely on gpui keeping the process alive with zero windows) opens the
-//! dialog, writes the PNG and fires the notification.
+//! rely on gpui keeping the process alive with zero windows) launches
+//! a path-only picker child, writes the image and fires the notification.
 //!
 //! Handoff overlay → main thread: a static `Mutex<Option<PendingSave>>`. The
 //! overlay action crops, stashes RGBA pixels and calls `cx.quit()`;
@@ -14,10 +14,13 @@
 //! takes them.
 //!
 //! Backends: rfd's `xdg-portal` feature talks to
-//! `org.freedesktop.portal.FileChooser` via ashpd (pure Rust, no GTK link
+//! `org.freedesktop.portal.FileChooser` over D-Bus (no GTK link
 //! time); if the portal is unreachable it falls back to zenity. Cancel (or
 //! every backend failing) yields `None` → the save is abandoned silently.
 
+mod picker;
+pub(crate) use picker::Picker;
+pub use picker::{PICKER_ARG, picker_main};
 use std::path::PathBuf;
 
 use gpui_kit::{AnyWindowHandle, App, Window};
@@ -89,7 +92,19 @@ pub fn close_overlays(window: &mut Window, cx: &mut App) {
         if handle == current {
             continue;
         }
-        let _ = handle.update(cx, |_, w, _| w.remove_window());
+        if let Err(error) = handle.update(cx, |_, w, _| w.remove_window()) {
+            // A nested action can temporarily take another window out of
+            // GPUI's map. Retry after dispatch, only for registered overlays.
+            eprintln!("[shotori] overlay close deferred: {error}");
+            cx.defer(move |cx| {
+                if cx.windows().contains(&handle)
+                    && let Err(error) = handle.update(cx, |_, w, _| w.remove_window())
+                {
+                    eprintln!("[shotori] overlay close retry failed: {error}");
+                    register_overlay(handle);
+                }
+            });
+        }
     }
 }
 
@@ -102,6 +117,10 @@ pub fn close_overlays(window: &mut Window, cx: &mut App) {
 pub fn quit_after_close(window: &mut Window, cx: &mut App) {
     cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
     close_overlays(window, cx);
+    quit_after_flush(cx);
+}
+
+pub(crate) fn quit_after_flush(cx: &mut App) {
     cx.spawn(async move |cx| {
         cx.background_executor()
             .timer(std::time::Duration::from_millis(150))
@@ -155,31 +174,19 @@ pub fn complete_pending() {
 
     // Headless e2e / scripting: write straight to the given path
     if let Ok(fixed) = std::env::var("SHOTORI_DEBUG_SAVE_PATH") {
-        write_and_notify(std::path::Path::new(&fixed), w, h, &rgba);
+        write_and_notify(std::path::Path::new(&fixed), w, h, &rgba, true);
         return;
     }
 
+    if let Some(path) = image_path(w, h) {
+        write_and_notify(&path, w, h, &rgba, true);
+    }
+}
+
+fn image_path(w: u32, h: u32) -> Option<PathBuf> {
     let export_cfg = crate::model::settings::current().export();
-    let mut dialog = rfd::FileDialog::new()
-        .set_title(crate::i18n::t!("save.dialog_title").as_ref())
-        .set_directory(default_dir())
-        .set_file_name(suggested_name_for(w, h))
-        .add_filter(
-            filter_label(export_cfg.format).as_ref(),
-            export_cfg.format.filter_extensions(),
-        )
-        .set_can_create_directories(true);
-    for fmt in crate::model::settings::ExportFormat::ALL {
-        if fmt != export_cfg.format {
-            dialog = dialog.add_filter(filter_label(fmt).as_ref(), fmt.filter_extensions());
-        }
-    }
-
-    let Some(mut path) = dialog.save_file() else {
-        println!("[shotori] save canceled");
-        return;
-    };
-
+    let mut path =
+        Picker::Image(export_cfg.format).choose(Some(&default_dir()), &suggested_name_for(w, h))?;
     // If the user drops the extension while renaming, append the configured format
     if path.extension().is_none() {
         path.set_extension(export_cfg.format.extension());
@@ -190,12 +197,23 @@ pub fn complete_pending() {
     {
         crate::model::settings::write_last_save_dir(parent);
     }
-    write_and_notify(&path, w, h, &rgba);
+    Some(path)
+}
+
+/// Pins share the save picker but keep the clipboard intact on manual save.
+pub(crate) fn save_pin(w: u32, h: u32, rgba: &[u8]) -> bool {
+    if let Some(fixed) = std::env::var_os("SHOTORI_DEBUG_SAVE_PATH") {
+        return write_and_notify(std::path::Path::new(&fixed), w, h, rgba, false);
+    }
+    if crate::model::settings::current().export().auto_save {
+        return save_direct_and_notify(w, h, rgba);
+    }
+    image_path(w, h).is_some_and(|path| write_and_notify(&path, w, h, rgba, false))
 }
 
 /// Direct save to `[export].save_dir` without opening a dialog (issue #42),
 /// plus optional `copy_on_save` clipboard copy and desktop notification.
-pub fn save_direct_and_notify(w: u32, h: u32, rgba: &[u8]) {
+pub fn save_direct_and_notify(w: u32, h: u32, rgba: &[u8]) -> bool {
     let path = match export::save_to_default_dir(w, h, rgba) {
         Ok(p) => p,
         Err(e) => {
@@ -204,12 +222,13 @@ pub fn save_direct_and_notify(w: u32, h: u32, rgba: &[u8]) {
                 crate::i18n::t!("save.failed.title").as_ref(),
                 crate::i18n::t!("save.failed.body").as_ref(),
             );
-            return;
+            return false;
         }
     };
     println!("[shotori] saved {w}x{h} → {}", path.display());
     maybe_copy_on_save(w, h, rgba);
     crate::notify::saved(&path);
+    true
 }
 
 fn maybe_copy_on_save(w: u32, h: u32, rgba: &[u8]) {
@@ -224,19 +243,22 @@ fn maybe_copy_on_save(w: u32, h: u32, rgba: &[u8]) {
     }
 }
 
-fn write_and_notify(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) {
+fn write_and_notify(path: &std::path::Path, w: u32, h: u32, rgba: &[u8], copy: bool) -> bool {
     if let Err(e) = export::save_image(path, w, h, rgba) {
         eprintln!("[shotori] save failed: {e:#}");
         crate::notify::send(
             crate::i18n::t!("save.failed.title").as_ref(),
             crate::i18n::t!("save.failed.body").as_ref(),
         );
-        return;
+        return false;
     }
     println!("[shotori] saved {w}x{h} → {}", path.display());
-    maybe_copy_on_save(w, h, rgba);
+    if copy {
+        maybe_copy_on_save(w, h, rgba);
+    }
     // The path is the thing users actually need — stdout is lost when
     // launched from a keybinding, so the notification is the feedback.
     // The thumbnail renders inside the notify child from this very file
     crate::notify::saved(path);
+    true
 }

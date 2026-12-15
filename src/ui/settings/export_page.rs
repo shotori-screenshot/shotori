@@ -189,17 +189,12 @@ impl ExportPageState {
     }
 }
 
-/// Spawn `rfd::FileDialog::pick_folder` on a dedicated OS thread: portal round
+/// Run the folder chooser on a dedicated OS thread: portal round
 /// trips block, and GPUI's executors are async contexts that must never block.
 fn pick_save_folder(entity: Entity<SettingsWindow>, start_dir: Option<PathBuf>, cx: &mut App) {
-    let mut dialog = rfd::FileDialog::new()
-        .set_title(crate::i18n::t!("settings.export.save_dir.pick_title").as_ref());
-    if let Some(dir) = start_dir {
-        dialog = dialog.set_directory(dir);
-    }
     let (tx, rx) = async_channel::bounded::<Option<PathBuf>>(1);
     std::thread::spawn(move || {
-        let chosen = dialog.pick_folder();
+        let chosen = crate::save_dialog::Picker::Folder.choose(start_dir.as_deref(), "");
         drop(tx.send_blocking(chosen));
     });
     cx.spawn(async move |cx| {

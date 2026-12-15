@@ -14,7 +14,7 @@
 //! - `settings`: regular toplevel settings window (optionally on a page)
 //!
 //! The internal child-process entry points (`--notify`, `--bench`, `--perf`,
-//! and `--clipboard-daemon` on Linux) are matched on `argv[1]` in `main.rs`
+//! `--file-dialog`, and `--clipboard-daemon`) are matched on `argv[1]` in `main.rs`
 //! BEFORE clap runs — they carry free-form trailing arguments and must not
 //! be validated as flags.
 

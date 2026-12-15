@@ -176,50 +176,17 @@ impl PinHistoryWindow {
 
     fn save_entry(&self, id: String) {
         let store = self.store.clone();
-        std::thread::Builder::new()
+        if let Err(error) = std::thread::Builder::new()
             .name("shotori-hist-save".into())
-            .spawn(move || {
-                let Ok((entry, rgba)) = store.load_entry(&id) else {
-                    return;
-                };
-                if let Ok(fixed) = std::env::var("SHOTORI_DEBUG_SAVE_PATH") {
-                    drop(crate::model::export::save_image(
-                        std::path::Path::new(&fixed),
-                        entry.width,
-                        entry.height,
-                        &rgba,
-                    ));
-                    return;
+            .spawn(move || match store.load_entry(&id) {
+                Ok((entry, rgba)) => {
+                    crate::save_dialog::save_pin(entry.width, entry.height, &rgba);
                 }
-                let export_cfg = crate::model::settings::current().export();
-                if export_cfg.auto_save {
-                    crate::save_dialog::save_direct_and_notify(entry.width, entry.height, &rgba);
-                    return;
-                }
-                let dir = export_cfg
-                    .resolved_save_dir()
-                    .unwrap_or_else(|_| std::path::PathBuf::from("."));
-                drop(std::fs::create_dir_all(&dir));
-                let dialog = rfd::FileDialog::new()
-                    .set_title(crate::i18n::t!("save.dialog_title").as_ref())
-                    .set_directory(dir)
-                    .set_file_name(crate::save_dialog::suggested_name_for(
-                        entry.width,
-                        entry.height,
-                    ))
-                    .set_can_create_directories(true);
-                if let Some(mut path) = dialog.save_file() {
-                    if path.extension().is_none() {
-                        path.set_extension(export_cfg.format.extension());
-                    }
-                    if crate::model::export::save_image(&path, entry.width, entry.height, &rgba)
-                        .is_ok()
-                    {
-                        crate::notify::saved(&path);
-                    }
-                }
+                Err(error) => eprintln!("[shotori] loading history entry failed: {error}"),
             })
-            .ok();
+        {
+            eprintln!("[shotori] spawning history save worker failed: {error}");
+        }
     }
 
     fn delete_entry(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -417,7 +384,7 @@ impl Render for PinHistoryWindow {
                         false,
                         Box::new(|_, _, _| {
                             if let Ok(dir) = ensure_history_dir() {
-                                drop(std::process::Command::new("xdg-open").arg(dir).spawn());
+                                crate::ui::settings::open_external(dir);
                             }
                         }),
                     ))
