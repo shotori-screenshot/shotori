@@ -2,8 +2,8 @@
 //! A column mask cannot separate two motions that share every column.
 
 use super::{
-    BAND_COUNT, BandWeights, MIN_EVIDENCE_ROWS, OffsetEstimate, RowProfile, candidate_offsets,
-    overlap_window,
+    BAND_COUNT, BandWeights, MIN_EVIDENCE_ROWS, OffsetEstimate, RowProfile, overlap_window,
+    rank_offsets,
 };
 
 /// Minimum active bands required to separate a screen-fixed backdrop from
@@ -797,42 +797,14 @@ pub(super) fn estimate(
 
     let h = prev.height.min(cur.height) as usize;
     let mut rows = Vec::with_capacity(h.div_ceil(cur.step.max(1)));
-    let mut candidates = candidate_offsets(window, prediction);
-
-    // Background-contaminated row means can exclude the true foreground
-    // offset entirely, so rank a sparse foreground sweep first.
-    let mut ranked: Vec<(i32, f32)> = candidates
-        .iter()
-        .copied()
-        .filter(|&d| d != 0)
-        .filter_map(|d| {
-            cost(prev, cur, d, weights, trim, min_overlap, 8, &mut rows).map(|v| (d, v))
-        })
-        .collect();
-    ranked.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.abs().cmp(&b.0.abs())));
-
-    let mut basins: Vec<i32> = Vec::with_capacity(3);
-    for &(d, _) in &ranked {
-        if basins.len() == 3 {
-            break;
+    // Background-contaminated means can hide the true motion. Rank
+    // foreground evidence alone before verifying full rows.
+    let ranked = rank_offsets(window, prediction, |d| {
+        if d == 0 {
+            return None;
         }
-        if basins.iter().all(|&other| (other - d).abs() > 6) {
-            basins.push(d);
-        }
-    }
-    // Refine the three best basins at ±3 rows in the sparse pass before
-    // choosing the capped full-row verification shortlist.
-    for basin in basins {
-        for d in (basin - 3).max(-window)..=(basin + 3).min(window) {
-            if d != 0 && !candidates.contains(&d) {
-                candidates.push(d);
-                if let Some(value) = cost(prev, cur, d, weights, trim, min_overlap, 8, &mut rows) {
-                    ranked.push((d, value));
-                }
-            }
-        }
-    }
-    ranked.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.abs().cmp(&b.0.abs())));
+        cost(prev, cur, d, weights, trim, min_overlap, 8, &mut rows)
+    });
 
     let mut shortlist: Vec<i32> = Vec::with_capacity(MAX_VERIFIED_CANDIDATES);
     if let Some(&(best_d, _)) = ranked.first() {
