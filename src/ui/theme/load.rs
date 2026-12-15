@@ -321,12 +321,24 @@ pub fn built_in(name: &str) -> Result<Theme, String> {
     })
 }
 
+fn validate_opacity(value: f32) -> Result<(), String> {
+    if (0.0..=1.0).contains(&value) {
+        Ok(())
+    } else {
+        Err("dim_opacity must be between 0 and 1".into())
+    }
+}
+
 fn apply(theme: &mut Theme, file: &ThemeFile) -> Vec<String> {
     let mut errors = Vec::new();
+    let mut accent_applied = false;
     for key in ColorKey::ALL {
         if let Some(value) = file.color(key) {
             match hex(value) {
-                Ok(color) => key.set(theme, color),
+                Ok(color) => {
+                    key.set(theme, color);
+                    accent_applied |= key == ColorKey::Accent;
+                }
                 Err(e) => errors.push(format!("{}: {e}", key.key())),
             }
         }
@@ -335,14 +347,13 @@ fn apply(theme: &mut Theme, file: &ThemeFile) -> Vec<String> {
     // single-knob behavior) unless pin_border is set explicitly, and
     // recolors toolbar_selected unless that was set explicitly — an
     // explicit override always wins over the derivation.
-    if file.accent.is_some() && file.pin_border.is_none() {
+    if accent_applied && file.pin_border.is_none() {
         theme.pin_border = (theme.accent & 0xffffff00) | 0x99;
     }
     if let Some(value) = file.dim_opacity {
-        if (0.0..=1.0).contains(&value) {
-            theme.dim_opacity = value;
-        } else {
-            errors.push("dim_opacity must be between 0 and 1".into());
+        match validate_opacity(value) {
+            Ok(()) => theme.dim_opacity = value,
+            Err(error) => errors.push(error),
         }
     }
     // annotation_colors: deprecated, parsed for compatibility and
@@ -447,7 +458,17 @@ pub fn load_editable(path: Option<&Path>) -> (ThemeFile, Vec<String>) {
     match path {
         Some(path) if !path.exists() => (ThemeFile::default(), Vec::new()),
         Some(path) => match load_file(path) {
-            Ok(file) => (file, Vec::new()),
+            Ok(mut file) => {
+                // Keep the slider and the working copy in sync. A bad
+                // override would otherwise block every unrelated edit.
+                if let Some(value) = file.dim_opacity
+                    && let Err(error) = validate_opacity(value)
+                {
+                    file.dim_opacity = None;
+                    return (file, vec![error]);
+                }
+                (file, Vec::new())
+            }
             Err(error) => (ThemeFile::default(), vec![error]),
         },
         None => (ThemeFile::default(), Vec::new()),
@@ -470,6 +491,7 @@ pub fn save(path: &Path, file: &ThemeFile) -> Result<(), String> {
         }
     }
     if let Some(opacity) = file.dim_opacity {
+        validate_opacity(opacity)?;
         table.insert("dim_opacity".into(), toml::Value::Float(opacity as f64));
     }
     if file.follow_system {
@@ -693,6 +715,25 @@ mod tests {
         assert_eq!(theme.accent, Theme::dark().accent);
         assert_eq!(theme.dim_opacity, 0.55);
     }
+    #[test]
+    fn invalid_opacity_is_reported_and_repaired_only_on_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("theme.toml");
+        for value in ["nan", "inf", "-0.1", "2.0"] {
+            let src = format!("base = 'light'\ndim_opacity = {value}");
+            std::fs::write(&path, &src).unwrap();
+            let raw = load_file(&path).unwrap();
+            assert!(save(&path, &raw).is_err());
+            let (mut file, errors) = load_editable(Some(&path));
+            assert_eq!(errors.len(), 1);
+            assert_eq!(file.dim_opacity, None);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), src);
+            file.accent = Some("#123456".into());
+            save(&path, &file).unwrap();
+            assert_eq!(load_file(&path).unwrap(), file);
+        }
+    }
+
     #[test]
     fn toml_comments_palette_and_precedence() {
         let dir = tempfile::tempdir().unwrap();
