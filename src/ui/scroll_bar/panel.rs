@@ -446,7 +446,7 @@ impl PreviewPanel {
                 let sibling = self.sibling.take();
                 dispatch_exit(
                     self.exit,
-                    (width, height, &rgba),
+                    (width, height, rgba),
                     &self.pin_ctx,
                     *window,
                     sibling,
@@ -470,14 +470,7 @@ impl PreviewPanel {
                         )
                         .as_ref(),
                     );
-                    dispatch_exit(
-                        self.exit,
-                        (w, h, &rgba),
-                        &self.pin_ctx,
-                        *window,
-                        sibling,
-                        cx,
-                    );
+                    dispatch_exit(self.exit, (w, h, rgba), &self.pin_ctx, *window, sibling, cx);
                 } else {
                     eprintln!("[shotori] scroll failed: {reason}");
                     crate::notify::send(
