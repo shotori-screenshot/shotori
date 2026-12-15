@@ -13,6 +13,11 @@ Read before modifying `src/platform/`, `src/clipboard.rs`,
     `buffer_done`. Never issue `copy` before `buffer_done` on v3+, and
     guard with `copied: bool` so duplicate buffer batches never copy
     twice.
+  - **One-shot buffer lifetime**: request all outputs together. Close the
+    dedicated connection after the frames finish. Consume each mapping in
+    `FrameState::into_rgba` before rotating, so a quarter-turn does not
+    retain a third full frame (~32 MiB at 4K). Failed frames release their
+    mappings immediately.
   - **Logical vs physical output geometry**: `zxdg_output_v1` provides
     true logical position and logical size (with fractional scale and
     transform applied); `wl_output` only reports integer `ceil` scale and

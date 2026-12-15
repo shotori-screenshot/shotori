@@ -202,7 +202,7 @@ impl ScreenshotSession {
             return None;
         }
         let screen = participating[0];
-        let approx_scale = screen.capture.width as f32 / f32::from(screen.logical_size.width);
+        let approx_scale = screen.pixel_scale()?;
         let approx_pixels = f32::from(selection.size.width)
             * f32::from(selection.size.height)
             * approx_scale
@@ -333,7 +333,7 @@ impl ScreenshotSession {
             let max_scale = self
                 .screens
                 .iter()
-                .map(|s| s.capture.width as f32 / f32::from(s.logical_size.width))
+                .filter_map(super::Screen::pixel_scale)
                 .fold(1_f32, f32::max);
             // Freehand drafts no longer bake into the image (they ride
             // as a vector overlay), so a growing stroke must never spawn
@@ -416,32 +416,32 @@ impl ScreenshotSession {
                 bounds: cache.original.bounds,
                 image: cache.image.clone(),
             });
-            let captures = self
-                .screens
-                .iter()
-                .map(|screen| screen.capture.clone())
-                .collect();
-            let sizes: Vec<_> = self
-                .screens
-                .iter()
-                .map(|screen| screen.logical_size)
-                .collect();
-            let selection = self.selection;
+            let selection = self.selection.bounds();
             let geometry_revision = self.geometry_revision;
+            // Reusing the frozen crop needs no output handles at all. A
+            // cache miss snapshots only capture geometry and shared pixels.
+            let cache = cache.filter(|cached| cached.selection == selection);
+            let source = cache.is_none().then(|| {
+                let selected = selection.unwrap_or_else(|| self.screen(output).bounds());
+                (self.screens.clone(), selected)
+            });
             let annotations = self.annotations.render_snapshot();
             let output = output.to_owned();
-            let worker_output = output.clone();
             self.preview_busy = true;
             let task = cx.background_spawn(async move {
-                let mut snapshot = Self::new(captures, Vec::new());
-                for (screen, size) in snapshot.screens.iter_mut().zip(sizes) {
-                    screen.logical_size = size;
-                }
-                snapshot.selection = selection;
-                snapshot.annotations = annotations;
-                snapshot.filter_preview = std::cell::RefCell::new(cache);
-                snapshot.filtered_preview(&worker_output);
-                snapshot.filter_preview.into_inner()
+                let mut cached = match cache {
+                    Some(cached) => cached,
+                    None => {
+                        let (screens, selected) = source?;
+                        FilterPreview::new(
+                            selection,
+                            crop_pixels(&screens, selected)?,
+                            annotations.draft_generation(),
+                        )
+                    }
+                };
+                cached.render(&annotations, None)?;
+                Some(cached)
             });
             cx.spawn(async move |this, cx| {
                 let cache = task.await;
@@ -453,7 +453,7 @@ impl ScreenshotSession {
                         session.preview_busy = false;
                         // Geometry changes cannot reuse the worker's frozen crop.
                         if session.geometry_revision == geometry_revision
-                            && session.selection.bounds() == selection.bounds()
+                            && session.selection.bounds() == selection
                         {
                             let current_is_fresh = session
                                 .filter_preview
@@ -575,15 +575,12 @@ impl ScreenshotSession {
         &self,
         output: &str,
     ) -> Option<(Bounds<Pixels>, Arc<RenderImage>)> {
-        use crate::annotation::ShapeKind;
         let mut cache = self.filter_preview.borrow_mut();
         if !self.uses_raster_preview() {
             *cache = None;
             return None;
         }
         let selection = self.selection.bounds();
-        let committed = self.annotations.committed();
-        let draft = self.annotations.raster_draft_shape();
         if cache.as_ref().is_none_or(|c| c.selection != selection) {
             let original = self.crop_impl(output, false)?;
             *cache = Some(FilterPreview::new(
@@ -594,70 +591,8 @@ impl ScreenshotSession {
         }
         let cached = cache.as_mut()?;
         let bounds = self.local_preview_bounds(output, cached.original.bounds);
-        // Live move/handle drag: replaying the whole scene per pointer
-        // move (full-frame base copy + every committed shape
-        // re-rasterized) cost ~20 ms/frame at 1080p and ~65 ms with a
-        // magnifier on screen — the dragged shape visibly trailed the
-        // pointer. Instead, composite the scene WITHOUT the replay set
-        // once (split plane), then repaint only the replay set over that
-        // stable base each frame.
-        if let Some(editing) = self.editing_shape_indices() {
-            let single_lens = editing.as_slice() == [editing[0]]
-                && committed
-                    .get(editing[0])
-                    .is_some_and(|s| s.kind == ShapeKind::Magnifier);
-            if single_lens {
-                // Single-lens drags route through MagnifierPreview instead of
-                // MovedReplay so annotations=false never samples un-dragged marks
-                // and later marks keep their display order over the lens.
-                cached.moved = None;
-            } else if let Some(image) =
-                cached.update_moved_replay(&editing, committed, self.annotations.draft_generation())
-            {
-                return Some((bounds, image));
-            }
-        } else if cached.moved.take().is_some() && draft.is_none() && cached.committed == committed
-        {
-            // A drag or keyboard nudge just ended: the split composite already
-            // equals the full replay (base + replay shapes at their final
-            // positions), so keep the frame and just drop the split state.
-            cached.draft = None;
-            cached.draft_generation = self.annotations.draft_generation();
-            return Some((bounds, cached.image.clone()));
-        }
-        if cached.committed != committed
-            || cached.draft.as_ref() != draft
-            || cached.draft_generation != self.annotations.draft_generation()
-        {
-            if cached.draft_generation != self.annotations.draft_generation() {
-                cached.stroke = None;
-            }
-            let history_changed = cached.committed != committed;
-            let has_lens = committed.iter().any(|s| s.kind == ShapeKind::Magnifier);
-            let image_was_committed = cached.draft.as_ref().is_none_or(|shape| {
-                shape.is_freehand() && !shape.needs_composited_ink() && !has_lens
-            });
-            if history_changed {
-                if has_lens {
-                    cached.update_lens_history(committed, self.annotations.selected_index())?;
-                } else {
-                    cached.update_standard_history(committed);
-                }
-                cached.stroke = None;
-                cached.committed.clear();
-                cached.committed.extend_from_slice(committed);
-            }
-            cached.update_draft_image(
-                committed,
-                draft,
-                self.annotations.composite_draft(),
-                history_changed,
-                image_was_committed,
-            );
-            cached.draft = draft.cloned();
-            cached.draft_generation = self.annotations.draft_generation();
-        }
-        Some((bounds, cached.image.clone()))
+        let image = cached.render(&self.annotations, self.editing_shape_indices())?;
+        Some((bounds, image))
     }
 
     /// Keep the original single-output crop when possible. Spanning selections
@@ -709,130 +644,212 @@ impl ScreenshotSession {
             .selection
             .bounds()
             .unwrap_or_else(|| self.screen(fallback_output).bounds());
-        let participating: Vec<_> = self
-            .screens
-            .iter()
-            .filter_map(|screen| {
-                let intersection = selected.intersect(&screen.bounds());
-                (intersection.size.width > px(0.) && intersection.size.height > px(0.))
-                    .then_some((screen, intersection))
-            })
-            .collect();
-        if participating.len() == 1 {
-            let (screen, mut bounds) = participating[0];
-            bounds.origin -= screen.bounds().origin;
-            let cap = &screen.capture;
-            let scale = cap.width as f32 / f32::from(screen.logical_size.width);
-            let (w, h, mut rgba) =
-                crate::model::export::crop(&cap.rgba, cap.width, cap.height, bounds, scale)?;
-            // crop() rounds the source offset to native pixels. Use the
-            // same rounded origin when placing logical annotation edges.
-            let origin = screen.bounds().origin
-                + point(
-                    px((f32::from(bounds.left()) * scale).round() / scale),
-                    px((f32::from(bounds.top()) * scale).round() / scale),
-                );
-            if marked {
-                if include_draft {
-                    self.annotations.rasterize(&mut rgba, w, h, origin, scale);
-                } else {
-                    crate::annotation::Annotations::rasterize_shapes(
-                        self.annotations.committed().iter(),
-                        &mut rgba,
-                        w,
-                        h,
-                        origin,
-                        scale,
-                    );
-                }
-            }
-            return Some(RasterSelection {
-                scale,
-                width: w,
-                height: h,
-                rgba,
-                bounds: Bounds::new(origin, size(px(w as f32 / scale), px(h as f32 / scale))),
-            });
-        }
-        if participating.is_empty() {
-            return None;
-        }
-        let extent = participating
-            .iter()
-            .map(|(_, b)| *b)
-            .reduce(|a, b| a.union(&b))?;
-        let scale = participating
-            .iter()
-            .map(|(s, _)| s.capture.width as f32 / f32::from(s.logical_size.width))
-            .fold(0., f32::max);
-        let w = (f32::from(extent.size.width) * scale).round() as u32;
-        let h = (f32::from(extent.size.height) * scale).round() as u32;
-        if w == 0 || h == 0 {
-            return None;
-        }
-        let mut out = image::RgbaImage::new(w, h);
-        for (screen, intersection) in participating {
-            let mut local = intersection;
-            local.origin -= screen.bounds().origin;
-            let cap = &screen.capture;
-            let (cw, ch, pixels) = crate::model::export::crop(
-                &cap.rgba,
-                cap.width,
-                cap.height,
-                local,
-                cap.width as f32 / f32::from(screen.logical_size.width),
-            )?;
-            let image = image::RgbaImage::from_raw(cw, ch, pixels)?;
-            let x = (f32::from(intersection.left() - extent.left()) * scale).round() as u32;
-            let y = (f32::from(intersection.top() - extent.top()) * scale).round() as u32;
-            let right = (f32::from(intersection.right() - extent.left()) * scale).round() as u32;
-            let bottom = (f32::from(intersection.bottom() - extent.top()) * scale).round() as u32;
-            let image = image::imageops::resize(
-                &image,
-                right - x,
-                bottom - y,
-                image::imageops::FilterType::Triangle,
-            );
-            image::imageops::replace(&mut out, &image, x.into(), y.into());
-        }
-        let mut rgba = out.into_raw();
+        let mut raster = crop_pixels(&self.screens, selected)?;
         if marked {
+            let (w, h, origin, scale) = (
+                raster.width,
+                raster.height,
+                raster.bounds.origin,
+                raster.scale,
+            );
             if include_draft {
                 self.annotations
-                    .rasterize(&mut rgba, w, h, extent.origin, scale);
+                    .rasterize(&mut raster.rgba, w, h, origin, scale);
             } else {
                 crate::annotation::Annotations::rasterize_shapes(
                     self.annotations.committed().iter(),
-                    &mut rgba,
+                    &mut raster.rgba,
                     w,
                     h,
-                    extent.origin,
+                    origin,
                     scale,
                 );
             }
         }
-        Some(RasterSelection {
+        Some(raster)
+    }
+}
+
+fn crop_pixels(screens: &[super::Screen], selected: Bounds<Pixels>) -> Option<RasterSelection> {
+    let participating: Vec<_> = screens
+        .iter()
+        .filter_map(|screen| {
+            let intersection = selected.intersect(&screen.bounds());
+            (intersection.size.width > px(0.) && intersection.size.height > px(0.))
+                .then_some((screen, intersection))
+        })
+        .collect();
+    if participating.len() == 1 {
+        let (screen, mut bounds) = participating[0];
+        bounds.origin -= screen.bounds().origin;
+        let cap = &screen.capture;
+        let scale = screen.pixel_scale()?;
+        let (w, h, rgba) =
+            crate::model::export::crop(&cap.rgba, cap.width, cap.height, bounds, scale)?;
+        // crop() rounds the source offset to native pixels. Use the
+        // same rounded origin when placing logical annotation edges.
+        let origin = screen.bounds().origin
+            + point(
+                px((f32::from(bounds.left()) * scale).round() / scale),
+                px((f32::from(bounds.top()) * scale).round() / scale),
+            );
+        return Some(RasterSelection {
             scale,
             width: w,
             height: h,
             rgba,
-            bounds: Bounds::new(
-                extent.origin,
-                size(px(w as f32 / scale), px(h as f32 / scale)),
-            ),
-        })
+            bounds: Bounds::new(origin, size(px(w as f32 / scale), px(h as f32 / scale))),
+        });
     }
+    if participating.is_empty() {
+        return None;
+    }
+    let extent = participating
+        .iter()
+        .map(|(_, b)| *b)
+        .reduce(|a, b| a.union(&b))?;
+    let scale = participating
+        .iter()
+        .filter_map(|(s, _)| s.pixel_scale())
+        .fold(0., f32::max);
+    let w = (f32::from(extent.size.width) * scale).round() as u32;
+    let h = (f32::from(extent.size.height) * scale).round() as u32;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let bytes = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+    let mut pixels = Vec::new();
+    pixels.try_reserve_exact(bytes).ok()?;
+    pixels.resize(bytes, 0);
+    let mut out = image::RgbaImage::from_raw(w, h, pixels)?;
+    for (screen, intersection) in participating {
+        let mut local = intersection;
+        local.origin -= screen.bounds().origin;
+        let cap = &screen.capture;
+        let (cw, ch, pixels) = crate::model::export::crop(
+            &cap.rgba,
+            cap.width,
+            cap.height,
+            local,
+            screen.pixel_scale()?,
+        )?;
+        let image = image::RgbaImage::from_raw(cw, ch, pixels)?;
+        let x = (f32::from(intersection.left() - extent.left()) * scale).round() as u32;
+        let y = (f32::from(intersection.top() - extent.top()) * scale).round() as u32;
+        let right = (f32::from(intersection.right() - extent.left()) * scale).round() as u32;
+        let bottom = (f32::from(intersection.bottom() - extent.top()) * scale).round() as u32;
+        let target = (right.checked_sub(x)?, bottom.checked_sub(y)?);
+        if target.0 == 0 || target.1 == 0 {
+            continue;
+        }
+        // imageops::resize copies even at 1:1. The highest-density
+        // screen typically already matches the composite grid.
+        let image = if target == (cw, ch) {
+            image
+        } else {
+            image::imageops::resize(
+                &image,
+                target.0,
+                target.1,
+                image::imageops::FilterType::Triangle,
+            )
+        };
+        image::imageops::replace(&mut out, &image, x.into(), y.into());
+    }
+    let rgba = out.into_raw();
+    Some(RasterSelection {
+        scale,
+        width: w,
+        height: h,
+        rgba,
+        bounds: Bounds::new(
+            extent.origin,
+            size(px(w as f32 / scale), px(h as f32 / scale)),
+        ),
+    })
 }
 
 impl FilterPreview {
+    /// The synchronous drag path and the background worker share the
+    /// same replay rules. Only the former can have an active gesture.
+    fn render(
+        &mut self,
+        annotations: &crate::annotation::Annotations,
+        editing: Option<Vec<usize>>,
+    ) -> Option<Arc<RenderImage>> {
+        use crate::annotation::ShapeKind;
+        let committed = annotations.committed();
+        let draft = annotations.raster_draft_shape();
+        // Live move/handle drag: replaying the whole scene per pointer
+        // move (full-frame base copy + every committed shape
+        // re-rasterized) cost ~20 ms/frame at 1080p and ~65 ms with a
+        // magnifier on screen — the dragged shape visibly trailed the
+        // pointer. Instead, composite the scene WITHOUT the replay set
+        // once (split plane), then repaint only the replay set over that
+        // stable base each frame.
+        if let Some(editing) = editing {
+            let single_lens = matches!(editing.as_slice(), [ix] if committed.get(*ix).is_some_and(|s| s.kind == ShapeKind::Magnifier));
+            if single_lens {
+                // Single-lens drags route through MagnifierPreview instead of
+                // MovedReplay so annotations=false never samples un-dragged marks
+                // and later marks keep their display order over the lens.
+                self.moved = None;
+            } else if let Some(image) =
+                self.update_moved_replay(&editing, committed, annotations.draft_generation())
+            {
+                return Some(image);
+            }
+        } else if self.moved.take().is_some() && draft.is_none() && self.committed == committed {
+            // A drag or keyboard nudge just ended: the split composite already
+            // equals the full replay (base + replay shapes at their final
+            // positions), so keep the frame and just drop the split state.
+            self.draft = None;
+            self.draft_generation = annotations.draft_generation();
+            return Some(self.image.clone());
+        }
+        if self.committed != committed
+            || self.draft.as_ref() != draft
+            || self.draft_generation != annotations.draft_generation()
+        {
+            if self.draft_generation != annotations.draft_generation() {
+                self.stroke = None;
+            }
+            let history_changed = self.committed != committed;
+            let has_lens = committed.iter().any(|s| s.kind == ShapeKind::Magnifier);
+            let image_was_committed = self.draft.as_ref().is_none_or(|shape| {
+                shape.is_freehand() && !shape.needs_composited_ink() && !has_lens
+            });
+            if history_changed {
+                if has_lens {
+                    self.update_lens_history(committed, annotations.selected_index())?;
+                } else {
+                    self.update_standard_history(committed);
+                }
+                self.stroke = None;
+                self.committed.clear();
+                self.committed.extend_from_slice(committed);
+            }
+            self.update_draft_image(
+                committed,
+                draft,
+                annotations.composite_draft(),
+                history_changed,
+                image_was_committed,
+            );
+            self.draft = draft.cloned();
+            self.draft_generation = annotations.draft_generation();
+        }
+        Some(self.image.clone())
+    }
+
     fn new(
         selection: Option<Bounds<Pixels>>,
         original: RasterSelection,
         draft_generation: u64,
     ) -> Self {
         let pixels = original.rgba.clone();
-        let image = crate::render_image::rgba_to_render_image(
-            pixels.clone(),
+        let image = crate::render_image::render_image_from_rgba_slice(
+            &pixels,
             original.width,
             original.height,
         );
@@ -983,7 +1000,8 @@ impl FilterPreview {
             scale,
         );
         moved.prev_dirty = Some(curr_dirty);
-        self.image = crate::render_image::rgba_to_render_image(self.pixels.clone(), dims.0, dims.1);
+        self.image =
+            crate::render_image::render_image_from_rgba_slice(&self.pixels, dims.0, dims.1);
         self.committed.clear();
         self.committed.extend_from_slice(committed);
         self.draft = None;
@@ -1088,8 +1106,8 @@ impl FilterPreview {
                 self.original.scale,
             );
             if history_changed || !image_was_committed {
-                self.image = crate::render_image::rgba_to_render_image(
-                    self.pixels.clone(),
+                self.image = crate::render_image::render_image_from_rgba_slice(
+                    &self.pixels,
                     self.original.width,
                     self.original.height,
                 );

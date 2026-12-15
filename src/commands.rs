@@ -206,7 +206,7 @@ pub fn run_full(args: &FullArgs) -> i32 {
 
     let mut ok = true;
     let fast_png = if to_clipboard || to_stdout {
-        match crate::model::export::encode_png_fast(w, h, &rgba) {
+        match crate::model::export::encode_clipboard_png(w, h, &rgba) {
             Ok(png) => Some(png),
             Err(e) => {
                 eprintln!("[shotori] PNG encode failed: {e:#}");

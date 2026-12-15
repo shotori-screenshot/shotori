@@ -692,12 +692,10 @@ impl Render for Overlay {
                     move |bounds, window, _| {
                         let highlights = highlighter_cache.borrow_mut().prepare(
                             &shapes,
-                            window.scale_factor(),
+                            phys_scale,
                             Bounds::new(point(px(0.), px(0.)), bounds.size),
                         );
-                        let images = number_cache
-                            .borrow_mut()
-                            .prepare(&shapes, window.scale_factor());
+                        let images = number_cache.borrow_mut().prepare(&shapes, phys_scale);
                         let next = filtered_image
                             .into_iter()
                             .chain(drag_plane_images)

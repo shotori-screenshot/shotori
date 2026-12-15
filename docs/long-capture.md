@@ -69,8 +69,9 @@ Re-read these before changing behaviour; the reasons are next to the logic:
 - **Texture churn.** One preview bitmap per accepted frame (~35/s): a new
   gpui texture per frame, the previous one evicted via `window.drop_image`.
   Never measured on a weak GPU.
-- **Horizontal sessions.** `transpose_rgba` (`model/scroll_sheet.rs`)
-  copies the whole frame once per push, cache-hostile, unmeasured.
+- **Horizontal sessions.** `transpose_rgba` (`platform/capture/pixels.rs`)
+  uses 32×32 tiles but still copies one frame per push. Final delivery
+  transposes the canvas once. Vertical sessions transfer it directly.
 - **Matcher cost.** 2.8 ms → 4.4 ms per 1200×700 frame in release after
   the evidence weighting (~16 % of a core at 35 fps); 94–124 ms in a debug
   build. A debug run makes every cadence decision here meaningless.

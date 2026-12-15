@@ -251,7 +251,9 @@ fn horizontal_sessions_transpose_in_and_out() {
     // One vertical reference walk…
     let mut vertical = ScrollSheet::new(W, H, &frame_at(0), SheetLimits::default()).unwrap();
     vertical.push(&frame_at(30));
-    let (vw, vh, vout) = vertical.output();
+    let allocation = vertical.canvas().as_ptr();
+    let (vw, vh, vout) = vertical.into_output();
+    assert_eq!(vout.as_ptr(), allocation);
 
     // …and the same walk over transposed frames.
     let horiz = |top: u32| transpose_rgba(&frame_at(top), W, H);
@@ -260,13 +262,12 @@ fn horizontal_sessions_transpose_in_and_out() {
             .unwrap();
     let out = horizontal.push(&horiz(30));
     assert!(matches!(out, Fold::GrewBottom { dy: 30, .. }), "{out:?}");
-    let (hw, hh, hout) = horizontal.output();
+    assert_eq!(horizontal.dimensions(), (W, H + 30));
+    let (hw, hh, hout) = horizontal.into_output();
     // The output is the vertical canvas laid on its side — exact
     // pixels, no resampling.
     assert_eq!((hw, hh), (vh, vw));
     assert_eq!(hout, transpose_rgba(&vout, vw, vh));
-    // The preview keeps consuming the sheet-space (tall) canvas.
-    assert_eq!(horizontal.dimensions(), (W, H + 30));
 }
 
 #[test]

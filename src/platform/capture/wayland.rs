@@ -4,8 +4,9 @@
 //! "wiring": one [`Dispatch`] impl per bound protocol object, output state
 //! keyed by registry index.
 
-use std::fs::File;
 use std::os::fd::AsFd;
+
+use anyhow::Context;
 
 use wayland_client::{
     Connection, Dispatch, QueueHandle,
@@ -76,43 +77,81 @@ pub(super) struct OutputState {
     pub frame: Option<FrameState>,
 }
 
+#[derive(Default)]
 pub(super) struct FrameState {
-    #[allow(dead_code)]
-    proxy: ZwlrScreencopyFrameV1,
-    info: Option<(wl_shm::Format, i32, i32, i32)>, // (format, w, h, stride)
+    buffer: Option<PreparedBuffer>,
     y_invert: bool,
-    pub failed: bool,
+    failed: bool,
     ready: bool,
-    pub mmap: Option<memmap2::MmapMut>,
-    /// Set once the copy request went out: v3 compositors may send
-    /// buffer events twice (shm + dmabuf batches); copy_prepared must
-    /// not copy twice.
+    /// v3 compositors may send buffer events twice (shm + dmabuf
+    /// batches); copy_prepared must not copy twice.
     copied: bool,
-    #[allow(dead_code)]
-    buffer: Option<wl_buffer::WlBuffer>,
-    #[allow(dead_code)]
-    file: Option<File>,
+}
+
+// The layout and mapping belong to the same accepted offer.
+struct PreparedBuffer {
+    proxy: wl_buffer::WlBuffer,
+    mmap: memmap2::MmapMut,
+    format: wl_shm::Format,
+    width: i32,
+    height: i32,
+    stride: i32,
+}
+
+impl PreparedBuffer {
+    fn allocate(
+        shm: Option<&wl_shm::WlShm>,
+        qh: &QueueHandle<App>,
+        format: wl_shm::Format,
+        width: i32,
+        height: i32,
+        stride: i32,
+        size: i32,
+    ) -> anyhow::Result<Self> {
+        let shm = shm.context("no wl_shm global")?;
+        let file = tempfile::tempfile().context("creating shm file")?;
+        file.set_len(size as u64).context("sizing shm file")?;
+        // SAFETY: the file is private and sized once. Only the compositor
+        // writes it, and we read the mapping only after Ready.
+        let mmap = unsafe { memmap2::MmapMut::map_mut(&file) }.context("mapping shm file")?;
+        let pool = shm.create_pool(file.as_fd(), size, qh, ());
+        let proxy = pool.create_buffer(0, width, height, stride, format, qh, ());
+        // wl_buffer keeps the pool storage alive, and mmap survives
+        // closing our local file descriptor.
+        pool.destroy();
+        Ok(Self {
+            proxy,
+            mmap,
+            format,
+            width,
+            height,
+            stride,
+        })
+    }
 }
 
 impl FrameState {
-    pub fn new(proxy: ZwlrScreencopyFrameV1) -> Self {
-        Self {
-            proxy,
-            info: None,
-            y_invert: false,
-            failed: false,
-            ready: false,
-            mmap: None,
-            copied: false,
-            buffer: None,
-            file: None,
-        }
+    fn fail(&mut self) {
+        self.failed = true;
+        self.buffer = None;
     }
 
-    pub fn take_frame_info(&mut self) -> Option<(wl_shm::Format, i32, i32, i32, bool)> {
-        self.info
-            .take()
-            .map(|(f, w, h, s)| (f, w, h, s, self.y_invert))
+    /// Consume the mapping here so a quarter-turn never holds it alongside
+    /// both the unrotated and rotated RGBA allocations.
+    pub(super) fn into_rgba(self) -> anyhow::Result<(u32, u32, Vec<u8>)> {
+        anyhow::ensure!(self.ready && !self.failed, "frame did not complete");
+        let PreparedBuffer {
+            mmap,
+            format,
+            width,
+            height,
+            stride,
+            ..
+        } = self.buffer.context("ready without a mapped buffer")?;
+        let rgba =
+            super::pixels::convert_to_rgba(&mmap, format, width, height, stride, self.y_invert);
+        anyhow::ensure!(!rgba.is_empty(), "malformed pixels");
+        Ok((width as u32, height as u32, rgba))
     }
 }
 
@@ -128,16 +167,8 @@ impl App {
         self.outputs.get_mut(idx)?.frame.as_mut()
     }
 
-    /// Full Buffer-event handling: validate format/geometry → create shm
-    /// pool/buffer → attach resources back. The copy itself moved to
-    /// copy_prepared — v3 compositors finish announcing with buffer_done,
-    /// so the dispatcher decides when the copy is legal.
-    /// (Split into its own method for borrow splitting: creating the pool
-    /// needs a shared borrow of self.shm while attaching needs a mutable one)
-    #[allow(clippy::too_many_arguments)] // wayland event fields are just this many
     fn handle_buffer(
         &mut self,
-        _frame: &ZwlrScreencopyFrameV1,
         idx: usize,
         qh: &QueueHandle<Self>,
         fmt: wl_shm::Format,
@@ -150,10 +181,10 @@ impl App {
         // The wlr-screencopy protocol specifies that clients pick one and call
         // copy once per frame; ignore subsequent buffer events once a buffer is
         // prepared or after a fatal allocation error.
-        if self
-            .frame_mut(idx)
-            .is_some_and(|f| f.buffer.is_some() || f.failed)
-        {
+        let Some(frame) = self.outputs.get_mut(idx).and_then(|o| o.frame.as_mut()) else {
+            return;
+        };
+        if frame.buffer.is_some() || frame.failed {
             return;
         }
         let Some(bpp) = super::shm_bytes_per_pixel(fmt) else {
@@ -175,52 +206,14 @@ impl App {
             );
             return;
         }
-        let size = size as u64;
-
-        // Event handlers must not panic: any failure here (tempfile, mmap,
-        // missing wl_shm) marks THIS frame failed — the collection loop
-        // skips it, one broken output never crashes the process.
-        let mark_failed = |state: &mut Self, idx: usize| {
-            if let Some(f) = state.frame_mut(idx) {
-                f.failed = true;
+        // A bad offer can be followed by a usable one. Allocation
+        // failures, in contrast, are terminal for this output alone.
+        match PreparedBuffer::allocate(self.shm.as_ref(), qh, fmt, w, h, stride, size as i32) {
+            Ok(buffer) => frame.buffer = Some(buffer),
+            Err(err) => {
+                eprintln!("[shotori] capture: {err:#}");
+                frame.fail();
             }
-        };
-
-        let file = match tempfile::tempfile() {
-            Ok(file) => file,
-            Err(e) => {
-                eprintln!("[shotori] capture: temp file failed: {e}");
-                mark_failed(self, idx);
-                return;
-            }
-        };
-        if let Err(e) = file.set_len(size) {
-            eprintln!("[shotori] capture: setting file length failed: {e}");
-            mark_failed(self, idx);
-            return;
-        }
-        let mmap = match unsafe { memmap2::MmapMut::map_mut(&file) } {
-            Ok(mmap) => mmap,
-            Err(e) => {
-                eprintln!("[shotori] capture: mmap failed: {e}");
-                mark_failed(self, idx);
-                return;
-            }
-        };
-
-        let Some(shm) = self.shm.as_ref() else {
-            eprintln!("[shotori] capture: no wl_shm global");
-            mark_failed(self, idx);
-            return;
-        };
-        let pool = shm.create_pool(file.as_fd(), size as i32, qh, ());
-        let buffer = pool.create_buffer(0, w, h, stride, fmt, qh, ());
-
-        if let Some(f) = self.frame_mut(idx) {
-            f.info = Some((fmt, w, h, stride));
-            f.file = Some(file);
-            f.mmap = Some(mmap);
-            f.buffer = Some(buffer);
         }
     }
 
@@ -237,9 +230,9 @@ impl App {
         }
         if let Some(buffer) = f.buffer.as_ref() {
             f.copied = true;
-            frame.copy(buffer);
+            frame.copy(&buffer.proxy);
         } else {
-            f.failed = true;
+            f.fail();
         }
     }
 }
@@ -454,7 +447,6 @@ impl Dispatch<ZwlrScreencopyFrameV1, usize> for App {
             } => {
                 match format.into_result() {
                     Ok(fmt) => state.handle_buffer(
-                        frame,
                         *idx,
                         qh,
                         fmt,
@@ -498,10 +490,62 @@ impl Dispatch<ZwlrScreencopyFrameV1, usize> for App {
             }
             zwlr_screencopy_frame_v1::Event::Failed => {
                 if let Some(f) = state.frame_mut(*idx) {
-                    f.failed = true;
+                    f.fail();
                 }
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Connection, FrameState, PreparedBuffer, wl_buffer, wl_shm};
+    use std::os::unix::net::UnixStream;
+    use wayland_client::Proxy;
+
+    fn mapped_frame() -> anyhow::Result<FrameState> {
+        let (socket, _peer) = UnixStream::pair()?;
+        let conn = Connection::from_socket(socket)?;
+        let mut mmap = memmap2::MmapMut::map_anon(8)?;
+        mmap.copy_from_slice(&[3, 2, 1, 0, 6, 5, 4, 0]);
+        Ok(FrameState {
+            buffer: Some(PreparedBuffer {
+                proxy: wl_buffer::WlBuffer::inert(conn.backend().downgrade()),
+                mmap,
+                format: wl_shm::Format::Xrgb8888,
+                width: 1,
+                height: 2,
+                stride: 4,
+            }),
+            y_invert: true,
+            ..FrameState::default()
+        })
+    }
+
+    #[test]
+    fn ready_mapping_survives_disconnect_and_preserves_flags() -> anyhow::Result<()> {
+        let mut frame = mapped_frame()?;
+        frame.ready = true;
+        assert_eq!(frame.into_rgba()?, (1, 2, vec![4, 5, 6, 255, 1, 2, 3, 255]));
+        Ok(())
+    }
+
+    #[test]
+    fn failure_releases_mapping_and_late_ready_cannot_revive_it() -> anyhow::Result<()> {
+        let mut frame = mapped_frame()?;
+        frame.fail();
+        assert!(frame.buffer.is_none());
+        frame.ready = true;
+        assert!(frame.into_rgba().is_err());
+        assert!(
+            FrameState {
+                ready: true,
+                ..FrameState::default()
+            }
+            .into_rgba()
+            .is_err()
+        );
+        Ok(())
     }
 }

@@ -230,24 +230,7 @@ pub enum Axis {
     Horizontal,
 }
 
-/// Flip an RGBA buffer across its diagonal: `(w, h)` → `(h, w)`.
-/// Pixel-perfect, one 4-byte copy per pixel — the seam is never resampled.
-fn transpose_rgba(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
-    let w = width as usize;
-    let h = height as usize;
-    debug_assert_eq!(rgba.len(), w * h * 4);
-    let mut out = vec![0u8; rgba.len()];
-    for y in 0..h {
-        for x in 0..w {
-            let src = (y * w + x) * 4;
-            // Original (x, y) lands at (y, x) in the transposed buffer;
-            // its row width is the original height.
-            let dst = (x * h + y) * 4;
-            out[dst..dst + 4].copy_from_slice(&rgba[src..src + 4]);
-        }
-    }
-    out
-}
+use crate::platform::capture::transpose_rgba;
 
 /// Why a frame could not be folded. These reach the scroll loop (and
 /// its logs) verbatim — the taxonomy is the observability of this module.
@@ -620,13 +603,12 @@ impl ScrollSheet {
         }
     }
 
-    /// The finished image: RGBA in output orientation. Vertical sessions
-    /// copy the canvas as-is; horizontal ones transpose it once, at
-    /// delivery (never per preview frame).
-    pub(crate) fn output(&mut self) -> (u32, u32, Vec<u8>) {
+    /// Consume the sheet on terminal delivery. A vertical canvas can be
+    /// hundreds of MiB and is already in output orientation.
+    pub(crate) fn into_output(self) -> (u32, u32, Vec<u8>) {
         let (w, h) = self.output_dimensions();
         let rgba = match self.axis {
-            Axis::Vertical => self.canvas.clone(),
+            Axis::Vertical => self.canvas,
             Axis::Horizontal => transpose_rgba(&self.canvas, self.width, self.height()),
         };
         (w, h, rgba)

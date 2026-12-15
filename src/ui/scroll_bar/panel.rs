@@ -416,7 +416,8 @@ impl PreviewPanel {
                 sheet_viewport_len,
                 peeking,
             } => {
-                let image = image_util::rgba_to_render_image((*rgba).clone(), width, height);
+                let image =
+                    image_util::rgba_to_render_image(Arc::unwrap_or_clone(rgba), width, height);
                 self.retired
                     .extend(self.preview_images.replace(vec![image.clone()]));
                 self.image = Some(image);

@@ -1,6 +1,6 @@
 //! # In-memory pixels → gpui display plumbing for ui
 //!
-//! The RGBA→BGRA contract and its one constructor live in
+//! The RGBA→BGRA contract and its constructors live in
 //! [`crate::render_image`] (a leaf: model/ and annotation/ render caches
 //! need the same swap and must not depend on ui/). This module keeps the
 //! ui-side frame cache and re-exports the constructor so existing call
@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use gpui_kit::RenderImage;
 
+pub(crate) use crate::render_image::render_image_from_rgba_slice;
 pub use crate::render_image::rgba_to_render_image;
 
 /// Images painted directly on a canvas bypass GPUI's managed image element.

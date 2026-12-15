@@ -258,7 +258,14 @@ pub(super) fn rasterize(
         && lens.border > 0.
     {
         source_outline.parameters.set_size(lens.border);
-        Annotations::rasterize_shapes(std::iter::once(&source_outline), rgba, w, h, origin, scale);
+        Annotations::rasterize_ordinary(
+            std::iter::once(&source_outline),
+            rgba,
+            w,
+            h,
+            origin,
+            scale,
+        );
     }
     if lens.connector != LensConnector::None && lens.offset != point(px(0.), px(0.)) {
         let mut connector = shape.clone();
@@ -293,7 +300,7 @@ pub(super) fn rasterize(
                 transform: Default::default(),
                 style: super::LineStyle::Solid,
             };
-            Annotations::rasterize_shapes(std::iter::once(&dot), rgba, w, h, origin, scale);
+            Annotations::rasterize_ordinary(std::iter::once(&dot), rgba, w, h, origin, scale);
         }
     }
     let left = (f32::from(bounds.left() - origin.x) * scale)

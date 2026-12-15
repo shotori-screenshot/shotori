@@ -90,7 +90,7 @@ pub(super) fn scroll_copy_exit(
         let result = cx
             .background_executor()
             .spawn(async move {
-                let png = crate::model::export::encode_png_fast(width, height, &rgba)?;
+                let png = crate::model::export::encode_clipboard_png(width, height, &rgba)?;
                 crate::clipboard::copy_image(width, height, &rgba, &png)?;
                 if crate::model::settings::current().export().save_on_copy
                     && let Err(e) = crate::model::export::save_to_default_dir(width, height, &rgba)

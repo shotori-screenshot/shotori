@@ -43,8 +43,8 @@ pub(crate) fn convert_to_rgba(
     // Anything else (the 10-bit/HDR family KWin announces for HDR shm
     // copies, RGB565, …) would land in the wrong branch and come out with
     // scrambled channels — the worst failure mode for a screenshot tool —
-    // so fail soft instead: both callers (capture/mod.rs length check,
-    // scroll bail path) treat an empty buffer as a skipped frame.
+    // so fail soft instead: both one-shot and scroll capture
+    // treat an empty buffer as a skipped frame.
     let Some(bpp) = shm_bytes_per_pixel(format) else {
         return Vec::new();
     };
@@ -198,6 +198,38 @@ fn reverse_row_pixels(row: &mut [u8]) {
     }
 }
 
+/// Swap axes for horizontal scroll sheets or quarter-turned outputs.
+/// Tiles keep both row sets hot, including the short strips at either edge.
+pub(crate) fn transpose_rgba(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
+    swap_axes::<false, false>(rgba, w, h)
+}
+
+pub(crate) fn rotate_clockwise(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
+    swap_axes::<true, false>(rgba, w, h)
+}
+
+fn swap_axes<const REVERSE_X: bool, const REVERSE_Y: bool>(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
+    const TILE: usize = 32;
+    let (w, h) = (w as usize, h as usize);
+    let (src, tail) = rgba.as_chunks::<4>();
+    if !tail.is_empty() || w.checked_mul(h) != Some(src.len()) || src.is_empty() {
+        return Vec::new();
+    }
+    let mut dst = vec![[0u8; 4]; src.len()];
+    for top in (0..h).step_by(TILE) {
+        for left in (0..w).step_by(TILE) {
+            for y in top..(top + TILE).min(h) {
+                let dx = if REVERSE_X { h - 1 - y } else { y };
+                for x in left..(left + TILE).min(w) {
+                    let dy = if REVERSE_Y { w - 1 - x } else { x };
+                    dst[dy * h + dx] = src[y * w + x];
+                }
+            }
+        }
+    }
+    dst.into_flattened()
+}
+
 /// Rotate pixels per the output transform so the orientation matches what
 /// the screen shows. The physical buffer is in the untransformed orientation.
 /// Note: niri's "90° counter-clockwise" (Rot90) actually fills the panel by
@@ -237,24 +269,8 @@ pub(crate) fn rotate_rgba(rgba: Vec<u8>, w: u32, h: u32, t: Transform) -> Vec<u8
             }
             out
         }
-        _ => {
-            let (rw, _rh) = rotated_size(w, h, t);
-            let mut out = vec![0u8; rgba.len()];
-            for y in 0..h {
-                for x in 0..w {
-                    let src = ((y * w + x) * 4) as usize;
-                    let (dx, dy) = match t {
-                        Rot90 | Flipped90 | Flipped270 => (h - 1 - y, x),
-                        Rot270 => (y, w - 1 - x),
-                        // anything exotic left unhandled above: treat as Rot90
-                        _ => (h - 1 - y, x),
-                    };
-                    let dst = ((dy * rw + dx) * 4) as usize;
-                    out[dst..dst + 4].copy_from_slice(&rgba[src..src + 4]);
-                }
-            }
-            out
-        }
+        Rot90 | Flipped90 | Flipped270 => rotate_clockwise(&rgba, w, h),
+        Rot270 => swap_axes::<false, true>(&rgba, w, h),
     }
 }
 
@@ -282,6 +298,19 @@ mod tests {
 
     fn px_at(rgba: &[u8], w: u32, x: u32, y: u32) -> u8 {
         rgba[(y * w + x) as usize * 4]
+    }
+
+    #[test]
+    fn tiled_transforms_cover_partial_tiles_and_thin_images() {
+        for (w, h) in [(1, 65), (33, 1), (67, 35), (32, 32)] {
+            let src: Vec<u8> = (0..w * h).flat_map(u32::to_le_bytes).collect();
+            let transpose = transpose_rgba(&src, w, h);
+            assert_eq!(transpose_rgba(&transpose, h, w), src);
+            let cw = rotate_clockwise(&src, w, h);
+            assert_eq!(rotate_rgba(cw, h, w, Transform::Rot270), src);
+        }
+        assert!(transpose_rgba(&[0; 3], 1, 1).is_empty());
+        assert!(transpose_rgba(&[], 0, u32::MAX).is_empty());
     }
 
     #[test]

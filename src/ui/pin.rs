@@ -196,11 +196,9 @@ impl Pin {
         let PinSpec {
             w, h, rgba, label, ..
         } = spec;
-        let base_crop = Arc::new((w, h, rgba.clone()));
-        let (tw, th, thumb_rgba) = center_square_crop(w, h, &rgba);
-        let image = image_util::rgba_to_render_image(rgba.clone(), w, h);
-        let thumb_image = image_util::rgba_to_render_image(thumb_rgba, tw, th);
-        let composited_crop = Arc::new((w, h, rgba));
+        let base_crop = Arc::new((w, h, rgba));
+        let composited_crop = base_crop.clone();
+        let (image, thumb_image) = Self::images(&base_crop);
         Self {
             id,
             base_crop,
@@ -261,48 +259,49 @@ impl Pin {
         self.annotations.reset();
     }
 
-    /// Recompute `composited_crop`, `image`, and `thumb_image` from `base_crop`
-    /// + committed annotations in `annotations` + color effects.
-    pub(super) fn rebuild_visuals_from(&mut self, annotations: &Annotations) {
+    fn images((w, h, pixels): &(u32, u32, Vec<u8>)) -> (Arc<RenderImage>, Arc<RenderImage>) {
+        let image = image_util::render_image_from_rgba_slice(pixels, *w, *h);
+        let thumb = if w == h {
+            image.clone()
+        } else {
+            let (tw, th, rgba) = center_square_crop(*w, *h, pixels);
+            image_util::rgba_to_render_image(rgba, tw, th)
+        };
+        (image, thumb)
+    }
+
+    fn composite(&self, annotations: &Annotations) -> Arc<(u32, u32, Vec<u8>)> {
+        if annotations.committed().is_empty() && !self.grayscale && !self.invert {
+            return self.base_crop.clone();
+        }
         let (w, h, ref orig) = *self.base_crop;
         let mut pixels = orig.clone();
         if !annotations.committed().is_empty() {
-            let scale = self.physical_scale();
             Annotations::rasterize_shapes(
                 annotations.committed().iter(),
                 &mut pixels,
                 w,
                 h,
                 point(px(0.), px(0.)),
-                scale,
+                self.physical_scale(),
             );
         }
         apply_color_effects(&mut pixels, self.grayscale, self.invert);
-        let (tw, th, thumb_rgba) = center_square_crop(w, h, &pixels);
-        self.image = image_util::rgba_to_render_image(pixels.clone(), w, h);
-        self.thumb_image = image_util::rgba_to_render_image(thumb_rgba, tw, th);
-        self.composited_crop = Arc::new((w, h, pixels));
+        Arc::new((w, h, pixels))
+    }
+
+    fn replace_composite(&mut self, crop: Arc<(u32, u32, Vec<u8>)>) {
+        (self.image, self.thumb_image) = Self::images(&crop);
+        self.composited_crop = crop;
+        self.dirty_raster = true;
+    }
+
+    pub(super) fn rebuild_visuals_from(&mut self, annotations: &Annotations) {
+        self.replace_composite(self.composite(annotations));
     }
 
     pub(super) fn rebuild_visuals(&mut self) {
-        let (w, h, ref orig) = *self.base_crop;
-        let mut pixels = orig.clone();
-        if !self.annotations.committed().is_empty() {
-            let scale = self.physical_scale();
-            Annotations::rasterize_shapes(
-                self.annotations.committed().iter(),
-                &mut pixels,
-                w,
-                h,
-                point(px(0.), px(0.)),
-                scale,
-            );
-        }
-        apply_color_effects(&mut pixels, self.grayscale, self.invert);
-        let (tw, th, thumb_rgba) = center_square_crop(w, h, &pixels);
-        self.image = image_util::rgba_to_render_image(pixels.clone(), w, h);
-        self.thumb_image = image_util::rgba_to_render_image(thumb_rgba, tw, th);
-        self.composited_crop = Arc::new((w, h, pixels));
+        self.replace_composite(self.composite(&self.annotations));
     }
 
     /// Fast live-draft preview during pointer drag in annotation mode.
@@ -912,6 +911,53 @@ mod interaction_tests {
             Bounds::new(point(px(x), px(y)), size(px(100.), px(60.))),
         )
     }
+    #[test]
+    fn pin_history_retries_missing_entries_and_skips_clean_pixels() {
+        use crate::model::pin_history::{NewPinRecord, PinHistoryStore};
+        use std::sync::Arc;
+        let dir = tempfile::tempdir().unwrap();
+        let store = PinHistoryStore::at(dir.path().into());
+        let rect = Bounds::new(point(px(0.), px(0.)), size(px(2.), px(2.)));
+        let spec = PinSpec::new(2, 2, vec![255; 16], rect);
+        let mut pin = super::Pin::from_spec(1, spec, rect.size, rect, 100, Some("missing".into()));
+        assert!(Arc::ptr_eq(&pin.base_crop, &pin.composited_crop));
+        assert!(Arc::ptr_eq(&pin.image, &pin.thumb_image));
+        pin.invert = true;
+        pin.rebuild_visuals();
+        assert!(!Arc::ptr_eq(&pin.base_crop, &pin.composited_crop));
+        let entry = store
+            .record(
+                NewPinRecord {
+                    width: 2,
+                    height: 2,
+                    rgba: &pin.base_crop.2,
+                    rect,
+                    opacity: 100,
+                    label: None,
+                },
+                2,
+            )
+            .unwrap()
+            .unwrap();
+        let path = store.png_path(&entry);
+        let mut board = PinBoard::new(vec![rect]);
+        board.history_store = Some(store);
+        board.pins.push(pin);
+        board.sync_pin_to_history(1);
+        assert!(board.pins[0].dirty_raster);
+        board.pins[0].history_id = Some(entry.id);
+        board.sync_pin_to_history(1);
+        assert!(!board.pins[0].dirty_raster);
+        assert_eq!(
+            image::open(&path).unwrap().into_rgba8().into_raw(),
+            board.pins[0].composited_crop.2
+        );
+        std::fs::remove_file(&path).unwrap();
+        board.pins[0].opacity = 80;
+        board.sync_pin_to_history(1);
+        assert!(!path.exists(), "opacity change re-encoded the image");
+    }
+
     fn board(cx: &mut TestAppContext) -> Entity<PinBoard> {
         cx.update(|cx| {
             gpui_kit::base::init(cx);

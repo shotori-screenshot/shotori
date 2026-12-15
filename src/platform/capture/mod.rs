@@ -13,8 +13,8 @@ mod pixels;
 
 // Re-exported at crate level for the microbenchmark harness (`--bench`)
 pub(crate) use pixels::convert_to_rgba;
-pub(crate) use pixels::rotate_rgba;
 pub(crate) use pixels::shm_bytes_per_pixel;
+pub(crate) use pixels::{rotate_clockwise, rotate_rgba, transpose_rgba};
 
 mod wayland;
 
@@ -157,6 +157,38 @@ impl Capture {
 
 /// Capture all outputs (at least one is required, otherwise error)
 pub fn capture_all_outputs() -> anyhow::Result<Vec<Capture>> {
+    let mut caps = Vec::new();
+    for o in capture_frames()? {
+        let Some(frame) = o.frame else { continue };
+        let (w, h, rgba) = match frame.into_rgba() {
+            Ok(pixels) => pixels,
+            Err(err) => {
+                eprintln!("[shotori] capture of {} failed: {err}, skipping", o.name);
+                continue;
+            }
+        };
+        let rgba = pixels::rotate_rgba(rgba, w, h, o.transform);
+        let (rw, rh) = pixels::rotated_size(w, h, o.transform);
+        caps.push(Capture {
+            output_name: o.name,
+            logical_pos: o.logical_pos,
+            logical_size: o.logical_size,
+            scale: o.scale,
+            transform: o.transform,
+            width: rw,
+            height: rh,
+            rgba,
+        });
+    }
+    if caps.is_empty() {
+        anyhow::bail!("all output captures failed");
+    }
+    Ok(caps)
+}
+
+/// Keep all copy requests concurrent, then close the dedicated connection
+/// before converting pixels. Only our mappings need to survive the capture.
+fn capture_frames() -> anyhow::Result<Vec<wayland::OutputState>> {
     use std::os::fd::AsFd;
     use wayland::*;
 
@@ -185,10 +217,9 @@ pub fn capture_all_outputs() -> anyhow::Result<Vec<Capture>> {
     queue.roundtrip(&mut app)?; // each output's name/geometry/scale/logical-size in hand
 
     // One capture frame per output
-    for i in 0..app.outputs.len() {
-        let output = app.outputs[i].output.clone();
-        let frame = manager.capture_output(0, &output, &qh, i);
-        app.outputs[i].frame = Some(FrameState::new(frame));
+    for (i, output) in app.outputs.iter_mut().enumerate() {
+        manager.capture_output(0, &output.output, &qh, i);
+        output.frame = Some(FrameState::default());
     }
     queue.roundtrip(&mut app)?; // buffer events → create shm buffers, request copy
 
@@ -232,58 +263,7 @@ pub fn capture_all_outputs() -> anyhow::Result<Vec<Capture>> {
         }
     }
 
-    // Collect the successes (one output failing must not sink the others)
-    let mut caps = Vec::new();
-    for o in &mut app.outputs {
-        let Some(f) = o.frame.as_mut() else { continue };
-        if f.failed {
-            eprintln!("[shotori] capture failed for {}, skipping", o.name);
-            continue;
-        }
-        // A ready frame SHOULD have buffer info + a mapped buffer; a
-        // protocol-violating compositor can deliver ready without either,
-        // in which case this output is skipped instead of panicking.
-        let Some((format, w, h, stride, y_invert)) = f.take_frame_info() else {
-            eprintln!(
-                "[shotori] capture of {} ready without buffer info, skipping",
-                o.name
-            );
-            continue;
-        };
-        let Some(mmap) = f.mmap.take() else {
-            eprintln!(
-                "[shotori] capture of {} has no mapped buffer, skipping",
-                o.name
-            );
-            continue;
-        };
-        // The physical buffer "lies flat"; rotate it per the output transform
-        // into the orientation the screen shows
-        let rgba = pixels::convert_to_rgba(&mmap[..], format, w, h, stride, y_invert);
-        if rgba.len() != (w as usize * h as usize * 4) {
-            eprintln!(
-                "[shotori] capture of {} returned malformed pixels, skipping",
-                o.name
-            );
-            continue;
-        }
-        let rgba = pixels::rotate_rgba(rgba, w as u32, h as u32, o.transform);
-        let (rw, rh) = pixels::rotated_size(w as u32, h as u32, o.transform);
-        caps.push(Capture {
-            output_name: o.name.clone(),
-            logical_pos: o.logical_pos,
-            logical_size: o.logical_size,
-            scale: o.scale,
-            transform: o.transform,
-            width: rw,
-            height: rh,
-            rgba,
-        });
-    }
-    if caps.is_empty() {
-        anyhow::bail!("all output captures failed");
-    }
-    Ok(caps)
+    Ok(app.outputs)
 }
 
 /// Probe connected Wayland outputs (`wl_output` + `zxdg_output_v1`) without
