@@ -1097,41 +1097,37 @@ fn pointer_event_sink(input_view: WeakEntity<Overlay>) -> impl IntoElement {
                     // the cursor. Deriving first would compute the
                     // affordance from the previous position: one event of
                     // lag on every move.
-                    this.session.update(cx, |s, cx| {
-                        if s.toolbar_drag_active() {
-                            // the toolbar follows the pointer; hover
-                            // tracking stays off under it
-                            if s.toolbar_drag_move(&this.capture.output_name, event.position) {
-                                cx.notify();
-                            }
-                            return;
-                        }
-                        let previous_pointer = s.pointer_global();
-                        let previous_annotation = s.hovered_annotation();
-                        let previous_radius_handle = s.revealed_radius_handle();
-                        let changed = s.pointer_move_with(
-                            &this.capture.output_name,
-                            event.position,
-                            event.modifiers.shift,
-                            event.modifiers.alt,
-                        );
-                        let pointer_moved = previous_pointer != s.pointer_global();
-                        let hovered = s.hover_at(&this.capture.output_name, event.position);
-                        // Alignment crosshairs and the eraser ring follow the pointer:
-                        // moves must repaint even when neither selection nor hover
-                        // candidates changed (e.g. moving within one snap rect or
-                        // with smart region off).
-                        if changed
-                            || hovered
-                            || previous_annotation != s.hovered_annotation()
-                            || previous_radius_handle != s.revealed_radius_handle()
-                            || s.eraser_ring_follows_pointer()
-                            || (pointer_moved && s.pointer_hud_follows_pointer())
-                        {
+                    let repaint = this.session.update(cx, |s, cx| {
+                        let repaint = if s.toolbar_drag_active() {
+                            s.toolbar_drag_move(&this.capture.output_name, event.position)
+                        } else {
+                            let previous_pointer = s.pointer_global();
+                            let previous_annotation = s.hovered_annotation();
+                            let previous_radius_handle = s.revealed_radius_handle();
+                            let changed = s.pointer_move_with(
+                                &this.capture.output_name,
+                                event.position,
+                                event.modifiers.shift,
+                                event.modifiers.alt,
+                            );
+                            let pointer_moved = previous_pointer != s.pointer_global();
+                            let hovered = s.hover_at(&this.capture.output_name, event.position);
+                            changed
+                                || hovered
+                                || previous_annotation != s.hovered_annotation()
+                                || previous_radius_handle != s.revealed_radius_handle()
+                                || (pointer_moved
+                                    && (s.eraser_ring_follows_pointer()
+                                        || s.pointer_hud_follows_pointer()))
+                        };
+                        if repaint {
                             cx.notify();
                         }
+                        repaint
                     });
-                    if this.refresh_cursor(cx) {
+                    // A session repaint already re-derives the cursor in
+                    // render. Only cursor-only transitions need a local redraw.
+                    if !repaint && this.refresh_cursor(cx) {
                         cx.notify();
                     }
                 });

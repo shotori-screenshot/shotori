@@ -324,12 +324,10 @@ impl ScreenshotSession {
             return self.filtered_preview(output);
         }
         if !self.preview_busy {
-            let unchanged = self.filter_preview.borrow().as_ref().is_some_and(|cache| {
-                cache.selection == self.selection.bounds()
-                    && cache.committed == self.annotations.committed()
-                    && cache.draft.as_ref() == self.annotations.raster_draft_shape()
-                    && cache.draft_generation == self.annotations.draft_generation()
-            });
+            if self.preview_is_current() {
+                self.preview_display = None;
+                return self.filtered_preview(output);
+            }
             let max_scale = self
                 .screens
                 .iter()
@@ -403,7 +401,7 @@ impl ScreenshotSession {
             // per drag frame would queue full re-renders whose results
             // land after the next move already invalidated them.
             let editing = self.editing_shape_indices().is_some();
-            if unchanged || !heavy || ink_only || promotable || editing {
+            if !heavy || ink_only || promotable || editing {
                 self.preview_display = None;
                 return self.filtered_preview(output);
             }
@@ -451,26 +449,28 @@ impl ScreenshotSession {
                 if this
                     .update(cx, |session, cx| {
                         session.preview_busy = false;
-                        // Geometry changes cannot reuse the worker's frozen crop.
-                        if session.geometry_revision == geometry_revision
+                        // A concurrent synchronous edit can already have
+                        // produced the correct image while the worker ran.
+                        let mut current = session.preview_is_current();
+                        if !current
+                            && session.geometry_revision == geometry_revision
                             && session.selection.bounds() == selection
                         {
-                            let current_is_fresh = session
-                                .filter_preview
-                                .borrow()
-                                .as_ref()
-                                .is_some_and(|current| {
-                                    current.committed == session.annotations.committed()
-                                        && current.draft.as_ref()
-                                            == session.annotations.raster_draft_shape()
-                                        && current.draft_generation
-                                            == session.annotations.draft_generation()
-                                });
-                            if !current_is_fresh {
-                                *session.filter_preview.get_mut() = cache;
-                            }
+                            let Some(cache) = cache else {
+                                // A failed crop must not spawn an identical
+                                // worker on every completion. A new user
+                                // event can retry after geometry changes.
+                                session.preview_display = None;
+                                return;
+                            };
+                            *session.filter_preview.get_mut() = Some(cache);
+                            current = session.preview_is_current();
                         }
-                        session.request_filtered_preview(&output, cx);
+                        if current {
+                            session.preview_display = None;
+                        } else {
+                            session.request_filtered_preview(&output, cx);
+                        }
                         cx.notify();
                     })
                     .is_err()
@@ -520,6 +520,15 @@ impl ScreenshotSession {
             self.local_preview_bounds(output, display.bounds),
             display.image.clone(),
         ))
+    }
+
+    fn preview_is_current(&self) -> bool {
+        self.filter_preview.borrow().as_ref().is_some_and(|cache| {
+            cache.selection == self.selection.bounds()
+                && cache.committed == self.annotations.committed()
+                && cache.draft.as_ref() == self.annotations.raster_draft_shape()
+                && cache.draft_generation == self.annotations.draft_generation()
+        })
     }
 
     fn local_preview_bounds(&self, output: &str, mut bounds: Bounds<Pixels>) -> Bounds<Pixels> {
