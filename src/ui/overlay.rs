@@ -87,7 +87,7 @@ impl Overlay {
         // (all on one desktop, they agree).
         crate::ui::settings::sync_theme_for(crate::ui::e2e::window_appearance(window), cx);
         let frozen =
-            image_util::rgba_to_render_image(capture.rgba.clone(), capture.width, capture.height);
+            image_util::render_image_from_rgba_slice(&capture.rgba, capture.width, capture.height);
 
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);

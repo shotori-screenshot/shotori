@@ -20,37 +20,40 @@ use smallvec::SmallVec;
 /// RGBA8 in-memory pixels → a RenderImage ready for `img()` (swaps R/B inside)
 pub fn rgba_to_render_image(rgba: Vec<u8>, w: u32, h: u32) -> Arc<RenderImage> {
     let mut bgra = rgba;
-    // Safety boundary for the u32 write loop below: a short buffer would be
-    // an out-of-bounds *write* (UB, not a panic), so repair the length before
-    // any unsafe — pad with transparent black or truncate. Callers derive w/h
-    // from the same buffer so this never fires in practice; debug_assert
-    // still flags the contract breach under test.
-    let needed = (w as usize) * (h as usize) * 4;
-    debug_assert_eq!(bgra.len(), needed, "pixel buffer size mismatch");
-    bgra.resize(needed, 0);
-    // Whole-pixel u32 swap (little-endian word R|G<<8|B<<16|A<<24 →
-    // B|G<<8|R<<16|A<<24): two shifts + two ANDs/ORS per pixel, fully
-    // register-resident. The API does not promise 4-byte alignment —
-    // fall back to byte swaps for the rare unaligned buffer.
-    // (usize math: a u32 w*h could overflow mid-range dims in debug builds.)
-    let n = (w as usize) * (h as usize);
-    let ptr = bgra.as_mut_ptr() as usize;
-    if n > 0 && ptr.is_multiple_of(4) {
-        let words = unsafe { std::slice::from_raw_parts_mut(bgra.as_mut_ptr().cast::<u32>(), n) };
-        for word in words {
-            let w0 = *word;
-            *word = (w0 & 0xFF00_FF00) | ((w0 & 0xFF) << 16) | ((w0 >> 16) & 0xFF);
-        }
-    } else {
-        let (chunks, _) = bgra.as_chunks_mut::<4>();
-        for px in chunks {
-            px.swap(0, 2);
-        }
+    for pixel in bgra.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
     }
-    // After the resize, from_raw only fails if w*h overflows usize —
-    // impossible on 64-bit for u32 dims. Degrade to a blank 1×1 rather than
-    // panicking the render path if a narrower target ever lands here.
+    from_bgra(bgra, w, h)
+}
+
+/// A retained RGBA source needs a separate BGRA image. Convert directly
+/// into the allocation GPUI will own, avoiding a full memcpy before the
+/// swizzle. A fresh image ID is required when atlas pixels change.
+pub(crate) fn render_image_from_rgba_slice(rgba: &[u8], w: u32, h: u32) -> Arc<RenderImage> {
+    let pixels: Vec<_> = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&[r, g, b, a]| [b, g, r, a])
+        .collect();
+    from_bgra(pixels.into_flattened(), w, h)
+}
+
+fn from_bgra(bgra: Vec<u8>, w: u32, h: u32) -> Arc<RenderImage> {
     let buf = ImageBuffer::from_raw(w, h, bgra)
         .unwrap_or_else(|| ImageBuffer::from_pixel(1, 1, image::Rgba([0, 0, 0, 255])));
     Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(buf), 1)))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn borrowed_and_owned_images_preserve_alpha_and_swap_red_blue() {
+        let input = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+        let pixels = &input[1..];
+        let owned = super::rgba_to_render_image(pixels.to_vec(), 2, 1);
+        let borrowed = super::render_image_from_rgba_slice(pixels, 2, 1);
+        assert_eq!(owned.as_bytes(0).unwrap(), &[3, 2, 1, 4, 7, 6, 5, 8]);
+        assert_eq!(borrowed.as_bytes(0), owned.as_bytes(0));
+    }
 }

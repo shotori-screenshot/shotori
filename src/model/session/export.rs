@@ -831,8 +831,8 @@ impl FilterPreview {
         draft_generation: u64,
     ) -> Self {
         let pixels = original.rgba.clone();
-        let image = crate::render_image::rgba_to_render_image(
-            pixels.clone(),
+        let image = crate::render_image::render_image_from_rgba_slice(
+            &pixels,
             original.width,
             original.height,
         );
@@ -983,7 +983,8 @@ impl FilterPreview {
             scale,
         );
         moved.prev_dirty = Some(curr_dirty);
-        self.image = crate::render_image::rgba_to_render_image(self.pixels.clone(), dims.0, dims.1);
+        self.image =
+            crate::render_image::render_image_from_rgba_slice(&self.pixels, dims.0, dims.1);
         self.committed.clear();
         self.committed.extend_from_slice(committed);
         self.draft = None;
@@ -1088,8 +1089,8 @@ impl FilterPreview {
                 self.original.scale,
             );
             if history_changed || !image_was_committed {
-                self.image = crate::render_image::rgba_to_render_image(
-                    self.pixels.clone(),
+                self.image = crate::render_image::render_image_from_rgba_slice(
+                    &self.pixels,
                     self.original.width,
                     self.original.height,
                 );
