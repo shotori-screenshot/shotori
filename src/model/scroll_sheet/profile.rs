@@ -101,27 +101,59 @@ fn band_spans(stride: usize) -> [(usize, usize); BAND_COUNT] {
     spans
 }
 
+// Integer BT.601 approximation. Alpha carries no geometry.
+pub(super) fn luma(pixel: &[u8]) -> u8 {
+    ((u32::from(pixel[0]) * 77 + u32::from(pixel[1]) * 150 + u32::from(pixel[2]) * 29) / 256) as u8
+}
+
 impl RowProfile {
     pub(super) fn from_rgba(rgba: &[u8], width: u32, height: u32) -> Self {
         let w = width as usize;
         let interior = w / 8;
         let stride = w - 2 * interior;
-        let stride = stride.max(1);
-        let mut data = vec![0u8; height as usize * stride];
-        for row in 0..height as usize {
-            let src = &rgba[row * w * 4..];
-            let dst = &mut data[row * stride..(row + 1) * stride];
-            for (i, out) in dst.iter_mut().enumerate() {
-                let p = (interior + i) * 4;
-                // Integer luma (77/150/29 ≈ 0.30/0.59/0.11 over 256):
-                // cheap, no float, monotone in brightness. Alpha is
-                // ignored on purpose — it carries no geometry.
-                let y = u32::from(src[p]) * 77
-                    + u32::from(src[p + 1]) * 150
-                    + u32::from(src[p + 2]) * 29;
-                *out = (y / 256) as u8;
-            }
+        let mut data = Vec::with_capacity(height as usize * stride);
+        for row in rgba.chunks_exact(w * 4) {
+            data.extend(
+                row[interior * 4..(interior + stride) * 4]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|pixel| luma(pixel)),
+            );
         }
+        Self::from_luma(data, stride, height)
+    }
+
+    /// Precompute luma once for every candidate. Replicate edge pixels
+    /// exactly like the RGBA shift even on very narrow viewports.
+    pub(super) fn lateral_candidates(
+        rgba: &[u8],
+        width: u32,
+        trim: (u32, u32),
+        radius: usize,
+    ) -> impl Fn(i32) -> Self {
+        let w = width as usize;
+        let height = rgba.len() / (w * 4);
+        let stride = w - 2 * (w / 8);
+        let mut padded = Vec::with_capacity(height * (w + radius * 2));
+        for row in rgba.chunks_exact(w * 4) {
+            padded.extend(std::iter::repeat_n(luma(row), radius));
+            padded.extend(row.as_chunks::<4>().0.iter().map(|pixel| luma(pixel)));
+            padded.extend(std::iter::repeat_n(luma(&row[row.len() - 4..]), radius));
+        }
+        let body = trim.0 as usize..height.saturating_sub(trim.1 as usize);
+        move |offset| {
+            let mut data = Vec::with_capacity(height * stride);
+            for (y, row) in padded.chunks_exact(w + radius * 2).enumerate() {
+                let shift = if body.contains(&y) { offset } else { 0 };
+                let start = (w / 8 + radius).saturating_add_signed(shift as isize);
+                data.extend_from_slice(&row[start..start + stride]);
+            }
+            Self::from_luma(data, stride, height as u32)
+        }
+    }
+
+    fn from_luma(data: Vec<u8>, stride: usize, height: u32) -> Self {
         // Grid spacing keeps one candidate scan ≈ SCAN_BUDGET byte ops.
         let step = (height as usize * stride / SCAN_BUDGET).clamp(1, 8);
 

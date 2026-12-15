@@ -31,17 +31,35 @@ impl ScrollSheet {
             return Ok(None);
         }
         let trim = (self.sticky.top, self.sticky.bot);
-        let mut best: Option<(f32, AlignedFrame)> = None;
+        // Reject only the entire recovery pass. Pruning individual offsets
+        // could remove a close runner-up and turn ambiguity into a write.
+        let offsets = (-MAX_SHIFT_PIXELS..=MAX_SHIFT_PIXELS)
+            .filter(|&offset| offset != self.horizontal_offset);
+        if !offsets.clone().any(|offset| {
+            plausible_layout(
+                &self.stable_profile,
+                frame,
+                self.width as usize,
+                offset,
+                trim,
+            )
+        }) {
+            return Ok(None);
+        }
+        let candidate_profile =
+            RowProfile::lateral_candidates(frame, self.width, trim, MAX_SHIFT_PIXELS as usize);
+        let mut best: Option<(f32, (i32, RowProfile))> = None;
         let mut runner_up = f32::INFINITY;
         let mut layout_changed = false;
-        for offset in -MAX_SHIFT_PIXELS..=MAX_SHIFT_PIXELS {
-            if offset == self.horizontal_offset {
-                continue;
-            }
+        for offset in offsets {
             // The profile may diagnose a lateral move even if the full frame
             // cannot be corrected without inventing pixels at its boundary.
-            let pixels = shift_pixels(frame, self.width as usize, offset, trim);
-            let profile = RowProfile::from_rgba(&pixels, self.width, self.viewport_height);
+            let writable = self.sidebar.is_none()
+                && has_empty_margins(frame, self.width as usize, offset, trim);
+            if !writable && layout_changed {
+                continue;
+            }
+            let profile = candidate_profile(offset);
             let (subpixel_dy, cost) =
                 match self.classify_with(&self.stable_profile, &profile, document_motion, false) {
                     Placement::Match(estimate) => (estimate.subpixel_dy, estimate.cost),
@@ -59,18 +77,10 @@ impl ScrollSheet {
                 continue;
             }
             layout_changed = true;
-            if !support.distributed(REGIONS as u32)
-                || support.mismatched != 0
-                || !has_empty_margins(frame, self.width as usize, offset, trim)
-                || self.sidebar.is_some()
-            {
+            if !support.distributed(REGIONS as u32) || support.mismatched != 0 || !writable {
                 continue;
             }
-            let candidate = AlignedFrame {
-                pixels,
-                profile,
-                offset,
-            };
+            let candidate = (offset, profile);
             if best.as_ref().is_none_or(|(previous, _)| cost < *previous) {
                 if let Some((previous, _)) = best.replace((cost, candidate)) {
                     runner_up = runner_up.min(previous);
@@ -79,10 +89,14 @@ impl ScrollSheet {
                 runner_up = runner_up.min(cost);
             }
         }
-        if let Some((cost, candidate)) = best
+        if let Some((cost, (offset, profile))) = best
             && runner_up - cost >= self.options.ambiguity_margin
         {
-            return Ok(Some(candidate));
+            return Ok(Some(AlignedFrame {
+                pixels: shift_pixels(frame, self.width as usize, offset, trim),
+                profile,
+                offset,
+            }));
         }
         if layout_changed {
             Err(Refusal::LayoutShift)
@@ -90,6 +104,50 @@ impl ScrollSheet {
             Ok(None)
         }
     }
+}
+
+/// A single roughly matching row anywhere in the previous viewport is
+/// enough to run full recovery. A false negative leaves the original
+/// refusal intact. Sampling across the interior avoids blank side padding.
+fn plausible_layout(
+    base: &RowProfile,
+    frame: &[u8],
+    width: usize,
+    offset: i32,
+    trim: (u32, u32),
+) -> bool {
+    const SAMPLES: usize = 64;
+    // Deliberately loose compared with the final 2.5-level match gate:
+    // a subpixel move blends neighboring rows even at the right offset.
+    const ERROR_LIMIT: usize = 30 * SAMPLES;
+    let top = trim.0 as usize;
+    let end = (base.height as usize).saturating_sub(trim.1 as usize);
+    let stride = base.stride;
+    if stride < SAMPLES || end <= top {
+        return true;
+    }
+    let step = (end - top).div_ceil(8);
+    for y in (top..end).step_by(step) {
+        let samples: [u8; SAMPLES] = std::array::from_fn(|i| {
+            let x = (width / 8 + i * stride / SAMPLES)
+                .saturating_add_signed(offset as isize)
+                .min(width - 1);
+            super::profile::luma(&frame[(y * width + x) * 4..])
+        });
+        for row in base.data.chunks_exact(stride) {
+            let mut error = 0usize;
+            for (i, &sample) in samples.iter().enumerate() {
+                error += usize::from(sample.abs_diff(row[i * stride / SAMPLES]));
+                if error > ERROR_LIMIT {
+                    break;
+                }
+            }
+            if error <= ERROR_LIMIT {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Reuse a confirmed offset only while its side padding remains observable
@@ -156,7 +214,7 @@ fn has_empty_margins(frame: &[u8], width: usize, offset: i32, trim: (u32, u32)) 
         })
 }
 
-fn shift_pixels(frame: &[u8], width: usize, offset: i32, trim: (u32, u32)) -> Vec<u8> {
+pub(super) fn shift_pixels(frame: &[u8], width: usize, offset: i32, trim: (u32, u32)) -> Vec<u8> {
     let mut pixels = frame.to_vec();
     if width == 0 || offset == 0 {
         return pixels;
