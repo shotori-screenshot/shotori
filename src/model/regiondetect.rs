@@ -172,6 +172,16 @@ fn detect_regions(view: RgbaView<'_>) -> Vec<RegionCandidate> {
     }
 
     let (analysis_w, analysis_h) = analysis_size(width, height);
+    // No proposal can survive the minimum size on a very thin output.
+    // Use each rounded dimension for its own physical pixel threshold.
+    let scale_x = width as f32 / analysis_w as f32;
+    let scale_y = height as f32 / analysis_h as f32;
+    let min_width = ((12.0 / scale_x).ceil() as i32).max(5);
+    let min_height = ((12.0 / scale_y).ceil() as i32).max(5);
+    if analysis_w < min_width || analysis_h < min_height {
+        return Vec::new();
+    }
+    let scale = width.max(height) as f32 / analysis_w.max(analysis_h) as f32;
     // Conditional borrow: at native resolution the pipeline reads the
     // caller's buffer directly; only a real downscale allocates.
     let downscaled;
@@ -201,9 +211,6 @@ fn detect_regions(view: RgbaView<'_>) -> Vec<RegionCandidate> {
     }
     proposals.extend(component_proposals(&background, true));
 
-    let scale = width as f32 / analysis_w as f32;
-    let min_width = ((12.0f32 / scale).ceil() as i32).max(5);
-    let min_height = ((12.0f32 / scale).ceil() as i32).max(5);
     let full_area = i64::from(analysis_w) * i64::from(analysis_h);
     proposals.retain(|proposal| {
         proposal.rect.width() >= min_width
@@ -271,8 +278,10 @@ fn detect_regions(view: RgbaView<'_>) -> Vec<RegionCandidate> {
         }
         let density = interior_density(&field.combined, rect);
         let inset = inset_support(&field, rect);
-        let min_dim_px = rect.width().min(rect.height()) as f32 * scale;
-        let max_dim_px = rect.width().max(rect.height()) as f32 * scale;
+        let width_px = rect.width() as f32 * scale_x;
+        let height_px = rect.height() as f32 * scale_y;
+        let min_dim_px = width_px.min(height_px);
+        let max_dim_px = width_px.max(height_px);
         // Screen- and pane-spanning bars (e.g. a 28..30 px Waybar or IDE
         // statusbar/activity rail) fall under `min_dim_px < 32` yet often
         // contain 4px-padded workspace pills whose borders land right on
@@ -678,6 +687,19 @@ mod tests {
         // portrait
         let (w, h) = analysis_size(600, 3000);
         assert_eq!((w, h), (256, 1280));
+    }
+
+    #[test]
+    fn thin_outputs_cannot_produce_out_of_bounds_candidates() {
+        for (w, h) in [(10000, 3), (4, 3840)] {
+            let pixels = vec![255; (w * h * 4) as usize];
+            assert!(RegionDetector::analyze(&pixels, w, h).candidates.is_empty());
+            let (aw, ah) = analysis_size(w as i32, h as i32);
+            assert_eq!(
+                scale_rect(IntRect::new(0, 0, aw, ah), aw, ah, w as i32, h as i32),
+                IntRect::new(0, 0, w as i32, h as i32)
+            );
+        }
     }
 
     #[test]
