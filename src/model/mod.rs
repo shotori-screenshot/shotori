@@ -15,7 +15,9 @@
 //! - [`settings`]: persistent user settings (toolbar layout) in
 //!   `~/.config/shotori/settings.toml`
 
+pub(crate) mod color;
 pub mod export;
+pub(crate) mod geometry;
 pub mod pin;
 pub mod pin_history;
 pub mod placement;

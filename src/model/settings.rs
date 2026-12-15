@@ -1001,8 +1001,7 @@ fn install(settings: Settings) {
 
 /// Parse the `[toolbar] colors` array: exactly [`PALETTE`] opaque hex
 /// colors (#RRGGBB or #RRGGBBAA with AA=FF — exported PNGs must be
-/// solid). Hand-rolled rather than shared with the theme loader: the
-/// dependency direction is model ← ui, never the other way.
+/// solid). Unlike legacy theme files, palette entries require '#'.
 fn parse_palette(colors: &[String]) -> Result<[u32; PALETTE], String> {
     if colors.len() != PALETTE {
         return Err(format!(
@@ -1012,26 +1011,13 @@ fn parse_palette(colors: &[String]) -> Result<[u32; PALETTE], String> {
     }
     let mut parsed = DEFAULT_ANNOTATION_COLORS;
     for (i, color) in colors.iter().enumerate() {
-        parsed[i] = parse_hex_color(color)
+        parsed[i] = color
+            .strip_prefix('#')
+            .ok_or_else(|| format!("{color:?}: expected #RRGGBB or #RRGGBBAA"))
+            .and_then(crate::model::color::opaque_hex)
             .map_err(|e| format!("swatch {} ({:?}): {e}", i + 1, PALETTE_NAMES[i]))?;
     }
     Ok(parsed)
-}
-
-fn parse_hex_color(s: &str) -> Result<u32, String> {
-    let digits = s
-        .strip_prefix('#')
-        .ok_or_else(|| format!("{s:?}: expected #RRGGBB or #RRGGBBAA"))?;
-    let value = u32::from_str_radix(digits, 16).map_err(|_| format!("{s:?} is not a hex color"))?;
-    let value = match digits.len() {
-        6 => value << 8 | 255,
-        8 => value,
-        n => return Err(format!("{s:?}: want 6 or 8 hex digits, got {n}")),
-    };
-    if value & 0xFF != 0xFF {
-        return Err(format!("{s:?}: swatches must be opaque (alpha FF)"));
-    }
-    Ok(value)
 }
 
 /// Snapshot the active settings without holding a lock across UI or I/O.

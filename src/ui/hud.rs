@@ -489,11 +489,7 @@ const LOUPE_SIDE: f32 = 160.;
 /// unobstructed view of the point itself.
 const LOUPE_GAP: f32 = 16.;
 
-/// Clamp that never panics on inverted bounds (a window smaller than
-/// the loupe) — same posture as selection's `clamp_to`.
-fn clamp_to(v: f32, lo: f32, hi: f32) -> f32 {
-    if lo > hi { lo } else { v.clamp(lo, hi) }
-}
+use crate::model::geometry::clamp_to;
 
 /// Where the loupe inset sits: offset `GAP + side/2` out along the
 /// outward diagonal (away from the resized body — never over the point

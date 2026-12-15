@@ -135,12 +135,7 @@ fn axis_zone(v: f32, lo: f32, hi: f32) -> Option<bool> {
     }
 }
 
-/// Clamp that never panics: when lo > hi (a degenerate desktop vs. an
-/// oversized selection), pin to lo. Same posture as placement's max()
-/// guard — f32::clamp panics on inverted bounds.
-fn clamp_to(v: f32, lo: f32, hi: f32) -> f32 {
-    if lo > hi { lo } else { v.clamp(lo, hi) }
-}
+use crate::model::geometry::clamp_to;
 
 /// The pure geometry behind [`Selection::zoom`]: scale about the
 /// centre, keeping the aspect ratio, clamped by the desktop and

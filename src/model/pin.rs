@@ -18,10 +18,7 @@ pub const COLLAPSED_SIDE: f32 = 56.;
 /// Minimum grabbable slice (logical px) kept on at least one output.
 pub const MIN_VISIBLE: f32 = 24.;
 
-/// Clamp that never panics when `lo > hi` (degenerate tiny output bounds).
-pub fn clamp_to(v: f32, lo: f32, hi: f32) -> f32 {
-    if lo > hi { lo } else { v.clamp(lo, hi) }
-}
+pub use crate::model::geometry::clamp_to;
 
 /// Keep a pin grabbable on `desk`: at least [`MIN_VISIBLE`] stays inside on each axis.
 pub fn clamp_to_output(
