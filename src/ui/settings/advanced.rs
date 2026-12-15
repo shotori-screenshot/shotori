@@ -87,7 +87,10 @@ impl SettingsWindow {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(1800))
                 .await;
-            let _ = this.update(cx, |view, cx| {
+            let Some(this) = this.upgrade() else {
+                return;
+            };
+            this.update(cx, |view, cx| {
                 if from_about {
                     view.about_copied_flash = false;
                 } else {

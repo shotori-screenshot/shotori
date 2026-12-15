@@ -593,18 +593,23 @@ pub(crate) fn spawn_debug_action(window: &mut Window, cx: &mut Context<Overlay>)
         }
         if action == "ocrsetup" {
             // phase 1: open the setup dialog (models must be missing)
-            let _ = win.update(cx, |_, window, cx| {
+            if let Err(error) = win.update(cx, |_, window, cx| {
                 window.dispatch_action(Box::new(OcrSelection), cx);
-            });
+            }) {
+                eprintln!("[shotori] could not open OCR setup: {error}");
+                return;
+            }
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(4500))
                 .await;
-            let _ = win.update(cx, |_, window, cx| {
+            if let Err(error) = win.update(cx, |_, window, cx| {
                 window.dispatch_action(Box::new(crate::ui::ocr_setup::OcrSetupConfirm), cx);
-            });
+            }) {
+                eprintln!("[shotori] could not confirm OCR setup: {error}");
+            }
             return;
         }
-        let _ = win.update(cx, |_, window, cx| {
+        if let Err(error) = win.update(cx, |_, window, cx| {
             let action: Box<dyn gpui_kit::Action> = match action.as_str() {
                 "copy" => Box::new(CopySelection),
                 "save" => Box::new(SaveSelection),
@@ -616,7 +621,9 @@ pub(crate) fn spawn_debug_action(window: &mut Window, cx: &mut Context<Overlay>)
                 _ => Box::new(QuitOverlay),
             };
             window.dispatch_action(action, cx);
-        });
+        }) {
+            eprintln!("[shotori] could not dispatch review action: {error}");
+        }
     })
     .detach();
 }

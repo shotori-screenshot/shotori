@@ -33,7 +33,10 @@ impl PinBoard {
             cx.background_executor()
                 .timer(Duration::from_millis(1200))
                 .await;
-            let _ = this.update(cx, |board, cx| {
+            let Some(this) = this.upgrade() else {
+                return;
+            };
+            this.update(cx, |board, cx| {
                 if let Some(pin) = board.pins.iter_mut().find(|p| p.id == id)
                     && pin.hud.as_ref().is_some_and(|(s, _)| *s == seq)
                 {
