@@ -184,22 +184,26 @@ impl AssetSource for ToolbarSource {
 /// file from disk. Returns `None` on missing, oversized, or non-SVG files.
 fn load_custom_svg_bytes(raw: &str) -> Option<Vec<u8>> {
     let file_part = raw.split_once('?').map(|(p, _)| p).unwrap_or(raw);
-    let path = std::path::Path::new(file_part);
+    read_svg(std::path::Path::new(file_part)).ok().flatten()
+}
+
+pub(crate) fn read_svg(path: &std::path::Path) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::Read;
     if !path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
     {
-        return None;
+        return Ok(None);
     }
-    let meta = std::fs::metadata(path).ok()?;
+    let meta = std::fs::metadata(path)?;
     if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_CUSTOM_SVG_BYTES {
-        return None;
+        return Ok(None);
     }
-    let bytes = std::fs::read(path).ok()?;
-    if !looks_like_svg(&bytes) {
-        return None;
-    }
-    Some(bytes)
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_CUSTOM_SVG_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= MAX_CUSTOM_SVG_BYTES && looks_like_svg(&bytes)).then_some(bytes))
 }
 
 pub(crate) fn looks_like_svg(bytes: &[u8]) -> bool {
@@ -1112,6 +1116,11 @@ mod tests {
         let valid_svg = dir.path().join("upload.svg");
         let svg_body = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 3v18"/></svg>"#;
         std::fs::write(&valid_svg, svg_body).unwrap();
+        let oversized = dir.path().join("oversized.svg");
+        let mut bytes = svg_body.as_bytes().to_vec();
+        bytes.resize(super::MAX_CUSTOM_SVG_BYTES as usize + 1, b' ');
+        std::fs::write(&oversized, bytes).unwrap();
+        assert!(super::read_svg(&oversized).unwrap().is_none());
         let key = super::custom_svg_asset_key(&valid_svg).expect("valid svg key");
         let loaded = super::ToolbarSource
             .load(&key)

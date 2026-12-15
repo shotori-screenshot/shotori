@@ -96,8 +96,8 @@ impl SettingsWindow {
             crate::i18n::t!("settings.custom_actions.form.import_svg").to_string(),
             {
                 let entity = entity.clone();
-                move |_, _, cx| {
-                    pick_svg_file(entity.clone(), cx);
+                move |_, window, cx| {
+                    pick_svg_file(entity.clone(), window, cx);
                 }
             },
         );

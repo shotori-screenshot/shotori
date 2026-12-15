@@ -16,6 +16,7 @@ pub(crate) enum Picker {
     Image(ExportFormat),
     SaveTemplate,
     OpenTemplate,
+    OpenSvg,
     Folder,
 }
 
@@ -24,6 +25,7 @@ impl Picker {
         match self {
             Self::Image(fmt) => fmt.id(),
             Self::SaveTemplate => "save-template",
+            Self::OpenSvg => "open-svg",
             Self::OpenTemplate => "open-template",
             Self::Folder => "folder",
         }
@@ -104,6 +106,13 @@ pub fn picker_main() -> anyhow::Result<()> {
     }
     let mode = mode.to_str().context("invalid dialog mode")?;
     let path = match mode {
+        "open-svg" => dialog
+            .set_title(crate::i18n::t!("settings.custom_actions.form.import_svg_title").as_ref())
+            .add_filter(
+                crate::i18n::t!("settings.custom_actions.form.svg_filter").as_ref(),
+                &["svg"],
+            )
+            .pick_file(),
         "folder" => dialog
             .set_title(crate::i18n::t!("settings.export.save_dir.pick_title").as_ref())
             .pick_folder(),
