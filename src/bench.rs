@@ -12,6 +12,8 @@
 //! accumulated (≥2 runs, ≤25 runs; the first run is discarded as warmup)
 //! and reports mean/min ms.
 
+mod stitch;
+
 use std::time::{Duration, Instant};
 
 pub const BENCH_ARG: &str = "--bench";
@@ -120,7 +122,7 @@ fn run(name: &str, mut workload: Workload) {
     let dt = start.elapsed();
     times.push(dt);
     let mut total = dt;
-    while total < min_time && (times.len() as u32) < max_runs {
+    while (times.len() < 2 || total < min_time) && (times.len() as u32) < max_runs {
         let start = Instant::now();
         last = (workload)();
         let dt = start.elapsed();
@@ -154,6 +156,13 @@ pub fn bench_main() -> i32 {
         }
     );
     let mut ran = 0;
+    if matches!(requested.as_str(), "all" | "stitch") {
+        if let Err(error) = stitch::measure() {
+            eprintln!("[bench] {error}");
+            return 1;
+        }
+        ran += 1;
+    }
 
     // ── PNG encoding: the Enter-key cost ──────────────────────────────
     if matches!(requested.as_str(), "all" | "png") {
@@ -538,7 +547,7 @@ pub fn bench_main() -> i32 {
 
     if ran == 0 {
         eprintln!(
-            "[bench] unknown benchmark '{requested}' (available: all png crop convert rotate filter stroke erase move)"
+            "[bench] unknown benchmark '{requested}' (available: all png crop convert rotate filter stroke erase move stitch)"
         );
         return 1;
     }

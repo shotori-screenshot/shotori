@@ -13,7 +13,11 @@ Current session invariants (covered by unit tests in
 
 - a refused frame writes *nothing* (one position base, `stable_profile`);
 - the ten-minute limit is a true idle timeout refreshed on every accepted
-  fold and on resume after a pause;
+  fold and on resume after a pause. Resume still requires overlap with the
+  last accepted viewport. Scroll back into range after a large jump;
+- moving the rectangle replaces the seed until the first accepted motion.
+  After that point, moving the rectangle stops capture with a partial image.
+  Changes in logical size or physical dimensions always stop capture;
 - `SheetLimits::max_height` is scaled by the output's physical-to-logical
   ratio (bounded by a 512 MiB sheet memory ceiling) and hitting it
   surfaces `Phase::MaxLength` in the panel HUD (or delivers a localized
@@ -47,23 +51,43 @@ feels sluggish:
 
 Re-read these before changing behaviour; the reasons are next to the logic:
 
-- integer-only offsets — sub-pixel smooth scrolling can drop/duplicate one
-  seam row per step (module header, `model/scroll_sheet.rs`)
-- fixed elements in the *middle* of the frame are not detected, only
-  edge-anchored bands
+- fractional motion accumulates across frames. Final placement still
+  rounds to whole rows. Floating overlays and sticky bands rely on earlier
+  observations and cannot restore pixels that remain covered
 - collapsing toolbars keep their tallest extent; rows they expose are lost,
   not misplaced
-- one contiguous canvas, no tiling — which is why the 512 MiB memory
-  ceiling and height cap exist
+- the 512 MiB budget covers growing pixel buffers. Each vertical row costs
+  four bytes per body pixel plus nine per detected sidebar pixel (column,
+  flow tail and observation mask). Horizontal capture reserves eight bytes
+  per pixel for the sheet and final transpose. The budget excludes viewport
+  buffers, metadata, temporary allocations, previews and export encoders.
+  Process RSS can therefore exceed 512 MiB
 - a refusal never writes: the cost is the band nothing could bridge, the
   alternative (re-anchoring on the last seen frame) corrupted a viewport of
   correct rows
+
+## Reproducing stitch costs
+
+Run `cargo run --release -- --bench stitch` without a compositor. It compares
+1200×700 viewports revisiting a short and tall sheet, horizontal matching,
+preview sampling and unrelated frames with and without blank side margins.
+Setup and generation are untimed. The input uses a 198-row step aligned to
+the coarse matcher grid because white noise has no vertically adjacent
+correlation. This measures matcher cost, not accuracy on document pages.
+
+A normal append touches the viewport and exposed rows. A prepend shifts the
+existing canvas. Independent columns and frame-edge repairs can revisit
+history. Rejection with empty margins can still require all 32 lateral
+alternatives to rule out ambiguous matches. When no lateral offset has
+even one roughly matching sampled row, the original refusal stands. Sparse
+sampling can miss a recoverable frame. Once recovery starts, every writable
+candidate receives the full check so ambiguity cannot be hidden.
 
 ## Not verified yet
 
 - **screencopy roundtrip cost.** `MANUAL_POLL = 28 ms`
   (`platform/scroll_capture/session.rs`) sleeps only the *remainder*, so
-  the real rate is `max(capture, 28 ms)`. If a frame takes 40 ms+, the
+  the real rate is `max(capture + matching + preview, 28 ms)`. If a frame takes 40 ms+, the
   loop is capture-bound and the step sizes are bigger than the fixtures
   assume. The loop logs `frame #N → … (NNms)` — read that first.
 - **Texture churn.** One preview bitmap per accepted frame (~35/s): a new
@@ -72,6 +96,8 @@ Re-read these before changing behaviour; the reasons are next to the logic:
 - **Horizontal sessions.** `transpose_rgba` (`platform/capture/pixels.rs`)
   uses 32×32 tiles but still copies one frame per push. Final delivery
   transposes the canvas once. Vertical sessions transfer it directly.
+  Right-column detection and lateral correction assume a vertical page.
+  Transposing swaps those semantics, so horizontal sessions skip both.
 - **Matcher cost.** 2.8 ms → 4.4 ms per 1200×700 frame in release after
   the evidence weighting (~16 % of a core at 35 fps); 94–124 ms in a debug
   build. A debug run makes every cadence decision here meaningless.
