@@ -43,8 +43,8 @@ pub(crate) fn convert_to_rgba(
     // Anything else (the 10-bit/HDR family KWin announces for HDR shm
     // copies, RGB565, …) would land in the wrong branch and come out with
     // scrambled channels — the worst failure mode for a screenshot tool —
-    // so fail soft instead: both callers (capture/mod.rs length check,
-    // scroll bail path) treat an empty buffer as a skipped frame.
+    // so fail soft instead: both one-shot and scroll capture
+    // treat an empty buffer as a skipped frame.
     let Some(bpp) = shm_bytes_per_pixel(format) else {
         return Vec::new();
     };
