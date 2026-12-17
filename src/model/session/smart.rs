@@ -10,6 +10,19 @@ use super::{Screen, ScreenshotSession};
 use gpui_kit::*;
 
 impl ScreenshotSession {
+    /// Transfer the already indexed frame, including the compositor windows
+    /// and the wheel level under the pointer. Both sessions use the same capture.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn adopt_preview(&mut self, preview: Self) {
+        if let ([dst], [src]) = (self.screens.as_mut_slice(), preview.screens.as_slice())
+            && dst.capture.output_name == src.capture.output_name
+        {
+            dst.detector = src.detector.clone();
+            self.smart_cursor = preview.smart_cursor;
+            self.cursor_screen = preview.cursor_screen;
+        }
+    }
+
     // ── Smart regions (pixel-based candidates) ─────────────────────
 
     /// The screen whose bounds contain a global logical point.

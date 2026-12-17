@@ -103,3 +103,20 @@ Always run headless settings checks with isolated `HOME`,
     `/tmp` is isolated per command and unreadable across shells.
   - Never run `pkill -f <pattern>` when `<pattern>` appears in your own
     shell command — kill exact PIDs (`kill $AP $SW`).
+
+### First-drag startup
+
+In the private Sway harness, run a plain capture with `SHOTORI_BOOT=1`
+and a fixed `SHOTORI_DEBUG_SAVE_PATH`. Leave `SHOTORI_DEBUG_ACTION` unset.
+Move after mapping to establish pointer focus. Press, move, hold for
+500 ms, move again, release and send Ctrl+S. Repeat with a short drag
+and immediate Ctrl+S, reversed coordinates, Escape before pressing and
+Escape during the drag. At 125% scale a drag from (280, 200) to
+(1080, 760) should export 1000×700 pixels in both directions.
+
+Compare `preview committed`, `preview press`, `preview editor ready`,
+`preview released` and `preview selection transferred`. Use
+`WAYLAND_DEBUG=client` to check the editor surface's first buffer commit
+before `preview retired`. Neither boot mark measures presentation.
+Scripted actions (including `--perf startup` children) bypass the
+interactive wait and continue to measure the original editor path.

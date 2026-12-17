@@ -127,3 +127,26 @@ to the originating window and draft input identity.
   (`"English"`, `"简体中文"`) stay untranslated by design so users can
   always find their language back; only `"Auto"` (`settings.general.language.system`)
   is localized.
+
+### First drag on Linux
+
+Plain single-output capture starts in `ui/fast_select.rs`. This temporary
+layer-shell client owns the original pointer grab. It checks the output
+name and configured logical size before mapping. Its SHM background is
+pre-dimmed in byte space to match gpui on linear-light compositors.
+A viewport exposes the original pixels, synchronized subsurfaces draw
+the border, and only the size label gets new pixels during a drag.
+The geometry-only session uses the normal smart detector and window
+snapshot. The editor keeps the original capture for export.
+
+The first left press hands the Wayland queue to a worker and starts gpui
+on the main thread. The first window constructor waits for release, so
+there is no competing mapped editor during the grab. The preview stays
+alive through an extra frame callback because the first callback can
+precede the first buffer attach. Keyboard shortcuts can also start the
+editor. Escape and right click cancel the preview.
+
+Preselected targets, multiple captures, aim crosshairs, the initial
+selection loupe and scripted editor scenes take the regular gpui path.
+Missing protocols, unmatched outputs or an unsuitable seat also fall
+back. Keep these paths working when changing the initial selection.
