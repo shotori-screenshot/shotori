@@ -78,7 +78,7 @@ the same commit/branch:
 
 | When You Change... | You Must Also Update... |
 | --- | --- |
-| Rust paths, subsystem boundaries, algorithms or behavior | [RFC source index](../rfc/src/sources.md) and affected current chapters in the same PR. Run `python3 scripts/check-rfc.py` and `mdbook build docs/rfc`. Check examples against tests. |
+| Rust paths, subsystem boundaries, algorithms or behavior | [RFC source index](../rfc/src/sources.md) and affected current chapters in the same PR. Run `mdbook build docs/rfc` and `python3 scripts/check-rfc.py --rendered`. See [tool setup](../rfc/src/index.md#build-and-read-offline). Check examples against tests. |
 | Any user-visible UI text, tooltip, or notification | `locales/ui.yml` (both `en` and `zh-CN` columns; quote YAML boolean-like keys such as `"off"`) |
 | `Settings` schema, defaults, or `[keys]` / `[toolbar]` ids (`src/model/settings/`) | [`docs/settings.example.toml`](../settings.example.toml) |
 | `Theme` fields or `ColorKey` / `ThemeFile` (`src/ui/theme/`) | [`docs/theme.example.toml`](../theme.example.toml) |

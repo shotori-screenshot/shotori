@@ -22,11 +22,10 @@ jobs:
         run: python3 scripts/check-rfc.py
       - name: Build the RFC book
         run: |
-          curl --fail --location --retry 3 -o "$RUNNER_TEMP/mdbook.tar.gz" \
-            https://github.com/rust-lang/mdBook/releases/download/v0.5.2/mdbook-v0.5.2-x86_64-unknown-linux-gnu.tar.gz
-          echo "084e4342ba564db270108763e404a7d1f309d932651a22484e93c0dc1a071f6d  $RUNNER_TEMP/mdbook.tar.gz" | sha256sum --check
-          tar -xzf "$RUNNER_TEMP/mdbook.tar.gz" -C "$RUNNER_TEMP" mdbook
-          "$RUNNER_TEMP/mdbook" build docs/rfc
+          bash scripts/setup-rfc.sh
+          export PATH="$PWD/target/rfc-tools:$PATH"
+          mdbook build docs/rfc
+          python3 scripts/check-rfc.py --rendered
 
   check:
     runs-on: ubuntu-latest

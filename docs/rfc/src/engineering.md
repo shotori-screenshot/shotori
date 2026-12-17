@@ -43,9 +43,27 @@ asset changes.
 
 ## Maintaining the book
 
-Run `python3 scripts/check-rfc.py` and `mdbook build docs/rfc` from the
-root. A moved or new Rust file needs a row in the [source index](sources.md).
+Run `mdbook build docs/rfc` and `python3 scripts/check-rfc.py --rendered`
+from the root. The check compares each chapter’s diagram and equation counts
+with its rendered HTML. A moved or new Rust file needs a row in the [source index](sources.md).
 Assign one primary chapter and explain the actual change there. When an
 algorithm changes, recompute examples and run the named tests. Reviewers
 should ask which example would have been wrong before the documentation
 edit. For a rename with unchanged behavior, updating the path may suffice.
+
+### Diagrams and equations
+
+Use the [pinned tools](index.md#build-and-read-offline). Write diagrams
+in a top-level fenced block tagged `d2`. Start with a single line
+beginning with `# ` that describes the takeaway for a screen reader.
+Keep labels short enough for narrow displays. Keep all shapes in the
+block. Local file imports are disabled. Use a top-level `math` fence for
+display TeX, without dollar signs. Define symbols and units in prose
+and work a small example alongside each formula.
+
+`docs/rfc/figures.mjs` renders D2 to embedded SVG images and KaTeX to
+native MathML. This keeps diagrams isolated from each other's SVG IDs
+on the combined print page. Invalid syntax fails the build with the
+chapter and line number. Inspect the HTML at phone and desktop widths
+and compare diagram order with the example. A valid graph layout can
+still put the left monitor on the right.

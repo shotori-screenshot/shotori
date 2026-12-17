@@ -22,8 +22,24 @@ acceptance checks. When code lands, update the corresponding current chapter
 in the same change and mark exactly which proposal steps shipped. Preserve
 the rationale. Use repository history to read how a previous version worked.
 
-From the repository root run `mdbook build docs/rfc` and open
-`target/rfc/index.html`. For live editing use `mdbook serve docs/rfc`.
+## Build and read offline
+
+Use Node.js 22.12+ with npm. From the repository root on Linux x86-64,
+the setup script installs checksum-verified mdBook and D2 under target
+and the locked KaTeX package under docs/rfc. On other hosts install
+mdBook 0.5.2 and D2 0.11.0 on PATH before running the same commands.
+
+```sh
+bash scripts/setup-rfc.sh
+export PATH="$PWD/target/rfc-tools:$PATH"
+mdbook build docs/rfc
+python3 scripts/check-rfc.py --rendered
+```
+
+Open `target/rfc/index.html` in a MathML-capable browser or use
+`mdbook serve docs/rfc` while editing. The built directory is portable.
+Only dependency setup needs network access. For diagram and formula
+conventions see [maintaining the book](engineering.md).
 
 ## Choose a route
 
@@ -41,5 +57,5 @@ From the repository root run `mdbook build docs/rfc` and open
 
 The index measures coverage of source paths. Reviewers still need to check
 the explanations against the implementation. Fine-grained tool geometry,
-individual settings controls and compositor-specific IPC remain areas for
+individual settings controls and native end-to-end behavior remain areas for
 deeper walkthroughs under [#97](https://github.com/shotori-screenshot/shotori/issues/97).

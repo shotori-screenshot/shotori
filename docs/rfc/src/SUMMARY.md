@@ -7,6 +7,7 @@
 - [From command to window](startup.md)
 - [Freezing the desktop](capture.md)
 - [Selection across displays](selection.md)
+- [Choosing a visible window](windows.md)
 - [Finding regions under the pointer](regions.md)
 - [Painting and editing marks](marks.md)
 - [Composing the final pixels](export.md)

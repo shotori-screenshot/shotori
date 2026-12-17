@@ -34,20 +34,36 @@ its first actual pixel. Starting the minima at zero would stretch every
 component back to the top left. Two diagonally touching pixels form one
 component with eight neighbors and two with four.
 
+```d2
+# Each output contributes pixel candidates. Window IPC contributes a separate fallback at pointer lookup.
+frame: Frozen output
+edges: Directional edges
+boxes: Propose and refine
+ipc: Compositor IPC
+windows: Window rectangles
+pick: Point containment\nand ranking
+frame -> edges -> boxes
+ipc -> windows
+boxes -> pick: UI
+windows -> pick: fallback
+```
+
 ## From rectangles to a choice
 
-`platform/windowsnap` queries niri, Sway or Hyprland in global logical
+[Window discovery](windows.md) queries niri, Sway or Hyprland in global logical
 coordinates. For example, niri tiles lacking workspace-view positions
 cannot supply usable tile bounds. Clip visible geometry to the owning
 output. `model/session/smart.rs` bridges the desktop and each detector's
 physical pixel grid. Late detector results arrive by output name.
 
 `RegionDetector::region_at` considers rectangles containing the point.
-Minimize this score separately for UI and window candidates:
+Let A be a candidate's area in image pixels and q its dimensionless
+quality. Minimize this score separately for UI and window candidates.
+The first term adds 10,000 only when quality falls below 0.72.
 
-```text
-tier = 0 if quality >= 0.72 else 10000
-score = tier + fourth_root(area) / max(quality, 0.1)^2
+```math
+S(A,q)=10\,000\,\mathbf{1}_{q<0.72}+
+\frac{\sqrt[4]{A}}{\max(q,0.1)^2}
 ```
 
 For a 100 by 100 panel at quality 1 the score is 10. A 16 by 16 control

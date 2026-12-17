@@ -1,5 +1,6 @@
 """Check the RFC book's navigation and explicit Rust source inventory."""
 
+import argparse
 from collections import Counter
 from pathlib import Path
 import re
@@ -47,7 +48,25 @@ def check(root, book):
             yield f"Expected one sources.md entry for {path}, found {index[path]}"
 
 
+def check_rendered(book, output):
+    # A skipped preprocessor can leave a valid HTML book full of raw fences.
+    for page in book.rglob("*.md"):
+        if page.name == "SUMMARY.md":
+            continue
+        html = (output / page.relative_to(book).with_suffix(".html")).read_text(encoding="utf-8")
+        source = page.read_text(encoding="utf-8")
+        for kind, marker in (("d2", "data:image/svg+xml;base64,"), ("math", "<math ")):
+            expected = len(re.findall(rf"^```{kind}[ \t]*$", source, re.M))
+            if html.count(marker) != expected:
+                yield f"{page.name}: expected {expected} rendered {kind} blocks"
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rendered", action="store_true", help="also verify the built HTML")
+    args = parser.parse_args()
     errors = list(check(ROOT, BOOK))
+    if args.rendered and not errors:
+        errors.extend(check_rendered(BOOK, ROOT / "target/rfc"))
     if errors:
         raise SystemExit("\n".join(errors))

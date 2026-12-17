@@ -1,0 +1,21 @@
+.diagram, .equation {
+    margin: 1.5em 0;
+    overflow-x: auto;
+    break-inside: avoid;
+}
+.diagram img {
+    display: block;
+    margin: auto;
+    width: 100%;
+    max-width: 440px;
+    border-radius: 8px;
+}
+.equation {
+    padding: .65em;
+    font-size: 1.2em;
+    background: var(--quote-bg);
+}
+.equation math {
+    min-width: max-content;
+    margin: .35em auto;
+}

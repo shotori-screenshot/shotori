@@ -19,6 +19,24 @@ Before the first motion, moving the frame can replace the seed. After
 motion it ends the capture with a partial result. A size change also
 invalidates the comparison geometry.
 
+```d2
+# A verified step may change the viewport. Rejected frames preserve all pixels.
+pair: Anchor + incoming frame
+estimate: Rank and verify offsets
+write: Evaluate motion\nand limits
+hold: No movement
+pair -> estimate
+estimate -> write: Match
+estimate -> hold: Still or reject
+```
+
+A refusal preserves both the comparison anchor and the canvas.
+A still viewport can receive a late sidebar repaint. When the sidebar is
+incomplete and the backdrop is not fixed, `place_still` can update just
+that column and report a zero-row shift. A verified subpixel match that
+rounds to zero can also sharpen the existing viewport if it brings the
+sampling phase closer to an integer. Neither case extends the sheet.
+
 ## Estimating displacement
 
 1. `profile.rs` retains grayscale rows in the interior [w/8,7w/8).
@@ -47,6 +65,47 @@ invalidates the comparison geometry.
    at least half the active bands rounded up. A lone moving scrollbar
    cannot authorize a page shift. Full-row candidate checks are capped
    at twelve in this path.
+
+### Work through one integer candidate
+
+Take the smaller viewport height H and a signed step d. In
+`matcher.rs::overlap_window`, t and b are the top and bottom trims.
+The range of current rows is half-open. Advance the first row to the
+next multiple of the profile's sampling step, keeping it if already aligned.
+
+```math
+j_{\min}=\max(-d,0,t)
+```
+
+```math
+j_{\rm end}=\max(0,H-b-\max(d,0))
+```
+
+For H = 600, t = 20 and b = 10, a +120 step gives [20,470).
+A −120 step gives [120,590). In both cases compare row j with anchor
+row j+d. These intervals precede sampling and evidence filtering.
+
+For a sampled row, let B contain the columns in active bands. If the
+mask excludes every band, use the full interior row. C and P denote
+current and previous grayscale samples. The row cost is the mean
+absolute difference.
+
+```math
+e_j(d)=\frac{1}{|B|}\sum_{x\in B}|C_{j,x}-P_{j+d,x}|
+```
+
+Use the smaller of the two row evidence weights. Skip nonpositive
+weights. Fewer than 16 usable rows leave too little evidence.
+`trimmed_weighted_mean` removes the most expensive floor(n/7) rows
+by cost. With 21 rows, keep the cheapest 18 in K. Normalize by their
+remaining weight, so a weakly textured line gets less influence.
+
+```math
+E(d)=\frac{\sum_{j\in K}w_j e_j(d)}{\sum_{j\in K}w_j}
+```
+
+This is the integer verification path. Fractional refinement and the
+foreground fallback can still change which candidate wins.
 
 ### Reversing direction
 

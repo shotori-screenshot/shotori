@@ -9,3 +9,8 @@ create-missing = false
 
 [output.html]
 git-repository-url = "https://github.com/shotori-screenshot/shotori"
+additional-css = ["figures.css"]
+
+[preprocessor.figures]
+command = "node figures.mjs"
+renderers = ["html"]

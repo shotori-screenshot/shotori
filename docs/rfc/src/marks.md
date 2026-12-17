@@ -58,6 +58,16 @@ divide by the sum of alpha with integer rounding. Opaque red, opaque blue
 and a transparent gap give RGB (128, 0, 128) on the two visible pixels.
 Leave the gap transparent. Skip a tile whose total alpha is zero.
 
+For one channel c and pixel alpha a, let T contain the pixels of one
+tile. The integer implementation adds half the denominator before division.
+Evaluate this only when the denominator is positive.
+
+```math
+c_T=\left\lfloor
+\frac{\sum_{p\in T}a_p c_p}{\sum_{p\in T}a_p}+\frac12
+\right\rfloor
+```
+
 Blur uses a box radius of at least one, normally half the integer strength.
 A horizontal sliding sum feeds a vertical sliding sum. Retain at most
 2r + 1 horizontal rows in a ring so writing the destination does not

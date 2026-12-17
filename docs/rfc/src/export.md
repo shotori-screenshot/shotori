@@ -4,6 +4,19 @@ The [example drag](selection.md) covers 20 logical units on each side.
 Let the left display be 1× and the right 2×. The output should preserve
 the right-hand detail whichever overlay receives the copy action.
 
+```d2
+# Two equal logical halves arrive on different pixel grids. Only the lower-density half needs resizing.
+rhs: Right · 2×\n40 × 40 px
+lhs: Left · 1×\n20 × 20 px
+b: Direct copy\n40 × 40 px
+a: Triangle resize\n40 × 40 px
+image: Composite · 80 × 40 px
+rhs -> b
+lhs -> a
+b -> image: x = 40
+a -> image: x = 0
+```
+
 | Stage | Left | Right |
 | --- | --- | --- |
 | Local logical crop | (80,20), 20 × 20 | (0,40), 20 × 20 |
@@ -26,6 +39,23 @@ Rounding the scaled width separately would give 3 pixels and end at 6.
 For the composite, round both edges relative to the shared extent so
 neighboring tiles use the same seam. Skip destination spans that round to
 zero and avoid a resize copy when the grids agree.
+
+Let x be a desktop edge, L the left edge of the participating extent,
+and s the largest participating ratio. Project the left and right edges
+through the same function. Width is their difference.
+
+```math
+X(x)=\operatorname{round}\bigl((x-L)s\bigr)
+```
+
+```math
+w_i=X(r_i)-X(l_i)
+```
+
+For adjacent panels the right edge of one is the left edge of the next.
+Both round to the same column even at fractional scale. This also explains
+why cropping each display at its own ratio and simply concatenating the
+results would give 60 columns in the example instead of 80.
 
 ## Which image goes out?
 

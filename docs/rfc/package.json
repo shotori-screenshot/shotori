@@ -1,0 +1,7 @@
+{
+  "name": "shotori-rfc",
+  "private": true,
+  "dependencies": {
+    "katex": "0.19.1"
+  }
+}

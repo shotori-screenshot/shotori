@@ -5,6 +5,26 @@ owns pixels, the session owns desktop coordinates, and GPUI owns a window
 destination. Two displays can both report an origin of (0, 0) through
 legacy geometry. Matching by that origin can put both overlays on one panel.
 
+```d2
+# Capture and GPUI discover the same output independently. Connector identity pairs the frame with its window.
+lhs: Capture connection
+rhs: GPUI connection
+frame: Frozen RGBA frame
+display: GPUI display
+pair: Match by connector UUID
+overlay: Output-pinned overlay
+lhs -> frame
+rhs -> display
+frame -> pair: name
+display -> pair: UUID
+pair -> overlay: display ID
+```
+
+The two connections can enumerate displays in opposite orders. Suppose
+the frame list starts with DP-1 while GPUI lists HDMI-A-1 first. Pairing
+the first entries would swap the desktop images. The identity join above
+works even when the panels have the same resolution and scale.
+
 ## Discovery and acquisition
 
 In `src/platform/capture/mod.rs`, `probe_outputs` asks for metadata only.
