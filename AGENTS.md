@@ -187,6 +187,14 @@ libxkbcommon-dev libwayland-dev`.
 - Always test failure paths (corrupt TOML, missing files, offline/cancel,
   fractional scales, empty/1px bounds) alongside happy paths.
 
+## Living RFCs
+
+Read the relevant [RFC book](docs/rfc/src/index.md) chapter before editing.
+Keep the current chapters and diagrams in sync with code in the same PR.
+Cover changed boundaries, behavior, algorithms, failure modes and tests.
+Keep proposals separate until implemented. If the explanation still holds,
+say why in the PR. Run `mdbook build docs/rfc` before handoff.
+
 ## Documentation Duties & Rules Hygiene
 
 - **Use `jj` exclusively for all VCS operations** (`jj status`, `jj diff`,
