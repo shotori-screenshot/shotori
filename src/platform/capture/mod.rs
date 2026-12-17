@@ -19,25 +19,7 @@ mod wayland;
 #[cfg(target_os = "linux")]
 pub(crate) const BACKEND: driver::Wayland = driver::Wayland;
 
-/// Recoverable native failures. Downcast the anyhow error to distinguish
-/// an explicit permission decision from an unsupported operation. Keep
-/// ordinary transport and conversion errors intact for diagnostics.
-#[derive(Debug, PartialEq, Eq)]
-pub enum BackendError {
-    PermissionDenied(&'static str),
-    Unsupported(&'static str),
-}
-
-impl std::fmt::Display for BackendError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::PermissionDenied(op) => write!(f, "permission denied for {op}"),
-            Self::Unsupported(op) => write!(f, "backend does not support {op}"),
-        }
-    }
-}
-
-impl std::error::Error for BackendError {}
+pub use super::BackendError;
 
 /// Independent operations: freeze returns its own layout, never requiring
 /// an earlier probe (which may be stale, or unavailable without permission).

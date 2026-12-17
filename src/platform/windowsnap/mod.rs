@@ -20,7 +20,7 @@
 //!   score as strongly as real window boundaries (silently degrading beats
 //!   mis-snapping).
 //!
-//! Backends (detected via environment variables, first hit wins):
+//! Backends (detected via environment variables, first successful reply wins):
 //! - niri — `NIRI_SOCKET`, typed via the `niri-ipc` crate
 //! - sway — `SWAYSOCK`, i3 IPC `GET_TREE` (rect field, decade-stable)
 //! - Hyprland — `HYPRLAND_INSTANCE_SIGNATURE`, request socket `j/clients`
@@ -34,6 +34,8 @@
 
 #[cfg(target_os = "linux")]
 pub(crate) mod hyprland;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "linux")]
 mod niri;
 #[cfg(target_os = "linux")]
@@ -60,7 +62,7 @@ impl SnapRect {
     /// logical rect plus metadata. Callers keep their own unit math
     /// (sources differ: f64 JSON numbers, f32 IPC sums); this only
     /// centralizes the field plumbing.
-    pub(crate) fn from_xywh(
+    pub fn from_xywh(
         x: f32,
         y: f32,
         w: f32,
@@ -108,35 +110,50 @@ impl CompositorSnapshot {
 /// Start IPC alongside screencopy. The timeout includes time spent
 /// freezing the displays, even if the caller collects the result later.
 pub struct SnapshotQuery {
-    receiver: std::sync::mpsc::Receiver<Option<CompositorSnapshot>>,
+    receiver: std::sync::mpsc::Receiver<anyhow::Result<CompositorSnapshot>>,
     deadline: std::time::Instant,
 }
 
 impl SnapshotQuery {
+    #[cfg(target_os = "linux")]
     pub fn start() -> Option<Self> {
+        match Self::start_with(linux::snapshot) {
+            Ok(query) => Some(query),
+            Err(error) => {
+                eprintln!("[shotori] window snapshot unavailable: {error}");
+                None
+            }
+        }
+    }
+
+    /// Supply one worker-safe native query. Its deadline includes the time
+    /// spent acquiring pixels. Bound native waits even if the caller leaves.
+    pub fn start_with(
+        query: impl FnOnce(std::time::Instant) -> anyhow::Result<CompositorSnapshot> + Send + 'static,
+    ) -> std::io::Result<Self> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
         let (tx, receiver) = std::sync::mpsc::channel();
-        if let Err(error) = std::thread::Builder::new()
+        std::thread::Builder::new()
             .name("shotori-window-snap".into())
             .spawn(move || {
                 // A timed-out caller has already fallen back to manual selection.
-                drop(tx.send(detect_and_query(deadline)));
-            })
-        {
-            eprintln!("[shotori] window snapshot unavailable: {error}");
-            return None;
-        }
-        Some(Self { receiver, deadline })
+                drop(tx.send(query(deadline)));
+            })?;
+        Ok(Self { receiver, deadline })
     }
 
+    /// Optional snapping degrades to manual selection on any failure.
     pub fn finish(self) -> Option<CompositorSnapshot> {
-        self.receiver
-            .recv_timeout(
-                self.deadline
-                    .saturating_duration_since(std::time::Instant::now()),
-            )
-            .ok()
-            .flatten()
+        self.finish_result().ok()
+    }
+
+    /// Preserve explicit permission errors, unsupported discovery and timeouts
+    /// for callers that need to distinguish them from a valid empty desktop.
+    pub fn finish_result(self) -> anyhow::Result<CompositorSnapshot> {
+        self.receiver.recv_timeout(
+            self.deadline
+                .saturating_duration_since(std::time::Instant::now()),
+        )?
     }
 }
 
@@ -144,36 +161,11 @@ pub fn query_snapshot() -> Option<CompositorSnapshot> {
     SnapshotQuery::start()?.finish()
 }
 
-/// Query the running compositor once. None = no supported compositor.
+/// Query the desktop once. None means discovery was unavailable or failed.
 /// The whole IPC exchange runs on a helper thread with a hard 1s cap:
 /// a wedged socket must never freeze the overlay startup.
 pub fn query() -> Option<Vec<SnapRect>> {
     query_snapshot().map(|s| s.rects)
-}
-
-fn detect_and_query(deadline: std::time::Instant) -> Option<CompositorSnapshot> {
-    #[cfg(target_os = "linux")]
-    {
-        if std::time::Instant::now() < deadline
-            && std::env::var_os("NIRI_SOCKET").is_some()
-            && let Some(snap) = niri::query()
-        {
-            return Some(snap);
-        }
-        if std::time::Instant::now() < deadline
-            && std::env::var_os("SWAYSOCK").is_some()
-            && let Some(snap) = sway::query()
-        {
-            return Some(snap);
-        }
-        if std::time::Instant::now() < deadline
-            && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
-            && let Some(snap) = hyprland::query()
-        {
-            return Some(snap);
-        }
-    }
-    None
 }
 
 /// Which window (if any) contains a point. Focused wins, then the most
@@ -232,10 +224,43 @@ mod tests {
     }
 
     #[test]
+    fn injected_window_source_preserves_focus_and_denial() {
+        use crate::platform::BackendError;
+        let snapshot = super::SnapshotQuery::start_with(|_| {
+            Ok(CompositorSnapshot {
+                rects: vec![rect(-200., 30., 160., 80., true, 1)],
+                focused_output: Some("left".into()),
+            })
+        })
+        .unwrap()
+        .finish_result()
+        .unwrap();
+        assert_eq!(snapshot.focused_output.as_deref(), Some("left"));
+        assert_eq!(snapshot.focused_window().unwrap().origin, at(-200., 30.));
+        assert_eq!(hit_test(&snapshot.rects, at(-80., 50.)), Some(0));
+
+        let denied = |_| Err(BackendError::PermissionDenied("window discovery").into());
+        let error = super::SnapshotQuery::start_with(denied)
+            .unwrap()
+            .finish_result()
+            .unwrap_err();
+        assert_eq!(
+            error.downcast_ref(),
+            Some(&BackendError::PermissionDenied("window discovery"))
+        );
+        assert!(
+            super::SnapshotQuery::start_with(denied)
+                .unwrap()
+                .finish()
+                .is_none()
+        );
+    }
+
+    #[test]
     fn expired_snapshot_returns_queued_results_without_waiting_for_late_ones() {
         let (tx, receiver) = std::sync::mpsc::channel();
         let deadline = std::time::Instant::now();
-        tx.send(Some(super::CompositorSnapshot::default())).unwrap();
+        tx.send(Ok(super::CompositorSnapshot::default())).unwrap();
         assert!(
             super::SnapshotQuery { receiver, deadline }
                 .finish()

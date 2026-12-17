@@ -10,10 +10,50 @@ normally include the user's marks.
 
 A Wayland clipboard is an offer served on demand. If a short-lived editor
 wrote PNG bytes into memory and quit, a paste five seconds later would have
-no source. `src/clipboard.rs` re-executes the binary as a daemon. It serves
+no source. The Linux implementation in `src/clipboard/wayland.rs`
+re-executes the binary as a daemon. It serves
 image/png until replaced. The optional file URI offer gives clients that
 cannot transfer large images a private runtime file to read. Reading from
 the clipboard for a pin goes the other way and can yield text or an image.
+
+### When can the caller exit?
+
+`src/clipboard.rs` selects a `ClipboardBackend` independently of the
+capture driver. A port may implement image writes, text writes and reads
+separately. Omitted operations return `BackendError::Unsupported`.
+Both image representations are borrowed for the call. A native owner
+can consume tightly packed RGBA8 directly. Wayland takes the PNG, so
+a 240 by 170 crop avoids sending a second 163,200-byte raw buffer.
+The caller reads the file URI preference once per image.
+
+```d2
+# Copy returns only after the new owner has registered its offer.
+caller: Editor or CLI
+child: Clipboard child
+seat: Wayland selection
+target: Pasting application
+caller -> child: PNG or UTF-8 on stdin
+child -> seat: Set selection and round trip
+child -> caller: Startup status on stdout
+target -> child: Request advertised MIME
+child -> target: Stream bytes
+seat -> child: Cancel on replacement
+```
+
+The child reads stdin to EOF. After sending the payload the parent waits
+up to five seconds for a status byte. A 1 confirms a live offer after
+the selection round trip. A 2 reports a missing data-control protocol.
+An unknown byte, premature EOF, timeout or immediate cancellation fails
+the handoff. A successful child can outlive the caller and serve repeated
+pastes until another owner replaces it. A stalled receiver must never
+block dispatch. A worker polls for writable space and resumes partial
+writes so a full nonblocking pipe cannot truncate a PNG.
+
+For a paste, prefer supported image formats to text, compare MIME names
+case-insensitively and request the exact advertised spelling. Bound the
+transfer to ten seconds and 128 MiB, reject empty data and decode images
+through `model::input`. A missing protocol is distinct from an empty
+clipboard. Run `cargo test clipboard` for status, timeout and format cases.
 
 ## File and notification lifetimes
 

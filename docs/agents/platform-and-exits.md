@@ -100,7 +100,10 @@ Read before modifying `src/platform/`, `src/clipboard.rs`,
 ## 3. Compositor Window Snapping (`src/platform/windowsnap/`)
 
 Wayland exposes no cross-client window tree protocol, so Shotori queries
-per-compositor IPC sockets (`first env var hit wins`):
+per-compositor IPC sockets. `windowsnap/linux.rs` tries advertised providers
+in order until the first successful reply, including an empty desktop.
+Use `SnapshotQuery::start_with` for a new worker-safe provider. Preserve
+typed failures in `finish_result` and manual selection fallback in `finish`.
 
 | Compositor | Env Trigger | Mechanism & Schema Rules |
 | --- | --- | --- |
@@ -127,12 +130,16 @@ startup budget starts at dispatch, including time spent freezing outputs.
 
 ### Clipboard (`src/clipboard.rs`)
 
+- Select a `ClipboardBackend` independently from screenshot capture.
+  Implement only supported operations. Never retain borrowed image data
+  beyond the call. Keep Linux child and protocol code in `clipboard/wayland.rs`.
 - Wayland requires a live `zwlr_data_control_source_v1` owner to serve
   paste requests. `copy_image` (`image/png`) and `copy_text`
   (`text/plain;charset=utf-8`) spawn `shotori --clipboard-daemon <mime> [--file-uri]`
   via `Command::new(current_exe())` (never `fork()` inside a
   multithreaded GPUI/Vulkan process) and pipe bytes over `stdin`.
-  The daemon acknowledges on stdout after the selection roundtrip.
+  The daemon writes status 1 to stdout after the selection roundtrip.
+  Status 2 reports unavailable data control. EOF and unknown bytes fail.
   Clipboard and notification children use `crate::reap_child` so resident
   pin windows can collect them without blocking the UI.
 - When `[export] clipboard_file_uri = true` (opt-in, default `false`),

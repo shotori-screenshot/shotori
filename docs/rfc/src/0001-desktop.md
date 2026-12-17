@@ -1,6 +1,6 @@
 # RFC 0001 · Desktop backends
 
-**Implemented on Linux for one-shot capture, display identity and GPUI desktop window roles.** Tracked in [#95](https://github.com/shotori-screenshot/shotori/issues/95).
+**Implemented on Linux for capture, display identity, GPUI desktop roles, clipboard and window discovery.** Tracked in [#95](https://github.com/shotori-screenshot/shotori/issues/95).
 The [capture chapter](capture.md) describes the current implementation.
 
 ## Decision
@@ -70,6 +70,13 @@ scroll controls and progress indicators into [desktop roles](startup.md).
 The UI still owns scene construction, dynamic input regions and teardown.
 Keep that lifecycle independent from one-shot capture. A metadata-only
 backend can place a file pin without acquiring a frame.
+
+The third migration separated [clipboard ownership](exits.md) from
+[window discovery](windows.md). Clipboard ownership must survive the
+caller. Window discovery is one bounded query that the editor can abandon.
+Both share the typed failures in `src/platform/mod.rs`. The original
+`capture::BackendError` path remains available.
+
 Run `cargo test platform::capture` for capability and storage errors,
 `cargo test platform::display` for a disconnected display, and
 `cargo test rectangle_crosses_mixed_dpi_outputs` for the synthetic desktop.
@@ -95,8 +102,8 @@ helpers before lifting those guards.
 | --- | --- |
 | CLI and startup | `commands.rs` exposes `wl_output_scale` in JSON. `main.rs` starts the Wayland static preview. |
 | Windows | Implement `SurfaceRole::window_options` for the target in `src/platform/surface.rs`. Verify per-display placement, focus and click-through. The static preview needs a separate input handoff. |
-| Exits | A child process owns the Wayland clipboard. Portal dialogs need overlay teardown. |
-| Snapping and effects | Compositor IPC supplies window bounds and changes effects. |
+| Exits | Select a `ClipboardBackend` in `src/clipboard.rs`. Verify paste after exit and replacement. Portal dialogs still require overlay teardown. |
+| Snapping and effects | Select a worker-safe snapshot function in `SnapshotQuery::start`. Linux environment detection and IPC stay in `windowsnap`. Effects still need separate platform support. |
 | Scrolling | Repeated region capture and input injection need their own capabilities. |
 
 Before a native port, verify on hardware how display identity survives

@@ -28,6 +28,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `src/args.rs` | [From command to window](startup.md) |
 | `src/bench/stitch.rs` | [Building and verifying Shotori](engineering.md) |
 | `src/bench.rs` | [Building and verifying Shotori](engineering.md) |
+| `src/clipboard/wayland.rs` | [Clipboard, files and helpers](exits.md) |
 | `src/clipboard.rs` | [Clipboard, files and helpers](exits.md) |
 | `src/commands.rs` | [From command to window](startup.md) |
 | `src/custom_action.rs` | [Clipboard, files and helpers](exits.md) |
@@ -93,6 +94,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `src/platform/surface.rs` | [From command to window](startup.md) |
 | `src/platform/wayland_wait.rs` | [Freezing the desktop](capture.md) |
 | `src/platform/windowsnap/hyprland.rs` | [Choosing a visible window](windows.md) |
+| `src/platform/windowsnap/linux.rs` | [Choosing a visible window](windows.md) |
 | `src/platform/windowsnap/mod.rs` | [Choosing a visible window](windows.md) |
 | `src/platform/windowsnap/niri.rs` | [Choosing a visible window](windows.md) |
 | `src/platform/windowsnap/sway.rs` | [Choosing a visible window](windows.md) |
