@@ -127,3 +127,22 @@ to the originating window and draft input identity.
   (`"English"`, `"简体中文"`) stay untranslated by design so users can
   always find their language back; only `"Auto"` (`settings.general.language.system`)
   is localized.
+
+### Static startup preview on Linux
+
+For a plain single-output capture, `ui/fast_select.rs` starts a Wayland
+worker immediately after screencopy. The worker shares the frozen capture
+with the editor and commits one opaque SHM frame with the theme's dim
+color already blended in byte space. It verifies the output name and
+configured logical size. Missing protocols or unsuitable geometry leave
+the normal editor in charge. Multiple captures, preselected targets and
+scripted editor scenes bypass the preview.
+
+The main thread starts gpui without waiting for the worker or a press.
+The editor draws all interactive chrome, including aim crosshairs and
+the initial loupe. The preview forwards early input through a bounded
+channel. Drain queued pointer events before the first editor layout and
+keep forwarding any ongoing grab. Retire the preview after the second
+editor frame callback (the first can precede buffer attachment) and
+after any outstanding release. Destroying the press surface early
+would lose the implicit grab. Never wait for release on the gpui thread.

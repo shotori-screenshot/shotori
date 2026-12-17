@@ -180,6 +180,15 @@ fn main() {
     );
     shotori::boot_mark("capture done (screencopy frozen)");
 
+    // The splash shares the frozen pixels with the editor. Never wait for
+    // pointer input (or even a successful splash) to initialize gpui.
+    let caps: Vec<_> = caps.into_iter().map(std::sync::Arc::new).collect();
+    #[cfg(target_os = "linux")]
+    let preview = match caps.as_slice() {
+        [cap] if gui_args.target().is_none() => shotori::ui::fast_select::start(cap.clone()),
+        _ => None,
+    };
+
     // Warm the shared OCR engine once per screenshot session.
     if let Err(err) = std::thread::Builder::new()
         .name("shotori-ocr-warmup".into())
@@ -288,6 +297,8 @@ fn main() {
             // becomes usable after the first event-loop pass — match each
             // capture to a display_id and open windows here
             cx.spawn(async move |cx| {
+                #[cfg(target_os = "linux")]
+                let mut preview = preview;
                 let targets = display::await_display_ids(caps, cx).await;
                 shotori::boot_mark("displays matched");
                 #[cfg(feature = "perf")]
@@ -295,10 +306,6 @@ fn main() {
                 #[cfg(feature = "perf")]
                 let mut warm_reopen = None;
                 cx.update(|cx| {
-                    let targets: Vec<_> = targets
-                        .into_iter()
-                        .map(|(cap, did)| (std::sync::Arc::new(cap), did))
-                        .collect();
                     let session = cx.new(|_| {
                         shotori::model::session::ScreenshotSession::new(
                             targets.iter().map(|(cap, _)| cap.clone()).collect(),
@@ -386,7 +393,14 @@ fn main() {
                         let opened = cx.open_window(
                             Overlay::window_options(did, logical),
                             |window, cx| {
-                                cx.new(|cx| Overlay::new(cap, session.clone(), window, cx))
+                                let overlay = cx.new(|cx| {
+                                    Overlay::new(cap.clone(), session.clone(), window, cx)
+                                });
+                                #[cfg(target_os = "linux")]
+                                if let Some(preview) = preview.take() {
+                                    preview.handoff(session.clone(), window, cx);
+                                }
+                                overlay
                             },
                         );
                         // One output's surface failing (compositor

@@ -29,6 +29,7 @@
 //! pass → [`await_display_ids`] polls inside an async task (~1 s cap).
 
 use gpui_kit::*;
+use std::borrow::Borrow;
 use uuid::Uuid;
 
 use crate::platform::capture::Capture;
@@ -36,12 +37,11 @@ use crate::platform::capture::Capture;
 /// Wait until `cx.displays()` is usable and match each capture to its GPUI
 /// [`DisplayId`]. Outputs that time out (~1 s) get `None` — falling back to
 /// compositor placement so at least a window opens.
-pub async fn await_display_ids(
-    caps: Vec<Capture>,
+pub async fn await_display_ids<C: Borrow<Capture>>(
+    caps: Vec<C>,
     cx: &AsyncApp,
-) -> Vec<(Capture, Option<DisplayId>)> {
-    let mut targets: Vec<(Capture, Option<DisplayId>)> =
-        caps.into_iter().map(|c| (c, None)).collect();
+) -> Vec<(C, Option<DisplayId>)> {
+    let mut targets: Vec<(C, Option<DisplayId>)> = caps.into_iter().map(|c| (c, None)).collect();
     for attempt in 0..20 {
         let all_matched = cx.update(|cx| match_all(cx, &mut targets, attempt == 19));
         if all_matched {
@@ -58,7 +58,11 @@ pub async fn await_display_ids(
 
 /// One matching round; diagnostics are only printed on `final_round`
 /// (avoid spamming one line every 50 ms).
-fn match_all(cx: &App, targets: &mut [(Capture, Option<DisplayId>)], final_round: bool) -> bool {
+fn match_all<C: Borrow<Capture>>(
+    cx: &App,
+    targets: &mut [(C, Option<DisplayId>)],
+    final_round: bool,
+) -> bool {
     let displays = cx.displays();
     if displays.is_empty() {
         return false;
@@ -77,9 +81,9 @@ fn match_all(cx: &App, targets: &mut [(Capture, Option<DisplayId>)], final_round
 /// Pure matching pass: pair each unmatched capture with an unclaimed display
 /// whose UUID matches [`expected_uuid`]. Returns diagnostic messages for any
 /// captures still unmatched after this pass.
-fn match_targets(
+fn match_targets<C: Borrow<Capture>>(
     displays: &[(DisplayId, Option<Uuid>)],
-    targets: &mut [(Capture, Option<DisplayId>)],
+    targets: &mut [(C, Option<DisplayId>)],
 ) -> Vec<String> {
     let mut claimed: Vec<DisplayId> = targets.iter().filter_map(|(_, did)| *did).collect();
     let mut diag = Vec::new();
@@ -87,6 +91,7 @@ fn match_targets(
         if did.is_some() {
             continue;
         }
+        let cap: &Capture = (*cap).borrow();
         let expected = expected_uuid(&cap.output_name);
         if let Some(expected) = expected
             && let Some((id, _)) = displays

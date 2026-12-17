@@ -103,3 +103,21 @@ Always run headless settings checks with isolated `HOME`,
     `/tmp` is isolated per command and unreadable across shells.
   - Never run `pkill -f <pattern>` when `<pattern>` appears in your own
     shell command — kill exact PIDs (`kill $AP $SW`).
+
+### Static preview startup
+
+Run a plain capture in private Sway with `SHOTORI_BOOT=1` and a fixed
+`SHOTORI_DEBUG_SAVE_PATH`. Leave `SHOTORI_DEBUG_ACTION` unset. Record
+`preview committed`, `gpui run entered`, `preview editor ready`,
+`editor frame callback` and `preview retired`. Use `WAYLAND_DEBUG=client`
+to check actual buffer attachment and commit order on both connections.
+Boot marks and buffer commits do not measure physical presentation.
+
+With vptr, move after mapping to establish pointer focus. Try a complete
+drag during startup, a press held through the editor's first frame, and
+a drag after retirement. Reverse the coordinates and save immediately.
+At 125% scale a drag between (280, 200) and (1080, 760) should export
+1000×700 pixels in either direction. Escape during a drag cancels that
+gesture. A second Escape closes the idle editor. Check keyboard-only
+selection, cancellation before a press, loupe and crosshair settings.
+Scripted editor scenes including `--perf startup` bypass the preview.
