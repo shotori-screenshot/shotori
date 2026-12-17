@@ -187,6 +187,18 @@ libxkbcommon-dev libwayland-dev`.
 - Always test failure paths (corrupt TOML, missing files, offline/cancel,
   fractional scales, empty/1px bounds) alongside happy paths.
 
+## Living RFCs
+
+Use the [RFC source index](docs/rfc/src/sources.md) to find the current
+chapter before editing. Add or move its row when a Rust path changes.
+Keep the current chapters and diagrams in sync with code in the same PR.
+Cover changed boundaries, behavior, algorithms, failure modes and tests.
+Keep proposals separate until implemented. If the explanation still holds,
+say why in the PR. Run `mdbook build docs/rfc` and
+`python3 scripts/check-rfc.py --rendered` before handoff. Follow the
+[book setup](docs/rfc/src/index.md#build-and-read-offline) for the pinned
+D2 and KaTeX tools. Keep diagram and formula sources in the chapter.
+
 ## Documentation Duties & Rules Hygiene
 
 - **Use `jj` exclusively for all VCS operations** (`jj status`, `jj diff`,

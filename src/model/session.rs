@@ -1361,7 +1361,7 @@ mod tests {
             .flat_map(|i| [(i % 251) as u8, 70, 140, 255])
             .collect();
         let session = cx.new(|_| ScreenshotSession::new(vec![Arc::new(cap)], Vec::new()));
-        session.update(cx, |s, cx| {
+        let immediate = session.update(cx, |s, cx| {
             s.select_all();
             s.edit_annotations(|a| a.toggle(ShapeKind::Blur));
             let selection = s.selection.bounds().unwrap();
@@ -1374,16 +1374,36 @@ mod tests {
                 s.request_filtered_preview("left", cx);
                 assert!(s.preview_busy);
             }
-            // Export is always computed from current model state, even while the
-            // preview worker is handling an older snapshot.
+            // Copy before draining the preview worker. The original 560-wide
+            // draft would also blur the right-hand strip beyond the release.
             s.pointer_up("left", point(px(540.), px(540.)), false);
+            assert!(s.preview_busy);
+            let copy = s.crop_job("left", true)().unwrap();
+            let raw = s.crop_job("left", false)().unwrap();
+            assert_eq!((copy.width, copy.height), (560, 560));
+            assert!(copy.rgba != raw.rgba);
+            for (y, (marked, original)) in copy
+                .rgba
+                .as_chunks::<{ 560 * 4 }>()
+                .0
+                .iter()
+                .zip(raw.rgba.as_chunks::<{ 560 * 4 }>().0)
+                .enumerate()
+            {
+                let start = if y < 540 { 540 * 4 } else { 0 };
+                assert!(
+                    marked[start..] == original[start..],
+                    "blur escaped on row {y}"
+                );
+            }
+            copy.rgba
         });
         cx.run_until_parked();
         session.update(cx, |s, cx| {
             assert!(!s.preview_busy);
             let (_, image) = s.request_filtered_preview("left", cx).unwrap();
-            let expected = s.crop("left").unwrap().2;
-            let expected: Vec<_> = expected
+            assert!(immediate == s.crop("left").unwrap().2);
+            let expected: Vec<_> = immediate
                 .as_chunks::<4>()
                 .0
                 .iter()

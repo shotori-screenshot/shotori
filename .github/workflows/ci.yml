@@ -12,6 +12,21 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  rfc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check RFC navigation and source coverage
+        run: python3 scripts/check-rfc.py
+      - name: Build the RFC book
+        run: |
+          bash scripts/setup-rfc.sh
+          export PATH="$PWD/target/rfc-tools:$PATH"
+          mdbook build docs/rfc
+          python3 scripts/check-rfc.py --rendered
+
   check:
     runs-on: ubuntu-latest
     steps:
@@ -45,3 +60,8 @@ jobs:
 
       - name: Test
         run: cargo test
+
+      - name: Verify test references in RFC chapters
+        run: |
+          cargo test -- --list > "$RUNNER_TEMP/shotori-tests.txt"
+          python3 scripts/check-rfc.py --test-list "$RUNNER_TEMP/shotori-tests.txt"

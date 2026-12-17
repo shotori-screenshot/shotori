@@ -1,0 +1,87 @@
+# Building and verifying Shotori
+
+The root package builds a binary and library. `src/lib.rs` maps the
+dependency direction from UI to model to platform. Capture and display
+provide the platform data the model consumes. Live scroll coordination
+is an explicit exception because it drives the pure sheet. Shared action
+types and image conversion keep these layers from importing the overlay.
+
+## Choose a test that can see the failure
+
+| Question | Evidence |
+| --- | --- |
+| Does a refused frame change a byte? | Pure sheet tests with known buffers |
+| Does Escape leave a text editor before cancelling capture? | GPUI widget tests with actual focus and actions |
+| Does a fractional-scale overlay cover the right output? | Isolated headless Sway and a physical screenshot |
+| Did faster encoding improve startup? | Separate microbenchmarks and process-level timing |
+
+`cargo build --workspace` includes two developer tools.
+`tools/vptr` injects real virtual keyboard and pointer events. Its keep
+mode supplies persistent devices for an otherwise empty seat.
+`tools/scrollprobe` compares full and regional protocol traces with the
+library path. A missing copy after buffer negotiation can be distinguished
+from a bad pointer transform before investigating sheet math.
+
+Follow `docs/headless-e2e.md` for a private compositor with isolated
+HOME and XDG directories. Never target the user's active display.
+`src/ui/e2e.rs` can seed selections and actions for reproducible scenes.
+These scenes can bypass the static preview, so use a normal GUI launch
+when measuring preview timing. The bench module measures components.
+The perf feature adds `src/perf.rs` for startup, capture, export, warm
+windows and resident memory. Compare like build profiles and screen sizes.
+
+## From source to packages
+
+`.github/workflows/ci.yml` runs format checks, Clippy with and without
+the perf feature, tests and the RFC check. The release workflow resolves
+the source revision, builds Linux artifacts by architecture, packages
+tarballs and Debian archives, and publishes checksums. AUR packaging
+uses the templates under `packaging/aur`. Inspect `scripts/build-deb.sh`
+for Debian layout and `scripts/install-desktop.sh` for local integration.
+Regenerate icon variants with `scripts/generate-icons.py` when the master
+asset changes.
+
+## Maintaining the book
+
+Run `mdbook build docs/rfc` and `python3 scripts/check-rfc.py --rendered`
+from the root. The check compares each chapter’s diagram and equation counts
+with its rendered HTML. A moved or new Rust file needs a row in the [source index](sources.md).
+Assign one primary chapter and explain the actual change there. When an
+algorithm changes, recompute examples and run the named tests. Reviewers
+should ask which example would have been wrong before the documentation
+edit. For a rename with unchanged behavior, updating the path may suffice.
+
+### Keep regression examples runnable
+
+A test filter that matches nothing still exits successfully. The Rust CI
+job checks simple inline cargo test commands against the test harness
+inventory. For example, `cargo test background_crop_keeps_the_requested_geometry_across_later_edits`
+should lead to a real regression case. After renaming a test, run the
+following from the repository root.
+
+```sh
+cargo test -- --list > target/rfc-tests.txt
+python3 scripts/check-rfc.py --test-list target/rfc-tests.txt
+```
+
+The check follows substring matching for plain filters, including module
+paths. Commands with flags, ignored-test execution and the meaning of a
+test still need review. Keep the example specific enough that a different
+test cannot accidentally stand in for the intended one.
+
+### Diagrams and equations
+
+Use the [pinned tools](index.md#build-and-read-offline). Write diagrams
+in a top-level fenced block tagged `d2`. Start with a single line
+beginning with `# ` that describes the takeaway for a screen reader.
+Keep labels short enough for narrow displays. Keep all shapes in the
+block. Local file imports are disabled. Use a top-level `math` fence for
+display TeX, without dollar signs. Define symbols and units in prose
+and work a small example alongside each formula.
+
+`docs/rfc/figures.mjs` renders D2 to embedded SVG images and KaTeX to
+native MathML. This keeps diagrams isolated from each other's SVG IDs
+on the combined print page. Invalid syntax fails the build with the
+chapter and line number. Inspect the HTML at phone and desktop widths
+and compare diagram order with the example. A valid graph layout can
+still put the left monitor on the right.

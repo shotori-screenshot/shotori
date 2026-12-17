@@ -1,0 +1,16 @@
+[book]
+title = "Shotori RFCs"
+language = "en"
+src = "src"
+
+[build]
+build-dir = "../../target/rfc"
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/shotori-screenshot/shotori"
+additional-css = ["figures.css"]
+
+[preprocessor.figures]
+command = "node figures.mjs"
+renderers = ["html"]
