@@ -21,6 +21,7 @@
 //! │  ├─ capture/              DesktopBackend, normalized RGBA frames,
 //! │  │                        Wayland discovery and screencopy
 //! │  ├─ display               capture ↔ gpui display matching
+//! │  ├─ surface               native desktop window roles
 //! │  ├─ effects               compositor transparency & blur guard
 //! │  ├─ scroll_capture        live region sampling & long-capture coordinator
 //! │  └─ windowsnap/           window-rect backends: niri / sway /

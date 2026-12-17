@@ -11,8 +11,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-#[cfg(target_os = "linux")]
-use gpui_kit::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
+use crate::platform::surface::SurfaceRole;
 use gpui_kit::*;
 
 use crate::annotation::{Annotations, Shape, ShapeKind};
@@ -664,38 +663,7 @@ fn open_board(spec: PinSpec, cx: &mut App) -> anyhow::Result<Entity<PinBoard>> {
     for output in outputs {
         let st = board.clone();
         let handle = cx.open_window(
-            WindowOptions {
-                app_id: Some(crate::APP_ID.into()),
-                titlebar: None,
-                window_background: WindowBackgroundAppearance::Transparent,
-                focus: false,
-                display_id: output.display_id,
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    {
-                        #[cfg(target_os = "linux")]
-                        {
-                            point(px(0.), px(0.))
-                        }
-                        #[cfg(not(target_os = "linux"))]
-                        {
-                            output.bounds.origin
-                        }
-                    },
-                    output.bounds.size,
-                ))),
-                #[cfg(target_os = "linux")]
-                kind: WindowKind::LayerShell(LayerShellOptions {
-                    namespace: "shotori-pin".into(),
-                    layer: Layer::Top,
-                    anchor: Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
-                    exclusive_zone: Some(px(-1.)),
-                    keyboard_interactivity: KeyboardInteractivity::OnDemand,
-                    ..Default::default()
-                }),
-                #[cfg(not(target_os = "linux"))]
-                kind: WindowKind::PopUp,
-                ..Default::default()
-            },
+            SurfaceRole::Pin.window_options(output.display_id, output.bounds.size),
             move |window, cx| cx.new(|cx| PinSurface::new(st, output, window, cx)),
         );
         match handle {

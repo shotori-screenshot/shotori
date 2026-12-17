@@ -17,6 +17,12 @@ and focus:
 | Long-capture `ScrollBar` | `ui/scroll_bar.rs` | `wlr-layer-shell` (region frame + preview deck) | **NEVER** | **REQUIRED** | If no side strip fits on the capture output, docks preview on `other_output_than(display)` so `wlr-screencopy` never captures its own HUD |
 | `SettingsWindow` | `ui/settings.rs` | Regular XDG toplevel (`1120×780` default, floating-island sidebar + client drag headers) | **YES** (`gpui_kit::component::Root`) | Compositor-placed | `Root` provides `WindowState` for managed tooltips on the collapsed sidebar; harmless on a regular toplevel |
 
+Use `platform::surface::SurfaceRole` for these desktop surfaces and the
+OCR/custom-action progress chip. Keep native GPUI layer-shell options
+in `src/platform/surface.rs`. Compute dynamic input regions in the view
+that owns the hit geometry. The raw Wayland startup preview keeps its own
+connection to finish early pointer grabs. See the [role table](../rfc/src/startup.md).
+
 ### Startup & Teardown Rules
 
 - **Open windows asynchronously after startup**: `cx.displays()` is empty

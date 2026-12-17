@@ -5,6 +5,12 @@ to read. Both `ocr_selection` and `qr_selection` in
 `src/ui/overlay/exits.rs` request an unmarked crop. Keep that snapshot
 while handing control to the setup dialog or background worker.
 
+`src/ui/ocr_osd.rs` shares the [Progress role](startup.md) with background
+custom actions. The chip uses the triggering display and leaves keyboard
+focus with the user's application. Its top margin is 14 logical pixels
+below any reserved panel space. A failure to open this window is logged
+and leaves the background task running.
+
 ## OCR is a pipeline with a cache
 
 `src/ocr.rs` resolves a model set or a custom rapidocr-core configuration.

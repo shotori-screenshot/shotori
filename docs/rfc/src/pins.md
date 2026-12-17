@@ -13,6 +13,14 @@ The [display matcher](capture.md) needs just the output name from either
 type. A 1920-pixel panel with a logical width of 1280 yields a display
 scale of 1.5 even when the native integer hint is 2.
 
+`open_board` in `src/ui/pin.rs` requests the [Pin role](startup.md)
+once per registered output. All windows share a single board. If a
+window fails to open, close the ones already created for that board.
+In `ui/pin/render.rs`, intersect each visible pin with the output and
+subtract the output origin before publishing the local input region.
+A ghost contributes its chip alone. The annotation bar contributes
+its own clipped rectangle. These regions change as pins move.
+
 ## Ownership and recovery
 
 `src/ui/pin/transport.rs` uses a lock to choose an owner per Wayland

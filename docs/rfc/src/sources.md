@@ -90,6 +90,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `src/platform/scroll_capture/session.rs` | [Stitching a scrolling page](scroll.md) |
 | `src/platform/scroll_capture/wayland.rs` | [Stitching a scrolling page](scroll.md) |
 | `src/platform/scroll_capture.rs` | [Stitching a scrolling page](scroll.md) |
+| `src/platform/surface.rs` | [From command to window](startup.md) |
 | `src/platform/wayland_wait.rs` | [Freezing the desktop](capture.md) |
 | `src/platform/windowsnap/hyprland.rs` | [Choosing a visible window](windows.md) |
 | `src/platform/windowsnap/mod.rs` | [Choosing a visible window](windows.md) |

@@ -14,8 +14,7 @@
 
 use std::sync::Arc;
 
-#[cfg(target_os = "linux")]
-use gpui_kit::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
+use crate::platform::surface::SurfaceRole;
 use gpui_kit::*;
 
 use crate::model::selection::{PressTarget, Selection};
@@ -378,51 +377,13 @@ impl Overlay {
         });
     }
 
-    /// WindowOptions for the overlay window: a layer-shell surface
-    /// anchored on all four edges with Exclusive keyboard. display_id:
-    /// pin to the output the capture came from (without it the
-    /// compositor placement picks — multi-monitor = lottery).
-    ///
-    /// `logical_size` (the output's TRUE size, see
-    /// [`Capture::logical_size_f32`]) rides along as window_bounds: the
-    /// wayland backend forwards it as the layer surface's `set_size`.
-    /// niri ignores client sizes on fully-anchored surfaces, but Hyprland
-    /// honors them — and the backend's own default bounds (computed from
-    /// the INTEGER wl_output scale, no transform) requested 960×540 for a
-    /// 720×1280 1.5x-rotated output (measured live). Passing the correct
-    /// size makes both behaviors coincide. A 0×0 "compositor, you decide"
-    /// was tried and rejected: the surface never maps on Hyprland (no
-    /// configure, no first commit — dead loop).
-    ///
-    /// The overlay window options: a full-output layer-shell surface.
-    /// `logical_size` is the output's true logical size (fractional scale
-    /// + transform aware).
+    /// Use the captured output's displayed logical size, including rotation
+    /// and fractional scale, even when GPUI reports different bounds.
     pub fn window_options(
         display_id: Option<DisplayId>,
         logical_size: Size<Pixels>,
     ) -> WindowOptions {
-        let kind = WindowKind::LayerShell(LayerShellOptions {
-            namespace: "shotori-overlay".into(),
-            layer: Layer::Overlay,
-            anchor: Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
-            exclusive_zone: Some(px(-1.)),
-            keyboard_interactivity: KeyboardInteractivity::Exclusive,
-            ..Default::default()
-        });
-
-        WindowOptions {
-            app_id: Some(crate::APP_ID.into()),
-            titlebar: None,
-            window_background: WindowBackgroundAppearance::Transparent,
-            focus: true,
-            display_id,
-            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                origin: point(px(0.), px(0.)),
-                size: logical_size,
-            })),
-            kind,
-            ..Default::default()
-        }
+        SurfaceRole::Overlay.window_options(display_id, logical_size)
     }
 }
 

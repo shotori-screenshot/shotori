@@ -1,6 +1,6 @@
 # RFC 0001 · Desktop backends
 
-**Implemented for one-shot capture and display identity on Linux.** Tracked in [#95](https://github.com/shotori-screenshot/shotori/issues/95).
+**Implemented on Linux for one-shot capture, display identity and GPUI desktop window roles.** Tracked in [#95](https://github.com/shotori-screenshot/shotori/issues/95).
 The [capture chapter](capture.md) describes the current implementation.
 
 ## Decision
@@ -65,7 +65,11 @@ different lifetimes. Preserve the existing CLI and single-display preview.
 The first migration moved acquisition and connector hashing into the
 [Wayland driver](capture.md), exercised the shared editor with synthetic
 frames and compared native startup and pixels against the previous path.
-Window roles and long-lived desktop services remain separate work.
+The second migration moved GPUI layer-shell options for overlays, pins,
+scroll controls and progress indicators into [desktop roles](startup.md).
+The UI still owns scene construction, dynamic input regions and teardown.
+Keep that lifecycle independent from one-shot capture. A metadata-only
+backend can place a file pin without acquiring a frame.
 Run `cargo test platform::capture` for capability and storage errors,
 `cargo test platform::display` for a disconnected display, and
 `cargo test rectangle_crosses_mixed_dpi_outputs` for the synthetic desktop.
@@ -90,7 +94,7 @@ helpers before lifting those guards.
 | Area | Work still tied to Linux |
 | --- | --- |
 | CLI and startup | `commands.rs` exposes `wl_output_scale` in JSON. `main.rs` starts the Wayland static preview. |
-| Windows | Overlay, pin and scroll controls use layer-shell placement and input regions. |
+| Windows | Implement `SurfaceRole::window_options` for the target in `src/platform/surface.rs`. Verify per-display placement, focus and click-through. The static preview needs a separate input handoff. |
 | Exits | A child process owns the Wayland clipboard. Portal dialogs need overlay teardown. |
 | Snapping and effects | Compositor IPC supplies window bounds and changes effects. |
 | Scrolling | Repeated region capture and input injection need their own capabilities. |

@@ -60,9 +60,8 @@
 //! mirrors the selection flow exactly: Enter/Ctrl+C finish+copy,
 //! Ctrl+S finish+save, Space pauses/resumes, Esc cancels.
 
+use crate::platform::surface::SurfaceRole;
 use gpui_kit::assets::IconName;
-#[cfg(target_os = "linux")]
-use gpui_kit::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
 use gpui_kit::*;
 
 use crate::actions::{ScrollCancel, ScrollFinish, ScrollPause, ScrollPin, ScrollSave};
@@ -148,33 +147,10 @@ pub(crate) fn launch(spec: ScrollSpec, chrome: ScrollChrome, cx: &mut App) -> an
     // being captured, not even for the frames before the panel maps.
     // Chrome-free sessions take the keyboard here (Exclusive + focus):
     // real wheel follows the pointer, so scrolling survives.
-    let frame_options = WindowOptions {
-        app_id: Some(crate::APP_ID.into()),
-        titlebar: None,
-        window_background: WindowBackgroundAppearance::Transparent,
-        focus: chrome_free,
-        display_id: chrome.display_id,
-        window_bounds: Some(WindowBounds::Windowed(Bounds {
-            origin: point(px(0.), px(0.)),
-            size: size(px(chrome.output_width), px(chrome.output_height)),
-        })),
-        #[cfg(target_os = "linux")]
-        kind: WindowKind::LayerShell(LayerShellOptions {
-            namespace: "shotori-scroll-frame".into(),
-            layer: Layer::Overlay,
-            anchor: Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
-            exclusive_zone: Some(px(-1.)),
-            keyboard_interactivity: if chrome_free {
-                KeyboardInteractivity::Exclusive
-            } else {
-                KeyboardInteractivity::None
-            },
-            ..Default::default()
-        }),
-        #[cfg(not(target_os = "linux"))]
-        kind: WindowKind::PopUp,
-        ..Default::default()
-    };
+    let frame_options = SurfaceRole::ScrollFrame { chrome_free }.window_options(
+        chrome.display_id,
+        size(px(chrome.output_width), px(chrome.output_height)),
+    );
     let pin_ctx = PinContext {
         output_origin: chrome.output_origin,
         output_scale: chrome.output_scale,
@@ -249,32 +225,10 @@ pub(crate) fn launch(spec: ScrollSpec, chrome: ScrollChrome, cx: &mut App) -> an
         panel_h,
         dock,
     );
-    let panel_options = WindowOptions {
-        app_id: Some(crate::APP_ID.into()),
-        titlebar: None,
-        // Only the action bar, info bar and preview strip paint — the
-        // window itself is a floating HUD, not a slab over the desktop.
-        window_background: WindowBackgroundAppearance::Transparent,
-        focus: true,
-        display_id: panel_display,
-        window_bounds: Some(WindowBounds::Windowed(Bounds {
-            origin: point(px(0.), px(0.)),
-            size: size(px(panel_w), px(panel_h)),
-        })),
-        #[cfg(target_os = "linux")]
-        kind: WindowKind::LayerShell(LayerShellOptions {
-            namespace: "shotori-scroll-preview".into(),
-            layer: Layer::Overlay,
-            anchor: Anchor::TOP | Anchor::LEFT,
-            exclusive_zone: Some(px(-1.)),
-            keyboard_interactivity: KeyboardInteractivity::Exclusive,
-            margin: Some((px(panel_top), px(0.), px(0.), px(panel_left))),
-            ..Default::default()
-        }),
-        #[cfg(not(target_os = "linux"))]
-        kind: WindowKind::PopUp,
-        ..Default::default()
-    };
+    let panel_options = SurfaceRole::ScrollPreview {
+        origin: point(px(panel_left), px(panel_top)),
+    }
+    .window_options(panel_display, size(px(panel_w), px(panel_h)));
     let panel_cell: std::rc::Rc<std::cell::RefCell<Option<gpui_kit::WeakEntity<PreviewPanel>>>> =
         std::rc::Rc::new(std::cell::RefCell::new(None));
     let pcell = panel_cell.clone();

@@ -131,6 +131,20 @@ The viewport moves in both directions while the sheet extent only grows.
   only where another accepted view actually exposed it. Content hidden
   throughout the capture cannot be recovered.
 
+## Window placement and keyboard ownership
+
+`src/ui/scroll_bar.rs` decides where the preview can fit before opening
+the [desktop surfaces](startup.md). A panel over the selected rectangle
+would appear in later captures. Try a side strip, then another display.
+When neither fits, the frame alone takes keyboard focus and exposes its
+toolbar. With a preview, the panel takes the keyboard and the frame
+continues to restrict pointer input to its controls. The frame maps first
+so the selected area remains visible during the transition.
+
+A panel offset of (43, 17) logical pixels becomes a top margin of 17 and
+a left margin of 43 on its chosen output. The platform adapter converts
+the order. The placement algorithm still owns the offset.
+
 ## Limits and preview
 
 Horizontal capture transposes the problem into row motion. Budget eight
