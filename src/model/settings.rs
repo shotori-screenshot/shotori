@@ -750,6 +750,18 @@ mod tests {
     }
 
     #[test]
+    fn oversized_settings_are_never_overwritten_with_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let size = crate::model::input::MAX_CONFIG_BYTES + 1;
+        std::fs::File::create(&path).unwrap().set_len(size).unwrap();
+        let (settings, errors) = Settings::load(Some(&path));
+        assert!(!errors.is_empty());
+        assert!(settings.save(&path).is_err());
+        assert_eq!(path.metadata().unwrap().len(), size);
+    }
+
+    #[test]
     fn load_corrupt_file_falls_back_with_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE_NAME);

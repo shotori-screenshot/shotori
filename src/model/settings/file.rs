@@ -71,7 +71,7 @@ impl Settings {
         let Some(path) = path else {
             return (Self::default(), Vec::new());
         };
-        let text = match std::fs::read_to_string(path) {
+        let text = match crate::model::input::config_text(path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 // Even without settings.toml, discover drop-in actions from
@@ -254,10 +254,13 @@ impl Settings {
         // toml::from_str, not str::parse: Value's FromStr accepts a
         // single VALUE expression ("[a]\nx=1" parses as an array then
         // chokes on the rest) — a document needs the serde path.
-        let mut doc: toml::Value = std::fs::read_to_string(path)
-            .ok()
-            .and_then(|text| toml::from_str(&text).ok())
-            .unwrap_or_else(|| toml::Value::Table(toml::map::Map::new()));
+        let mut doc: toml::Value = match crate::model::input::config_text(path) {
+            Ok(text) => Some(text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        }
+        .and_then(|text| toml::from_str(&text).ok())
+        .unwrap_or_else(|| toml::Value::Table(toml::map::Map::new()));
         let items = toml::Value::Array(
             self.row
                 .iter()
@@ -358,6 +361,9 @@ impl Settings {
         );
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        if text.len() as u64 > crate::model::input::MAX_CONFIG_BYTES {
+            return Err(format!("{}: settings exceed 2 MiB", path.display()));
         }
         std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
     }

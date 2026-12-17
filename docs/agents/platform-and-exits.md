@@ -148,6 +148,19 @@ startup budget starts at dispatch, including time spent freezing outputs.
   `SHOTORI_DEBUG_SAVE_PATH`: writes directly without opening the portal
   and supports `keep_open_after_save`.
 
+### External input limits (`src/model/input.rs`)
+
+- CLI images, clipboard images and custom action results share a 128 MiB
+  encoded ceiling and a 256 MiB decoded pixel budget. The decoder checks
+  both native bytes and RGBA expansion before allocating the output.
+  These limits apply per image and do not bound total process memory.
+- Pin history allows 520 MiB encoded PNGs for the 512 MiB long-capture
+  budget. Both paths cap each dimension at 80,000 pixels.
+- Settings, action manifests, custom OCR configs and the pin index have a
+  2 MiB read limit. A failed read must not trigger a rewrite or orphan sweep.
+- Custom commands are trusted local scripts. JSON image fields accept
+  regular files, including symlink targets. See `docs/settings.example.toml`.
+
 ### On-Device OCR (`src/ocr.rs` & `src/ui/ocr_setup.rs`)
 
 - Runs `rapidocr-core` (`PP-OCRv5` / `PP-OCRv6` presets or user
@@ -158,7 +171,9 @@ startup budget starts at dispatch, including time spent freezing outputs.
 - **Download & init invariants**:
   - Downloads run on a dedicated OS thread (`reqwest::blocking` panics
     inside GPUI's async executor), hold a cross-process lock, verify
-    SHA-256 digests, and install atomically via temp files.
+    SHA-256 digests, and install atomically via temp files. Built-in model
+    downloads require HTTPS including redirects. Recheck the active
+    pipeline's hashes under the same lock before initializing the engine.
   - Engine `OnceLock` caches **only** `Ok` instances — initialization
     errors surface to the user and leave `OnceLock` unset so retries
     succeed after fixing files or finishing downloads.
@@ -181,6 +196,9 @@ startup budget starts at dispatch, including time spent freezing outputs.
 - Parent translates `summary`/`body` up front and writes raw PNG bytes
   (zero parent downscale work); the child decodes/downscales thumbnails
   (`256px` max) and sweeps cached previews older than 24 hours.
+  Keep the notification directory private (0700). Stats, manual clearing
+  and expiry share `is_transient_cache_entry`, including action text.
+  Notification summaries are plain text. Escape markup in the body.
 - Missing/failing notification daemons log/ignore silently — notifications
   must never fail a capture exit.
 

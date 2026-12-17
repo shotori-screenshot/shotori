@@ -336,8 +336,8 @@ pub fn detect_single_url(text: &str) -> Option<&str> {
 /// Decode arbitrary PNG/JPEG/WebP/etc. bytes into tightly packed RGBA8 pixels.
 fn decode_image_bytes(bytes: &[u8]) -> anyhow::Result<(u32, u32, Vec<u8>)> {
     anyhow::ensure!(!bytes.is_empty(), "command produced empty image output");
-    let img = image::load_from_memory(bytes).context("decoding image output")?;
-    let rgba = img.to_rgba8();
+    let img = crate::model::input::decode(bytes).context("decoding image output")?;
+    let rgba = img.into_rgba8();
     let (w, h) = rgba.dimensions();
     anyhow::ensure!(w > 0 && h > 0, "decoded image has zero dimensions");
     Ok((w, h, rgba.into_raw()))
@@ -419,7 +419,7 @@ fn apply_json_response(action: &CustomAction, resp: JsonResponse) -> anyhow::Res
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        let bytes = std::fs::read(img_path)
+        let bytes = crate::model::input::regular_image(img_path.as_ref())
             .with_context(|| format!("reading clipboard_image_path {img_path:?}"))?;
         let (w, h, rgba) = decode_image_bytes(&bytes)?;
         let png = export::encode_png_fast(w, h, &rgba)?;
@@ -432,7 +432,7 @@ fn apply_json_response(action: &CustomAction, resp: JsonResponse) -> anyhow::Res
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        let bytes = std::fs::read(pin_path)
+        let bytes = crate::model::input::regular_image(pin_path.as_ref())
             .with_context(|| format!("reading pin_image_path {pin_path:?}"))?;
         let (w, h, rgba) = decode_image_bytes(&bytes)?;
         Some(ActionOutcome::PinImage {

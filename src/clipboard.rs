@@ -49,7 +49,9 @@ mod imp {
     use std::io::{Read as _, Write as _};
     use std::os::fd::{AsFd as _, OwnedFd};
     use std::os::unix::ffi::OsStrExt as _;
-    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
+    use std::os::unix::fs::OpenOptionsExt as _;
+    #[cfg(test)]
+    use std::os::unix::fs::PermissionsExt as _;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
     use std::sync::Arc;
@@ -92,7 +94,7 @@ mod imp {
 
     /// Maximum bytes read from a clipboard offer (128 MiB) so a hostile or
     /// runaway clipboard owner cannot exhaust memory.
-    const MAX_CLIPBOARD_READ: u64 = 128 * 1024 * 1024;
+    const MAX_CLIPBOARD_READ: u64 = crate::model::input::MAX_IMAGE_BYTES;
 
     const IMAGE_MIMES: &[&str] = &[
         "image/png",
@@ -200,7 +202,7 @@ mod imp {
         anyhow::ensure!(!bytes.is_empty(), "clipboard data is empty");
 
         if is_image {
-            let rgba = image::load_from_memory(&bytes)
+            let rgba = crate::model::input::decode(&bytes)
                 .context("decoding image from clipboard")?
                 .into_rgba8();
             let (w, h) = rgba.dimensions();
@@ -361,24 +363,8 @@ mod imp {
                 env_abs("HOME").map(|p| p.join(".cache").join(crate::APP_ID).join("clipboard"))
             })
             .unwrap_or_else(|| std::env::temp_dir().join("shotori-clipboard"));
-        ensure_private_dir(&dir)?;
+        crate::model::input::private_dir(&dir)?;
         Ok(dir)
-    }
-
-    fn ensure_private_dir(dir: &Path) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            dir.is_absolute(),
-            "clipboard file directory must be absolute: {}",
-            dir.display()
-        );
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .with_context(|| format!("creating clipboard file directory {}", dir.display()))?;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-            .with_context(|| format!("securing clipboard file directory {}", dir.display()))?;
-        Ok(())
     }
 
     /// Save the PNG into a private `0600` file under the user's runtime
@@ -1063,7 +1049,7 @@ mod imp {
 
             let dir = tempfile::tempdir().expect("tempdir");
             let sub = dir.path().join("my clipboard #1");
-            ensure_private_dir(&sub).expect("create private dir");
+            crate::model::input::private_dir(&sub).expect("create private dir");
             assert_eq!(
                 std::fs::metadata(&sub).unwrap().permissions().mode() & 0o777,
                 0o700

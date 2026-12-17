@@ -116,13 +116,23 @@ impl PinHistoryStore {
 
     /// List valid history entries (newest first), skipping any whose PNG was removed.
     pub fn entries(&self) -> Vec<PinHistoryEntry> {
-        self.read_manifest()
+        self.try_entries().unwrap_or_else(|error| {
+            eprintln!("[shotori] pin history unavailable: {error:#}");
+            Vec::new()
+        })
+    }
+
+    // A read failure may hide valid pins. Never run orphan cleanup on the
+    // empty fallback used for display.
+    fn try_entries(&self) -> anyhow::Result<Vec<PinHistoryEntry>> {
+        Ok(self
+            .read_manifest()?
             .entries
             .into_iter()
             .filter(|e| {
                 e.width > 0 && e.height > 0 && !e.png_file.is_empty() && self.png_path(e).is_file()
             })
-            .collect()
+            .collect())
     }
 
     /// Most recently recorded valid history entry.
@@ -164,6 +174,7 @@ impl PinHistoryStore {
         let seq = NEXT_SEQ.fetch_add(1, Ordering::Relaxed);
         let id = format!("{now_ms}-{}-{seq:04}", std::process::id());
         let png_file = format!("{id}.png");
+        let mut entries = self.try_entries()?;
         let png_bytes = crate::model::export::encode_png_fast(width, height, rgba)?;
         write_atomic(&self.dir.join(&png_file), &png_bytes)?;
 
@@ -181,7 +192,6 @@ impl PinHistoryStore {
             }),
         };
 
-        let mut entries = self.entries();
         entries.insert(0, entry.clone());
         self.prune_and_save(&mut entries, usize::from(max_entries))?;
         Ok(Some(entry))
@@ -196,7 +206,7 @@ impl PinHistoryStore {
         opacity: u8,
         updated_raster: Option<(u32, u32, &[u8])>,
     ) -> anyhow::Result<bool> {
-        let mut entries = self.entries();
+        let mut entries = self.try_entries()?;
         let Some(pos) = entries.iter().position(|e| e.id == id) else {
             return Ok(false);
         };
@@ -224,8 +234,7 @@ impl PinHistoryStore {
             .find(|e| e.id == id)
             .with_context(|| format!("pin history entry '{id}' not found"))?;
         let path = self.png_path(&entry);
-        let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-        let decoded = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+        let decoded = super::input::history_png(&path)
             .with_context(|| format!("decoding {}", path.display()))?
             .into_rgba8();
         let (w, h) = decoded.dimensions();
@@ -237,7 +246,7 @@ impl PinHistoryStore {
 
     /// Delete a single history entry and its backing PNG file.
     pub fn remove(&self, id: &str) -> anyhow::Result<bool> {
-        let mut manifest = self.read_manifest();
+        let mut manifest = self.read_manifest()?;
         let before = manifest.entries.len();
         let mut removed_files = Vec::new();
         manifest.entries.retain(|e| {
@@ -279,26 +288,25 @@ impl PinHistoryStore {
         self.write_manifest(&[])
     }
 
-    fn read_manifest(&self) -> HistoryManifest {
+    fn read_manifest(&self) -> anyhow::Result<HistoryManifest> {
         let path = self.dir.join(INDEX_FILE);
-        let text = match std::fs::read_to_string(&path) {
+        let text = match super::input::config_text(&path) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return HistoryManifest::default();
+                return Ok(HistoryManifest::default());
             }
             Err(e) => {
-                eprintln!("[shotori] pin history read {}: {e}", path.display());
-                return HistoryManifest::default();
+                return Err(e).with_context(|| format!("reading {}", path.display()));
             }
         };
         match serde_json::from_str::<HistoryManifest>(&text) {
-            Ok(m) => m,
+            Ok(m) => Ok(m),
             Err(e) => {
                 eprintln!(
                     "[shotori] corrupt pin history manifest {} (resetting in memory): {e}",
                     path.display()
                 );
-                HistoryManifest::default()
+                Ok(HistoryManifest::default())
             }
         }
     }
@@ -510,6 +518,35 @@ mod tests {
         assert_eq!(store.entries().len(), 1);
         store.clear().unwrap();
         assert!(store.entries().is_empty());
+    }
+
+    #[test]
+    fn oversized_index_does_not_trigger_orphan_cleanup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("index.json");
+        let size = crate::model::input::MAX_CONFIG_BYTES + 1;
+        std::fs::File::create(&path).unwrap().set_len(size).unwrap();
+        let pin = tmp.path().join("old.png");
+        std::fs::write(&pin, b"keep").unwrap();
+        let store = PinHistoryStore::at(tmp.path().to_owned());
+        assert!(store.entries().is_empty());
+        assert!(
+            store
+                .record(
+                    NewPinRecord {
+                        width: 1,
+                        height: 1,
+                        rgba: &[0; 4],
+                        rect: Bounds::default(),
+                        opacity: 100,
+                        label: None,
+                    },
+                    10
+                )
+                .is_err()
+        );
+        assert!(pin.exists());
+        assert_eq!(path.metadata().unwrap().len(), size);
     }
 
     #[test]

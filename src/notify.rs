@@ -349,7 +349,7 @@ fn show(
     let plain_timeout_ms = timeout_ms.min(3500);
     let mut n = notify_rust::Notification::new();
     n.appname("Shotori")
-        .summary(summary)
+        .summary(&plain_summary(summary))
         .icon(crate::APP_ID)
         .hint(notify_rust::Hint::DesktopEntry(crate::APP_ID.into()))
         .body(&escape_markup(body))
@@ -464,10 +464,22 @@ fn is_url_target(path: &std::path::Path) -> bool {
         .is_some_and(|s| s.starts_with("https://") || s.starts_with("http://"))
 }
 
+// The notification summary is plain text. Entity escaping belongs to the
+// body only, otherwise "A & B" appears as "A &amp; B" on compliant daemons.
+#[cfg(target_os = "linux")]
+fn plain_summary(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
 /// Notification daemons may parse body markup, including OCR text and filenames.
 #[cfg(target_os = "linux")]
 fn escape_markup(text: &str) -> String {
-    text.replace('&', "&amp;")
+    text.chars()
+        .filter(|&c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect::<String>()
+        .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
@@ -483,9 +495,13 @@ fn cache_dir_raw() -> Option<PathBuf> {
 }
 
 fn cache_dir() -> Option<PathBuf> {
-    let dir = cache_dir_raw()?;
-    std::fs::create_dir_all(&dir).ok()?;
-    Some(dir)
+    match open_cache_dir() {
+        Ok(dir) => Some(dir),
+        Err(error) => {
+            eprintln!("[shotori] notification cache unavailable: {error:#}");
+            None
+        }
+    }
 }
 
 /// Resolved notification/preview cache directory path (`~/.cache/shotori`).
@@ -497,12 +513,14 @@ pub fn cache_dir_display() -> Option<PathBuf> {
 pub fn open_cache_dir() -> anyhow::Result<PathBuf> {
     use anyhow::Context as _;
     let dir = cache_dir_raw().context("HOME environment variable is not set")?;
-    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    crate::model::input::private_dir(&dir)
+        .with_context(|| format!("securing {}", dir.display()))?;
     Ok(dir)
 }
 
 fn is_transient_cache_entry(name: &str) -> bool {
-    name.starts_with("preview-")
+    name.starts_with("action-")
+        || name.starts_with("preview-")
         || name.starts_with("clipboard-")
         || name.starts_with("ocr-")
         || name.starts_with("qr-")
@@ -510,7 +528,7 @@ fn is_transient_cache_entry(name: &str) -> bool {
 
 /// Count and byte total of transient notification/clipboard cache files.
 pub fn cache_stats() -> (usize, u64) {
-    let Some(dir) = cache_dir_raw() else {
+    let Some(dir) = cache_dir() else {
         return (0, 0);
     };
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -533,7 +551,7 @@ pub fn cache_stats() -> (usize, u64) {
 
 /// Remove all transient notification/clipboard preview files in `~/.cache/shotori`.
 pub fn clear_cache() -> usize {
-    let Some(dir) = cache_dir_raw() else {
+    let Some(dir) = cache_dir() else {
         return 0;
     };
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -555,16 +573,20 @@ pub fn clear_cache() -> usize {
 /// thumbnail and return the thumbnail's path. Runs in the detached child,
 /// so the parent never pays for the decode + downscale + re-encode.
 fn render_preview(png_path: &std::path::Path) -> Option<PathBuf> {
-    let img = image::open(png_path).ok()?.to_rgba8();
+    let source = std::fs::File::open(png_path).ok()?;
+    let bytes =
+        crate::model::input::read_limited(source, crate::model::input::MAX_IMAGE_BYTES).ok()?;
+    let img = crate::model::input::decode(&bytes).ok()?.into_rgba8();
     let thumb = image::imageops::thumbnail(&img, PREVIEW_MAX, PREVIEW_MAX);
     let dir = cache_dir()?;
     cleanup_old_previews(&dir);
-    let path = dir.join(format!(
-        "preview-{}.png",
-        chrono::Local::now().format("%Y%m%d%H%M%S%3f")
-    ));
-    thumb.save(&path).ok()?;
-    Some(path)
+    let mut file = tempfile::Builder::new()
+        .prefix("preview-")
+        .suffix(".png")
+        .tempfile_in(dir)
+        .ok()?;
+    thumb.write_to(&mut file, image::ImageFormat::Png).ok()?;
+    Some(file.keep().ok()?.1)
 }
 
 /// Best-effort removal of notification cache files (thumbnails, copied
@@ -585,12 +607,8 @@ fn cleanup_old_previews(dir: &std::path::Path) {
             .is_some_and(|age| age > PREVIEW_TTL);
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        let is_cache_entry = name.starts_with("preview-")
-            || name.starts_with("clipboard-")
-            || name.starts_with("ocr-")
-            || name.starts_with("qr-");
         if stale
-            && is_cache_entry
+            && is_transient_cache_entry(&name)
             && let Err(error) = std::fs::remove_file(&path)
             && error.kind() != std::io::ErrorKind::NotFound
         {
@@ -636,6 +654,7 @@ mod tests {
             "preview-old.png",
             "ocr-old.txt",
             "qr-old.txt",
+            "action-old.txt",
             "saved.png",
         ] {
             let file = std::fs::File::create(dir.path().join(name)).unwrap();
@@ -644,6 +663,7 @@ mod tests {
         }
         let fresh = super::write_clipboard_image(dir.path(), b"new").unwrap();
         assert!(fresh.exists());
+        assert!(!dir.path().join("action-old.txt").exists());
         assert!(dir.path().join("saved.png").exists());
         assert!(!dir.path().join("clipboard-old.png").exists());
         assert!(!dir.path().join("preview-old.png").exists());
@@ -689,6 +709,8 @@ mod tests {
             super::escape_markup("截图 <b>A&B</b>.png"),
             "截图 &lt;b&gt;A&amp;B&lt;/b&gt;.png"
         );
+        assert_eq!(super::plain_summary("A & B\nC"), "A & B C");
+        assert_eq!(super::escape_markup("a\u{1b}<b>"), "a&lt;b&gt;");
         assert_eq!(super::escape_markup("x > y\nA & B"), "x &gt; y\nA &amp; B");
     }
 }
