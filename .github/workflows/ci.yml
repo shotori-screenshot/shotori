@@ -60,3 +60,8 @@ jobs:
 
       - name: Test
         run: cargo test
+
+      - name: Verify test references in RFC chapters
+        run: |
+          cargo test -- --list > "$RUNNER_TEMP/shotori-tests.txt"
+          python3 scripts/check-rfc.py --test-list "$RUNNER_TEMP/shotori-tests.txt"

@@ -51,6 +51,24 @@ algorithm changes, recompute examples and run the named tests. Reviewers
 should ask which example would have been wrong before the documentation
 edit. For a rename with unchanged behavior, updating the path may suffice.
 
+### Keep regression examples runnable
+
+A test filter that matches nothing still exits successfully. The Rust CI
+job checks simple inline cargo test commands against the test harness
+inventory. For example, `cargo test background_crop_keeps_the_requested_geometry_across_later_edits`
+should lead to a real regression case. After renaming a test, run the
+following from the repository root.
+
+```sh
+cargo test -- --list > target/rfc-tests.txt
+python3 scripts/check-rfc.py --test-list target/rfc-tests.txt
+```
+
+The check follows substring matching for plain filters, including module
+paths. Commands with flags, ignored-test execution and the meaning of a
+test still need review. Keep the example specific enough that a different
+test cannot accidentally stand in for the intended one.
+
 ### Diagrams and equations
 
 Use the [pinned tools](index.md#build-and-read-offline). Write diagrams

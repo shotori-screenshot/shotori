@@ -59,7 +59,7 @@ results would give 60 columns in the example instead of 80.
 
 ## Which image goes out?
 
-A crop job snapshots the requested geometry before background work. A
+[Preview and export](preview.md) use different cache checks. A crop job snapshots the requested geometry before background work. A
 later pointer movement must not change an earlier request. Rasterize
 [marks](marks.md) in the output grid using its logical origin. Keep the
 original crop available to recognition. A pin also needs its global bounds.

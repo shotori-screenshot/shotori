@@ -43,6 +43,9 @@ conventions see [maintaining the book](engineering.md).
 
 ## Choose a route
 
+- **A drag leaves a trail.** Trace the [gesture](gestures.md), check
+  [which marks get replayed](replay.md), then compare the
+  [display and export caches](preview.md).
 - **A wrong pixel at the seam.** Start with [selection](selection.md),
   follow [composition](export.md), then check [marks](marks.md).
 - **A missing panel or a jumping outline.** Compare [display identity](capture.md)

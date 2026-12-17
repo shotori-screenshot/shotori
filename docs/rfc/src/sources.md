@@ -13,9 +13,9 @@ Paths are relative to the repository root at the same revision as the book.
 | `src/annotation/eraser.rs` | [Painting and editing marks](marks.md) |
 | `src/annotation/filter.rs` | [Painting and editing marks](marks.md) |
 | `src/annotation/geometry.rs` | [Painting and editing marks](marks.md) |
-| `src/annotation/gesture.rs` | [Painting and editing marks](marks.md) |
+| `src/annotation/gesture.rs` | [From a press to an undo entry](gestures.md) |
 | `src/annotation/highlighter.rs` | [Painting and editing marks](marks.md) |
-| `src/annotation/history.rs` | [Painting and editing marks](marks.md) |
+| `src/annotation/history.rs` | [From a press to an undo entry](gestures.md) |
 | `src/annotation/line.rs` | [Painting and editing marks](marks.md) |
 | `src/annotation/magnifier.rs` | [Painting and editing marks](marks.md) |
 | `src/annotation/number.rs` | [Painting and editing marks](marks.md) |
@@ -61,9 +61,9 @@ Paths are relative to the repository root at the same revision as the book.
 | `src/model/scroll_sheet/tests.rs` | [Stitching a scrolling page](scroll.md) |
 | `src/model/scroll_sheet.rs` | [Stitching a scrolling page](scroll.md) |
 | `src/model/selection.rs` | [Selection across displays](selection.md) |
-| `src/model/session/annotations.rs` | [Painting and editing marks](marks.md) |
-| `src/model/session/editing.rs` | [Selection across displays](selection.md) |
-| `src/model/session/export.rs` | [Composing the final pixels](export.md) |
+| `src/model/session/annotations.rs` | [From a press to an undo entry](gestures.md) |
+| `src/model/session/editing.rs` | [From a press to an undo entry](gestures.md) |
+| `src/model/session/export.rs` | [What happens when a preview finishes late?](preview.md) |
 | `src/model/session/preset.rs` | [Selection across displays](selection.md) |
 | `src/model/session/smart.rs` | [Finding regions under the pointer](regions.md) |
 | `src/model/session/toolbar.rs` | [Selection across displays](selection.md) |
@@ -113,7 +113,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `src/ui/overlay/interaction_tests.rs` | [Selection across displays](selection.md) |
 | `src/ui/overlay/multi_output_tests.rs` | [Selection across displays](selection.md) |
 | `src/ui/overlay/render/pointer.rs` | [Selection across displays](selection.md) |
-| `src/ui/overlay/render.rs` | [Selection across displays](selection.md) |
+| `src/ui/overlay/render.rs` | [Moving ink without leaving trails](replay.md) |
 | `src/ui/overlay/text_edit.rs` | [Painting and editing marks](marks.md) |
 | `src/ui/overlay.rs` | [Selection across displays](selection.md) |
 | `src/ui/pin/annotate.rs` | [Keeping a pin on screen](pins.md) |

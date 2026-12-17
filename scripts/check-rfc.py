@@ -61,12 +61,25 @@ def check_rendered(book, output):
                 yield f"{page.name}: expected {expected} rendered {kind} blocks"
 
 
+def check_test_filters(book, listing):
+    # libtest exits successfully for zero matches, including a renamed test.
+    names = [line.removesuffix(": test") for line in listing.splitlines() if line.endswith(": test")]
+    for page in book.rglob("*.md"):
+        commands = re.findall(r"`cargo test ([a-zA-Z0-9_:]+)`", page.read_text(encoding="utf-8"))
+        for pattern in commands:
+            if not any(pattern in name for name in names):
+                yield f"{page.name}: cargo test {pattern} matches no registered test"
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rendered", action="store_true", help="also verify the built HTML")
+    parser.add_argument("--test-list", type=Path, help="verify simple cargo test filters against libtest --list")
     args = parser.parse_args()
     errors = list(check(ROOT, BOOK))
     if args.rendered and not errors:
         errors.extend(check_rendered(BOOK, ROOT / "target/rfc"))
+    if args.test_list:
+        errors.extend(check_test_filters(BOOK, args.test_list.read_text(encoding="utf-8")))
     if errors:
         raise SystemExit("\n".join(errors))

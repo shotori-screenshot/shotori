@@ -33,4 +33,5 @@ geometry, so empty space underneath a one-row bar stays clickable.
 
 Run `cargo test cross_output_drag_normalizes_negative_origins_and_mixed_dpi`
 and `cargo test ui::overlay::multi_output_tests`. Continue with
-[region selection](regions.md) or [physical pixels](export.md).
+[region selection](regions.md), [editing gestures](gestures.md) or
+[physical pixels](export.md).
