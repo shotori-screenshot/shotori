@@ -225,23 +225,9 @@ fn main() {
     // names or completely off-screen regions exit 1 immediately; a missing
     // focused window warns and degrades to normal interactive selection.
     if let Some(target) = gui_args.target() {
-        let dry_caps = caps
-            .iter()
-            .map(|c| {
-                std::sync::Arc::new(capture::Capture {
-                    output_name: c.output_name.clone(),
-                    logical_pos: c.logical_pos,
-                    logical_size: c.logical_size,
-                    scale: c.scale,
-                    transform: c.transform,
-                    width: c.width,
-                    height: c.height,
-                    rgba: Vec::new(),
-                })
-            })
-            .collect();
+        // The preflight session borrows the same frozen images through Arc.
         let mut dry =
-            shotori::model::session::ScreenshotSession::new(dry_caps, snapshot.rects.clone());
+            shotori::model::session::ScreenshotSession::new(caps.clone(), snapshot.rects.clone());
         match shotori::commands::apply_target(&mut dry, &target, &snapshot) {
             Ok(()) => {}
             Err(TargetError::NoFocusedWindow) => {

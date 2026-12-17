@@ -21,8 +21,8 @@ main
 ## Choosing a target
 
 `src/commands.rs::apply_target` lets the GUI check explicit targets before
-creating windows. A temporary session can carry geometry with empty pixel
-buffers. An unknown output or entirely off-screen region fails early.
+creating windows. The temporary session clones the existing `Arc<Capture>` handles,
+so validation uses the same layout without copying pixels. An unknown output or entirely off-screen region fails early.
 A missing focused window warns and falls back to interactive selection.
 Noninteractive callers cannot rely on a later drag to repair a target.
 

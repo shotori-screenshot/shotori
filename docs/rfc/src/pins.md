@@ -6,6 +6,13 @@ capture. One scene can span multiple output-pinned surfaces. A ghost pin
 excludes its body from the input region so the application below can
 receive the pointer.
 
+In `src/commands.rs`, file, clipboard and history pins convert `OutputInfo`
+to `DisplayGeometry`. A capture pin takes the same geometry from each
+frozen frame after cropping. Only the pin pixels and layout survive.
+The [display matcher](capture.md) needs just the output name from either
+type. A 1920-pixel panel with a logical width of 1280 yields a display
+scale of 1.5 even when the native integer hint is 2.
+
 ## Ownership and recovery
 
 `src/ui/pin/transport.rs` uses a lock to choose an owner per Wayland

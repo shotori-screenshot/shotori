@@ -20,7 +20,7 @@ use crate::args::{
     FullArgs, OcrArgs, OutputsArgs, PinArgs, PointSpec, QrArgs, RegionSpec, SelectionTarget,
 };
 use crate::model::session::ScreenshotSession;
-use crate::platform::capture::{self, Capture, OutputInfo};
+use crate::platform::capture::{self, Capture, DisplayGeometry, OutputInfo};
 use crate::platform::windowsnap::{self, CompositorSnapshot};
 
 /// Sleep before screen capture when `--delay` was requested.
@@ -561,7 +561,7 @@ pub fn run_pin(args: &PinArgs) -> i32 {
         return 0;
     }
 
-    let (spec, geometry_caps) = match build_pin_payload(args) {
+    let (spec, layout) = match build_pin_payload(args) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("[shotori] pin: {e:#}");
@@ -597,19 +597,21 @@ pub fn run_pin(args: &PinArgs) -> i32 {
 
             let exit_code = exit_out.clone();
             cx.spawn(async move |cx| {
-                let targets = crate::platform::display::await_display_ids(geometry_caps, cx).await;
+                let targets = crate::platform::display::await_display_ids(layout, cx).await;
                 cx.update(|cx| {
-                    for (cap, did) in targets {
-                        let (lw, lh) = cap.logical_size_f32();
+                    for (output, did) in targets {
+                        let (lw, lh) = output.logical_size;
                         let logical = size(px(lw), px(lh));
-                        let physical_scale = cap.display_scale(lw);
                         crate::ui::pin::register_output(
                             Bounds::new(
-                                point(px(cap.logical_pos.0 as f32), px(cap.logical_pos.1 as f32)),
+                                point(
+                                    px(output.logical_pos.0 as f32),
+                                    px(output.logical_pos.1 as f32),
+                                ),
                                 logical,
                             ),
                             did,
-                            physical_scale,
+                            output.display_scale,
                         );
                     }
                     if let Err(e) = crate::ui::pin::open(prepared, cx) {
@@ -648,7 +650,9 @@ fn select_target_output_info<'a>(
     }
 }
 
-fn build_pin_payload(args: &PinArgs) -> anyhow::Result<(crate::ui::pin::PinSpec, Vec<Capture>)> {
+fn build_pin_payload(
+    args: &PinArgs,
+) -> anyhow::Result<(crate::ui::pin::PinSpec, Vec<DisplayGeometry>)> {
     if args.restore || args.restore_id.is_some() {
         let store = crate::model::pin_history::PinHistoryStore::default_store()?;
         let target_id = match &args.restore_id {
@@ -660,16 +664,13 @@ fn build_pin_payload(args: &PinArgs) -> anyhow::Result<(crate::ui::pin::PinSpec,
         };
         let (entry, rgba) = store.load_entry(&target_id)?;
         let infos = capture::probe_outputs()?;
-        let caps = infos
-            .into_iter()
-            .map(OutputInfo::into_geometry_capture)
-            .collect();
+        let layout = infos.into_iter().map(DisplayGeometry::from).collect();
         let mut spec =
             crate::ui::pin::PinSpec::new(entry.width, entry.height, rgba, entry.logical_bounds());
         spec.opacity = Some(entry.opacity);
         spec.history_id = Some(entry.id);
         spec.label = entry.label;
-        return Ok((spec, caps));
+        return Ok((spec, layout));
     }
 
     if args.clipboard {
@@ -691,13 +692,10 @@ fn build_pin_payload(args: &PinArgs) -> anyhow::Result<(crate::ui::pin::PinSpec,
             }
         };
         let rect = compute_image_pin_bounds(w, h, target_info, args.at);
-        let caps = infos
-            .into_iter()
-            .map(OutputInfo::into_geometry_capture)
-            .collect();
+        let layout = infos.into_iter().map(DisplayGeometry::from).collect();
         let mut spec = crate::ui::pin::PinSpec::new(w, h, rgba, rect);
         spec.label = label;
-        return Ok((spec, caps));
+        return Ok((spec, layout));
     }
 
     if let Some(path) = &args.image {
@@ -705,11 +703,8 @@ fn build_pin_payload(args: &PinArgs) -> anyhow::Result<(crate::ui::pin::PinSpec,
         let infos = capture::probe_outputs()?;
         let target_info = select_target_output_info(&infos, args.output.as_ref())?;
         let rect = compute_image_pin_bounds(w, h, target_info, args.at);
-        let caps = infos
-            .into_iter()
-            .map(OutputInfo::into_geometry_capture)
-            .collect();
-        return Ok((crate::ui::pin::PinSpec::new(w, h, rgba, rect), caps));
+        let layout = infos.into_iter().map(DisplayGeometry::from).collect();
+        return Ok((crate::ui::pin::PinSpec::new(w, h, rgba, rect), layout));
     }
 
     let target = args.capture_target().context(
@@ -733,25 +728,14 @@ fn build_pin_payload(args: &PinArgs) -> anyhow::Result<(crate::ui::pin::PinSpec,
     if let Some(at) = args.at {
         crop.bounds.origin = point(px(at.x), px(at.y));
     }
-    // Strip full-screen pixel buffers before keeping geometry shells for the
-    // long-lived pin owner — only the cropped pin pixels stay resident.
-    let geometry_caps = arc_caps
-        .into_iter()
-        .map(|c| Capture {
-            output_name: c.output_name.clone(),
-            logical_pos: c.logical_pos,
-            logical_size: c.logical_size,
-            scale: c.scale,
-            transform: c.transform,
-            width: c.width,
-            height: c.height,
-            rgba: Vec::new(),
-        })
+    // The pin owner retains the desktop layout, never full-screen buffers.
+    let layout = arc_caps
+        .iter()
+        .map(|frame| DisplayGeometry::from(frame.as_ref()))
         .collect();
-    drop(session);
     Ok((
         crate::ui::pin::PinSpec::new(crop.width, crop.height, crop.rgba, crop.bounds),
-        geometry_caps,
+        layout,
     ))
 }
 
@@ -785,12 +769,12 @@ pub fn compute_image_pin_bounds(
     Bounds::new(origin, size(px(pin_w), px(pin_h)))
 }
 
-/// `shotori outputs`: list connected Wayland outputs in plain text or JSON.
+/// `shotori outputs`: list connected outputs in plain text or JSON.
 pub fn run_outputs(args: &OutputsArgs) -> i32 {
     let outputs = match capture::probe_outputs() {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("[shotori] could not query Wayland outputs: {e:#}");
+            eprintln!("[shotori] could not query outputs: {e:#}");
             return 1;
         }
     };

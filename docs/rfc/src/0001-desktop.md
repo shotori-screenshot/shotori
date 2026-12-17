@@ -1,9 +1,9 @@
 # RFC 0001 · Desktop backends
 
-**Proposed.** Tracked in [#95](https://github.com/shotori-screenshot/shotori/issues/95).
+**Implemented for one-shot capture and display identity on Linux.** Tracked in [#95](https://github.com/shotori-screenshot/shotori/issues/95).
 The [capture chapter](capture.md) describes the current implementation.
 
-## Decision under review
+## Decision
 
 Can a contributor supply a frozen desktop without reproducing the editor?
 Start with one small desktop interface with three operations. Discover
@@ -18,7 +18,7 @@ with checked multiplication. Keep geometry-only pin records outside that
 validation. Distinguish explicit denial from an unsupported operation and
 preserve other native errors. A failed frame alone cannot prove denial.
 
-## Proposed ownership
+## Ownership
 
 ```d2
 # Each backend supplies identity and normalized frames. The editor and exporters share one implementation.
@@ -35,18 +35,18 @@ api -> editor: frames
 editor -> png
 ```
 
-The driver should own native buffer lifetimes, format conversion and
-orientation. The shared boundary should check dimensions and storage
-before a session can use the bytes. The GUI should own the wait for
+The driver owns native buffer lifetimes, format conversion and
+orientation. The shared boundary checks dimensions and storage
+before a session can use the bytes. The GUI owns the wait for
 display IDs because it knows when the event loop is running.
 
-| Scenario | Expected behavior | Evidence to request |
+| Scenario | Expected behavior | Regression check |
 | --- | --- | --- |
-| Metadata available, capture unsupported | List outputs without attempting to freeze | Probe succeeds independently |
-| Recording permission denied | Preserve the denial through the caller | No preview or editor opens |
-| Monitor disconnected during startup | No substitute identity based on geometry | Missing display remains unmatched |
-| One native frame fails | Retain other valid frames with diagnostics | Export never reads a failed frame |
-| Empty batch or duplicate keys | Reject before constructing a session | Synthetic negative tests |
+| Metadata available, capture unsupported | List outputs without attempting to freeze | `metadata_only_backend_can_place_a_pin_without_screen_capture` |
+| Recording permission denied | Preserve the denial through the caller | `backend_preserves_denial_and_independent_capability_errors` |
+| Monitor disconnected during startup | No substitute identity based on geometry | `backend_identity_matches_only_the_remaining_display` |
+| One native frame fails | Retain other valid frames with diagnostics | `timeout_preserves_completed_outputs_only` |
+| Empty batch or duplicate keys | Reject before constructing a session | `backend_checks_layout_and_frame_storage_before_editing` |
 | Two monitors at 1× and 2× | Preserve one global logical selection | Decode the [80 by 40 PNG](export.md) |
 
 A missing display ID and a missing frame are different failures. The
@@ -62,14 +62,38 @@ stubs for unrelated capabilities. Keep the first boundary small. Revisit
 separate identity and discovery traits if a native permission model requires
 different lifetimes. Preserve the existing CLI and single-display preview.
 
-1. Move Wayland acquisition and connector hashing behind the boundary.
-2. Feed synthetic mixed-density frames through selection, markup and PNG
-   export. Test missing outputs, malformed frames and denied permission.
-3. Compare annotated pixels and startup milestones on isolated Sway with
-   the same build profile, outputs and warm-up policy.
-4. Review window roles, pin placement, clipboard ownership, window IPC and
-   repeated scroll capture separately. Keep Linux dependencies target-scoped.
-   The crate guards in `src/lib.rs` still require Linux and little endian.
+The first migration moved acquisition and connector hashing into the
+[Wayland driver](capture.md), exercised the shared editor with synthetic
+frames and compared native startup and pixels against the previous path.
+Window roles and long-lived desktop services remain separate work.
+Run `cargo test platform::capture` for capability and storage errors,
+`cargo test platform::display` for a disconnected display, and
+`cargo test rectangle_crosses_mixed_dpi_outputs` for the synthetic desktop.
+That last test injects frames through `capture_with`, selects across the
+seam, adds a mark, decodes the exported PNG and checks the clean OCR crop.
+
+For native regression checks, compare the same build profile on isolated
+Sway. Check output JSON and an annotated secondary display at 1.25×.
+Measure the untargeted single-display path separately with `SHOTORI_BOOT=1`.
+Debug scenes bypass the preview. Alternate baseline and candidate runs,
+discard a warm-up for each, and compare elapsed medians at capture, preview
+commit, first overlay render and preview retirement.
+
+## Next native integration
+
+Implement `DesktopBackend` beside `src/platform/capture/driver.rs` and select
+it at `capture::BACKEND` with a target cfg. Scope dependencies to the target
+in `Cargo.toml`. The crate guards in `src/lib.rs` still require Linux and
+little endian. Audit Wayland pixel helpers, benchmarks and Unix process
+helpers before lifting those guards.
+
+| Area | Work still tied to Linux |
+| --- | --- |
+| CLI and startup | `commands.rs` exposes `wl_output_scale` in JSON. `main.rs` starts the Wayland static preview. |
+| Windows | Overlay, pin and scroll controls use layer-shell placement and input regions. |
+| Exits | A child process owns the Wayland clipboard. Portal dialogs need overlay teardown. |
+| Snapping and effects | Compositor IPC supplies window bounds and changes effects. |
+| Scrolling | Repeated region capture and input injection need their own capabilities. |
 
 Before a native port, verify on hardware how display identity survives
 reconfiguration, when permission prompts may run, and whether captured

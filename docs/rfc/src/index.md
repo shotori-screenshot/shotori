@@ -7,7 +7,7 @@ The session stores one logical rectangle. Export can then resample two
 different physical pixel grids into a single image.
 
 [Freezing the desktop](capture.md) explains where those grids come from.
-[RFC 0001](0001-desktop.md) asks which parts a second platform must supply.
+[RFC 0001](0001-desktop.md) lists what a second platform must supply.
 
 ## How to change this book
 

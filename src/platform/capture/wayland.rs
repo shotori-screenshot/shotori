@@ -1,6 +1,6 @@
 //! # Wayland event state machine: the Dispatch family for multi-output screencopy
 //!
-//! Orchestration lives in [`super::capture_all_outputs`]; this file is pure
+//! Orchestration lives in `driver.rs`; this file is pure
 //! "wiring": one [`Dispatch`] impl per bound protocol object, output state
 //! keyed by registry index.
 

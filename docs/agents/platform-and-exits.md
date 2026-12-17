@@ -6,6 +6,37 @@ Read before modifying `src/platform/`, `src/clipboard.rs`,
 
 ## 1. Screen Capture & Pixel Normalization (`src/platform/capture/`)
 
+### Desktop backend contract
+
+- `capture::DesktopBackend::outputs` reports lightweight `OutputInfo`.
+  `freeze` returns its own layout and pixels in one operation. Never
+  require a preliminary probe or join snapshots by list index. The
+  Wayland implementation in `capture/driver.rs` preserves the dedicated
+  connection and concurrent frame requests.
+- A frame name is a unique, nonempty key within a freeze. Use the same
+  name for discovery and capture of a connected display. `display_uuid`
+  maps it into GPUI's identity space or returns `None` when unknown.
+  Wayland hashes the connector name with UUID v5 DNS. Fallback names
+  for unnamed outputs are temporary. Unmatched displays remain unassigned
+  by the matcher, and the GUI warns before compositor placement.
+- Use signed global logical origins, positive logical sizes in displayed
+  orientation, and physical dimensions after applying rotation/reflection.
+  Supply tightly packed top-down RGBA8, with no native stride or pending
+  transform. `transform` records the orientation already applied. Supply
+  the true logical size for fractional DPI. `scale` is a positive finite
+  fallback. Crop ratios come from physical and logical dimensions.
+- Call `capture_with` to validate the batch before constructing a session.
+  A backend may omit failed outputs. An empty batch, ambiguous identity,
+  malformed geometry or invalid byte count fails the call. Use
+  `DisplayGeometry` for pin placement without full-screen buffers.
+- Return `BackendError::PermissionDenied` for an explicit denial and
+  `BackendError::Unsupported` for an unavailable operation. Callers can
+  use `anyhow::Error::downcast_ref` or print the error chain. Preserve
+  other native errors. A failed screencopy event alone cannot establish
+  denial. Discovery can work without the screencopy protocol.
+
+### Wayland implementation
+
 - **Wayland protocol state machine (`capture/wayland.rs`)**:
   - Uses `zwlr_screencopy_manager_v1` + `wl_shm` + `zxdg_output_v1`.
   - **`v3+` `buffer_done` gate**: `zwlr_screencopy_frame_v1` v3 sends

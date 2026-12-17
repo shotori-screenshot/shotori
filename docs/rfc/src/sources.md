@@ -79,6 +79,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `src/notify.rs` | [Clipboard, files and helpers](exits.md) |
 | `src/ocr.rs` | [Reading text and QR codes](recognition.md) |
 | `src/perf.rs` | [Building and verifying Shotori](engineering.md) |
+| `src/platform/capture/driver.rs` | [Freezing the desktop](capture.md) |
 | `src/platform/capture/mod.rs` | [Freezing the desktop](capture.md) |
 | `src/platform/capture/pixels.rs` | [Freezing the desktop](capture.md) |
 | `src/platform/capture/wayland.rs` | [Freezing the desktop](capture.md) |

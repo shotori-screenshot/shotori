@@ -2,10 +2,8 @@
 //!
 //! Everything that talks past gpui to the outside world, behind
 //! platform-neutral signatures:
-//! - [`capture`]: screen freeze of all outputs — wlr-screencopy (the
-//!   `wayland` submodule is the event state machine); `pixels` is pure
-//!   processing
-//! - [`display`]: capture ↔ gpui display matching (position-based)
+//! - [`capture`]: desktop backend, normalized frames and output metadata
+//! - [`display`]: match backend identities to GPUI display UUIDs
 //! - [`effects`]: temporary compositor transparency & blur guard (shared by
 //!   one-shot capture and scroll capture)
 //! - [`windowsnap`]: window-rect backends for click-to-capture —

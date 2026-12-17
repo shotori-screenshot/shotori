@@ -1,13 +1,8 @@
-//! # Screen capture library: a multi-output wrapper over the Wayland backend
-//!
-//! Submodules:
-//! - [`pixels`]: pure pixel processing (format conversion / transform
-//!   rotation), unit-tested
-//! - `wayland`: the wlr-screencopy event state machine
-//!
-//! One-shot synchronous capture: ~15ms for a single output, ~350ms for
-//! three on Linux (including encoding). The backend runs on a dedicated
-//! Wayland connection and does not interfere with gpui's.
+//! Normalized desktop frames and display discovery. The selected backend
+//! owns native acquisition, orientation and display identity.
+
+use crate::platform::effects::EffectsConfig;
+use uuid::Uuid;
 
 mod pixels;
 
@@ -16,7 +11,49 @@ pub(crate) use pixels::convert_to_rgba;
 pub(crate) use pixels::shm_bytes_per_pixel;
 pub(crate) use pixels::{rotate_clockwise, rotate_rgba, transpose_rgba};
 
+#[cfg(target_os = "linux")]
+mod driver;
+#[cfg(target_os = "linux")]
 mod wayland;
+
+#[cfg(target_os = "linux")]
+pub(crate) const BACKEND: driver::Wayland = driver::Wayland;
+
+/// Recoverable native failures. Downcast the anyhow error to distinguish
+/// an explicit permission decision from an unsupported operation. Keep
+/// ordinary transport and conversion errors intact for diagnostics.
+#[derive(Debug, PartialEq, Eq)]
+pub enum BackendError {
+    PermissionDenied(&'static str),
+    Unsupported(&'static str),
+}
+
+impl std::fmt::Display for BackendError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::PermissionDenied(op) => write!(f, "permission denied for {op}"),
+            Self::Unsupported(op) => write!(f, "backend does not support {op}"),
+        }
+    }
+}
+
+impl std::error::Error for BackendError {}
+
+/// Independent operations: freeze returns its own layout, never requiring
+/// an earlier probe (which may be stale, or unavailable without permission).
+pub trait DesktopBackend {
+    /// Metadata only. Names must agree with frames for the same display.
+    fn outputs(&self) -> anyhow::Result<Vec<OutputInfo>> {
+        Err(BackendError::Unsupported("display discovery").into())
+    }
+
+    /// Return successful outputs in global logical coordinates. Normalize
+    /// row order, rotation and channel layout before returning ownership.
+    fn freeze(&self, effects: &EffectsConfig) -> anyhow::Result<Vec<Capture>>;
+
+    /// Identity in GPUI's namespace. Never guess from desktop positions.
+    fn display_uuid(&self, name: &str) -> Option<Uuid>;
+}
 
 /// Output orientation, platform-neutral (converted from
 /// `wl_output::Transform`)
@@ -48,7 +85,7 @@ impl Transform {
     }
 }
 
-/// Lightweight output metadata queried from `wl_output` + `zxdg_output_v1`
+/// Lightweight output metadata queried independently of capture
 /// without copying any framebuffers (`shotori outputs`, `shotori pin <FILE>`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct OutputInfo {
@@ -61,7 +98,7 @@ pub struct OutputInfo {
     pub physical_size: (u32, u32),
     /// True logical size after fractional scale and transform
     pub logical_size: (i32, i32),
-    /// Integer `wl_output` scale factor (fallback when `zxdg_output_v1` is absent)
+    /// Native fallback scale. The field retains its original public API name.
     pub wl_scale: f32,
     pub transform: Transform,
     pub refresh_mhz: Option<i32>,
@@ -78,8 +115,8 @@ impl OutputInfo {
         }
     }
 
-    /// Geometry-only [`Capture`] shell (empty `rgba`) so [`crate::platform::display::await_display_ids`]
-    /// can pin layer surfaces without running `zwlr_screencopy_manager_v1`.
+    /// Compatibility adapter for callers that still require a geometry-only
+    /// capture. New placement code should use [`DisplayGeometry`] directly.
     pub fn into_geometry_capture(self) -> Capture {
         Capture {
             output_name: self.name,
@@ -94,22 +131,51 @@ impl OutputInfo {
     }
 }
 
-/// One successful capture (one output)
+/// Retained by pin windows after the source pixels are released. Logical
+/// dimensions may be fractional when a backend can only report a scale.
+#[derive(Debug, PartialEq)]
+pub struct DisplayGeometry {
+    pub output_name: String,
+    pub logical_pos: (i32, i32),
+    pub logical_size: (f32, f32),
+    pub display_scale: f32,
+}
+
+impl From<OutputInfo> for DisplayGeometry {
+    fn from(info: OutputInfo) -> Self {
+        Self {
+            display_scale: info.effective_scale(),
+            output_name: info.name,
+            logical_pos: info.logical_pos,
+            logical_size: (info.logical_size.0 as f32, info.logical_size.1 as f32),
+        }
+    }
+}
+
+impl From<&Capture> for DisplayGeometry {
+    fn from(frame: &Capture) -> Self {
+        let logical_size = frame.logical_size_f32();
+        Self {
+            output_name: frame.output_name.clone(),
+            logical_pos: frame.logical_pos,
+            logical_size,
+            display_scale: frame.display_scale(logical_size.0),
+        }
+    }
+}
+
+/// One output. A frozen frame has a unique nonempty session name and
+/// tightly packed top-down RGBA8 pixels in displayed orientation.
 pub struct Capture {
     pub output_name: String,
-    /// Global logical position of the output (wl_output::Geometry,
-    /// refined by zxdg_output_v1::LogicalPosition when available)
+    /// Signed origin in the global logical desktop.
     pub logical_pos: (i32, i32),
-    /// Logical size: the TRUE size after fractional scale and transform
-    /// (zxdg_output_v1's LogicalSize; None without the protocol —
-    /// consumers fall back to width÷scale × height÷scale)
+    /// Displayed logical dimensions, including fractional scaling.
     pub logical_size: Option<(i32, i32)>,
-    /// The physical-to-logical pixel ratio: the **integer** scale from
-    /// `wl_output` (a 1.5x output reports 2). Used as a fallback when
-    /// `zxdg_output_v1` does not provide [`Self::logical_size`].
+    /// Native fallback ratio when logical size is unavailable. Wayland
+    /// reports an integer here even for fractional output scales.
     pub scale: f32,
-    /// Output orientation: the wl_output transform (a 90° panel's
-    /// physical buffer is landscape)
+    /// Orientation already applied to the frame by the backend.
     pub transform: Transform,
     /// Physical size (**already rotated per transform**, matching what the
     /// screen shows)
@@ -161,164 +227,180 @@ impl Capture {
     }
 }
 
-/// Capture all outputs after temporarily applying the compositor
-/// transparency/blur guard (`effects`) and waiting a short repaint beat when
-/// compositor state changed. The guard drops immediately on return (both `Ok`
-/// and `Err`) so compositor state is restored before overlays open, pins stay
-/// alive, or a long capture starts.
-pub fn capture_all_outputs_with_effects(
-    effects: &crate::platform::effects::EffectsConfig,
-) -> anyhow::Result<Vec<Capture>> {
-    use crate::platform::effects::{EFFECTS_SETTLE_DELAY, EffectsGuard, EffectsScope};
-
-    let _guard = EffectsGuard::enter(&EffectsScope::AllOutputs, effects);
-    if _guard.is_active() {
-        std::thread::sleep(EFFECTS_SETTLE_DELAY);
-    }
-    capture_all_outputs()
+/// Capture through the selected backend, restoring temporary effects before
+/// handing frames to the editor.
+pub fn capture_all_outputs_with_effects(effects: &EffectsConfig) -> anyhow::Result<Vec<Capture>> {
+    capture_with(&BACKEND, effects)
 }
 
-/// Capture all outputs (at least one is required, otherwise error)
 pub fn capture_all_outputs() -> anyhow::Result<Vec<Capture>> {
-    let mut caps = Vec::new();
-    for o in capture_frames()? {
-        let Some(frame) = o.frame else { continue };
-        let (w, h, rgba) = match frame.into_rgba() {
-            Ok(pixels) => pixels,
-            Err(err) => {
-                eprintln!("[shotori] capture of {} failed: {err}, skipping", o.name);
-                continue;
-            }
-        };
-        let rgba = pixels::rotate_rgba(rgba, w, h, o.transform);
-        let (rw, rh) = pixels::rotated_size(w, h, o.transform);
-        caps.push(Capture {
-            output_name: o.name,
-            logical_pos: o.logical_pos,
-            logical_size: o.logical_size,
-            scale: o.scale,
-            transform: o.transform,
-            width: rw,
-            height: rh,
-            rgba,
-        });
-    }
-    if caps.is_empty() {
-        anyhow::bail!("all output captures failed");
-    }
-    Ok(caps)
+    capture_all_outputs_with_effects(&EffectsConfig::off())
 }
 
-/// Keep all copy requests concurrent, then close the dedicated connection
-/// before converting pixels. Only our mappings need to survive the capture.
-fn capture_frames() -> anyhow::Result<Vec<wayland::OutputState>> {
-    use wayland::*;
-
-    let conn = wayland_client::Connection::connect_to_env()?;
-    let mut queue = conn.new_event_queue();
-    let qh = queue.handle();
-    conn.display().get_registry(&qh, ());
-
-    let mut app = App::default();
-    super::wayland_wait::roundtrip(&conn, &mut queue, &mut app)?; // globals in hand (including all wl_outputs)
-
-    let manager = app
-        .manager
-        .take()
-        .ok_or_else(|| anyhow::anyhow!("compositor does not support zwlr_screencopy_manager_v1"))?;
-    if app.outputs.is_empty() {
-        anyhow::bail!("no wl_output available");
-    }
-    // Ask for each output's logical geometry (true scale + transform) via
-    // zxdg_output_v1 — the events arrive during the next roundtrip below
-    if let Some(xdg) = app.xdg_manager.as_ref() {
-        for (i, o) in app.outputs.iter().enumerate() {
-            xdg.get_xdg_output(&o.output, &qh, i);
-        }
-    }
-    super::wayland_wait::roundtrip(&conn, &mut queue, &mut app)?; // each output's name/geometry/scale/logical-size in hand
-
-    // One capture frame per output
-    for (i, output) in app.outputs.iter_mut().enumerate() {
-        manager.capture_output(0, &output.output, &qh, i);
-        output.frame = Some(FrameState::default());
-    }
-    // Buffer announcements are part of the same deadline. An extra
-    // blocking roundtrip here would bypass the frame timeout entirely.
-    if !super::wayland_wait::dispatch_until(
-        &conn,
-        &mut queue,
-        &mut app,
-        std::time::Duration::from_secs(10),
-        App::all_frames_done,
-    )? {
-        for output in &mut app.outputs {
-            if let Some(frame) = &mut output.frame
-                && frame.expire()
-            {
-                eprintln!("[shotori] screencopy timed out on {}", output.name);
-            }
-        }
-    }
-    Ok(app.outputs)
-}
-
-/// Probe connected Wayland outputs (`wl_output` + `zxdg_output_v1`) without
-/// copying pixels. Two Wayland roundtrips (~1–2 ms) and works even on
-/// compositors that do not expose `zwlr-screencopy`.
 pub fn probe_outputs() -> anyhow::Result<Vec<OutputInfo>> {
-    use wayland::*;
+    BACKEND.outputs()
+}
 
-    let conn = wayland_client::Connection::connect_to_env()?;
-    let mut queue = conn.new_event_queue();
-    let qh = queue.handle();
-    conn.display().get_registry(&qh, ());
-
-    let mut app = App::default();
-    super::wayland_wait::roundtrip(&conn, &mut queue, &mut app)?;
-    if app.outputs.is_empty() {
-        anyhow::bail!("no wl_output available");
+/// Validate frame metadata without scanning or copying pixel buffers.
+pub fn capture_with(
+    backend: &dyn DesktopBackend,
+    effects: &EffectsConfig,
+) -> anyhow::Result<Vec<Capture>> {
+    let frames = backend.freeze(effects)?;
+    anyhow::ensure!(!frames.is_empty(), "all output captures failed");
+    for (i, frame) in frames.iter().enumerate() {
+        let name = &frame.output_name;
+        anyhow::ensure!(
+            !name.is_empty() && !frames[..i].iter().any(|other| other.output_name == *name),
+            "empty or duplicate output identity: {name:?}"
+        );
+        let bytes = (frame.width as usize)
+            .checked_mul(frame.height as usize)
+            .and_then(|n| n.checked_mul(4));
+        anyhow::ensure!(
+            !frame.rgba.is_empty() && bytes == Some(frame.rgba.len()),
+            "invalid RGBA frame for {name}"
+        );
+        let (w, h) = frame.logical_size_f32();
+        anyhow::ensure!(
+            w.is_finite()
+                && h.is_finite()
+                && w > 0.
+                && h > 0.
+                && frame.scale.is_finite()
+                && frame.scale > 0.,
+            "invalid display geometry for {name}"
+        );
     }
-    if let Some(xdg) = app.xdg_manager.as_ref() {
-        for (i, o) in app.outputs.iter().enumerate() {
-            xdg.get_xdg_output(&o.output, &qh, i);
+    Ok(frames)
+}
+
+#[cfg(test)]
+pub(crate) struct Synthetic(pub fn() -> anyhow::Result<Vec<Capture>>);
+
+#[cfg(test)]
+impl DesktopBackend for Synthetic {
+    fn freeze(&self, _: &EffectsConfig) -> anyhow::Result<Vec<Capture>> {
+        (self.0)()
+    }
+
+    fn display_uuid(&self, name: &str) -> Option<Uuid> {
+        Uuid::parse_str(name).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pixel() -> Capture {
+        Capture {
+            width: 1,
+            height: 1,
+            rgba: vec![1, 2, 3, 255],
+            ..Capture::for_test((0, 0), 1.)
         }
     }
-    super::wayland_wait::roundtrip(&conn, &mut queue, &mut app)?;
 
-    Ok(app
-        .outputs
-        .into_iter()
-        .enumerate()
-        .map(|(idx, o)| {
-            let physical_size = o
-                .mode_size
-                .map(|(w, h)| pixels::rotated_size(w, h, o.transform))
-                .unwrap_or((0, 0));
-            let logical_size = o.logical_size.unwrap_or_else(|| {
-                let s = o.scale.max(1.);
-                (
-                    (physical_size.0 as f32 / s).round() as i32,
-                    (physical_size.1 as f32 / s).round() as i32,
-                )
-            });
-            let name = if o.name.is_empty() {
-                format!("output-{idx}")
-            } else {
-                o.name
-            };
-            OutputInfo {
-                name,
-                description: o.description,
-                make: o.make,
-                model: o.model,
-                logical_pos: o.logical_pos,
-                physical_size,
-                logical_size,
-                wl_scale: o.scale.max(1.),
-                transform: o.transform,
-                refresh_mhz: o.refresh_mhz,
+    #[test]
+    fn metadata_only_backend_can_place_a_pin_without_screen_capture() {
+        struct MetadataOnly;
+        impl DesktopBackend for MetadataOnly {
+            fn outputs(&self) -> anyhow::Result<Vec<OutputInfo>> {
+                Ok(vec![OutputInfo {
+                    name: "left".into(),
+                    description: String::new(),
+                    make: String::new(),
+                    model: String::new(),
+                    logical_pos: (-1280, 20),
+                    physical_size: (1920, 1080),
+                    logical_size: (1280, 720),
+                    wl_scale: 2.,
+                    transform: Transform::Rot90,
+                    refresh_mhz: None,
+                }])
             }
-        })
-        .collect())
+
+            fn freeze(&self, _: &EffectsConfig) -> anyhow::Result<Vec<Capture>> {
+                Err(BackendError::Unsupported("screen capture").into())
+            }
+
+            fn display_uuid(&self, _: &str) -> Option<Uuid> {
+                None
+            }
+        }
+
+        let layout = DisplayGeometry::from(MetadataOnly.outputs().unwrap().remove(0));
+        assert_eq!(layout.output_name, "left");
+        assert_eq!(layout.logical_pos, (-1280, 20));
+        assert_eq!(layout.logical_size, (1280., 720.));
+        assert_eq!(layout.display_scale, 1.5);
+        let err = capture_with(&MetadataOnly, &EffectsConfig::off())
+            .err()
+            .unwrap();
+        assert_eq!(
+            err.downcast_ref(),
+            Some(&BackendError::Unsupported("screen capture"))
+        );
+    }
+
+    #[test]
+    fn backend_preserves_denial_and_independent_capability_errors() {
+        let denied = Synthetic(|| Err(BackendError::PermissionDenied("capture").into()));
+        let err = capture_with(&denied, &EffectsConfig::off()).err().unwrap();
+        assert_eq!(
+            err.downcast_ref(),
+            Some(&BackendError::PermissionDenied("capture"))
+        );
+        assert_eq!(
+            denied.outputs().unwrap_err().downcast_ref(),
+            Some(&BackendError::Unsupported("display discovery"))
+        );
+    }
+
+    #[test]
+    fn backend_checks_layout_and_frame_storage_before_editing() {
+        let valid = Synthetic(|| Ok(vec![pixel()]));
+        assert_eq!(
+            capture_with(&valid, &EffectsConfig::off()).unwrap()[0].rgba,
+            [1, 2, 3, 255]
+        );
+        for invalid in [
+            Synthetic(|| Ok(vec![])),
+            Synthetic(|| Ok(vec![pixel(), pixel()])),
+            Synthetic(|| {
+                Ok(vec![Capture {
+                    output_name: String::new(),
+                    ..pixel()
+                }])
+            }),
+            Synthetic(|| {
+                Ok(vec![Capture {
+                    logical_size: Some((0, 1)),
+                    ..pixel()
+                }])
+            }),
+            Synthetic(|| {
+                Ok(vec![Capture {
+                    scale: f32::NAN,
+                    ..pixel()
+                }])
+            }),
+            Synthetic(|| {
+                Ok(vec![Capture {
+                    width: u32::MAX,
+                    height: u32::MAX,
+                    ..pixel()
+                }])
+            }),
+            Synthetic(|| {
+                Ok(vec![Capture {
+                    rgba: vec![0; 3],
+                    ..pixel()
+                }])
+            }),
+        ] {
+            assert!(capture_with(&invalid, &EffectsConfig::off()).is_err());
+        }
+    }
 }

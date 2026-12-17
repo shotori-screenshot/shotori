@@ -1447,23 +1447,35 @@ mod tests {
         });
     }
 
-    fn screen(name: &str, pos: (i32, i32), scale: f32, color: [u8; 4]) -> Arc<Capture> {
+    fn frame(name: &str, pos: (i32, i32), scale: f32, color: [u8; 4]) -> Capture {
         let mut cap = Capture::for_test(pos, scale);
         cap.output_name = name.into();
         cap.width = (100. * scale) as u32;
         cap.height = (100. * scale) as u32;
         cap.rgba = color.repeat((cap.width * cap.height) as usize);
-        Arc::new(cap)
+        cap
+    }
+
+    fn screen(name: &str, pos: (i32, i32), scale: f32, color: [u8; 4]) -> Arc<Capture> {
+        Arc::new(frame(name, pos, scale, color))
     }
 
     fn session() -> ScreenshotSession {
-        ScreenshotSession::new(
-            vec![
-                screen("left", (-100, 20), 1., [255, 0, 0, 255]),
-                screen("right", (0, 0), 2., [0, 255, 0, 255]),
-            ],
-            Vec::new(),
-        )
+        use crate::platform::{
+            capture::{Synthetic, capture_with},
+            effects::EffectsConfig,
+        };
+
+        // Exercise the production frame boundary in the mixed-DPI selection,
+        // annotation and PNG export tests, without requiring a compositor.
+        let backend = Synthetic(|| {
+            Ok(vec![
+                frame("left", (-100, 20), 1., [255, 0, 0, 255]),
+                frame("right", (0, 0), 2., [0, 255, 0, 255]),
+            ])
+        });
+        let frames = capture_with(&backend, &EffectsConfig::off()).unwrap();
+        ScreenshotSession::new(frames.into_iter().map(Arc::new).collect(), Vec::new())
     }
 
     #[test]

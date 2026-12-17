@@ -18,8 +18,8 @@
 //! │  ├─ scroll_sheet          long-screenshot stitching & preview window
 //! │  └─ settings              persistent user settings in settings.toml
 //! ├─ platform/                compositor & desktop integration
-//! │  ├─ capture/              screen freeze: wlr-screencopy; pixels is
-//! │  │                        pure format/rotation processing
+//! │  ├─ capture/              DesktopBackend, normalized RGBA frames,
+//! │  │                        Wayland discovery and screencopy
 //! │  ├─ display               capture ↔ gpui display matching
 //! │  ├─ effects               compositor transparency & blur guard
 //! │  ├─ scroll_capture        live region sampling & long-capture coordinator

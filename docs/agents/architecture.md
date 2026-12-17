@@ -33,6 +33,26 @@ alive while borrowing fields. Capture palette edits use copy-on-write.
 The settings editor uses its own working copy for controls and persists
 edits for the next capture. Its file codec lives in `model/settings/file.rs`.
 
+### Adding a desktop backend
+
+Start with the [capture contract](platform-and-exits.md#desktop-backend-contract).
+Keep the editor independent of native APIs. The current path is:
+
+1. `main.rs` starts the window snapshot query before capture. The GUI and
+   `commands.rs` use `capture_all_outputs_with_effects`. The `outputs`
+   command and file pin placement can call `probe_outputs` independently.
+2. On Linux a single untargeted capture can start `ui/fast_select.rs`
+   while GPUI initializes. Both share an `Arc<Capture>`. After the first
+   event-loop pass, `platform/display.rs` pairs frames with GPUI displays.
+   The overlay and pin registry consume the same geometry.
+3. `ScreenshotSession` owns global logical selection and annotations.
+   `model/session/export.rs` crops and composites the frozen frames.
+   `model/export.rs` encodes the result for the chosen exit.
+
+Follow [RFC 0001](../rfc/src/0001-desktop.md) for target selection,
+the remaining native integrations and regression tests. Use the
+[headless guide](../headless-e2e.md) for Wayland verification.
+
 ### Boundary Rules
 
 - **`actions.rs` is a pure leaf.** Keybindings (`main.rs`), toolbar
