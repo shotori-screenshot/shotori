@@ -179,6 +179,24 @@ fn main() {
         boot.elapsed().as_millis()
     );
     shotori::boot_mark("capture done (screencopy frozen)");
+
+    // The splash shares the frozen pixels with the editor. Never wait for
+    // pointer input (or even a successful splash) to initialize gpui.
+    let caps: Vec<_> = caps.into_iter().map(std::sync::Arc::new).collect();
+    #[cfg(target_os = "linux")]
+    let preview = match caps.as_slice() {
+        [cap] if gui_args.target().is_none() => shotori::ui::fast_select::start(cap.clone()),
+        _ => None,
+    };
+
+    // Warm the shared OCR engine once per screenshot session.
+    if let Err(err) = std::thread::Builder::new()
+        .name("shotori-ocr-warmup".into())
+        .spawn(shotori::ocr::warmup)
+    {
+        eprintln!("[shotori] OCR warmup unavailable: {err}");
+    }
+
     shotori::boot_mark("windowsnap wait");
     let snapshot = pending_snapshot.and_then(|query| query.finish());
     shotori::boot_mark("windowsnap received");
@@ -202,30 +220,6 @@ fn main() {
     };
     shotori::boot_mark("windowsnap done");
 
-    #[cfg(target_os = "linux")]
-    let preview =
-        if gui_args.target().is_none() && caps.len() == 1 && shotori::ui::fast_select::eligible() {
-            use shotori::ui::fast_select::{Start, start};
-            match start(&caps[0], interactive_snap_rects.clone()) {
-                Ok(Start::Cancelled) => return,
-                Ok(Start::Drag(drag)) => Some(drag),
-                Err(err) => {
-                    eprintln!("[shotori] using standard overlay: {err:#}");
-                    None
-                }
-            }
-        } else {
-            None
-        };
-
-    // Warm the shared OCR engine once per screenshot session.
-    if let Err(err) = std::thread::Builder::new()
-        .name("shotori-ocr-warmup".into())
-        .spawn(shotori::ocr::warmup)
-    {
-        eprintln!("[shotori] OCR warmup unavailable: {err}");
-    }
-
     // Pre-flight check for explicit CLI targets (`--output`, `--region`,
     // `--window`) before initializing Vulkan/GPUI windows: invalid output
     // names or completely off-screen regions exit 1 immediately; a missing
@@ -233,7 +227,18 @@ fn main() {
     if let Some(target) = gui_args.target() {
         let dry_caps = caps
             .iter()
-            .map(|c| std::sync::Arc::new(c.geometry_only()))
+            .map(|c| {
+                std::sync::Arc::new(capture::Capture {
+                    output_name: c.output_name.clone(),
+                    logical_pos: c.logical_pos,
+                    logical_size: c.logical_size,
+                    scale: c.scale,
+                    transform: c.transform,
+                    width: c.width,
+                    height: c.height,
+                    rgba: Vec::new(),
+                })
+            })
             .collect();
         let mut dry =
             shotori::model::session::ScreenshotSession::new(dry_caps, snapshot.rects.clone());
@@ -294,10 +299,6 @@ fn main() {
             cx.spawn(async move |cx| {
                 #[cfg(target_os = "linux")]
                 let mut preview = preview;
-                #[cfg(target_os = "linux")]
-                let analyze = preview.is_none();
-                #[cfg(not(target_os = "linux"))]
-                let analyze = true;
                 let targets = display::await_display_ids(caps, cx).await;
                 shotori::boot_mark("displays matched");
                 #[cfg(feature = "perf")]
@@ -305,10 +306,6 @@ fn main() {
                 #[cfg(feature = "perf")]
                 let mut warm_reopen = None;
                 cx.update(|cx| {
-                    let targets: Vec<_> = targets
-                        .into_iter()
-                        .map(|(cap, did)| (std::sync::Arc::new(cap), did))
-                        .collect();
                     let session = cx.new(|_| {
                         shotori::model::session::ScreenshotSession::new(
                             targets.iter().map(|(cap, _)| cap.clone()).collect(),
@@ -324,7 +321,7 @@ fn main() {
                     // Until then the compositor snap rects alone serve
                     // the same interaction. The settings switch skips
                     // the whole pass — no detector, no analysis cost.
-                    if analyze && shotori::model::settings::current().smart_region() {
+                    if shotori::model::settings::current().smart_region() {
                         let caps: Vec<std::sync::Arc<shotori::platform::capture::Capture>> =
                             targets.iter().map(|(cap, _)| cap.clone()).collect();
                         let session = session.clone();
@@ -400,10 +397,8 @@ fn main() {
                                     Overlay::new(cap.clone(), session.clone(), window, cx)
                                 });
                                 #[cfg(target_os = "linux")]
-                                if let Some(drag) = preview.take()
-                                    && let Err(err) = drag.handoff(&cap.output_name, &session, window, cx)
-                                {
-                                    eprintln!("[shotori] preview handoff: {err:#}");
+                                if let Some(preview) = preview.take() {
+                                    preview.handoff(session.clone(), window, cx);
                                 }
                                 overlay
                             },

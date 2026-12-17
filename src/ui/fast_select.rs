@@ -1,20 +1,28 @@
-//! Single-output drag preview. The connection that acquires the
-//! implicit grab keeps dispatching while gpui creates its first GPU device.
-mod badge;
+//! A static layer covers startup only. It never renders a selection.
+//! Wayland keeps delivering motion and release to the press surface, so
+//! an early press keeps this connection alive behind the editor until up.
 mod draw;
 mod keys;
 
 use crate::model::session::ScreenshotSession;
 use crate::platform::{capture::Capture, wayland_wait};
 use anyhow::{Context, ensure};
+use async_channel::{Receiver, Sender};
 use gpui_kit::{App, Entity, Pixels, Point, Window, point, px};
-use std::{thread, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Duration,
+};
 use wayland_client::{
     Connection, Dispatch, QueueHandle, WEnum, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
-        wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_region, wl_registry,
-        wl_seat, wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
+        wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm,
+        wl_shm_pool, wl_surface,
     },
 };
 use wayland_protocols::wp::{
@@ -32,41 +40,65 @@ fn shm_file() -> std::io::Result<std::fs::File> {
     Ok(memfd_create("shotori-preview", MemfdFlags::CLOEXEC)?.into())
 }
 
+enum Input {
+    Move(Point<Pixels>),
+    Down(Point<Pixels>),
+    Up(Point<Pixels>),
+    Scroll(i32),
+    Cancel,
+    Escape,
+    Keys(keys::Keys),
+}
+
 struct State {
     output: String,
     configured: Option<(u32, u32)>,
     seat_ready: bool,
     cursor: Option<cursor::WpCursorShapeDeviceV1>,
-    scene: Option<draw::Scene>,
     pointer: Point<Pixels>,
-    start: Option<Point<Pixels>>,
-    session: ScreenshotSession,
+    held: bool,
+    events: Sender<Input>,
     keys: keys::Keys,
     scroll: f64,
-    released: bool,
     cancelled: bool,
     limits: Point<Pixels>,
 }
 
-pub enum Start {
-    Cancelled,
-    Drag(Drag),
+pub struct Preview {
+    output: String,
+    events: Receiver<Input>,
+    mapped: Arc<AtomicBool>,
 }
 
-type Completed = (State, Connection, wayland_client::EventQueue<State>);
-pub struct Drag(thread::JoinHandle<anyhow::Result<Completed>>);
-
-pub fn eligible() -> bool {
-    let settings = crate::model::settings::current();
-    let cfg = settings.capture();
-    !super::e2e::needs_editor() && !cfg.crosshair && !(cfg.loupe && cfg.loupe_on_select)
+pub fn start(c: Arc<Capture>) -> Option<Preview> {
+    if super::e2e::needs_editor() {
+        return None;
+    }
+    // The window never waits on the producer. Bound queued input during
+    // slow driver startup without dropping the press or release.
+    let (tx, events) = async_channel::bounded(256);
+    let mapped = Arc::new(AtomicBool::new(false));
+    let ready = mapped.clone();
+    let output = c.output_name.clone();
+    let worker = thread::Builder::new()
+        .name("shotori-preview".into())
+        .spawn(move || {
+            if let Err(err) = show(c, tx, ready) {
+                eprintln!("[shotori] preview unavailable: {err:#}");
+            }
+        });
+    if let Err(err) = worker {
+        eprintln!("[shotori] preview thread: {err}");
+        return None;
+    }
+    Some(Preview {
+        output,
+        events,
+        mapped,
+    })
 }
 
-/// Only plain interactive sessions can delegate their first press.
-pub fn start(
-    c: &Capture,
-    snaps: Vec<crate::platform::windowsnap::SnapRect>,
-) -> anyhow::Result<Start> {
+fn show(c: Arc<Capture>, events: Sender<Input>, mapped: Arc<AtomicBool>) -> anyhow::Result<()> {
     let (w, h) = c.logical_size.context("missing logical output geometry")?;
     ensure!(
         w > 0 && h > 0 && c.width >= w as u32 && c.height >= h as u32,
@@ -80,13 +112,11 @@ pub fn start(
         configured: None,
         seat_ready: false,
         cursor: None,
-        scene: None,
+        events,
         pointer: Point::default(),
-        start: None,
-        session: ScreenshotSession::new(vec![std::sync::Arc::new(c.geometry_only())], snaps),
+        held: false,
         keys: keys::Keys::default(),
         scroll: 0.,
-        released: false,
         cancelled: false,
         limits: point(px(w as f32), px(h as f32)),
     };
@@ -117,7 +147,8 @@ pub fn start(
     role.set_keyboard_interactivity(layer::KeyboardInteractivity::Exclusive);
     surface.commit();
     conn.flush()?;
-    let scene = draw::Scene::new(c, surface, &globals, q, w, h)?;
+    draw::attach(&c, &surface, &globals, q, w, h)?;
+    drop(c);
     ensure!(
         wayland_wait::dispatch_until(&conn, &mut queue, &mut state, Duration::from_secs(3), |s| s
             .configured
@@ -127,95 +158,130 @@ pub fn start(
             && !state.cancelled,
         "unexpected layer geometry"
     );
-    scene.paint(None, None, q);
-    state.scene = Some(scene);
+    if mapped.load(Ordering::Acquire) || state.events.is_closed() {
+        return Ok(());
+    }
+    surface.commit();
     conn.flush()?;
     crate::boot_mark("preview committed");
-    if crate::model::settings::current().smart_region() && c.width >= 3 && c.height >= 3 {
-        let detector =
-            crate::model::regiondetect::RegionDetector::analyze(&c.rgba, c.width, c.height);
-        state.session.set_region_detector(&c.output_name, detector);
+
+    // A quiet seat produces no Wayland wakeup when the editor maps.
+    // Check the retirement flag on this worker, never block the gpui loop.
+    while !state.cancelled && !state.events.is_closed() {
+        if mapped.load(Ordering::Acquire) && !state.held {
+            // Catch a press queued just before focus moved to the editor.
+            wayland_wait::roundtrip(&conn, &mut queue, &mut state)?;
+            if !state.held {
+                break;
+            }
+        }
+        wayland_wait::dispatch_until(
+            &conn,
+            &mut queue,
+            &mut state,
+            Duration::from_millis(5),
+            |s| s.cancelled || s.events.is_closed() || (mapped.load(Ordering::Acquire) && !s.held),
+        )?;
     }
-    while !wayland_wait::dispatch_until(
-        &conn,
-        &mut queue,
-        &mut state,
-        Duration::from_secs(60),
-        |s| s.start.is_some() || s.released || s.cancelled,
-    )? {}
     if state.cancelled {
-        return Ok(Start::Cancelled);
-    }
-    if state.start.is_some() {
-        crate::boot_mark("preview press");
+        state.emit(Input::Cancel);
     } else {
-        crate::boot_mark("preview shortcut");
+        let keys = std::mem::take(&mut state.keys);
+        state.emit(Input::Keys(keys));
     }
-    let worker = thread::Builder::new()
-        .name("shotori-drag".into())
-        .spawn(move || {
-            while !wayland_wait::dispatch_until(
-                &conn,
-                &mut queue,
-                &mut state,
-                Duration::from_secs(60),
-                |s| s.released || s.cancelled,
-            )? {}
-            Ok((state, conn, queue))
-        })?;
-    Ok(Start::Drag(Drag(worker)))
+    crate::boot_mark("preview retired");
+    Ok(())
 }
 
-impl Drag {
-    /// This runs inside the first open_window callback, after GPU setup
-    /// but before gpui can map a frame that would obscure the native drag.
-    pub fn handoff(
+impl State {
+    fn emit(&self, input: Input) {
+        // Closing the editor drops the receiver and ends the preview.
+        drop(self.events.send_blocking(input));
+    }
+}
+
+impl Input {
+    fn apply(self, output: &str, session: &mut ScreenshotSession) {
+        match self {
+            Self::Down(p) => session.pointer_down(output, p, false, false),
+            Self::Move(p) => {
+                session.pointer_move(output, p, false);
+                session.hover_at(output, p);
+            }
+            Self::Up(p) => session.pointer_up(output, p, false),
+            Self::Scroll(step) => {
+                session.smart_step(step);
+            }
+            Self::Escape => {
+                session.escape_interaction();
+            }
+            Self::Cancel | Self::Keys(_) => {}
+        }
+    }
+
+    fn deliver(
         self,
-        name: &str,
+        output: &str,
         session: &Entity<ScreenshotSession>,
         window: &mut Window,
         cx: &mut App,
-    ) -> anyhow::Result<()> {
-        crate::boot_mark("preview editor ready");
-        let (mut state, conn, mut queue) = self
-            .0
-            .join()
-            .map_err(|_| anyhow::anyhow!("preview worker failed"))??;
-        // A short drag may finish before Vulkan is ready. Drain keyboard
-        // events queued since the release before transferring focus.
-        wayland_wait::roundtrip(&conn, &mut queue, &mut state)?;
-        if state.cancelled {
-            window.remove_window();
-            cx.quit();
-            return Ok(());
-        }
-        let keys = state.keys;
-        session.update(cx, |s, cx| {
-            s.adopt_preview(state.session);
-            if let Some(start) = state.start {
-                s.pointer_down(name, start, false, false);
-                s.pointer_up(name, state.pointer, false);
+    ) {
+        match self {
+            Input::Cancel => {
+                window.remove_window();
+                cx.quit();
             }
-            cx.notify();
-        });
-        crate::boot_mark("preview selection transferred");
-        // The initial layout callback may precede the first buffer attach.
-        // Keep the native frame until the subsequent redraw cycle.
-        window.on_next_frame(move |window, _| {
-            window.on_next_frame(move |window, cx| {
-                drop(conn);
-                match keys.strokes() {
-                    Ok(strokes) => {
-                        for stroke in strokes {
-                            window.dispatch_keystroke(stroke, cx);
-                        }
+            Input::Keys(keys) => match keys.strokes() {
+                Ok(strokes) => {
+                    for stroke in strokes {
+                        window.dispatch_keystroke(stroke, cx);
                     }
-                    Err(err) => eprintln!("[shotori] preview shortcut: {err:#}"),
                 }
-                crate::boot_mark("preview retired");
+                Err(err) => eprintln!("[shotori] preview shortcut: {err:#}"),
+            },
+            event => session.update(cx, |s, cx| {
+                event.apply(output, s);
+                cx.notify();
+            }),
+        }
+    }
+}
+
+impl Preview {
+    pub fn handoff(self, session: Entity<ScreenshotSession>, window: &mut Window, cx: &mut App) {
+        let Self {
+            output,
+            events,
+            mapped,
+        } = self;
+        crate::boot_mark("preview editor ready");
+        // Apply the queued pointer prefix before the first layout. A fast
+        // drag can already have ended, so the first frame needs the toolbar.
+        for _ in 0..events.len() {
+            let Ok(input) = events.try_recv() else {
+                break;
+            };
+            input.deliver(&output, &session, window, cx);
+        }
+        // The first callback can precede gpui's first buffer attach.
+        window.on_next_frame(move |window, _| {
+            window.on_next_frame(move |_, _| {
+                mapped.store(true, Ordering::Release);
+                crate::boot_mark("editor frame callback");
             })
         });
-        Ok(())
+        window
+            .spawn(cx, async move |cx| {
+                while let Ok(input) = events.recv().await {
+                    if cx
+                        .update(|window, cx| input.deliver(&output, &session, window, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
     }
 }
 
@@ -263,7 +329,7 @@ impl Dispatch<wl_seat::WlSeat, ()> for State {
         } = e
         {
             s.seat_ready = c.contains(wl_seat::Capability::Keyboard | wl_seat::Capability::Pointer);
-            if !s.seat_ready && s.scene.is_some() {
+            if !s.seat_ready && s.configured.is_some() {
                 s.cancelled = true;
             }
         }
@@ -307,10 +373,12 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        match s.keys.event(e) {
-            Some(true) => s.cancelled = true,
-            Some(false) if s.start.is_none() => s.released = true,
-            _ => {}
+        if s.keys.event(e) == Some(true) {
+            if s.held {
+                s.emit(Input::Escape);
+            } else {
+                s.cancelled = true;
+            }
         }
     }
 }
@@ -322,10 +390,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
         e: wl_pointer::Event,
         _: &(),
         _: &Connection,
-        q: &QueueHandle<Self>,
+        _: &QueueHandle<Self>,
     ) {
         use wl_pointer::{ButtonState::*, Event::*};
-        if s.cancelled || s.released {
+        if s.cancelled {
             return;
         }
         match e {
@@ -348,24 +416,24 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                     px(surface_x as f32).clamp(px(0.), s.limits.x),
                     px(surface_y as f32).clamp(px(0.), s.limits.y),
                 );
-                s.session.pointer_move(&s.output, s.pointer, false);
-                s.session.hover_at(&s.output, s.pointer);
+                s.emit(Input::Move(s.pointer));
             }
             Button {
                 button: 0x110,
                 state: WEnum::Value(Pressed),
                 ..
             } => {
-                s.start = Some(s.pointer);
-                s.session.begin(&s.output, s.pointer);
+                s.held = true;
+                s.emit(Input::Down(s.pointer));
+                crate::boot_mark("preview press");
             }
             Button {
                 button: 0x110,
                 state: WEnum::Value(Released),
                 ..
-            } if s.start.is_some() => {
-                s.session.end(&s.output, s.pointer);
-                s.released = true;
+            } if s.held => {
+                s.held = false;
+                s.emit(Input::Up(s.pointer));
                 crate::boot_mark("preview released");
             }
             Button {
@@ -377,39 +445,62 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 axis: WEnum::Value(wl_pointer::Axis::VerticalScroll),
                 value,
                 ..
-            } if s.start.is_none() => {
+            } if !s.held => {
                 s.scroll += (-value * 3. / 40.).clamp(-1., 1.);
                 if s.scroll.abs() >= 1. {
                     let step = s.scroll.signum();
                     s.scroll -= step;
-                    s.session.smart_step(step as i32);
+                    s.emit(Input::Scroll(step as i32));
                 }
             }
-            Frame => {}
-            _ => return,
-        }
-        if matches!(e, Frame | Button { .. })
-            && let Some(scene) = &s.scene
-        {
-            scene.paint(
-                s.session.local_bounds(&s.output),
-                s.session.hover_bounds(&s.output),
-                q,
-            );
+            _ => {}
         }
     }
 }
 
 delegate_noop!(State: ignore wl_buffer::WlBuffer);
 delegate_noop!(State: ignore wl_compositor::WlCompositor);
-delegate_noop!(State: ignore wl_region::WlRegion);
 delegate_noop!(State: ignore wl_shm::WlShm);
 delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
-delegate_noop!(State: ignore wl_subcompositor::WlSubcompositor);
-delegate_noop!(State: ignore wl_subsurface::WlSubsurface);
 delegate_noop!(State: ignore wl_surface::WlSurface);
 delegate_noop!(State: ignore wp_viewporter::WpViewporter);
 delegate_noop!(State: ignore wp_viewport::WpViewport);
 delegate_noop!(State: ignore cursor::WpCursorShapeDeviceV1);
 delegate_noop!(State: ignore cursors::WpCursorShapeManagerV1);
 delegate_noop!(State: ignore shell::ZwlrLayerShellV1);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session() -> ScreenshotSession {
+        ScreenshotSession::new(
+            vec![Arc::new(Capture::for_test((-100, 20), 1.25))],
+            Vec::new(),
+        )
+    }
+
+    #[test]
+    fn early_reverse_drag_can_finish_before_or_after_handoff() {
+        let mut s = session();
+        let start = point(px(1080.), px(760.));
+        let end = point(px(280.), px(200.));
+        Input::Down(start).apply("test-output", &mut s);
+        Input::Move(point(px(800.), px(400.))).apply("test-output", &mut s);
+        assert!(s.selection().is_dragging());
+        Input::Up(end).apply("test-output", &mut s);
+        let b = s.local_bounds("test-output").unwrap();
+        assert_eq!(b.origin, end);
+        assert_eq!(b.size, gpui_kit::size(px(800.), px(560.)));
+        assert_eq!(s.active_output_name(), Some("test-output"));
+    }
+
+    #[test]
+    fn escape_during_preview_grab_ignores_late_release() {
+        let mut s = session();
+        Input::Down(point(px(10.), px(20.))).apply("test-output", &mut s);
+        Input::Escape.apply("test-output", &mut s);
+        Input::Up(point(px(90.), px(120.))).apply("test-output", &mut s);
+        assert!(s.selection().bounds().is_none());
+    }
+}

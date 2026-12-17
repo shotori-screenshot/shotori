@@ -1925,31 +1925,6 @@ mod tests {
         assert_eq!(b.size, size(px(80.), px(40.)));
     }
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn preview_handoff_preserves_the_wheel_level_and_output_identity() {
-        let mut preview = smart_session();
-        let p = point(px(50.), px(50.));
-        preview.pointer_move("right", p, false);
-        assert!(preview.smart_step(1));
-        let hovered = preview.hover_bounds("right").unwrap();
-        let mut editor = ScreenshotSession::new(
-            vec![screen("right", (0, 0), 2., [0, 255, 0, 255])],
-            Vec::new(),
-        );
-        editor.adopt_preview(preview);
-        editor.pointer_down("right", p, false, false);
-        editor.pointer_up("right", p, false);
-        assert_eq!(editor.local_bounds("right"), Some(hovered));
-
-        let mut other = ScreenshotSession::new(
-            vec![screen("other", (0, 0), 2., [0, 255, 0, 255])],
-            Vec::new(),
-        );
-        other.adopt_preview(smart_session());
-        assert!(!other.hover_at("other", p));
-    }
-
     #[test]
     fn smart_step_is_gated_to_the_selection_phase() {
         let mut s = smart_session();

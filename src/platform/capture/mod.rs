@@ -120,20 +120,6 @@ pub struct Capture {
 }
 
 impl Capture {
-    /// Lightweight session geometry for preflight and the native preview.
-    pub fn geometry_only(&self) -> Self {
-        Self {
-            output_name: self.output_name.clone(),
-            logical_pos: self.logical_pos,
-            logical_size: self.logical_size,
-            scale: self.scale,
-            transform: self.transform,
-            width: self.width,
-            height: self.height,
-            rgba: Vec::new(),
-        }
-    }
-
     /// UI density for output chrome and scroll handoffs. Precise crop
     /// ratios can be below one and must not use this display floor.
     pub fn display_scale(&self, logical_width: f32) -> f32 {

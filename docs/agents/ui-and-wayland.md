@@ -128,25 +128,21 @@ to the originating window and draft input identity.
   always find their language back; only `"Auto"` (`settings.general.language.system`)
   is localized.
 
-### First drag on Linux
+### Static startup preview on Linux
 
-Plain single-output capture starts in `ui/fast_select.rs`. This temporary
-layer-shell client owns the original pointer grab. It checks the output
-name and configured logical size before mapping. Its SHM background is
-pre-dimmed in byte space to match gpui on linear-light compositors.
-A viewport exposes the original pixels, synchronized subsurfaces draw
-the border, and only the size label gets new pixels during a drag.
-The geometry-only session uses the normal smart detector and window
-snapshot. The editor keeps the original capture for export.
+For a plain single-output capture, `ui/fast_select.rs` starts a Wayland
+worker immediately after screencopy. The worker shares the frozen capture
+with the editor and commits one opaque SHM frame with the theme's dim
+color already blended in byte space. It verifies the output name and
+configured logical size. Missing protocols or unsuitable geometry leave
+the normal editor in charge. Multiple captures, preselected targets and
+scripted editor scenes bypass the preview.
 
-The first left press hands the Wayland queue to a worker and starts gpui
-on the main thread. The first window constructor waits for release, so
-there is no competing mapped editor during the grab. The preview stays
-alive through an extra frame callback because the first callback can
-precede the first buffer attach. Keyboard shortcuts can also start the
-editor. Escape and right click cancel the preview.
-
-Preselected targets, multiple captures, aim crosshairs, the initial
-selection loupe and scripted editor scenes take the regular gpui path.
-Missing protocols, unmatched outputs or an unsuitable seat also fall
-back. Keep these paths working when changing the initial selection.
+The main thread starts gpui without waiting for the worker or a press.
+The editor draws all interactive chrome, including aim crosshairs and
+the initial loupe. The preview forwards early input through a bounded
+channel. Drain queued pointer events before the first editor layout and
+keep forwarding any ongoing grab. Retire the preview after the second
+editor frame callback (the first can precede buffer attachment) and
+after any outstanding release. Destroying the press surface early
+would lose the implicit grab. Never wait for release on the gpui thread.
