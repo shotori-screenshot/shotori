@@ -7,7 +7,7 @@
 //! compositor.
 
 use std::fmt;
-use std::io::{Read as _, Write as _};
+use std::io::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -889,23 +889,20 @@ pub fn format_outputs(outputs: &[OutputInfo], focused: Option<&str>, json: bool)
 }
 
 fn load_rgba_path(path: &Path) -> anyhow::Result<(u32, u32, Vec<u8>)> {
+    use crate::model::input::{MAX_IMAGE_BYTES, read_limited};
     let bytes = if path == Path::new("-") {
-        let mut buf = Vec::new();
-        std::io::stdin()
-            .lock()
-            .read_to_end(&mut buf)
-            .context("reading image from stdin")?;
-        buf
+        read_limited(std::io::stdin().lock(), MAX_IMAGE_BYTES)
+            .context("reading image from stdin")?
     } else {
-        std::fs::read(path).with_context(|| format!("reading {}", path.display()))?
+        std::fs::File::open(path)
+            .and_then(|file| read_limited(file, MAX_IMAGE_BYTES))
+            .with_context(|| format!("reading {}", path.display()))?
     };
     decode_rgba_bytes(&bytes).with_context(|| format!("decoding image {}", path.display()))
 }
 
 fn decode_rgba_bytes(bytes: &[u8]) -> anyhow::Result<(u32, u32, Vec<u8>)> {
-    let rgba = image::load_from_memory(bytes)
-        .context("unsupported or corrupt image data")?
-        .into_rgba8();
+    let rgba = crate::model::input::decode(bytes)?.into_rgba8();
     let (w, h) = rgba.dimensions();
     anyhow::ensure!(w > 0 && h > 0, "image has zero dimensions");
     Ok((w, h, rgba.into_raw()))

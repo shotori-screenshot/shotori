@@ -18,6 +18,7 @@
 pub(crate) mod color;
 pub mod export;
 pub(crate) mod geometry;
+pub(crate) mod input;
 pub mod pin;
 pub mod pin_history;
 pub mod placement;

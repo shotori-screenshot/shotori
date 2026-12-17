@@ -540,7 +540,7 @@ pub(super) fn discover_drop_in(
     let mut seen = existing_ids.clone();
     let mut actions = Vec::new();
     for (manifest_path, fallback_id) in manifests {
-        let text = match std::fs::read_to_string(&manifest_path) {
+        let text = match crate::model::input::config_text(&manifest_path) {
             Ok(t) => t,
             Err(e) => {
                 errors.push(format!("{}: {e}", manifest_path.display()));

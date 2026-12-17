@@ -273,6 +273,15 @@ clear = "ctrl-shift-delete"
 # listed inline here as `[[custom_actions]]` (editable in `shotori settings`)
 # or dropped into `~/.config/shotori/actions/<name>.toml` (or
 # `~/.config/shotori/actions/<dir>/action.toml` with a sibling `icon.svg`).
+# Treat settings.toml and action bundles as executable code. Review commands
+# and symlink targets before installing them. Keep these files and their
+# parent directories writable only by trusted users. Discovery reads the
+# action definitions. Invoking one runs its shell command with your permissions,
+# including access to local files and the network. Only pass trusted paths
+# through JSON clipboard_image_path / pin_image_path. Never forward an
+# unvalidated remote response as an action result.
+# Built-in OCR inference is local. Model downloads, opening a URL and
+# commands you configure can use the network.
 # Place an action on the toolbar by adding `"custom:<id>"` to `[toolbar] items`.
 #
 # Runtime environment variables injected into every command:

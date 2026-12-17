@@ -178,7 +178,7 @@ fn load_custom_config(
     path: &Path,
     assume_upright: bool,
 ) -> anyhow::Result<rapidocr_core::config::RapidOcrConfig> {
-    let text = std::fs::read_to_string(path)
+    let text = crate::model::input::config_text(path)
         .with_context(|| format!("reading custom OCR config {}", path.display()))?;
     let mut cfg = rapidocr_core::config::RapidOcrConfig::from_toml_str(&text)
         .with_context(|| format!("parsing custom OCR config {}", path.display()))?;
@@ -337,28 +337,29 @@ fn init_engine() -> anyhow::Result<Mutex<rapidocr_core::RapidOcr>> {
     // toggle removes the classifier stage here (RapidOcr::new skips
     // loading the cls model entirely when use_cls is false).
     cfg.pipeline = selected_pipeline();
-    match rapidocr_core::RapidOcr::new(cfg) {
-        Ok(eng) => Ok(Mutex::new(eng)),
-        Err(e) => {
-            // A runtime/session error is not proof that every model is corrupt.
-            // Remove only files with a confirmed checksum mismatch, under the
-            // same lock used by installers. The next OCR action offers setup.
-            // The whole SET is checked (not just the pipeline's files): a
-            // corrupt cls model only matters once the toggle goes off, but
-            // repairing it now spares that future run the failure.
-            for asset in set.assets() {
-                let path = dir.join(asset.filename);
-                if let Some(expected) = asset.sha256
-                    && sha256_file(&path).is_ok_and(|actual| actual != expected)
-                {
-                    std::fs::remove_file(&path)
-                        .with_context(|| format!("removing corrupt model {}", path.display()))?;
-                }
-            }
-            Err(anyhow::Error::new(e)
-                .context("OCR engine init failed; retry OCR to repair missing models"))
+    verify_cached_assets(&dir, &set.assets_for_pipeline(selected_pipeline()))?;
+    rapidocr_core::RapidOcr::new(cfg)
+        .map(Mutex::new)
+        .context("OCR engine init failed")
+}
+
+/// Hold the installer lock through verification and engine construction.
+/// A load failure alone is never sufficient evidence to delete a model.
+fn verify_cached_assets(dir: &Path, assets: &[ModelAssetSpec]) -> anyhow::Result<()> {
+    for asset in assets {
+        let path = dir.join(asset.filename);
+        let expected = asset.sha256.context("missing built-in model checksum")?;
+        let meta = std::fs::symlink_metadata(&path)?;
+        if !meta.is_file() || sha256_file(&path)? != expected {
+            std::fs::remove_file(&path)
+                .with_context(|| format!("removing invalid model {}", path.display()))?;
+            anyhow::bail!(
+                "invalid cached model {}; reopen OCR setup to download it again",
+                path.display()
+            );
         }
     }
+    Ok(())
 }
 
 /// How many of the needed model files are absent from `dir` (the
@@ -594,7 +595,7 @@ fn cache_lock(
     progress: &DownloadProgress,
     wait: Option<Duration>,
 ) -> anyhow::Result<std::fs::File> {
-    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    crate::model::input::private_dir(dir).with_context(|| format!("securing {}", dir.display()))?;
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -623,7 +624,14 @@ fn download_models_for(
     assets: &[ModelAssetSpec],
     progress: &DownloadProgress,
 ) -> anyhow::Result<()> {
-    let client = reqwest::blocking::Client::builder()
+    let client = model_client()?;
+    download_models_in(&model_dir()?, assets, progress, &client)
+}
+
+fn model_client() -> anyhow::Result<reqwest::blocking::Client> {
+    reqwest::blocking::Client::builder()
+        // reqwest applies this to the initial URL and every redirect.
+        .https_only(true)
         .user_agent("shotori")
         .connect_timeout(Duration::from_secs(10))
         // Bound blocking network operations so a cancelled worker also exits
@@ -635,8 +643,7 @@ fn download_models_for(
         // always cancel from the dialog.
         .timeout(Duration::from_secs(600))
         .build()
-        .context("building HTTP client")?;
-    download_models_in(&model_dir()?, assets, progress, &client)
+        .context("building HTTP client")
 }
 
 fn download_models_in(
@@ -649,11 +656,8 @@ fn download_models_in(
     for (i, asset) in assets.iter().enumerate() {
         check_cancelled(progress)?;
         let dest = dir.join(asset.filename);
-        if dest.is_file()
-            && asset.sha256.map_or(Ok(true), |expected| {
-                sha256_file(&dest).map(|actual| actual == expected)
-            })?
-        {
+        let expected = asset.sha256.context("missing built-in model checksum")?;
+        if dest.symlink_metadata().is_ok_and(|m| m.is_file()) && sha256_file(&dest)? == expected {
             continue;
         }
         progress.bytes.store(0, Ordering::Relaxed);
@@ -886,7 +890,7 @@ pub fn deliver_text(w: u32, h: u32, result: anyhow::Result<String>) {
 mod tests {
     use super::{
         DownloadProgress, PPOCRV6_SMALL, asset_name, assets_needed_for, cache_lock,
-        download_models_in, install_download,
+        download_models_in, install_download, model_client, verify_cached_assets,
     };
     use crate::model::settings::OcrModel;
     use std::io::{self, Read};
@@ -1107,6 +1111,47 @@ mod tests {
         drop(first);
 
         assert!(other.try_lock().is_ok());
+    }
+
+    #[test]
+    fn invalid_assets_are_removed_before_engine_loading() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut asset = PPOCRV6_SMALL.assets()[0];
+        asset.filename = "model";
+        asset.sha256 = Some(ABC_SHA256);
+        let path = dir.path().join(asset.filename);
+        std::fs::write(&path, b"abc").unwrap();
+        verify_cached_assets(dir.path(), &[asset]).unwrap();
+        std::fs::write(&path, b"corrupt").unwrap();
+        assert!(verify_cached_assets(dir.path(), &[asset]).is_err());
+        assert!(!path.exists());
+        let target = dir.path().join("original");
+        std::fs::write(&target, b"abc").unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert!(verify_cached_assets(dir.path(), &[asset]).is_err());
+        assert!(target.exists());
+    }
+
+    #[test]
+    fn all_built_in_assets_have_https_and_checksums() {
+        for model in OcrModel::ALL {
+            let assets = assets_needed_for(model, false);
+            assert!(!assets.is_empty());
+            for asset in assets {
+                assert!(asset.url.starts_with("https://"));
+                assert!(asset.sha256.is_some_and(|s| s.len() == 64));
+            }
+        }
+    }
+
+    #[test]
+    fn model_client_rejects_plain_http() {
+        let err = model_client()
+            .unwrap()
+            .get("http://127.0.0.1:1/unused")
+            .send()
+            .unwrap_err();
+        assert!(err.is_builder(), "{err:#}");
     }
 
     #[test]

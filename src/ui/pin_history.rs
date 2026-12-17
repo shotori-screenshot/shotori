@@ -98,9 +98,16 @@ fn load_cards(store: &PinHistoryStore) -> Vec<LoadedCard> {
         .into_iter()
         .filter_map(|entry| {
             let path = store.png_path(&entry);
-            let bytes = std::fs::read(&path).ok()?;
-            let dyn_img =
-                image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?;
+            let dyn_img = match crate::model::input::history_png(&path) {
+                Ok(image) => image,
+                Err(error) => {
+                    eprintln!(
+                        "[shotori] skipping history thumbnail {}: {error:#}",
+                        path.display()
+                    );
+                    return None;
+                }
+            };
             let thumb = if dyn_img.width() > THUMB_MAX_SIDE || dyn_img.height() > THUMB_MAX_SIDE {
                 dyn_img.thumbnail(THUMB_MAX_SIDE, THUMB_MAX_SIDE)
             } else {
