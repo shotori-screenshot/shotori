@@ -12,6 +12,22 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  rfc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check RFC navigation and source coverage
+        run: python3 scripts/check-rfc.py
+      - name: Build the RFC book
+        run: |
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/mdbook.tar.gz" \
+            https://github.com/rust-lang/mdBook/releases/download/v0.5.2/mdbook-v0.5.2-x86_64-unknown-linux-gnu.tar.gz
+          echo "084e4342ba564db270108763e404a7d1f309d932651a22484e93c0dc1a071f6d  $RUNNER_TEMP/mdbook.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/mdbook.tar.gz" -C "$RUNNER_TEMP" mdbook
+          "$RUNNER_TEMP/mdbook" build docs/rfc
+
   check:
     runs-on: ubuntu-latest
     steps:

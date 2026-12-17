@@ -24,3 +24,22 @@ the rationale. Use repository history to read how a previous version worked.
 
 From the repository root run `mdbook build docs/rfc` and open
 `target/rfc/index.html`. For live editing use `mdbook serve docs/rfc`.
+
+## Choose a route
+
+- **A wrong pixel at the seam.** Start with [selection](selection.md),
+  follow [composition](export.md), then check [marks](marks.md).
+- **A missing panel or a jumping outline.** Compare [display identity](capture.md)
+  with [candidate ranking](regions.md). One decides where to open a window,
+  the other decides what the pointer selects.
+- **A repeated paragraph in a long image.** Trace [offset verification](scroll.md)
+  before changing the preview. The preview is a downsampled view of the sheet.
+- **A port.** Read [startup](startup.md), [desktop exits](exits.md) and
+  [RFC 0001](0001-desktop.md). The [source index](sources.md) lists every
+  Rust file by its primary chapter. Cross-cutting files also appear in the
+  narrative where their behavior matters.
+
+The index measures coverage of source paths. Reviewers still need to check
+the explanations against the implementation. Fine-grained tool geometry,
+individual settings controls and compositor-specific IPC remain areas for
+deeper walkthroughs under [#97](https://github.com/shotori-screenshot/shotori/issues/97).

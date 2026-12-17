@@ -1,7 +1,7 @@
 # RFC 0001 · Desktop backends
 
 **Proposed.** Tracked in [#95](https://github.com/shotori-screenshot/shotori/issues/95).
-The [current capture chapter](capture.md) describes the implementation on main.
+The [capture chapter](capture.md) describes the current implementation.
 
 ## Decision under review
 

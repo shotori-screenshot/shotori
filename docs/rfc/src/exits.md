@@ -1,0 +1,50 @@
+# Clipboard, files and helpers
+
+`src/ui/overlay/exits.rs::with_crop` blocks competing actions while a crop
+job runs. The session is shared by all overlays. Closing the triggering
+output during the job must not leave another overlay permanently blocked.
+[Recognition](recognition.md) requests the original pixels. Copy and save
+normally include the user's marks.
+
+## Copy and paste
+
+A Wayland clipboard is an offer served on demand. If a short-lived editor
+wrote PNG bytes into memory and quit, a paste five seconds later would have
+no source. `src/clipboard.rs` re-executes the binary as a daemon. It serves
+image/png until replaced. The optional file URI offer gives clients that
+cannot transfer large images a private runtime file to read. Reading from
+the clipboard for a pin goes the other way and can yield text or an image.
+
+## File and notification lifetimes
+
+`model/export.rs` owns encoding and filename construction. A direct save
+already has a destination. A portal save needs a normal interactive
+window, so `save_dialog.rs` removes exclusive layer surfaces first.
+Quitting the event loop alone can strand unflushed close requests.
+Leave time for the compositor to process the teardown. Cancellation has
+no output file to advertise.
+
+`notify.rs` delegates thumbnail generation and D-Bus delivery to a child.
+For a copy the child can read PNG bytes from stdin. For a save it can read
+the saved file. A desktop without a notification service must still be
+able to save. Likewise, `tray.rs` keeps its launcher independent of the
+GUI process it starts.
+
+## External input and commands
+
+`model/input.rs::read_limited` reads at most limit + 1 bytes. With a
+four-byte limit a fifth byte distinguishes an exact fit from truncation.
+Separate configuration and image budgets prevent treating small text
+files like large pixel buffers. A packed image also needs a valid decoded
+size before allocation.
+
+`custom_action.rs` selects a file, stdin, OCR text or metadata as input
+to a configured shell command. Output policy determines whether the result
+becomes text, an image, a pin, a notification or structured instructions.
+Bound the captured pipes. A shell can fork a child that keeps the pipe
+open after the shell exits, so `platform/process.rs` provides process
+group handling for timeouts.
+
+Run `cargo test clipboard`, `cargo test model::input` and
+`cargo test custom_action`. A clipboard unit test alone cannot establish
+that an external client can paste after the editor has quit.

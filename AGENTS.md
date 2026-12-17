@@ -189,11 +189,13 @@ libxkbcommon-dev libwayland-dev`.
 
 ## Living RFCs
 
-Read the relevant [RFC book](docs/rfc/src/index.md) chapter before editing.
+Use the [RFC source index](docs/rfc/src/sources.md) to find the current
+chapter before editing. Add or move its row when a Rust path changes.
 Keep the current chapters and diagrams in sync with code in the same PR.
 Cover changed boundaries, behavior, algorithms, failure modes and tests.
 Keep proposals separate until implemented. If the explanation still holds,
-say why in the PR. Run `mdbook build docs/rfc` before handoff.
+say why in the PR. Run `python3 scripts/check-rfc.py` and
+`mdbook build docs/rfc` before handoff.
 
 ## Documentation Duties & Rules Hygiene
 
