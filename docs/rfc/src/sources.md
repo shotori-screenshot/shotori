@@ -57,7 +57,6 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/editor/src/overlay/text_edit.rs` | [Painting and editing marks](marks.md) |
 | `crates/editor/src/overlay.rs` | [Selection across displays](selection.md) |
 | `crates/fs/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
-| `crates/gpui_tray_compat/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/i18n/src/lib.rs` | [Settings, themes and input](settings.md) |
 | `crates/image_codec/src/lib.rs` | [Composing the final pixels](export.md) |
 | `crates/launcher/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
@@ -144,9 +143,13 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/settings_ui/src/theme_cards.rs` | [Settings, themes and input](settings.md) |
 | `crates/settings_ui/src/toolbar_editor/rail.rs` | [Settings, themes and input](settings.md) |
 | `crates/settings_ui/src/toolbar_editor.rs` | [Settings, themes and input](settings.md) |
+| `crates/shotori-nsh/src/bar.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/canvas.rs` | [From command to window](startup.md) |
+| `crates/shotori-nsh/src/lib.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/linux.rs` | [From command to window](startup.md) |
-| `crates/shotori-nsh/src/main.rs` | [From command to window](startup.md) |
+| `crates/shotori-nsh/src/panels.rs` | [Settings, themes and input](settings.md) |
+| `crates/shotori-nsh/src/pins.rs` | [Keeping a pin on screen](pins.md) |
+| `crates/shotori-nsh/src/scroll.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/shotori-nsh/src/windows.rs` | [From command to window](startup.md) |
 | `crates/shotori/src/bench/stitch.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/shotori/src/bench.rs` | [Building and verifying Shotori](engineering.md) |

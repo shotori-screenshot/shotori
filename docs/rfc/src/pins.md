@@ -1,5 +1,13 @@
 # Keeping a pin on screen
 
+The NSH host reads a prepared scene and records new pins in the shared
+history. Drag to move, scroll to resize and hold Ctrl while scrolling to
+change opacity. Ctrl+C copies, Ctrl+S saves and Escape closes the pin.
+The Linux board polls for additions, restore, visibility and close requests.
+Windows opens a topmost popup per process. History lists saved entries and
+supports restore and removal. The GPUI board below also implements transforms,
+ghost mode and editing that the current NSH board lacks.
+
 Pinning preserves the [crop](export.md) and its logical bounds. An image
 loaded from a file needs output geometry but does not need another screen
 capture. One scene can span multiple output-pinned surfaces. A ghost pin

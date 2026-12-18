@@ -216,7 +216,7 @@ fn suite_startup(runs: usize, json: bool) -> anyhow::Result<serde_json::Value> {
     );
     let mut rows = [
         Row::new("exec → capture done", "ms"),
-        Row::new("exec → gpui run entered", "ms"),
+        Row::new("exec → nsh run entered", "ms"),
         Row::new("exec → displays matched", "ms"),
         Row::new("window creation (wgpu init)", "ms"),
         Row::new("exec → selectable (first render)", "ms"),
@@ -230,7 +230,7 @@ fn suite_startup(runs: usize, json: bool) -> anyhow::Result<serde_json::Value> {
         let displays = grab("displays matched");
         let constructed = grab("overlay constructed");
         rows[0].push(grab("capture done").unwrap_or(f64::NAN));
-        rows[1].push(grab("gpui run entered").unwrap_or(f64::NAN));
+        rows[1].push(grab("nsh run entered").unwrap_or(f64::NAN));
         rows[2].push(displays.unwrap_or(f64::NAN));
         if let (Some(d), Some(c)) = (displays, constructed) {
             rows[3].push(c - d);
@@ -376,7 +376,7 @@ fn suite_export(runs: usize, json: bool) -> anyhow::Result<serde_json::Value> {
     Ok(rows_to_json(&rows))
 }
 
-/// One GUI process, two overlays: the 2nd skips the wgpu renderer init —
+/// One GUI process, two overlays: the 2nd reuses the native runtime —
 /// exactly what a resident process would pay per shot
 fn suite_warm_window(json: bool) -> anyhow::Result<serde_json::Value> {
     info(

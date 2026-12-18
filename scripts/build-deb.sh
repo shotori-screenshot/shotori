@@ -48,6 +48,21 @@ install -dm0755 "$PKG_ROOT/DEBIAN"
 install -Dm0755 "$BINARY" "$PKG_ROOT/usr/bin/shotori"
 install -Dm0644 "$SOURCE_ROOT/LICENSE" "$PKG_ROOT/usr/share/doc/shotori/copyright"
 
+# The release runner builds layer-shell from source. Keep that library
+# private to Shotori and leave older release backfills unchanged.
+shlibs_args=()
+if [[ -n "${SHOTORI_LAYER_ROOT:-}" ]] && patchelf --print-needed "$BINARY" | grep -Fxq libgtk4-layer-shell.so.0; then
+    libdir="$PKG_ROOT/usr/lib/shotori"
+    docdir="$PKG_ROOT/usr/share/doc/shotori"
+    install -Dm0644 "$SHOTORI_LAYER_ROOT/layer/lib/libgtk4-layer-shell.so.0" "$libdir/libgtk4-layer-shell.so.0"
+    install -m0644 "$SHOTORI_LAYER_ROOT/gtk4-layer-shell-1.3.0/LICENSE" "$docdir/gtk4-layer-shell.LICENSE"
+    install -m0644 "$SHOTORI_LAYER_ROOT/layer.tar.gz" "$docdir/gtk4-layer-shell-1.3.0.tar.gz"
+    patchelf --add-rpath /usr/lib/shotori "$PKG_ROOT/usr/bin/shotori"
+    mkdir -p "$WORK_DIR/debian"
+    echo 'libgtk4-layer-shell 0 shotori' > "$WORK_DIR/debian/shlibs.local"
+    shlibs_args=(-l"$libdir" -xshotori "$libdir/libgtk4-layer-shell.so.0")
+fi
+
 # Reuse the single source of truth for desktop entry + hicolor icons.
 DESTDIR="$PKG_ROOT" sh "$SOURCE_ROOT/scripts/install-desktop.sh" /usr
 
@@ -63,7 +78,7 @@ Source: shotori
 Package: shotori
 Architecture: ${DEB_ARCH}
 EOF
-    SHLIBS_LINE=$(cd "$WORK_DIR" && dpkg-shlibdeps -O "$PKG_ROOT/usr/bin/shotori")
+    SHLIBS_LINE=$(cd "$WORK_DIR" && dpkg-shlibdeps -O "${shlibs_args[@]}" "$PKG_ROOT/usr/bin/shotori")
     SHLIBS_DEPENDS=${SHLIBS_LINE#shlibs:Depends=}
 else
     # Fallback when dpkg-shlibdeps is unavailable (non-Debian host with dpkg-deb).

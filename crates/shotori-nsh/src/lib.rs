@@ -1,0 +1,704 @@
+//! One shared editing session. Native windows own input capture and NSH paints
+//! each view. Return the requested exit only after all native windows close.
+use annotation::ShapeKind;
+use anyhow::{Context, Result, ensure};
+use gpui_kit::{Bounds, Pixels, point, px};
+use i18n::_rust_i18n_try_translate;
+use model::{
+    session::{RasterSelection, ScreenshotSession},
+    settings::{self, ToolbarButton as Button},
+};
+use platform::capture::{Capture, DisplayTarget};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+mod bar;
+mod canvas;
+mod pins;
+mod scroll;
+pub use pins::pin;
+pub mod panels;
+pub use scroll::scroll;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(windows)]
+mod windows;
+
+pub enum Exit {
+    Image {
+        action: String,
+        output: String,
+        crop: RasterSelection,
+        annotated: bool,
+    },
+    Scroll(scroll_capture::ScrollSpec),
+}
+
+pub fn edit(frames: Vec<Arc<Capture>>, editor: ScreenshotSession) -> Result<Option<Exit>> {
+    platform::boot_mark("nsh run entered");
+    let (mut session, screens) = Session::prepare(frames, editor)?;
+    let scene = &*ui::e2e::SCENE;
+    if let Some(out) = session
+        .outputs
+        .iter()
+        .find(|out| scene.target.as_ref().is_none_or(|name| name == &out.name))
+    {
+        if let Some(bounds) = scene.selection.bounds() {
+            session.editor.begin(&out.name, bounds.origin);
+            session.editor.end(&out.name, bounds.bottom_right());
+        }
+        ui::e2e::debug_editing_scene(&mut session.editor, &out.name);
+    }
+    if settings::current().smart_region() {
+        let frames: Vec<_> = screens.iter().map(|s| s.frame.clone()).collect();
+        let (tx, rx) = std::sync::mpsc::channel();
+        session.detectors = Some(rx);
+        if let Err(err) = std::thread::Builder::new()
+            .name("shotori-regions".into())
+            .spawn(move || {
+                for f in frames {
+                    if f.width < 3 || f.height < 3 {
+                        continue;
+                    }
+                    let detector =
+                        model::regiondetect::RegionDetector::analyze(&f.rgba, f.width, f.height);
+                    if tx.send((f.output_name.clone(), detector)).is_err() {
+                        break;
+                    }
+                }
+            })
+        {
+            eprintln!("[shotori] smart regions unavailable: {err}");
+        }
+    }
+    session.paint()?;
+    let result = session.exit.clone();
+    #[cfg(target_os = "linux")]
+    linux::run(session, screens)?;
+    #[cfg(windows)]
+    windows::run(session, screens)?;
+    Ok(result.take())
+}
+
+struct Screen {
+    frame: Arc<Capture>,
+    root: nsh_core::element::Root,
+}
+struct Output {
+    scale: f32,
+    name: String,
+    tx: async_channel::Sender<canvas::Scene>,
+    bar: Option<bar::Bar>,
+}
+struct Session {
+    detectors: Option<std::sync::mpsc::Receiver<(String, model::regiondetect::RegionDetector)>>,
+    editor: ScreenshotSession,
+    outputs: Vec<Output>,
+    pressed: Option<usize>,
+    wheel: f32,
+    last_press: Option<(std::time::Instant, gpui_kit::Point<Pixels>)>,
+    exit: Rc<RefCell<Option<Exit>>>,
+    text: Option<(Bounds<Pixels>, String)>,
+    shift: bool,
+    alt: bool,
+}
+
+enum Input {
+    Wheel(f32),
+    Right,
+    Press,
+    Motion,
+    Release,
+}
+impl Session {
+    fn prepare(
+        frames: Vec<Arc<Capture>>,
+        editor: ScreenshotSession,
+    ) -> Result<(Self, Vec<Screen>)> {
+        ensure!(!frames.is_empty(), "no screens captured");
+        let mut screens = vec![];
+        let mut outputs = Vec::<Output>::new();
+        for frame in frames {
+            ensure!(
+                frame.native_name().is_some_and(|n| !n.is_empty())
+                    && !outputs.iter().any(|o| o.name == frame.output_name),
+                "missing or ambiguous output identity"
+            );
+            ensure!(
+                !frame.rgba.is_empty()
+                    && pixels::frame_matches(&frame.rgba, (frame.width, frame.height)),
+                "invalid frame for {}",
+                frame.output_name
+            );
+            let (tx, rx) = async_channel::bounded(1);
+            outputs.push(Output {
+                scale: frame.width as f32 / frame.logical_size_f32().0,
+                name: frame.output_name.clone(),
+                tx,
+                bar: None,
+            });
+            let root = canvas::root(frame.clone(), rx);
+            screens.push(Screen { frame, root });
+        }
+        Ok((
+            Self {
+                editor,
+                detectors: None,
+                outputs,
+                pressed: None,
+                wheel: 0.,
+                last_press: None,
+                exit: Rc::default(),
+                text: None,
+                shift: false,
+                alt: false,
+            },
+            screens,
+        ))
+    }
+
+    fn paint(&mut self) -> Result<()> {
+        let editor = &self.editor;
+        let a = editor.annotations();
+        // A marked selection uses exactly the same raster and scale as export.
+        // Keep the immutable background on the engine while there are no marks.
+        let marked = !a.committed().is_empty() || a.draft_shape().is_some();
+        let preview = if marked && editor.selection().is_selected() {
+            editor.crop_for_pin(&self.outputs[0].name).map(Arc::new)
+        } else {
+            None
+        };
+        // The host only paints its intersection, but the chip describes the
+        // whole export, including higher-density neighbors.
+        let export_scale = self
+            .outputs
+            .iter()
+            .filter(|o| editor.local_bounds(&o.name).is_some())
+            .map(|o| o.scale)
+            .fold(0., f32::max);
+        for out in &mut self.outputs {
+            let name = &out.name;
+            let bounds = editor
+                .local_bounds(name)
+                .or_else(|| editor.hover_bounds(name));
+            let rect = bounds
+                .map(|r| {
+                    [
+                        r.left().into(),
+                        r.top().into(),
+                        r.right().into(),
+                        r.bottom().into(),
+                    ]
+                })
+                .unwrap_or_default();
+            out.bar = if self.pressed.is_none()
+                && editor.active_on(name)
+                && editor.selection().is_selected()
+            {
+                editor
+                    .overlay_size(name)
+                    .map(|size| bar::Bar::new(rect, size, a))
+            } else {
+                None
+            };
+            let origin = editor.screen_origin(name);
+            let label = editor
+                .selection()
+                .bounds()
+                .filter(|_| editor.active_on(name))
+                .and_then(|b| {
+                    ui::hud::format_size_label(
+                        settings::current().capture().size_label,
+                        b.size,
+                        b.origin,
+                        export_scale,
+                    )
+                });
+            let scene = canvas::Scene {
+                label,
+                crosshair: editor
+                    .local_crosshair(name)
+                    .map(|p| [p.x.into(), p.y.into()]),
+                loupe: editor.local_loupe(name),
+                eraser: editor.eraser_chrome(name),
+                rect,
+                bar: out.bar.clone(),
+                preview: preview.clone(),
+                origin: [origin.x.into(), origin.y.into()],
+            };
+            out.tx
+                .force_send(scene)
+                .map_err(|_| anyhow::anyhow!("lost overlay on {name}"))?;
+        }
+        Ok(())
+    }
+
+    fn input(&mut self, index: usize, event: Input, x: f32, y: f32) -> Result<bool> {
+        if let Some(rx) = &self.detectors {
+            for (name, detector) in rx.try_iter() {
+                self.editor.set_region_detector(&name, detector);
+            }
+        }
+        let output = self.outputs.get(index).context("unknown press window")?;
+        let name = &output.name;
+        let p = point(px(x), px(y));
+        match event {
+            Input::Wheel(delta) => {
+                if self.text.is_some() {
+                    return Ok(false);
+                }
+                self.wheel = (self.wheel + delta.clamp(-1., 1.)).clamp(-32., 32.);
+                while self.wheel.abs() >= 1. {
+                    let step = self.wheel.signum();
+                    self.wheel -= step;
+                    if self.editor.annotations().edit_kind().is_some() {
+                        self.editor.edit_annotation_settings(|a| {
+                            a.step_size(step > 0.);
+                        });
+                    } else if self.editor.selection().is_selected() {
+                        self.editor.zoom_selection(step as i32);
+                    } else {
+                        self.editor.smart_step(step as i32);
+                    }
+                }
+            }
+            Input::Right => {
+                if settings::current().capture().right_click_cancel {
+                    return self.key("escape", None, false, false, false);
+                }
+                if self.text.take().is_some() {
+                    self.editor.finish_text_edit(true);
+                }
+                self.editor.finish_or_exit_annotation();
+            }
+            Input::Press => {
+                if self.text.take().is_some() {
+                    self.editor.finish_text_edit(true);
+                }
+                if let Some(id) = output.bar.as_ref().and_then(|bar| bar.hit(x, y)) {
+                    return self.act(&id);
+                }
+                let global = self.editor.to_global(name, p);
+                let now = std::time::Instant::now();
+                let double = self
+                    .last_press
+                    .replace((now, global))
+                    .is_some_and(|(then, last)| {
+                        now.duration_since(then) < std::time::Duration::from_millis(400)
+                            && f32::from(global.x - last.x).hypot(f32::from(global.y - last.y))
+                                <= 4.
+                    });
+                if double {
+                    self.last_press = None;
+                    if self.editor.straighten_at_double_click(name, p) {
+                        self.paint()?;
+                        return Ok(false);
+                    }
+                    if settings::current().capture().double_click_copy
+                        && matches!(
+                            self.editor.annotations().tool(),
+                            None | Some(ShapeKind::Select)
+                        )
+                        && self.editor.selection().is_selected()
+                        && self
+                            .editor
+                            .selection()
+                            .bounds()
+                            .is_some_and(|b| b.contains(&global))
+                        && self
+                            .editor
+                            .annotations()
+                            .interaction_hit_test(global)
+                            .is_none()
+                    {
+                        return self.act("copy");
+                    }
+                }
+                if self.editor.annotations().tool() == Some(ShapeKind::Text)
+                    && let Some(bounds) =
+                        self.editor
+                            .text_bounds(name, p, self.editor.annotations().text_size())
+                {
+                    self.text = Some((bounds, String::new()));
+                } else {
+                    self.pressed = Some(index);
+                    self.editor.pointer_down(name, p, self.alt, self.shift);
+                }
+            }
+            Input::Motion if self.pressed.is_none() => {
+                let moved = self.editor.pointer_move_with(name, p, self.shift, self.alt);
+                if !self.editor.hover_at(name, p)
+                    && !moved
+                    && !self.editor.pointer_hud_follows_pointer()
+                    && !self.editor.eraser_ring_follows_pointer()
+                {
+                    return Ok(false);
+                }
+            }
+            _ if self.pressed != Some(index) => return Ok(false),
+            Input::Motion => {
+                self.editor.pointer_move_with(name, p, self.shift, self.alt);
+            }
+            Input::Release => {
+                self.pressed = None;
+                self.editor.pointer_up_with(name, p, self.shift, self.alt);
+            }
+        }
+        self.paint()?;
+        Ok(false)
+    }
+
+    fn key(
+        &mut self,
+        key: &str,
+        ch: Option<char>,
+        ctrl: bool,
+        shift: bool,
+        alt: bool,
+    ) -> Result<bool> {
+        self.shift = shift;
+        self.alt = alt;
+        if let Some((bounds, value)) = &mut self.text {
+            match key {
+                "escape" | "enter" if !shift => {
+                    self.text = None;
+                    self.editor.finish_text_edit(key == "enter");
+                    self.editor.finish_or_exit_annotation();
+                }
+                _ => {
+                    match key {
+                        "backspace" => {
+                            value.pop();
+                        }
+                        "enter" => value.push('\n'),
+                        "v" if ctrl => {
+                            if let clipboard::ClipboardData::Text(s) = clipboard::read_clipboard()?
+                            {
+                                value.push_str(&s)
+                            }
+                        }
+                        _ => {
+                            if let Some(c) = ch.filter(|c| !c.is_control() && !ctrl && !alt) {
+                                value.push(c);
+                            }
+                        }
+                    }
+                    self.editor.preview_text(*bounds, value.clone());
+                }
+            }
+            self.paint()?;
+            return Ok(false);
+        }
+        if key == "escape" {
+            self.pressed = None;
+            if !self.editor.escape_interaction() {
+                return Ok(true);
+            }
+        } else if key == "enter" {
+            if self.editor.annotations().is_drawing_polyline() {
+                self.editor.finish_or_exit_annotation();
+            } else {
+                return self.act("copy");
+            }
+        } else {
+            let chord = format!(
+                "{}{}{}{}",
+                if ctrl { "ctrl-" } else { "" },
+                if alt { "alt-" } else { "" },
+                if shift { "shift-" } else { "" },
+                key
+            );
+            let settings = settings::current();
+            if let Some((id, _)) = settings
+                .keys()
+                .iter()
+                .find(|(_, v)| actions::normalized_chord(v).as_deref() == Some(&chord))
+            {
+                return self.act(id.strip_prefix("tool_").unwrap_or(id));
+            }
+            for action in settings.custom_actions() {
+                if action
+                    .shortcut
+                    .as_deref()
+                    .and_then(actions::normalized_chord)
+                    .as_deref()
+                    == Some(&chord)
+                {
+                    return self.act(&format!("custom:{}", action.id));
+                }
+            }
+            let step = if shift { 10. } else { 1. };
+            match key {
+                "left" | "right" | "up" | "down" if !ctrl => {
+                    let (x, y) = match key {
+                        "left" => (-step, 0.),
+                        "right" => (step, 0.),
+                        "up" => (0., -step),
+                        _ => (0., step),
+                    };
+                    self.editor.nudge(point(px(x), px(y)));
+                }
+                "[" | "]" => {
+                    use annotation::LayerOrder::*;
+                    self.editor
+                        .reorder_selected_annotations(match (key, ctrl && shift) {
+                            ("[", true) => SendToBack,
+                            ("]", true) => BringToFront,
+                            ("[", false) => SendBackward,
+                            _ => BringForward,
+                        });
+                }
+                "z" if ctrl && shift => return self.act("redo"),
+                "backspace" if ctrl && shift => return self.act("clear"),
+                "d" if ctrl => {
+                    self.editor.duplicate_selected_annotations();
+                }
+                "backspace" => {
+                    self.editor.pop_polyline_vertex();
+                }
+                "plus" | "equal" => return self.act("larger"),
+                "minus" => return self.act("smaller"),
+                _ => return Ok(false),
+            }
+        }
+        self.paint()?;
+        Ok(false)
+    }
+
+    fn scripted_action(&mut self) -> Result<bool> {
+        match ui::e2e::SCENE.action.as_deref() {
+            Some("quit") => Ok(true),
+            Some(id @ ("save" | "copy" | "ocr" | "qr" | "pin" | "scroll" | "clear")) => {
+                self.act(id)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn act(&mut self, id: &str) -> Result<bool> {
+        let editor = &mut self.editor;
+        let output = self
+            .outputs
+            .iter()
+            .find(|o| editor.active_on(&o.name))
+            .unwrap_or(&self.outputs[0])
+            .name
+            .clone();
+        match id {
+            "cancel" => return Ok(true),
+            "settings" => {
+                launcher::launch_detached("settings");
+                return Ok(true);
+            }
+            "select_screen" => {
+                editor.cycle_select_all(&output);
+            }
+            "undo" => editor.undo(),
+            "redo" => editor.redo(),
+            "clear" => editor.clear_annotations(),
+            "delete" => editor.delete_selected_annotations(),
+            "larger" | "smaller" => editor.edit_annotation_settings(|a| {
+                a.step_size(id == "larger");
+            }),
+            x if x.starts_with("color:") => {
+                let ix = x[6..].parse::<usize>()?;
+                if ix < editor.annotations().palette().len() {
+                    editor.edit_annotation_settings(|a| a.set_color(ix));
+                }
+            }
+            x if x.starts_with("expand_") || x.starts_with("shrink_") => {
+                let n = if x.starts_with("expand_") { 1 } else { -1 };
+                let (l, t, r, b) = match &x[7..] {
+                    "left" => (-n, 0, 0, 0),
+                    "right" => (0, 0, n, 0),
+                    "top" => (0, -n, 0, 0),
+                    _ => (0, 0, 0, n),
+                };
+                editor.step_selection_edges(l, t, r, b);
+            }
+            _ if !editor.selection().is_selected() => return Ok(false),
+            "scroll" => {
+                let Some(rect) = editor.scroll_region(&output) else {
+                    return Ok(false);
+                };
+                let config = settings::current();
+                self.exit
+                    .replace(Some(Exit::Scroll(scroll_capture::ScrollSpec {
+                        output,
+                        rect: Arc::new(std::sync::Mutex::new(rect)),
+                        axis: config.scroll().default_axis.to_axis(),
+                        preview: model::scroll_sheet::PreviewGeometry::new(),
+                        effects: scroll_capture::ScrollEffectsConfig::from_settings(
+                            config.scroll(),
+                        ),
+                    })));
+                return Ok(true);
+            }
+            _ if matches!(id, "copy" | "save" | "ocr" | "qr" | "pin")
+                || id.starts_with("custom:") =>
+            {
+                let crop = if matches!(id, "ocr" | "qr") {
+                    editor.original_selection(&output)
+                } else {
+                    editor.crop_for_pin(&output)
+                }
+                .context("could not crop selection")?;
+                if id == "copy" {
+                    match copy(crop.width, crop.height, &crop.rgba) {
+                        Ok(()) => return Ok(!settings::current().capture().keep_open_after_copy),
+                        Err(e) => {
+                            eprintln!("[shotori] copy: {e:#}");
+                            notification::send(
+                                &i18n::t!("notify.copy.failed.title"),
+                                &i18n::t!("notify.copy.failed.body"),
+                            );
+                            return Ok(false);
+                        }
+                    }
+                }
+                if id == "save" && save_dialog::auto_save() {
+                    return Ok(save_dialog::save_direct_and_notify(
+                        crop.width,
+                        crop.height,
+                        &crop.rgba,
+                    ) && !settings::current().capture().keep_open_after_save);
+                }
+                self.exit.replace(Some(Exit::Image {
+                    action: id.into(),
+                    output,
+                    crop,
+                    annotated: !editor.annotations().committed().is_empty(),
+                }));
+                return Ok(true);
+            }
+            _ => {
+                if let Some(kind) = bar::kind(id) {
+                    editor.toggle_annotation_tool(kind);
+                }
+            }
+        }
+        self.paint()?;
+        Ok(false)
+    }
+}
+
+pub fn copy(w: u32, h: u32, rgba: &[u8]) -> Result<()> {
+    let png = model::export::encode_clipboard_png(w, h, rgba)?;
+    clipboard::copy_image(w, h, rgba, &png)?;
+    if settings::current().export().save_on_copy
+        && let Err(error) = model::export::save_to_default_dir(w, h, rgba)
+    {
+        eprintln!("[shotori] save_on_copy: {error:#}");
+    }
+    notification::copied(&png);
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use platform::capture::OutputIdentity;
+
+    fn screen(x: i32, red: u8) -> Capture {
+        Capture {
+            output_name: format!("display-{x}"),
+            identity: OutputIdentity::Native,
+            logical_pos: (x, 0),
+            logical_size: Some((16, 16)),
+            width: 16,
+            height: 16,
+            scale: 1.,
+            rgba: [red, 20, 30, 255].repeat(256),
+            transform: pixels::Transform::Normal,
+        }
+    }
+
+    #[test]
+    fn release_on_press_window_copies_both_sides_of_negative_seam() -> Result<()> {
+        let (mut session, _screens) = prepare(vec![screen(-16, 10), screen(0, 90)])?;
+        session.input(1, Input::Press, 5., 10.)?;
+        session.input(1, Input::Motion, -4., 3.)?;
+        assert!(!session.input(0, Input::Release, 12., 3.)?);
+        session.input(1, Input::Release, -4., 3.)?;
+        let (w, h, rgba) = session.editor.crop("display-0").unwrap();
+        assert_eq!((w, h), (9, 7));
+        for row in rgba.as_chunks::<36>().0 {
+            assert_eq!(&row[..16], [10, 20, 30, 255].repeat(4));
+            assert_eq!(&row[16..], [90, 20, 30, 255].repeat(5));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fractional_crop_rounds_edges_and_ignores_clicks() -> Result<()> {
+        let mut frame = screen(0, 1);
+        frame.width = 20;
+        frame.height = 20;
+        frame.rgba = [1, 20, 30, 255].repeat(400);
+        let (mut session, _screens) = prepare(vec![frame])?;
+        session.input(0, Input::Press, 2., 2.)?;
+        assert!(!session.input(0, Input::Release, 2., 2.)?);
+        assert!(!session.editor.selection().is_selected());
+        session.input(0, Input::Press, 2., 2.)?;
+        session.input(0, Input::Release, 7., 7.)?;
+        let (w, h, _) = session.editor.crop("display-0").unwrap();
+        assert_eq!((w, h), (6, 6));
+        Ok(())
+    }
+
+    #[test]
+    fn refuse_ambiguous_targets_and_truncated_frames() {
+        assert!(prepare(vec![]).is_err());
+        assert!(prepare(vec![screen(0, 1), screen(0, 2)]).is_err());
+        let mut frame = screen(0, 1);
+        frame.identity = OutputIdentity::SessionOnly;
+        assert!(prepare(vec![frame]).is_err());
+        let mut frame = screen(0, 1);
+        frame.rgba.pop();
+        assert!(prepare(vec![frame]).is_err());
+    }
+
+    fn prepare(frames: Vec<Capture>) -> Result<(Session, Vec<Screen>)> {
+        let frames: Vec<_> = frames.into_iter().map(Arc::new).collect();
+        let editor = ScreenshotSession::new(frames.clone(), vec![]);
+        Session::prepare(frames, editor)
+    }
+
+    #[test]
+    fn selection_survives_release_and_marks_roundtrip_through_history() -> Result<()> {
+        let mut frame = screen(0, 10);
+        frame.width = 800;
+        frame.height = 600;
+        frame.logical_size = Some((800, 600));
+        frame.rgba = [10, 20, 30, 255].repeat(800 * 600);
+        let (mut s, _screens) = prepare(vec![frame])?;
+        for (event, x, y) in [
+            (Input::Press, 60., 60.),
+            (Input::Motion, 510., 330.),
+            (Input::Release, 510., 330.),
+        ] {
+            assert!(!s.input(0, event, x, y)?);
+        }
+        assert!(s.outputs[0].bar.is_some());
+        let plain = s.editor.crop("display-0").unwrap();
+        s.key("r", Some('r'), false, false, false)?;
+        assert_eq!(s.editor.annotations().tool(), Some(ShapeKind::Rectangle));
+        s.input(0, Input::Press, 90., 90.)?;
+        s.input(0, Input::Motion, 200., 200.)?;
+        s.input(0, Input::Release, 200., 200.)?;
+        let marked = s.editor.crop("display-0").unwrap();
+        assert!(plain != marked);
+        s.act("undo")?;
+        assert!(s.editor.crop("display-0").unwrap() == plain);
+        s.act("redo")?;
+        assert!(s.act("qr")?);
+        let Some(Exit::Image { crop, .. }) = s.exit.take() else {
+            panic!("no QR crop")
+        };
+        assert!(crop.rgba == plain.2);
+        assert!(s.act("pin")?);
+        let Some(Exit::Image { crop, .. }) = s.exit.take() else {
+            panic!("no pin")
+        };
+        assert!(crop.rgba == marked.2);
+        Ok(())
+    }
+}

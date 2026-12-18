@@ -1,0 +1,256 @@
+//! Keep the preview outside the sampled pixels and pass the wheel through.
+use super::*;
+use scroll_capture::{ScrollControls, ScrollEvent, ScrollSpec};
+
+pub struct Hud {
+    pub output: String,
+    #[cfg(windows)]
+    pub origin: (i32, i32),
+    #[cfg(windows)]
+    pub scale: f32,
+    pub rect: (i32, i32, i32, i32),
+    pub root: nsh_core::element::Root,
+}
+
+fn placement(r: model::session::ScrollRect, w: i32, h: i32) -> Option<(i32, i32, i32, i32)> {
+    let right = r.x + r.width + 8;
+    let bottom = r.y + r.height + 8;
+    let width = (w - right).max(r.x - 8).min(232);
+    let height = (h - bottom).max(r.y - 8).min(144);
+    if width >= 108 && h >= 128 {
+        Some((
+            if w - right >= width { right } else { 0 },
+            0,
+            width,
+            h.min(540),
+        ))
+    } else if height >= 72 && w >= 180 {
+        Some((
+            0,
+            if h - bottom >= height { bottom } else { 0 },
+            w.min(460),
+            height,
+        ))
+    } else {
+        None
+    }
+}
+
+pub struct Controller {
+    updates: async_channel::Sender<canvas::Update>,
+    label: String,
+
+    controls: ScrollControls,
+    events: async_channel::Receiver<ScrollEvent>,
+    paused: bool,
+    action: &'static str,
+    result: Option<ScrollEvent>,
+}
+
+impl Controller {
+    pub fn key(&mut self, key: &str, ctrl: bool) {
+        match (key, ctrl) {
+            ("escape", _) => self.controls.cancel(),
+            ("space", _) => {
+                self.paused = !self.paused;
+                self.controls.set_paused(self.paused);
+            }
+            ("enter", _) | ("c", true) | ("s", true) | ("p", true) => {
+                self.action = match key {
+                    "s" => "save",
+                    "p" => "pin",
+                    _ => "copy",
+                };
+                self.controls.finish();
+            }
+            _ => {}
+        }
+    }
+    pub fn done(&mut self) -> bool {
+        loop {
+            match self.events.try_recv() {
+                Ok(
+                    ev @ (ScrollEvent::Cancelled
+                    | ScrollEvent::Failed { .. }
+                    | ScrollEvent::Finished { .. }),
+                ) => {
+                    self.result = Some(ev);
+                    return true;
+                }
+                Ok(ScrollEvent::Started { width, height }) => {
+                    self.label = format!("{width} × {height}")
+                }
+                Ok(ScrollEvent::Progress { total, .. }) => self.label = format!("{total} px"),
+                Ok(ScrollEvent::Preview {
+                    width,
+                    height,
+                    rgba,
+                    ..
+                }) => {
+                    if self
+                        .updates
+                        .force_send(canvas::Update {
+                            label: self.label.clone(),
+                            image: Some((width, height, rgba)),
+                        })
+                        .is_err()
+                    {
+                        continue;
+                    }
+                }
+                Ok(_) => {}
+                Err(async_channel::TryRecvError::Empty) => return false,
+                Err(async_channel::TryRecvError::Closed) => return true,
+            }
+        }
+    }
+}
+
+pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
+    let rect = *spec.rect.lock().unwrap_or_else(|e| e.into_inner());
+    let output = desktop::capture::probe_outputs()?
+        .into_iter()
+        .map(platform::capture::DisplayGeometry::from)
+        .find(|o| o.output_name == spec.output)
+        .context("scroll display disconnected")?;
+    let origin = output.logical_pos;
+    let (tx, rx) = async_channel::bounded(1);
+    let hud = placement(
+        rect,
+        output.logical_size.0 as i32,
+        output.logical_size.1 as i32,
+    )
+    .map(|(x, y, w, h)| {
+        let (along, cross) = match spec.axis {
+            model::scroll_sheet::Axis::Vertical => (h - 44, w - 16),
+            model::scroll_sheet::Axis::Horizontal => (w - 16, h - 44),
+        };
+        spec.preview.set_box(
+            along as u32,
+            cross as u32,
+            model::scroll_sheet::PreviewGeometry::sample_width_for(
+                cross as f32,
+                output.display_scale,
+            ),
+        );
+        Hud {
+            output: spec.output.clone(),
+            #[cfg(windows)]
+            origin,
+            #[cfg(windows)]
+            scale: output.display_scale,
+            rect: (x, y, w, h),
+            root: canvas::progress(rx),
+        }
+    });
+    let config = settings::current();
+    let (controls, events, start) = scroll_capture::prepare(
+        spec,
+        model::scroll_sheet::SheetLimits {
+            max_height: config.scroll().max_length,
+            ..Default::default()
+        },
+    );
+    let controller = Rc::new(RefCell::new(Controller {
+        updates: tx,
+        label: String::new(),
+        controls,
+        events,
+        action: "copy",
+        paused: false,
+        result: None,
+    }));
+    notification::send(
+        &i18n::t!("scroll.notify.running.title"),
+        &i18n::t!("scroll.notify.running.body"),
+    );
+    #[cfg(target_os = "linux")]
+    super::linux::scroll(controller.clone(), hud, start)?;
+    #[cfg(windows)]
+    super::windows::scroll(controller.clone(), hud, start)?;
+    let mut state = controller.borrow_mut();
+    match state
+        .result
+        .take()
+        .context("scroll worker closed without a result")?
+    {
+        ScrollEvent::Finished {
+            width,
+            height,
+            rgba,
+        } => match state.action {
+            "save" => save_dialog::stash(width, height, Arc::unwrap_or_clone(rgba)),
+            "pin" => {
+                let scale = rect.width as f32 / width.max(1) as f32;
+                let bounds = Bounds::new(
+                    point(
+                        px((rect.x + origin.0) as f32),
+                        px((rect.y + origin.1) as f32),
+                    ),
+                    gpui_kit::size(px(width as f32 * scale), px(height as f32 * scale)),
+                );
+                return Ok(Some(desktop::pin::PinSpec::new(
+                    width,
+                    height,
+                    Arc::unwrap_or_clone(rgba),
+                    bounds,
+                )));
+            }
+            _ => copy(width, height, &rgba)?,
+        },
+        ScrollEvent::Failed {
+            reason,
+            partial: Some((w, h, rgba)),
+        } => {
+            copy(w, h, &rgba)?;
+            notification::send(
+                &i18n::t!("scroll.notify.stopped_early.title"),
+                &i18n::t!("scroll.notify.stopped_early.partial", reason = reason),
+            );
+        }
+        ScrollEvent::Failed { reason, .. } => {
+            notification::send(&i18n::t!("scroll.notify.failed.title"), &reason);
+            anyhow::bail!("{reason}");
+        }
+        _ => {}
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use model::session::ScrollRect;
+    #[test]
+    fn preview_never_overlaps_the_sample() {
+        for (x, y, width, height) in [
+            (0, 0, 600, 600),
+            (180, 0, 620, 600),
+            (0, 100, 800, 500),
+            (0, 0, 800, 460),
+        ] {
+            let r = ScrollRect {
+                x,
+                y,
+                width,
+                height,
+            };
+            let (l, t, w, h) = placement(r, 800, 600).unwrap();
+            assert!(l >= 0 && t >= 0 && l + w <= 800 && t + h <= 600);
+            assert!(l + w <= x || t + h <= y || l >= x + width || t >= y + height);
+        }
+        assert!(
+            placement(
+                ScrollRect {
+                    x: 0,
+                    y: 0,
+                    width: 800,
+                    height: 600
+                },
+                800,
+                600
+            )
+            .is_none()
+        );
+    }
+}

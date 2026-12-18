@@ -9,7 +9,6 @@ members = [
     "crates/desktop",
     "crates/editor",
     "crates/fs",
-    "crates/gpui_tray_compat",
     "crates/i18n",
     "crates/image_codec",
     "crates/launcher",
@@ -56,7 +55,6 @@ cli = { path = "crates/cli" }
 clipboard = { path = "crates/clipboard" }
 custom_action = { path = "crates/custom_action" }
 desktop = { path = "crates/desktop" }
-editor = { path = "crates/editor" }
 fs = { path = "crates/fs" }
 i18n = { path = "crates/i18n" }
 image_codec = { path = "crates/image_codec" }
@@ -75,7 +73,6 @@ region_detect = { path = "crates/region_detect" }
 save_dialog = { path = "crates/save_dialog" }
 scroll_capture = { path = "crates/scroll_capture" }
 settings = { path = "crates/settings" }
-settings_ui = { path = "crates/settings_ui" }
 stitch = { path = "crates/stitch" }
 system = { path = "crates/system" }
 theme = { path = "crates/theme" }
@@ -158,6 +155,3 @@ opt-level = 2
 [profile.release]
 strip = "symbols"
 
-[patch.crates-io]
-# Remove once gpui-tray accepts gpui 0.3 directly.
-gpui-pre = { path = "crates/gpui_tray_compat" }

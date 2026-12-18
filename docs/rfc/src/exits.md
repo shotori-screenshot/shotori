@@ -1,5 +1,10 @@
 # Clipboard, files and helpers
 
+The resident tray installs an NSH menu and uses explicit quit mode while
+the instance lock is held. Menu entries launch isolated commands. Interactive
+exports run in the NSH session for copy and direct save, or in
+`shotori::commands::deliver` after the windows have been removed.
+
 `crates/editor/src/overlay/exits.rs::with_crop` blocks competing actions while a crop
 job runs. The session is shared by all overlays. Closing the triggering
 output during the job must not leave another overlay permanently blocked.

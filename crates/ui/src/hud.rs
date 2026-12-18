@@ -495,7 +495,7 @@ use model::geometry::clamp_to;
 /// the inset on the inward side instead of letting the clamp drag it
 /// back over the point — inward covers the dimmed resized body, never
 /// the edge content being aligned to.
-fn loupe_frame_sized(
+pub fn loupe_frame_sized(
     focus: Point<Pixels>,
     outward: (f32, f32),
     ws: Size<Pixels>,

@@ -18,7 +18,7 @@ pin.workspace = true
 platform.workspace = true
 qr.workspace = true
 rust-i18n.workspace = true
-scroll_capture.workspace = true
+scroll_capture = { workspace = true, features = ["gpui-hud"] }
 clipboard.workspace = true
 custom_action.workspace = true
 launcher.workspace = true

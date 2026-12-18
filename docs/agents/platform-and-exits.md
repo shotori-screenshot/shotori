@@ -313,8 +313,8 @@ and owns the D-Bus request, escaping, action wait and watchdog.
 ### System Tray (`crates/tray/src/lib.rs`)
 
 - `shotori tray` acquires an OS single-instance lock, runs under
-  `QuitMode::Explicit` (zero windows), and hosts a `StatusNotifierItem`
-  icon via `gpui-tray`. On quit, allow 150 ms after closing the tray for teardown.
+  `QuitMode::Explicit` (zero windows), and installs its native menu via
+  NSH `desktop::set_tray`. The quit item calls `desktop::quit`.
 - Menu actions launch isolated `shotori gui` or `shotori settings`
   processes via `crate::launch_detached`, which spawns a lightweight
   `child.wait()` reaper thread so long-lived tray sessions never leak

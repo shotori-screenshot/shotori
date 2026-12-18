@@ -207,24 +207,18 @@ The viewport moves in both directions while the sheet extent only grows.
 
 ## Window placement and keyboard ownership
 
-`desktop::display::scroll_outputs` resolves the frame and preview from the
-same layout. If configuration, opening a window, installing pass-through
-or binding controls fails, close partial surfaces before returning the
-error to the editor. Start the worker only after a successful handoff.
+The NSH host tries a side strip, then a strip above or below the
+selection, with an eight logical pixel gap. The preview channel replaces
+old slices. A full-screen sample has no preview. GTK needs a painted
+transparent child to commit a buffer and obtain keyboard focus even here.
+An empty input region passes the wheel through. Windows uses a transparent
+keyboard popup and a separate topmost NSH preview when space permits.
 
-`crates/scroll_capture/src/scroll_bar.rs` decides where the preview can fit before opening
-the [desktop surfaces](startup.md). A panel over the selected rectangle
-would appear in later captures. Try a side strip, then another display.
-When neither fits, the frame alone takes keyboard focus and exposes its
-toolbar. With a preview, the panel takes the keyboard and the frame
-publishes its live control rectangles through `surface::restrict_input`.
-The native implementation replaces the previous region every frame so
-the old handle position stops intercepting wheel events. The frame maps first
-so the selected area remains visible during the transition.
-
-A panel offset of (43, 17) logical pixels becomes a top margin of 17 and
-a left margin of 43 on its chosen output. The platform adapter converts
-the order. The placement algorithm still owns the offset.
+Space pauses or resumes. Enter and Ctrl+C copy, Ctrl+S saves, Ctrl+P pins,
+and Escape cancels. On partial failure the host copies the partial image
+and reports the reason. The worker still supports axis changes and moving
+the region through the optional GPUI HUD. The NSH host keeps the configured
+axis and initial region. Test placement with `preview_never_overlaps_the_sample`.
 
 ## Limits and preview
 

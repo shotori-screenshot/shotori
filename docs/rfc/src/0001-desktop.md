@@ -1,5 +1,9 @@
 # RFC 0001 · Desktop backends
 
+The [NSH migration](startup.md#native-shell-capture) now uses connector
+names and Win32 device names directly. The GPUI role contract below remains
+available to the workspace editor and its tests.
+
 **Implemented on Linux for capture, display identity, GPUI desktop roles, clipboard, window discovery and repeated region capture.** Tracked in [#95](https://github.com/shotori-screenshot/shotori/issues/95).
 The [capture chapter](capture.md) describes the current implementation.
 

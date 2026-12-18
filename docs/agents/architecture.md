@@ -12,7 +12,7 @@ suite with `cargo test --workspace`.
 
 | Packages | Responsibilities |
 | --- | --- |
-| `shotori-nsh` | Native Shell capture-only executable, sharing the session and clipboard with the editor |
+| `shotori-nsh` | Native Shell editor, pins, history, preferences and scroll preview |
 | `shotori`, `cli` | Process dispatch, command execution, benchmarks and argument vocabulary |
 | `platform`, `desktop`, `wayland`, `macos` | Portable contracts, selected GPUI adapters, Win32, Wayland and macOS drivers |
 | `system`, `unix_system`, `fs` | OS selection, Windows and shared Unix services, bounded file I/O and private storage |
@@ -22,25 +22,21 @@ suite with `cargo test --workspace`.
 | `clipboard`, `notification`, `launcher` | Clipboard policy, notification delivery, child launches and external links |
 | `save_dialog`, `ocr_service`, `custom_action` | Save handoff, configured OCR and command execution |
 | `ui` | Shared widgets, HUD, text editing, toolbar assets and component palette |
-| `editor`, `pin`, `scroll_capture`, `settings_ui`, `tray` | Overlay and specialized windows, each owning its lifecycle |
-| `gpui_tray_compat` (package `gpui-pre`) | Temporary re-export of upstream GPUI for gpui-tray 0.3 |
+| `scroll_capture`, `tray` | Shared sampling worker and resident NSH menu |
+| `editor`, `pin`, `settings_ui` | GPUI implementations and widget tests outside the default application graph |
 | `vptr`, `scrollprobe` | Developer-only input and capture probes |
 
-GPUI Kit 1.0 uses upstream `gpui` 0.3 via its historically named
-`gpui-pre` feature. Keep `gpui-tray` on the same engine. Until its
-manifest accepts upstream GPUI 0.3, the workspace patches its old
-package name to a local re-export. Remove the patch and compatibility
-crate together when updating the tray dependency. Check with
-`cargo tree -i gpui` and `cargo tree -i gpui-pre`.
+The default binary still uses GPUI geometry and toolbar assets. Keep
+`scroll_capture/gpui-hud` opt-in for the workspace editor.
 
 Selected dependency paths follow. Arrows point to imported packages.
 
 ```text
-shotori → editor → scroll_capture → pin → ui → model → platform → pixels
+shotori → shotori-nsh → scroll_capture → model → platform → pixels
                  → custom_action → ocr_service → ocr → fs
                  → save_dialog → clipboard → desktop → {wayland, macos} → platform
                                → notification → desktop
-shotori → settings_ui → ui → theme → settings → actions, annotation, i18n
+shotori → shotori-nsh → ui → theme → settings → actions, annotation, i18n
 settings → fs → system → unix_system → platform
 shotori → tray → launcher → notification
 model → region_detect, stitch, image_codec
@@ -50,7 +46,7 @@ scrollprobe → wayland, platform
 `desktop` selects the native backend and enables its optional GPUI integration.
 On Windows, `desktop::win32` and `system::win32` implement the two
 contracts directly. Call `desktop::initialize()` before spawning workers
-so GDI, DWM and GPUI share the same DPI awareness.
+so GDI, DWM and NSH share the same DPI awareness.
 The model takes normalized frames and snap rectangles from `platform`.
 `scroll_capture` prepares its UI channels before opening controls, defers
 the worker until overlay teardown and feeds the sampled regions to `stitch`.
@@ -58,8 +54,9 @@ The worker snapshots the selection before each native copy. Keep locks out
 of the driver. `desktop::effects` scopes restoration to a freeze or scroll
 session. The driver supplies native changes and timing capabilities.
 The shared UI never imports the editor or the settings window.
-Import each exit directly. Keep window registration and deferred quit in
-`desktop::lifecycle`, shared by the tray, scroll controls and editor.
+Import each exit directly. NSH hosts destroy all capture windows before
+`shotori::commands::deliver` opens a new surface. The GPUI editor uses
+`desktop::lifecycle` for deferred quit.
 `save_dialog` owns pending pixels and picker policy. `ocr_service`
 combines settings and delivery with the standalone `ocr` engine.
 Keep clap types in `cli` and `shotori`. Translate tool and settings page
@@ -94,16 +91,14 @@ The editor follows this sequence.
 1. `main.rs` starts the window snapshot query before capture. The GUI and
    `commands.rs` use `capture_all_outputs_with_effects`. The `outputs`
    command and file pin placement can call `probe_outputs` independently.
-2. A single untargeted capture can start `crates/desktop/src/preview.rs` via `crates/editor/src/fast_select.rs`
-   while GPUI initializes. Both share an `Arc<Capture>`. After the first
-   event-loop pass, `crates/desktop/src/display.rs` pairs frames with GPUI displays.
-   Install the matched layout once per GPUI app. Pins consume its geometry.
-   Scroll controls look up the capture output by name even on mirrored displays.
+2. NSH matches connectors on GTK and device names on Win32. The default
+   application skips the GPUI static preview. Route gestures and commands
+   through `shotori-nsh/src/lib.rs` and paint through `canvas.rs`.
 3. `ScreenshotSession` owns global logical selection and annotations.
    `crates/model/src/session/export.rs` crops and composites the frozen frames.
    `crates/model/src/export.rs` encodes the result for the chosen exit.
 
-Keep role policy and the open sequence in `desktop::surface`. The native
+The retained GPUI implementation keeps its open sequence in `desktop::surface`. The native
 driver maps a `SurfaceSpec` to window primitives in `crates/wayland/src/surface.rs`
 or `crates/desktop/src/win32/surface.rs`.
 The views own hit geometry and apply incoming requests. Keep the pin protocol
@@ -136,7 +131,7 @@ entry points rather than one monolithic background daemon:
 | `shotori full \| ocr \| qr \| outputs` | `clap` → `commands.rs` | Non-interactive CLI pipelines (capture/decode/stdout/file/clipboard) that exit on completion. |
 | `shotori pin` (or Pin exit) | `clap` / in-process transition | Keeps layer-shell pin surfaces alive across outputs (`crates/pin/src/`) until the last pin closes; also dispatches `--clipboard`, `--restore`, `--unlock`, `--toggle-hide`, `--close-all`, and the regular-toplevel `shotori pin --history` manager (`crates/pin/src/pin_history.rs`). |
 | `shotori settings` | `clap` or `launch_detached("settings")` | **Regular Wayland toplevel** (`crates/settings_ui/src/`). Writes every toggle/edit straight through to `settings.toml` / `theme.toml`; the next capture session picks changes up. |
-| `shotori tray` | `clap` → `tray.rs` | Resident `StatusNotifierItem` process (`gpui-tray`). Spawns fresh `shotori` child sessions via `launch_detached` and reaps them on a helper thread to prevent zombies. |
+| `shotori tray` | `clap` → `tray.rs` | Resident NSH tray application. Spawns fresh `shotori` child sessions via `launch_detached` and reaps them on a helper thread to prevent zombies. |
 | `shotori --notify ...` | `argv[1]` pre-`clap` in `main.rs` | Re-exec'd child owning D-Bus notification lifetime + action callbacks ("View image", "Open text") after the parent overlay exits. Calls `i18n::set(settings::load_language(false))`. |
 | `shotori --file-dialog ...` | `argv[1]` pre-`clap` in `main.rs` | Path-only picker with the parent locale and a two-minute deadline. Only the parent writes user files. |
 | `shotori --clipboard-daemon ...` | `argv[1]` pre-`clap` in `main.rs` (Linux) | Re-exec'd Wayland clipboard seat owner (`wlr-data-control`) that serves paste requests until another client replaces the selection. |

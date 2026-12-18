@@ -70,9 +70,14 @@ impl ScreenshotSession {
         self.crop_impl(output, true)
     }
 
+    /// Recognition needs original pixels even after the user draws over them.
+    pub fn original_selection(&self, output: &str) -> Option<RasterSelection> {
+        self.crop_impl(output, false)
+    }
+
     /// Export without annotations — also the `full` subcommand's path.
     pub fn crop_original(&self, output: &str) -> Option<(u32, u32, Vec<u8>)> {
-        self.crop_impl(output, false)
+        self.original_selection(output)
             .map(|r| (r.width, r.height, r.rgba))
     }
 

@@ -1,5 +1,12 @@
 # Testing, Verification & Debug Backdoors
 
+Run `cargo test -p shotori-nsh` for native session behavior. Use a private
+Sway session for actual GTK surfaces and the Windows desktop for taskbar
+coverage. GPUI widget tests exercise the retained packages. Scripted
+selection and editing scenes live in `ui::e2e`. Native timed actions cover
+quit, save, copy, pin, OCR, QR, clear and scroll. GPUI-only multi-step
+gesture scripts require manual input or vptr on NSH.
+
 Compilation alone never proves correctness in a Wayland/GPU application.
 Match the verification tier to what your change touches.
 

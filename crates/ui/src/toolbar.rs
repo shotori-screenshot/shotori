@@ -336,7 +336,7 @@ pub struct SizeSlider {
 }
 
 mod buttons;
-pub use buttons::{BUTTONS, ButtonMeta, meta_for};
+pub use buttons::{BUTTONS, ButtonIcon, ButtonMeta, meta_for};
 use buttons::{action_for, selected_state};
 
 /// Row one for either the selection toolbar (`row`) or an annotating pin (`pin_tool_row`).

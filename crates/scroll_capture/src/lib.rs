@@ -245,7 +245,7 @@ fn user_message(error: &StartupError) -> String {
 
 /// Set up the UI channels immediately. Start sampling only after the
 /// editor has requested teardown of every frozen overlay.
-pub(crate) fn prepare(
+pub fn prepare(
     spec: ScrollSpec,
     options: SheetLimits,
 ) -> (
@@ -332,4 +332,5 @@ fn prepare_with<S: Sampler + 'static>(
     (ScrollControls { tx: cmd_tx }, ev_rx, start)
 }
 
+#[cfg(feature = "gpui-hud")]
 pub mod scroll_bar;

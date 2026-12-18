@@ -8,11 +8,12 @@ driver. The image engines can run without GPUI. For example, run
 `cargo test -p ocr` or `cargo test -p region_detect`. Use `cargo test --workspace`
 to cover all members.
 
-The separate [Native Shell capture binary](startup.md#native-shell-capture)
-builds with `cargo build --locked -p shotori-nsh`. On Linux this adds GTK
-4.14+ and gtk4-layer-shell 1.x development files to the workspace checks.
-CI builds the latter from a pinned source archive. The default package
-continues to build without either library.
+The [Native Shell host](startup.md#native-shell-capture) builds with
+`cargo build --locked -p shotori`. Linux requires GTK 4.14+ and
+gtk4-layer-shell 1.x. CI and release builds use a pinned source archive.
+The Debian release packages the library privately. The standalone tarball
+requires it on the target system. On Windows verify the linked MSVC build
+and taskbar coverage in addition to any GNU cross-check.
 
 ## Choose a test that can see the failure
 

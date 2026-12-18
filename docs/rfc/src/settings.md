@@ -1,5 +1,13 @@
 # Settings, themes and input
 
+The NSH preferences window provides switches for common flags and a TOML editor for every section. Opening it expands
+defaults in a temporary directory. Saving validates all sections and
+the theme, checks both originals for concurrent edits, then replaces the
+settings file and saves a changed theme separately. A failed theme write
+can follow a successful settings write. Test with
+`defaults_round_trip_and_stale_writes_fail`. The individual GPUI controls
+described below remain in the `settings_ui` workspace package.
+
 Suppose a user changes the copy shortcut while an existing capture still
 holds the old keymap. The settings window writes the edit to disk. The
 next capture reads the new value. No running gesture changes meaning.
