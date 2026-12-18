@@ -1,19 +1,20 @@
 //! A pin can join an existing scene or elect the current process as owner.
 //! Only the scene can acknowledge a request after applying it.
 use async_channel::Receiver;
+use gpui_kit::{Bounds, Pixels};
 
-pub struct PinSpec<B> {
+pub struct PinSpec {
     pub w: u32,
     pub h: u32,
     pub rgba: Vec<u8>,
-    pub rect: B,
+    pub rect: Bounds<Pixels>,
     pub opacity: Option<u8>,
     pub history_id: Option<String>,
     pub label: Option<String>,
 }
 
-impl<B> PinSpec<B> {
-    pub fn new(w: u32, h: u32, rgba: Vec<u8>, rect: B) -> Self {
+impl PinSpec {
+    pub fn new(w: u32, h: u32, rgba: Vec<u8>, rect: Bounds<Pixels>) -> Self {
         Self {
             w,
             h,
@@ -34,23 +35,23 @@ pub enum ControlCommand {
     RestoreLast,
 }
 
-type Listen<B> = Box<dyn FnOnce() -> anyhow::Result<Receiver<Request<B>>> + Send>;
+type Listen = Box<dyn FnOnce() -> anyhow::Result<Receiver<Request>> + Send>;
 
-pub enum Prepared<B> {
-    Local(PinSpec<B>),
+pub enum Prepared {
+    Local(PinSpec),
     Forwarded,
-    Owner(PinSpec<B>, Listen<B>),
+    Owner(PinSpec, Listen),
 }
 
-pub struct Scene<B> {
-    pub spec: PinSpec<B>,
-    pub requests: Option<Receiver<Request<B>>>,
+pub struct Scene {
+    pub spec: PinSpec,
+    pub requests: Option<Receiver<Request>>,
 }
 
-impl<B> Prepared<B> {
+impl Prepared {
     /// Start listening only after GPUI initializes. Local-only platforms
     /// can still open a board without a resident command channel.
-    pub fn into_scene(self) -> anyhow::Result<Option<Scene<B>>> {
+    pub fn into_scene(self) -> anyhow::Result<Option<Scene>> {
         match self {
             Self::Forwarded => Ok(None),
             Self::Local(spec) => Ok(Some(Scene {
@@ -65,13 +66,13 @@ impl<B> Prepared<B> {
     }
 }
 
-pub enum Incoming<B> {
-    Add(PinSpec<B>),
+pub enum Incoming {
+    Add(PinSpec),
     Control(ControlCommand),
 }
 
-pub struct Request<B> {
-    pub incoming: Incoming<B>,
+pub struct Request {
+    pub incoming: Incoming,
     pub reply: std::sync::mpsc::Sender<Result<(), String>>,
 }
 
@@ -81,9 +82,9 @@ mod tests {
 
     #[test]
     fn local_scene_needs_no_transport_and_forwarding_needs_no_window() {
-        let frame = PinSpec::new(1, 1, vec![0; 4], ());
+        let frame = PinSpec::new(1, 1, vec![0; 4], Bounds::default());
         let local = Prepared::Local(frame).into_scene().unwrap().unwrap();
         assert!(local.requests.is_none());
-        assert!(Prepared::<()>::Forwarded.into_scene().unwrap().is_none());
+        assert!(Prepared::Forwarded.into_scene().unwrap().is_none());
     }
 }

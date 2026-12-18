@@ -4,10 +4,10 @@ use crate::{
     capture::{Capture, DesktopBackend},
     clipboard::{ClipboardBackend, ClipboardData},
     diagnostics::Session,
-    pin::{ControlCommand, PinSpec, Prepared},
+    ipc::{Channel, Stream},
     preview::Input,
-    scroll::{FrameSource, RegionRequest, StartupError},
-    surface::SurfaceRole,
+    scroll::{FrameSource, ScrollRect, StartupError},
+    surface::SurfaceSpec,
     windowsnap::CompositorSnapshot,
 };
 use std::{
@@ -19,18 +19,27 @@ use std::{
 
 pub type Decoder = fn(&[u8]) -> anyhow::Result<ClipboardData>;
 pub type Producer<P, K> = fn(
+    SurfaceSpec<P>,
     Arc<Capture>,
     [u8; 4],
     async_channel::Sender<Input<P, K>>,
     Arc<AtomicBool>,
 ) -> anyhow::Result<()>;
-pub type Converter = fn(&[u8], i32, i32, bool) -> Vec<u8>;
+#[derive(Default, Clone, Copy, Debug)]
+pub struct DesktopCapabilities {
+    pub custom_window_controls: bool,
+    pub floating_covers_dialogs: bool,
+    pub close_delay: Duration,
+    pub overlay_settle: Duration,
+    pub effects_settle: Duration,
+}
 
 pub trait ScrollBackend {
     /// Called on the sampling worker. The source need never be Send.
     fn open_region(
         &self,
-        request: RegionRequest,
+        output: String,
+        rect: ScrollRect,
     ) -> Result<impl FrameSource + 'static, StartupError>;
 }
 
@@ -39,40 +48,29 @@ pub trait SurfaceBackend {
     type Bounds;
     type Window;
     type Options;
-    type Key;
-
     fn configure(
         &self,
-        role: SurfaceRole<Self::Point>,
+        spec: SurfaceSpec<Self::Point>,
         options: &mut Self::Options,
     ) -> anyhow::Result<()>;
+    /// Called with a live native window before GPUI draws its first frame.
+    /// The shared caller installs the initial pointer region afterwards.
+    fn apply(
+        &self,
+        _window: &Self::Window,
+        _spec: &SurfaceSpec<Self::Point>,
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
     /// An empty list passes every pointer event through to the desktop.
     fn restrict_input(&self, window: &Self::Window, regions: &[Self::Bounds])
     -> anyhow::Result<()>;
-    fn preview(&self) -> Option<Producer<Self::Point, Self::Key>> {
-        None
-    }
-    fn tray_hint(&self) -> Option<&'static str> {
-        None
-    }
-    fn custom_window_controls(&self) -> bool {
-        false
-    }
-    /// Topmost boards can cover the picker on some desktops.
-    fn hide_pins_for_dialog(&self) -> bool {
-        false
-    }
-    fn close_delay(&self) -> Duration {
-        Duration::ZERO
-    }
 }
 
-pub trait PinBackend: SurfaceBackend {
-    fn prepare_pin(&self, spec: PinSpec<Self::Bounds>) -> anyhow::Result<Prepared<Self::Bounds>> {
-        Ok(Prepared::Local(spec))
-    }
-    fn send_control(&self, _: ControlCommand) -> anyhow::Result<bool> {
-        Ok(false)
+pub trait PreviewBackend: SurfaceBackend {
+    type Key;
+    fn preview(&self) -> Option<Producer<Self::Point, Self::Key>> {
+        None
     }
 }
 
@@ -93,8 +91,19 @@ pub trait NotificationBackend {
 /// Implement the required capabilities on the same native driver. Early
 /// preview, cross-process pins, helpers and window discovery are optional.
 pub trait Platform:
-    DesktopBackend + ScrollBackend + PinBackend + NotificationBackend + Sync
+    DesktopBackend + ScrollBackend + PreviewBackend + NotificationBackend + Sync
 {
+    /// Connect without claiming ownership. None means no owner or local-only.
+    fn connect(&self, _name: &str, _timeout: Duration) -> anyhow::Result<Option<Box<dyn Stream>>> {
+        Ok(None)
+    }
+    /// Elect exactly one listener, or join the existing owner.
+    fn connect_or_bind(&self, _name: &str, _timeout: Duration) -> anyhow::Result<Channel> {
+        Ok(Channel::LocalOnly)
+    }
+    fn tray_hint(&self) -> Option<&'static str> {
+        None
+    }
     fn session(&self) -> Session;
     fn clipboard(&self, decode: Decoder) -> impl ClipboardBackend;
     fn clipboard_helper(&self, _: Option<&OsStr>) -> Option<anyhow::Result<()>> {
@@ -106,8 +115,10 @@ pub trait Platform:
     fn effects_provider(&self) -> Option<&'static str> {
         None
     }
-    /// Optional native conversion benchmark.
-    fn xrgb_converter(&self) -> Option<Converter> {
+    fn capabilities(&self) -> DesktopCapabilities {
+        DesktopCapabilities::default()
+    }
+    fn auto_effects(&self, _: &crate::effects::EffectsScope) -> Option<crate::effects::Restore> {
         None
     }
 }

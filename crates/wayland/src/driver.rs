@@ -1,14 +1,17 @@
 //! The only native bindings the GPUI application needs to select.
 use crate::{
-    capture::Wayland, clipboard, diagnostics, effects, pin, preview, scroll, surface, windowsnap,
+    capture::Wayland, clipboard, diagnostics, effects, ipc, preview, scroll, surface, windowsnap,
 };
 use gpui_kit::{Bounds, Keystroke, Pixels, Point, Window, WindowOptions};
 use platform::{
     clipboard::ClipboardBackend,
-    driver::{Converter, Decoder, PinBackend, Platform, Producer, ScrollBackend, SurfaceBackend},
-    pin::{ControlCommand, PinSpec, Prepared},
-    scroll::{FrameSource, RegionRequest, StartupError},
-    surface::SurfaceRole,
+    driver::{
+        Decoder, DesktopCapabilities, Platform, PreviewBackend, Producer, ScrollBackend,
+        SurfaceBackend,
+    },
+    ipc::{Channel, Stream},
+    scroll::{FrameSource, ScrollRect, StartupError},
+    surface::SurfaceSpec,
     windowsnap::CompositorSnapshot,
 };
 use std::{
@@ -17,6 +20,17 @@ use std::{
 };
 
 impl Platform for Wayland {
+    fn connect(&self, name: &str, timeout: Duration) -> anyhow::Result<Option<Box<dyn Stream>>> {
+        ipc::connect_at(&ipc::endpoint(name)?, timeout)
+    }
+    fn connect_or_bind(&self, name: &str, timeout: Duration) -> anyhow::Result<Channel> {
+        ipc::bind_or_join_at(&ipc::endpoint(name)?, timeout)
+    }
+    fn tray_hint(&self) -> Option<&'static str> {
+        Some(
+            "A StatusNotifierItem host is required (waybar, KDE Plasma, or a GNOME appindicator extension)",
+        )
+    }
     fn session(&self) -> diagnostics::Session {
         diagnostics::session()
     }
@@ -32,17 +46,32 @@ impl Platform for Wayland {
     fn effects_provider(&self) -> Option<&'static str> {
         effects::detected_builtin_compositor()
     }
-    fn xrgb_converter(&self) -> Option<Converter> {
-        Some(crate::capture::convert_xrgb)
+    fn capabilities(&self) -> DesktopCapabilities {
+        DesktopCapabilities {
+            custom_window_controls: true,
+            floating_covers_dialogs: true,
+            // GPUI may quit before wl_surface.destroy reaches the compositor.
+            close_delay: Duration::from_millis(150),
+            // Leave time for the editor to unmap before seeding a live capture.
+            overlay_settle: Duration::from_millis(400),
+            effects_settle: effects::EFFECTS_SETTLE_DELAY,
+        }
+    }
+    fn auto_effects(
+        &self,
+        scope: &platform::effects::EffectsScope,
+    ) -> Option<platform::effects::Restore> {
+        effects::enter_auto(scope)
     }
 }
 
 impl ScrollBackend for Wayland {
     fn open_region(
         &self,
-        request: RegionRequest,
+        output: String,
+        rect: ScrollRect,
     ) -> Result<impl FrameSource + 'static, StartupError> {
-        scroll::open(&request)
+        scroll::open(&output, rect)
     }
 }
 
@@ -51,46 +80,23 @@ impl SurfaceBackend for Wayland {
     type Options = WindowOptions;
     type Point = Point<Pixels>;
     type Bounds = Bounds<Pixels>;
-    type Key = Keystroke;
 
     fn configure(
         &self,
-        role: SurfaceRole<Self::Point>,
+        spec: SurfaceSpec<Self::Point>,
         options: &mut WindowOptions,
     ) -> anyhow::Result<()> {
-        options.kind = surface::native_kind(role);
+        options.kind = surface::native_kind(spec);
         Ok(())
     }
     fn restrict_input(&self, window: &Window, regions: &[Self::Bounds]) -> anyhow::Result<()> {
         surface::restrict_input(window, regions);
         Ok(())
     }
+}
+impl PreviewBackend for Wayland {
+    type Key = Keystroke;
     fn preview(&self) -> Option<Producer<Self::Point, Self::Key>> {
         Some(preview::show)
-    }
-    fn tray_hint(&self) -> Option<&'static str> {
-        Some(
-            "A StatusNotifierItem host is required (waybar, KDE Plasma, or a GNOME appindicator extension)",
-        )
-    }
-    fn custom_window_controls(&self) -> bool {
-        true
-    }
-    fn hide_pins_for_dialog(&self) -> bool {
-        // Top-layer pins can cover regular portal windows.
-        true
-    }
-    fn close_delay(&self) -> Duration {
-        // GPUI may quit before wl_surface.destroy reaches the compositor.
-        Duration::from_millis(150)
-    }
-}
-
-impl PinBackend for Wayland {
-    fn prepare_pin(&self, spec: PinSpec<Self::Bounds>) -> anyhow::Result<Prepared<Self::Bounds>> {
-        pin::prepare(spec)
-    }
-    fn send_control(&self, cmd: ControlCommand) -> anyhow::Result<bool> {
-        pin::send_control(cmd)
     }
 }

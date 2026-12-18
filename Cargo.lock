@@ -1558,6 +1558,8 @@ dependencies = [
  "gpui-kit",
  "pixels",
  "platform",
+ "system",
+ "tempfile",
  "uuid",
  "wayland",
 ]
@@ -7757,8 +7759,10 @@ dependencies = [
 name = "system"
 version = "0.20.1"
 dependencies = [
+ "anyhow",
  "linux",
  "platform",
+ "tempfile",
 ]
 
 [[package]]

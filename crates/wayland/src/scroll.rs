@@ -1,11 +1,10 @@
 //! Wayland `zwlr-screencopy` plumbing for long-screenshot region capture.
 //!
 //! Connects a dedicated Wayland queue for the scroll thread, validates
-//! output orientation and bounds, and keeps the effects guard alive until
-//! the shared session releases its frame source.
+//! output orientation and bounds, and samples the supplied rectangle.
 
 use std::os::fd::AsFd;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context as _, anyhow, bail};
 use wayland_client::protocol::{wl_buffer, wl_output, wl_registry, wl_shm, wl_shm_pool};
@@ -17,15 +16,18 @@ use wayland_protocols_wlr::screencopy::v1::client::{
 use wl_shm::Format;
 
 use crate::capture::{convert_to_rgba, shm_bytes_per_pixel};
-use crate::effects::{EFFECTS_SETTLE_DELAY, EffectsGuard};
+
 use platform::BackendError;
-use platform::effects::{CaptureRegion, EffectsScope};
-use platform::scroll::{FrameSource, RegionFrame, RegionRequest, ScrollRect, StartupError};
+
+use platform::scroll::{FrameSource, RegionFrame, ScrollRect, StartupError};
 
 /// One screencopy frame must arrive within this.
 const FRAME_DEADLINE: Duration = Duration::from_millis(2000);
 
-pub fn open(spec: &RegionRequest) -> Result<impl FrameSource + use<>, StartupError> {
+pub fn open(
+    output: &str,
+    initial_rect: ScrollRect,
+) -> Result<impl FrameSource + use<>, StartupError> {
     let conn = Connection::connect_to_env().context("connecting to the compositor")?;
     // registry_queue_init performs its own blocking sync. Bind globals
     // during dispatch so the same deadline covers startup and geometry.
@@ -53,12 +55,12 @@ pub fn open(spec: &RegionRequest) -> Result<impl FrameSource + use<>, StartupErr
         .outputs
         .iter()
         .enumerate()
-        .filter(|(_, o)| !o.name.is_empty() && o.name == spec.output);
+        .filter(|(_, o)| !o.name.is_empty() && o.name == output);
     let (idx, _) = matches
         .next()
-        .ok_or_else(|| anyhow!("output {} not found", spec.output))?;
+        .ok_or_else(|| anyhow!("output {} not found", output))?;
     if matches.next().is_some() {
-        return Err(anyhow!("ambiguous output {}", spec.output).into());
+        return Err(anyhow!("ambiguous output {}", output).into());
     }
     let target = state.outputs[idx].clone();
     // 90°-family rotations swap the output's axes — the logical region
@@ -74,77 +76,25 @@ pub fn open(spec: &RegionRequest) -> Result<impl FrameSource + use<>, StartupErr
     ) {
         eprintln!(
             "[shotori] scroll: output {} has unsupported rotation {:?}",
-            spec.output, target.transform
+            output, target.transform
         );
         return Err(StartupError::RotatedOutput);
     }
-    let (logical_w, logical_h) = target.logical_size.ok_or_else(|| {
-        anyhow!(
-            "no logical size for {} (zxdg_output_v1 missing)",
-            spec.output
-        )
-    })?;
-    let initial_rect = *spec
-        .rect
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if initial_rect.x < 0
-        || initial_rect.y < 0
-        || initial_rect.width <= 0
-        || initial_rect.height <= 0
-        || initial_rect
-            .x
-            .checked_add(initial_rect.width)
-            .is_none_or(|x| x > logical_w)
-        || initial_rect
-            .y
-            .checked_add(initial_rect.height)
-            .is_none_or(|y| y > logical_h)
-    {
+    let (logical_w, logical_h) = target
+        .logical_size
+        .ok_or_else(|| anyhow!("no logical size for {} (zxdg_output_v1 missing)", output))?;
+    if !initial_rect.fits(logical_w, logical_h) {
         eprintln!("[shotori] scroll: selection {initial_rect:?} outside {logical_w}x{logical_h}");
         return Err(StartupError::OutsideOutput);
     }
 
-    // Temporarily disable compositor transparency/blur BEFORE the seed frame
-    // so stationary wallpaper/backdrop pixels never confuse the stitcher.
-    // The RAII guard restores immediately when the source drops on ANY path
-    // (Copy, Save, Pin, Cancel, failure, or early startup error).
-    let settle_start = Instant::now();
-    let effects_scope = EffectsScope::ScrollRegion {
-        output: spec.output.clone(),
-        rect: CaptureRegion {
-            x: initial_rect.x,
-            y: initial_rect.y,
-            width: initial_rect.width,
-            height: initial_rect.height,
-        },
-    };
-    let effects_guard = EffectsGuard::enter(&effects_scope, &spec.effects);
-
-    // The editor requested overlay teardown before starting this worker.
-    // The destroy requests still need a few loop passes
-    // to reach the compositor (same flush lag the save flow's 150 ms
-    // quit delay exists for). Capturing any earlier folds overlay chrome
-    // into the seed frame. When the effects guard ran, also leave at least
-    // 120 ms AFTER it finished so the compositor repaints opaque first.
-    let overlay_wait = Duration::from_millis(400).saturating_sub(settle_start.elapsed());
-    let effects_wait = if effects_guard.is_active() {
-        EFFECTS_SETTLE_DELAY
-    } else {
-        Duration::ZERO
-    };
-    let grace = overlay_wait.max(effects_wait);
-    if !grace.is_zero() {
-        std::thread::sleep(grace);
-    }
     Ok(WaylandCapturer {
         conn,
         queue,
         state,
         screencopy,
         output: target.output,
-        rect: spec.rect.clone(),
-        _effects_guard: effects_guard,
+        size: (logical_w, logical_h),
     })
 }
 
@@ -155,19 +105,13 @@ struct WaylandCapturer {
     state: EngineState,
     screencopy: zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
     output: wl_output::WlOutput,
-    rect: std::sync::Arc<std::sync::Mutex<ScrollRect>>,
-    _effects_guard: EffectsGuard,
+    size: (i32, i32),
 }
 
 impl FrameSource for WaylandCapturer {
-    /// Snapshot the region at request time. A drag can update the shared
-    /// coordinates while the compositor is still copying the previous frame.
-    fn capture_once(&mut self) -> anyhow::Result<RegionFrame> {
+    fn capture_region(&mut self, rect: ScrollRect) -> anyhow::Result<RegionFrame> {
+        anyhow::ensure!(rect.fits(self.size.0, self.size.1), "region outside output");
         self.state.cur = Some(FrameCapture::default());
-        let rect = *self
-            .rect
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let frame = self.screencopy.capture_output_region(
             0,
             &self.output,

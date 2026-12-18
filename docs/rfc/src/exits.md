@@ -8,6 +8,11 @@ normally include the user's marks.
 
 ## Copy and paste
 
+The shared clipboard API ranks input formats. The native reader matches
+those preferences against advertised types. For file-backed offers,
+`crates/system/src/clipboard_files.rs` creates a unique path per copy
+and prunes old copies in the private directory supplied by the backend.
+
 A Wayland clipboard is an offer served on demand. If a short-lived editor
 wrote PNG bytes into memory and quit, a paste five seconds later would have
 no source. The Linux implementation in `crates/wayland/src/clipboard.rs`
@@ -90,6 +95,10 @@ Bound the captured pipes. A shell can fork a child that keeps the pipe
 open after the shell exits, so `crates/linux/src/process.rs` provides process
 group handling for timeouts. The deadline includes pipe I/O even when
 the direct child exits successfully.
+
+Custom actions and capture hooks share `crates/system/src/process.rs`.
+It drains pipes concurrently even after the retained diagnostic prefix
+is full. The timeout covers the process group and its pipes.
 
 Run `cargo test -p fs`, `cargo test --workspace clipboard`, `cargo test -p image_codec` and
 `cargo test --workspace custom_action`. A clipboard unit test alone cannot establish

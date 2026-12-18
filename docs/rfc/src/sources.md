@@ -35,6 +35,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/desktop/src/lib.rs` | [Freezing the desktop](capture.md) |
 | `crates/desktop/src/lifecycle.rs` | [From command to window](startup.md) |
 | `crates/desktop/src/pin.rs` | [Keeping a pin on screen](pins.md) |
+| `crates/desktop/src/pin/scene.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/desktop/src/preview.rs` | [From command to window](startup.md) |
 | `crates/desktop/src/surface.rs` | [From command to window](startup.md) |
 | `crates/desktop/src/windowsnap.rs` | [Choosing a visible window](windows.md) |
@@ -90,9 +91,9 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/platform/src/diagnostics.rs` | [Choosing a visible window](windows.md) |
 | `crates/platform/src/driver.rs` | [Freezing the desktop](capture.md) |
 | `crates/platform/src/effects.rs` | [Freezing the desktop](capture.md) |
+| `crates/platform/src/ipc.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/platform/src/lib.rs` | [Freezing the desktop](capture.md) |
 | `crates/platform/src/mock.rs` | [Freezing the desktop](capture.md) |
-| `crates/platform/src/pin.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/platform/src/preview.rs` | [From command to window](startup.md) |
 | `crates/platform/src/scroll.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/platform/src/surface.rs` | [From command to window](startup.md) |
@@ -159,7 +160,10 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/stitch/src/sidebar.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/stitch/src/sticky.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/stitch/src/tests.rs` | [Stitching a scrolling page](scroll.md) |
+| `crates/system/src/clipboard_files.rs` | [Clipboard, files and helpers](exits.md) |
+| `crates/system/src/effects.rs` | [Freezing the desktop](capture.md) |
 | `crates/system/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
+| `crates/system/src/process.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/theme/src/lib.rs` | [Settings, themes and input](settings.md) |
 | `crates/theme/src/load.rs` | [Settings, themes and input](settings.md) |
 | `crates/tray/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
@@ -192,7 +196,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/wayland/src/effects.rs` | [Freezing the desktop](capture.md) |
 | `crates/wayland/src/lib.rs` | [Freezing the desktop](capture.md) |
 | `crates/wayland/src/notification.rs` | [Clipboard, files and helpers](exits.md) |
-| `crates/wayland/src/pin.rs` | [Keeping a pin on screen](pins.md) |
+| `crates/wayland/src/ipc.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/wayland/src/preview/draw.rs` | [From command to window](startup.md) |
 | `crates/wayland/src/preview/keys.rs` | [From command to window](startup.md) |
 | `crates/wayland/src/preview.rs` | [From command to window](startup.md) |

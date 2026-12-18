@@ -13,9 +13,9 @@
 
 use ::system::{ProcessBackend, System};
 use i18n::_rust_i18n_try_translate;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::PathBuf;
-use std::process::Stdio;
+
 use std::time::Duration;
 #[cfg(test)]
 use std::time::Instant;
@@ -228,58 +228,18 @@ fn run_process(action: &CustomAction, payload: &ActionPayload) -> anyhow::Result
         cmd.env("SHOTORI_TEXT_PATH", path);
     }
 
-    cmd.stdin(if stdin_bytes.is_some() {
-        Stdio::piped()
-    } else {
-        Stdio::null()
-    })
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
-
-    let mut child = System::spawn_group(&mut cmd)
-        .with_context(|| format!("spawning shell for custom action {:?}", action.id))?;
-
-    // Drain stdin, stdout, and stderr on helper threads so large payloads
-    // never deadlock on full OS pipe buffers.
-    let stdin_handle = stdin_bytes.map(|bytes| {
-        let pipe = child.stdin.take();
-        std::thread::spawn(move || {
-            let mut pipe = pipe.context("missing custom action stdin")?;
-            match pipe.write_all(&bytes) {
-                // OCR actions can consume SHOTORI_TEXT_PATH instead of stdin.
-                Err(e) if text_path_env.is_some() && e.kind() == std::io::ErrorKind::BrokenPipe => {
-                    eprintln!("[shotori] OCR action closed stdin early: {e}");
-                    Ok(())
-                }
-                result => result.context("writing custom action stdin"),
-            }
-        })
-    });
-    let stdout_handle = child
-        .stdout
-        .take()
-        .map(|pipe| std::thread::spawn(move || read_bounded(pipe, MAX_STDOUT_BYTES)));
-    let stderr_handle = child
-        .stderr
-        .take()
-        .map(|pipe| std::thread::spawn(move || read_bounded(pipe, MAX_STDERR_BYTES)));
-
+    use system::process::{Input, run};
+    let input = match stdin_bytes {
+        None => Input::None,
+        Some(bytes) if text_path_env.is_some() => Input::Optional(bytes),
+        Some(bytes) => Input::Required(bytes),
+    };
     let timeout = Duration::from_secs(u64::from(action.timeout_secs.max(1)));
-    // On timeout the group is stopped and the drain threads detach.
-    // Joining them there could block on an escaped descendant's pipe.
-    let status = System::wait_group_with_io(child, timeout, || {
-        stdin_handle.as_ref().is_none_or(|h| h.is_finished())
-            && stdout_handle.as_ref().is_none_or(|h| h.is_finished())
-            && stderr_handle.as_ref().is_none_or(|h| h.is_finished())
-    })?;
-
-    // Prefer the command's diagnostic if it rejected the input and exited.
-    let input = stdin_handle.map(join_pipe).transpose();
-    let stdout = stdout_handle
-        .context("missing custom action stdout")
-        .and_then(join_pipe);
-    let stderr = join_pipe(stderr_handle.context("missing custom action stderr")?)?;
-
+    let std::process::Output {
+        status,
+        stdout,
+        stderr,
+    } = run(&mut cmd, input, MAX_STDOUT_BYTES, MAX_STDERR_BYTES, timeout)?;
     if !status.success() {
         let stderr_text = String::from_utf8_lossy(&stderr);
         let summary = first_meaningful_line(&stderr_text);
@@ -290,31 +250,7 @@ fn run_process(action: &CustomAction, payload: &ActionPayload) -> anyhow::Result
         }
     }
 
-    input?;
-    Ok(CommandOutput { stdout: stdout? })
-}
-
-fn join_pipe<T>(handle: std::thread::JoinHandle<anyhow::Result<T>>) -> anyhow::Result<T> {
-    handle
-        .join()
-        .map_err(|_| anyhow::anyhow!("custom action pipe worker panicked"))?
-}
-
-fn read_bounded<R: Read>(mut reader: R, cap: usize) -> anyhow::Result<Vec<u8>> {
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 8192];
-    loop {
-        let n = reader.read(&mut chunk)?;
-        if n == 0 {
-            break;
-        }
-        let room = cap.saturating_sub(buf.len());
-        if room > 0 {
-            buf.extend_from_slice(&chunk[..n.min(room)]);
-        }
-        // Keep draining until EOF so the child never blocks on SIGPIPE/EAGAIN.
-    }
-    Ok(buf)
+    Ok(CommandOutput { stdout })
 }
 
 fn first_meaningful_line(stderr: &str) -> String {
@@ -562,7 +498,7 @@ mod tests {
             })
             .collect();
         for (command, reason) in [
-            ("exit 0", "writing custom action stdin"),
+            ("exit 0", "writing command stdin"),
             ("echo rejected >&2; exit 1", "rejected"),
         ] {
             let action = test_action(

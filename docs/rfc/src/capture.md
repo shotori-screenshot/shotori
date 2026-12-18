@@ -54,7 +54,9 @@ alone cannot tell us whether the user refused permission.
 
 In `crates/desktop/src/capture.rs`, `probe_outputs` asks for metadata only.
 The CLI can list outputs or place a file pin even if the compositor lacks
-screencopy. The Wayland driver in `crates/wayland/src/capture/driver.rs` holds an effects guard from `crates/wayland/src/effects.rs` across
+screencopy. `crates/desktop/src/effects.rs` passes reversible native operations from
+`crates/wayland/src/effects.rs` to the shared guard in `crates/system/src/effects.rs`.
+The guard handles custom commands and stays alive across
 the capture, waiting for repaint only when active. Returning releases it
 even if discovery fails. Capturing does its own discovery, so a previous
 list cannot silently decide which frames belong to this session.

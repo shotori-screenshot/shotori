@@ -231,9 +231,9 @@ pub fn bench_main() -> i32 {
     }
 
     // ── Capture format conversion (Linux screencopy path) ────────────
-    use platform::driver::Platform;
+
     if matches!(requested.as_str(), "all" | "convert")
-        && let Some(convert) = desktop::backend().xrgb_converter()
+        && let Some(convert) = desktop::benchmark::xrgb_converter()
     {
         let (w, h) = (3840, 2160);
         // 4K XRGB8888 buffer in memory byte order B,G,R,X (stride = w*4)

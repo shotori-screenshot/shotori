@@ -134,10 +134,10 @@ Linux can reuse those implementations.
 | Area | Porting checklist |
 | --- | --- |
 | CLI and startup | Keep the legacy `wl_output_scale` JSON key for scripts. Enable the optional preview producer only after input handoff works. |
-| Windows | Implement `SurfaceBackend`. Verify display placement, keyboard ownership and drag release across outputs. An empty input region passes all pointer events through. |
-| Pins | `PinBackend` supports local scenes by default. Acknowledge cross-process requests only after the scene applies them. Check whether pins must hide during file picking. |
+| Windows | Translate `SurfaceSpec` in `SurfaceBackend`. Verify display placement, keyboard ownership and drag release across outputs. An empty input region passes all pointer events through. |
+| Pins | The defaults for `Platform::connect` and `connect_or_bind` keep scenes local. Supply a private session stream for forwarding. Acknowledge cross-process requests only after the scene applies them. Check whether pins must hide during file picking. |
 | Exits | Supply a `ClipboardBackend` and a notification handler. Verify paste after exit, replacement, notification activation and cancellation of a late dialog. |
-| Snapping and effects | Return session metadata and optional window snapshots within the deadline. Keep reversible effects inside the driver. |
+| Snapping and effects | Return session metadata and optional window snapshots within the deadline. Supply reversible native operations to the shared effects guard. |
 | Scrolling | Implement `ScrollBackend::open_region` on the sampling worker. Pass wheel input through to the underlying application and keep the controls outside the sampled image. |
 
 CI cross-checks `platform`, `pixels`, `image_codec`, `stitch`, `region_detect`,

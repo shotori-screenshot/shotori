@@ -5,7 +5,17 @@
 use i18n::_rust_i18n_try_translate;
 use std::sync::Arc;
 
-use ::platform::scroll::{FrameSource, RegionRequest, StartupError};
+use ::platform::scroll::{FrameSource, RegionFrame, StartupError};
+
+/// Own the live selection on the sampling worker. Never hold its lock during I/O.
+trait Sampler {
+    fn capture_once(&mut self) -> anyhow::Result<RegionFrame>;
+}
+impl<F: FnMut() -> anyhow::Result<RegionFrame>> Sampler for F {
+    fn capture_once(&mut self) -> anyhow::Result<RegionFrame> {
+        self()
+    }
+}
 use async_channel::{Receiver, Sender};
 
 use model::scroll_sheet::{Axis as ScrollAxis, Phase, PreviewGeometry, SheetLimits};
@@ -247,7 +257,7 @@ pub(crate) fn prepare(
 }
 
 fn prepare_for(
-    driver: &'static (impl ::platform::driver::ScrollBackend + Sync),
+    driver: &'static impl ::platform::driver::Platform,
     spec: ScrollSpec,
     options: SheetLimits,
 ) -> (
@@ -256,17 +266,26 @@ fn prepare_for(
     impl FnOnce() + 'static,
 ) {
     prepare_with(spec, options, move |spec| {
-        driver.open_region(RegionRequest {
+        use desktop::effects::{self, EffectsScope};
+        let selection = spec.rect.clone();
+        let snapshot = move || *selection.lock().unwrap_or_else(|e| e.into_inner());
+        let rect = snapshot();
+        let mut source = driver.open_region(spec.output.clone(), rect)?;
+        let scope = EffectsScope::ScrollRegion {
             output: spec.output.clone(),
-            rect: spec.rect.clone(),
-            effects: spec.effects.to_effects_config(),
+            rect,
+        };
+        let guard = effects::enter(driver, &scope, &spec.effects.to_effects_config());
+        Ok(move || {
+            let _keep_alive = &guard;
+            source.capture_region(snapshot())
         })
     })
 }
 
 // Open and drop the source on the worker. Native connections and guards
 // never cross threads, even when the first frame cannot seed a sheet.
-fn prepare_with<S: FrameSource + 'static>(
+fn prepare_with<S: Sampler + 'static>(
     spec: ScrollSpec,
     options: SheetLimits,
     open: impl FnOnce(&ScrollSpec) -> Result<S, StartupError> + Send + 'static,

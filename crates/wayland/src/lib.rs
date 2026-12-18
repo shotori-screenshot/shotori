@@ -9,9 +9,9 @@ pub mod diagnostics;
 mod driver;
 pub mod effects;
 #[cfg(feature = "gpui")]
-mod notification;
+pub mod ipc;
 #[cfg(feature = "gpui")]
-pub mod pin;
+mod notification;
 #[cfg(feature = "gpui")]
 pub mod preview;
 pub mod scroll;

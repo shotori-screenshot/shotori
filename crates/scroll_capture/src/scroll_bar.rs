@@ -60,7 +60,7 @@
 //! mirrors the selection flow exactly: Enter/Ctrl+C finish+copy,
 //! Ctrl+S finish+save, Space pauses/resumes, Esc cancels.
 
-use desktop::surface::{DesktopWindow, SurfaceRole};
+use desktop::surface::SurfaceRole;
 use gpui_kit::assets::IconName;
 use gpui_kit::*;
 
@@ -128,7 +128,7 @@ pub async fn launch(
     // Chrome-free sessions take the keyboard here (Exclusive + focus):
     // real wheel follows the pointer, so scrolling survives.
     let frame_options = SurfaceRole::ScrollFrame { chrome_free }
-        .window_options(output.display_id, size(px(width), px(height)))?;
+        .plan(output.display_id, size(px(width), px(height)))?;
     let pin_ctx = PinContext {
         output_origin: output.bounds.origin,
         output_scale: output.scale,
@@ -136,8 +136,8 @@ pub async fn launch(
     };
 
     let frame_pin_ctx = pin_ctx.clone();
-    let frame = cx
-        .open_window(frame_options, move |window, cx| {
+    let frame = frame_options
+        .open(cx, move |window, cx| {
             let view = cx.new(|cx| {
                 FrameView::new(
                     shared_rect,
@@ -158,17 +158,6 @@ pub async fn launch(
             view
         })
         .await?;
-
-    // Check pass-through while the editor still owns the selection.
-    if let Err(error) = frame
-        .update(cx, |_, window, _| {
-            desktop::surface::restrict_input(window, &[])
-        })
-        .and_then(|r| r)
-    {
-        cx.update(|cx| exits::close_surface(frame.into(), cx));
-        return Err(error);
-    }
 
     // Chrome-free: no second window — the frame hosts the engine
     // lifecycle and the keyboard alone (strokes outside the region are
@@ -214,25 +203,26 @@ pub async fn launch(
     let panel_options = SurfaceRole::ScrollPreview {
         origin: point(px(panel_left), px(panel_top)),
     }
-    .window_options(panel_display, size(px(panel_w), px(panel_h)));
+    .plan(panel_display, size(px(panel_w), px(panel_h)));
     let panel = match panel_options {
         Ok(options) => {
-            cx.open_window(options, move |window, cx| {
-                cx.new(|cx| {
-                    PreviewPanel::new(
-                        controls,
-                        events,
-                        panel_w,
-                        panel_h,
-                        panel_scale,
-                        preview_geom,
-                        pin_ctx,
-                        window,
-                        cx,
-                    )
+            options
+                .open(cx, move |window, cx| {
+                    cx.new(|cx| {
+                        PreviewPanel::new(
+                            controls,
+                            events,
+                            panel_w,
+                            panel_h,
+                            panel_scale,
+                            preview_geom,
+                            pin_ctx,
+                            window,
+                            cx,
+                        )
+                    })
                 })
-            })
-            .await
+                .await
         }
         Err(e) => Err(e),
     };

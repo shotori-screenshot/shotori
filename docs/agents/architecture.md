@@ -50,6 +50,9 @@ scrollprobe → wayland, platform
 The model takes normalized frames and snap rectangles from `platform`.
 `scroll_capture` prepares its UI channels before opening controls, defers
 the worker until overlay teardown and feeds the sampled regions to `stitch`.
+The worker snapshots the selection before each native copy. Keep locks out
+of the driver. `desktop::effects` scopes restoration to a freeze or scroll
+session. The driver supplies native changes and timing capabilities.
 The shared UI never imports the editor or the settings window.
 Import each exit directly. Keep window registration and deferred quit in
 `desktop::lifecycle`, shared by the tray, scroll controls and editor.
@@ -96,10 +99,11 @@ The editor follows this sequence.
    `crates/model/src/session/export.rs` crops and composites the frozen frames.
    `crates/model/src/export.rs` encodes the result for the chosen exit.
 
-Keep native window kinds and pointer pass-through in `crates/wayland/src/surface.rs`,
-pin ownership in `crates/wayland/src/pin.rs`, and session metadata in
-`crates/wayland/src/diagnostics.rs`. The shared views own the geometry and apply
-incoming requests. They never open a compositor connection.
+Keep role policy and the open sequence in `desktop::surface`. The native
+driver maps a `SurfaceSpec` to window primitives in `crates/wayland/src/surface.rs`.
+The views own hit geometry and apply incoming requests. Keep the pin protocol
+in `desktop::pin`, session transport in `crates/wayland/src/ipc.rs` and
+session metadata in `crates/wayland/src/diagnostics.rs`.
 
 Follow [RFC 0001](../rfc/src/0001-desktop.md) for target selection,
 the remaining native integrations and regression tests. Use the

@@ -4,9 +4,10 @@ pub mod clipboard;
 pub mod diagnostics;
 pub mod driver;
 pub mod effects;
+pub mod ipc;
 #[cfg(any(test, feature = "test-support"))]
 pub mod mock;
-pub mod pin;
+
 pub mod preview;
 pub mod scroll;
 pub mod surface;

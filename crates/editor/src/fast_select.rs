@@ -1,9 +1,10 @@
 //! Replay early input without blocking the editor on native preview setup.
+use crate::overlay::Overlay;
 use desktop::{
     capture::Capture,
     preview::{self, Handoff, Input},
 };
-use gpui_kit::{App, Entity, Window};
+use gpui_kit::{App, Entity, ScrollDelta, ScrollEvent, Window, point, px};
 use model::session::ScreenshotSession;
 use std::sync::{Arc, atomic::Ordering};
 
@@ -22,6 +23,7 @@ trait Replay {
         self,
         output: &str,
         session: &Entity<ScreenshotSession>,
+        overlay: &Entity<Overlay>,
         window: &mut Window,
         cx: &mut App,
     );
@@ -35,13 +37,11 @@ impl Replay for Input {
                 session.hover_at(output, p);
             }
             Self::Up(p) => session.pointer_up(output, p, false),
-            Self::Scroll(step) => {
-                session.smart_step(step);
-            }
-            Self::Escape => {
-                session.escape_interaction();
-            }
-            Self::Cancel | Self::Keys(_) => {}
+            Self::SecondaryDown
+            | Self::Scroll { .. }
+            | Self::Escape
+            | Self::Closed
+            | Self::Keys(_) => {}
         }
     }
 
@@ -49,11 +49,24 @@ impl Replay for Input {
         self,
         output: &str,
         session: &Entity<ScreenshotSession>,
+        overlay: &Entity<Overlay>,
         window: &mut Window,
         cx: &mut App,
     ) {
         match self {
-            Input::Cancel => {
+            Input::SecondaryDown => overlay.update(cx, |view, cx| view.right_click(window, cx)),
+            Input::Escape => overlay.update(cx, |view, cx| view.escape(window, cx)),
+            Input::Scroll { position, pixels } => overlay.update(cx, |view, cx| {
+                view.wheel(
+                    &ScrollEvent {
+                        position,
+                        delta: ScrollDelta::Pixels(point(px(0.), px(pixels))),
+                        ..Default::default()
+                    },
+                    cx,
+                )
+            }),
+            Input::Closed => {
                 window.remove_window();
                 cx.quit();
             }
@@ -71,7 +84,13 @@ impl Replay for Input {
 }
 
 impl Preview {
-    pub fn handoff(self, session: Entity<ScreenshotSession>, window: &mut Window, cx: &mut App) {
+    pub fn handoff(
+        self,
+        session: Entity<ScreenshotSession>,
+        overlay: Entity<Overlay>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let Handoff {
             output,
             events,
@@ -84,7 +103,7 @@ impl Preview {
             let Ok(input) = events.try_recv() else {
                 break;
             };
-            input.deliver(&output, &session, window, cx);
+            input.deliver(&output, &session, &overlay, window, cx);
         }
         // The first callback can precede gpui's first buffer attach.
         window.on_next_frame(move |window, _| {
@@ -97,7 +116,7 @@ impl Preview {
             .spawn(cx, async move |cx| {
                 while let Ok(input) = events.recv().await {
                     if cx
-                        .update(|window, cx| input.deliver(&output, &session, window, cx))
+                        .update(|window, cx| input.deliver(&output, &session, &overlay, window, cx))
                         .is_err()
                     {
                         break;
@@ -139,7 +158,7 @@ mod tests {
     fn escape_during_preview_grab_ignores_late_release() {
         let mut s = session();
         Input::Down(point(px(10.), px(20.))).apply("test-output", &mut s);
-        Input::Escape.apply("test-output", &mut s);
+        assert!(s.escape_interaction());
         Input::Up(point(px(90.), px(120.))).apply("test-output", &mut s);
         assert!(s.selection().bounds().is_none());
     }

@@ -8,7 +8,7 @@
 //! keeps it away from where the user is working. It spins until the result
 //! notification lands, then the process quits.
 
-use desktop::surface::{DesktopWindow, SurfaceRole};
+use desktop::surface::SurfaceRole;
 use gpui_kit::*;
 
 use ui::theme;
@@ -127,11 +127,12 @@ pub(crate) fn open_with_label(
     cx: &mut App,
 ) -> gpui_kit::Task<Option<AnyWindowHandle>> {
     let label = label.into();
-    let options = SurfaceRole::Progress.window_options(display_id, size(px(OSD_W), px(OSD_H)));
+    let options = SurfaceRole::Progress.plan(display_id, size(px(OSD_W), px(OSD_H)));
     cx.spawn(async move |cx| {
         let opened = match options {
             Ok(options) => {
-                cx.open_window(options, move |_, cx| cx.new(|_| OcrOsd { label }))
+                options
+                    .open(cx, move |_, cx| cx.new(|_| OcrOsd { label }))
                     .await
             }
             Err(error) => Err(error),

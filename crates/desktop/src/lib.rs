@@ -20,6 +20,20 @@ pub fn backend() -> &'static impl Platform<
     }
 }
 
+pub mod benchmark {
+    pub type Converter = fn(&[u8], i32, i32, bool) -> Vec<u8>;
+    pub fn xrgb_converter() -> Option<Converter> {
+        #[cfg(target_os = "linux")]
+        {
+            Some(wayland::capture::convert_xrgb)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
+    }
+}
+
 pub mod capture;
 pub mod display;
 pub mod effects;

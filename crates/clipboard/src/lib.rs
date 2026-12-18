@@ -36,5 +36,6 @@ pub fn copy_text(text: String) -> anyhow::Result<()> {
 }
 
 pub fn read_clipboard() -> anyhow::Result<ClipboardData> {
-    backend().read()
+    use platform::clipboard::Format::*;
+    backend().read(&[Png, Webp, Jpeg, Bmp, Tiff, Text])
 }

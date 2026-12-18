@@ -567,14 +567,18 @@ pub fn run_pin(args: &PinArgs) -> i32 {
             }
         };
     }
-    if args.restore
-        && matches!(
-            pin::send_control(pin::ControlCommand::RestoreLast),
-            Ok(true)
-        )
-    {
-        eprintln!("[shotori] restored pin into active session");
-        return 0;
+    if args.restore {
+        match pin::send_control(pin::ControlCommand::RestoreLast) {
+            Ok(true) => {
+                eprintln!("[shotori] restored pin into active session");
+                return 0;
+            }
+            Ok(false) => {}
+            Err(e) => {
+                eprintln!("[shotori] pin restore failed: {e:#}");
+                return 1;
+            }
+        }
     }
 
     let (spec, layout) = match build_pin_payload(args) {

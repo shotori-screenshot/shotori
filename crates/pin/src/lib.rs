@@ -13,7 +13,7 @@ use i18n::_rust_i18n_try_translate;
 pub mod pin_history;
 use std::sync::Arc;
 
-use desktop::surface::{DesktopWindow, SurfaceRole};
+use desktop::surface::SurfaceRole;
 use gpui_kit::*;
 
 use annotation::{Annotations, Shape, ShapeKind};
@@ -584,24 +584,19 @@ async fn open_board(
     let plans = outputs
         .into_iter()
         .map(|output| {
-            let options = SurfaceRole::Pin.window_options(output.display_id, output.bounds.size)?;
+            let options = SurfaceRole::Pin.plan(output.display_id, output.bounds.size)?;
             Ok((output, options))
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
     let mut windows: Vec<AnyWindowHandle> = Vec::new();
     for (output, options) in plans {
         let st = board.clone();
-        let opened = cx
-            .open_window(options, move |window, cx| {
+        let opened = options
+            .open(cx, move |window, cx| {
                 cx.new(|cx| PinSurface::new(st, output, window, cx))
             })
             .await
-            .and_then(|handle| {
-                windows.push(handle.into());
-                handle.update(cx, |_, window, _| {
-                    desktop::surface::restrict_input(window, &[])
-                })?
-            });
+            .map(|handle| windows.push(handle.into()));
         if let Err(error) = opened {
             for handle in windows {
                 drop(handle.update(cx, |_, window, _| window.remove_window()));

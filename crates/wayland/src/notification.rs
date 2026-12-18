@@ -12,14 +12,13 @@ impl NotificationBackend for crate::capture::Wayland {
             timeout_secs,
         } = request;
         let timeout_ms = u32::from(timeout_secs) * 1000;
-        let plain_timeout_ms = timeout_ms.min(3500);
         let mut n = notify_rust::Notification::new();
         n.appname("Shotori")
             .summary(&plain_summary(summary))
             .icon(platform::APP_ID)
             .hint(notify_rust::Hint::DesktopEntry(platform::APP_ID.into()))
             .body(&escape_markup(body))
-            .timeout(notify_rust::Timeout::Milliseconds(plain_timeout_ms));
+            .timeout(notify_rust::Timeout::Milliseconds(timeout_ms));
 
         if let Some(path) = icon {
             n.icon(&path.to_string_lossy());
@@ -29,8 +28,7 @@ impl NotificationBackend for crate::capture::Wayland {
         }
 
         if let Some(label) = action {
-            n.action("default", label)
-                .timeout(notify_rust::Timeout::Milliseconds(timeout_ms));
+            n.action("default", label);
         }
         let handle = n.show()?;
         let mut activated = false;

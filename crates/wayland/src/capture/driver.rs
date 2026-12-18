@@ -19,7 +19,7 @@
 //! swap, or stay un-dimmed (issue #63).
 //!
 
-use super::{BackendError, Capture, DesktopBackend, EffectsConfig, OutputInfo, wayland};
+use super::{BackendError, Capture, DesktopBackend, OutputInfo, wayland};
 use crate::wayland_wait;
 use platform::capture::OutputIdentity;
 use uuid::Uuid;
@@ -36,19 +36,7 @@ impl DesktopBackend for Wayland {
         probe_outputs()
     }
 
-    /// Capture all outputs after temporarily applying the compositor
-    /// transparency/blur guard (`effects`) and waiting a short repaint beat when
-    /// compositor state changed. The guard drops immediately on return (both `Ok`
-    /// and `Err`) so compositor state is restored before overlays open, pins stay
-    /// alive, or a long capture starts.
-    fn freeze(&self, effects: &EffectsConfig) -> anyhow::Result<Vec<Capture>> {
-        use crate::effects::{EFFECTS_SETTLE_DELAY, EffectsGuard};
-        use platform::effects::EffectsScope;
-
-        let _guard = EffectsGuard::enter(&EffectsScope::AllOutputs, effects);
-        if _guard.is_active() {
-            std::thread::sleep(EFFECTS_SETTLE_DELAY);
-        }
+    fn freeze(&self) -> anyhow::Result<Vec<Capture>> {
         capture_all_outputs()
     }
 }
