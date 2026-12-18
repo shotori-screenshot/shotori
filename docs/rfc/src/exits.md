@@ -80,6 +80,22 @@ the saved file. A desktop without a notification service must still be
 able to save. Likewise, `tray.rs` keeps its launcher independent of the
 GUI process it starts.
 
+## Windows services
+
+The Windows clipboard receives image data through arboard (PNG and DIB)
+or Unicode text. It survives process exit without a daemon. File URI
+offers and notification activation are unavailable. The notification
+helper posts summary and body only. A native picker returns a path or
+cancellation through a channel. A timeout discards late replies.
+
+Configuration lives in the roaming application directory. Data and cache
+use local application storage. Private cache directories reject final
+reparse points and apply a protected access list. History opens reject
+reparse points on the opened handle. Custom commands run under `cmd.exe`.
+Assign the suspended process to a job before resuming it so a timeout
+can terminate descendants holding pipes. Windows CI checks native helpers,
+builds the executable and runs its version command.
+
 ## External input and commands
 
 `crates/fs/src/lib.rs::read_limited` reads at most limit + 1 bytes. With a

@@ -38,6 +38,11 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/desktop/src/pin/scene.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/desktop/src/preview.rs` | [From command to window](startup.md) |
 | `crates/desktop/src/surface.rs` | [From command to window](startup.md) |
+| `crates/desktop/src/win32.rs` | [Freezing the desktop](capture.md) |
+| `crates/desktop/src/win32/capture.rs` | [Freezing the desktop](capture.md) |
+| `crates/desktop/src/win32/surface.rs` | [From command to window](startup.md) |
+| `crates/desktop/src/win32/windowsnap.rs` | [Choosing a visible window](windows.md) |
+| `crates/desktop/src/windows_geometry.rs` | [Freezing the desktop](capture.md) |
 | `crates/desktop/src/windowsnap.rs` | [Choosing a visible window](windows.md) |
 | `crates/editor/src/e2e.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/editor/src/fast_select.rs` | [From command to window](startup.md) |
@@ -164,6 +169,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/system/src/effects.rs` | [Freezing the desktop](capture.md) |
 | `crates/system/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/system/src/process.rs` | [Clipboard, files and helpers](exits.md) |
+| `crates/system/src/win32.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/theme/src/lib.rs` | [Settings, themes and input](settings.md) |
 | `crates/theme/src/load.rs` | [Settings, themes and input](settings.md) |
 | `crates/tray/src/lib.rs` | [Clipboard, files and helpers](exits.md) |

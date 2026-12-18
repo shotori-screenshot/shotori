@@ -72,6 +72,17 @@ impl SurfaceRole {
         display_id: Option<DisplayId>,
         logical_size: Size<Pixels>,
     ) -> anyhow::Result<SurfacePlan> {
+        let mut plan = self.base_plan(display_id, logical_size)?;
+        crate::backend().configure(plan.spec, &mut plan.options)?;
+        Ok(plan)
+    }
+
+    // Synthetic GPUI IDs in policy tests are not native monitor handles.
+    fn base_plan(
+        self,
+        display_id: Option<DisplayId>,
+        logical_size: Size<Pixels>,
+    ) -> anyhow::Result<SurfacePlan> {
         use gpui_kit::{WindowBackgroundAppearance, WindowBounds, point, px};
         // Progress chips are advisory. Every interactive surface must
         // target the same display as its frozen pixels.
@@ -83,7 +94,7 @@ impl SurfaceRole {
         // niri ignores size on four-edge surfaces, Hyprland honors it.
         // Integer-scale defaults requested 960×540 for a rotated 720×1280
         // 1.5× output. Zero dimensions left Hyprland waiting for configure.
-        let mut options = WindowOptions {
+        let options = WindowOptions {
             app_id: Some(platform::APP_ID.into()),
             titlebar: None,
             window_background: WindowBackgroundAppearance::Transparent,
@@ -95,7 +106,6 @@ impl SurfaceRole {
             ))),
             ..Default::default()
         };
-        crate::backend().configure(spec, &mut options)?;
         Ok(SurfacePlan { spec, options })
     }
 }
@@ -222,7 +232,7 @@ mod tests {
     #[gpui_kit::test]
     async fn failed_native_setup_removes_the_new_window(cx: &mut gpui_kit::TestAppContext) {
         let plan = SurfaceRole::Progress
-            .plan(None, size(px(80.), px(32.)))
+            .base_plan(None, size(px(80.), px(32.)))
             .unwrap();
         let result = plan
             .open_with(
@@ -321,9 +331,12 @@ mod tests {
             let display = Some(DisplayId::new(7));
             let logical = size(px(720.), px(1280.));
             assert_eq!(
-                role.plan(None, logical).is_ok(),
+                role.base_plan(None, logical).is_ok(),
                 matches!(role, SurfaceRole::Progress)
             );
+            #[cfg(windows)]
+            let options = role.base_plan(display, logical).unwrap().options;
+            #[cfg(not(windows))]
             let options = role.plan(display, logical).unwrap().options;
             assert_eq!(options.display_id, display);
             assert_eq!(

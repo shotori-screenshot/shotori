@@ -13,8 +13,8 @@ suite with `cargo test --workspace`.
 | Packages | Responsibilities |
 | --- | --- |
 | `shotori`, `cli` | Process dispatch, command execution, benchmarks and argument vocabulary |
-| `platform`, `desktop`, `wayland` | Portable contracts, selected GPUI adapters and the Linux driver |
-| `system`, `linux`, `fs` | OS selection, Linux services, bounded file I/O and private storage |
+| `platform`, `desktop`, `wayland` | Portable contracts, selected GPUI adapters, Win32 and Wayland drivers |
+| `system`, `linux`, `fs` | OS selection, Windows and Linux services, bounded file I/O and private storage |
 | `pixels`, `image_codec`, `region_detect`, `stitch`, `qr`, `ocr` | Independently testable image and recognition engines without GPUI |
 | `actions`, `annotation`, `settings`, `i18n`, `theme` | Shortcuts, canvas tools and rasterization, settings codec, translated labels and palettes |
 | `model` | Session, placement, export and pin history |
@@ -47,6 +47,9 @@ scrollprobe → wayland, platform
 ```
 
 `desktop` selects the native backend and enables its optional GPUI integration.
+On Windows, `desktop::win32` and `system::win32` implement the two
+contracts directly. Call `desktop::initialize()` before spawning workers
+so GDI, DWM and GPUI share the same DPI awareness.
 The model takes normalized frames and snap rectangles from `platform`.
 `scroll_capture` prepares its UI channels before opening controls, defers
 the worker until overlay teardown and feeds the sampled regions to `stitch`.
@@ -77,7 +80,7 @@ must also work in CLI processes with no display connection.
   and binds the frontend types to GPUI. Keep the target dependency in
   `crates/desktop/Cargo.toml`.
 - Implement `DirectoryBackend`, `ProcessBackend` and `DialogBackend` for
-  a native type in a sibling OS crate. Re-export it as `System` in
+  a native type in an OS module or sibling OS crate. Re-export it as `System` in
   `crates/system/src/lib.rs`. The Linux crate serves any desktop driver on the same OS. Keep platform-specific
   dependencies and conditional compilation out of feature crates.
 
@@ -100,7 +103,8 @@ The editor follows this sequence.
    `crates/model/src/export.rs` encodes the result for the chosen exit.
 
 Keep role policy and the open sequence in `desktop::surface`. The native
-driver maps a `SurfaceSpec` to window primitives in `crates/wayland/src/surface.rs`.
+driver maps a `SurfaceSpec` to window primitives in `crates/wayland/src/surface.rs`
+or `crates/desktop/src/win32/surface.rs`.
 The views own hit geometry and apply incoming requests. Keep the pin protocol
 in `desktop::pin`, session transport in `crates/wayland/src/ipc.rs` and
 session metadata in `crates/wayland/src/diagnostics.rs`.

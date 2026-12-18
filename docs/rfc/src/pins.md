@@ -22,6 +22,9 @@ A ghost contributes its chip alone. The annotation bar contributes
 its own clipped rectangle. Pass these rectangles to `surface::restrict_input` as pins move. An empty
 list must make the entire surface transparent to pointer events.
 
+On Windows a board is local to one process. A separate invocation
+opens another board. Remote controls require a shared transport.
+
 ## Ownership and recovery
 
 `crates/desktop/src/pin.rs` separates the initial pixels and placement from the

@@ -60,6 +60,15 @@ focused rectangle. A failed query cannot silently widen it to the desktop.
 Run `cargo test --workspace windowsnap` to exercise the shared deadline,
 fallback order, negative origins and focus selection.
 
+## Windows discovery
+
+Win32 enumerates top-level windows in stacking order within the same
+deadline. Skip hidden, minimized, cloaked, shell and tool windows.
+DWM extended bounds exclude invisible resize margins. Fall back to
+`GetWindowRect` if the frame query fails. Convert each rectangle using
+its dominant monitor and mark the foreground window and output.
+A window spanning different DPIs therefore has approximate geometry.
+
 ## Three ways to recover visibility
 
 ### niri · Clip a partially visible tile
