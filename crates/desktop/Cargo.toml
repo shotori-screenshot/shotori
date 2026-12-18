@@ -21,3 +21,12 @@ platform = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 wayland = { workspace = true, features = ["gpui"] }
+
+[target.'cfg(windows)'.dependencies]
+arboard = "3.7"
+notify-rust = "4"
+raw-window-handle = { version = "0.6", features = ["std"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse",
+] }

@@ -51,6 +51,7 @@ fn settings_section(page: cli::SettingsPage) -> settings_ui::Section {
 }
 
 fn main() {
+    desktop::initialize();
     let boot = std::time::Instant::now();
     ::platform::boot_mark("main entry");
 

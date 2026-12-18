@@ -42,7 +42,7 @@ without its matching release. The preview draws no selection. The editor replays
 Escape and wheel input through its usual handlers. This keeps settings
 such as right-click cancellation consistent across the handoff.
 
-The real overlay uses bare layer-shell windows pinned by display ID.
+On Wayland the real overlay uses bare layer-shell windows pinned by display ID.
 A normal decorated root would paint over the frozen image and change
 the surface inset. Route actions along the focused window's path.
 `crates/actions/src/lib.rs` defines the vocabulary, while the view handling the action
@@ -57,7 +57,7 @@ before opening a multi-display board. The plan keeps the transparent GPUI
 options and display geometry together with the `SurfaceSpec` defined in
 `crates/platform/src/surface.rs`. The optional early producer gets the same spec.
 
-The driver translates placement, level and keyboard mode in
+The Wayland driver translates placement, level and keyboard mode in
 `crates/wayland/src/surface.rs`. It never switches on the name.
 `SurfacePlan::open` calls the native setup hook and installs pass-through for
 pins, scroll frames and progress chips before the first draw. Doing it after
@@ -87,6 +87,21 @@ opening a compositor window.
 Trace startup with `SHOTORI_BOOT=1` inside the private compositor described
 in [verification](engineering.md). Compare capture, preview commit, first
 overlay render and preview retirement separately.
+
+## Windows popups
+
+Windows starts the editor directly. A matched GPUI display ID supplies
+the monitor handle for a topmost, immovable popup. Full surfaces use the
+monitor rectangle including the taskbar. Progress uses the work area.
+The capture roles request focus while keyboard-disabled roles set
+`WS_EX_NOACTIVATE`. Scroll frames request capture exclusion.
+
+Clipping the native window would hide ghost pins. Instead, a window
+subclass tracks the cursor every 16 ms when controls exist. Outside
+the logical hit rectangles it enables layered mouse pass-through.
+An active grab retains input. An empty region needs no timer. Destruction
+removes the timer and stored rectangles. Fast clicks at a boundary can
+race the next sample. Validate these transitions on a Windows desktop.
 
 ## Native handoffs from capture to exit
 

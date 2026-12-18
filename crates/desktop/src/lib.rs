@@ -4,7 +4,11 @@ use gpui_kit::{Bounds, Keystroke, Pixels, Point, Window, WindowOptions};
 pub use platform::BackendError;
 use platform::driver::Platform;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+mod win32;
+#[cfg(any(windows, test))]
+mod windows_geometry;
+#[cfg(not(any(target_os = "linux", windows)))]
 compile_error!("No Shotori desktop driver selected for this target.");
 
 pub fn backend() -> &'static impl Platform<
@@ -17,6 +21,10 @@ pub fn backend() -> &'static impl Platform<
     #[cfg(target_os = "linux")]
     {
         &wayland::capture::BACKEND
+    }
+    #[cfg(windows)]
+    {
+        &win32::Windows
     }
 }
 
@@ -48,4 +56,10 @@ pub mod diagnostics {
     pub fn session() -> Session {
         super::backend().session()
     }
+}
+
+/// Set the process coordinate space before any workers or windows start.
+pub fn initialize() {
+    #[cfg(windows)]
+    win32::initialize();
 }

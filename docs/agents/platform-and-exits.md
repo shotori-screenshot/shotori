@@ -4,6 +4,22 @@ Read before modifying `crates/platform/`, `crates/wayland/`, `crates/desktop/src
 `crates/save_dialog/src/lib.rs`, `crates/ocr/src/lib.rs`, `crates/qr/src/lib.rs`, `crates/notification/src/lib.rs`, or
 `crates/tray/src/lib.rs`.
 
+## Windows
+
+Build the application with Rust 1.100 or newer on x64 Windows using MSVC,
+the C++ Build Tools and a Windows SDK with `fxc.exe`. Use
+`cargo build --locked -p shotori`. The workspace also contains Wayland
+development tools. The pinned ONNX Runtime download targets MSVC.
+A Linux debug cross-check uses placeholder GPUI shaders and cannot
+produce a working D3D11 application.
+
+Keep GDI capture and DWM discovery on the same logical layout. Match
+GPUI by padded UTF-16 device identity. Native popup placement uses the
+monitor handle, while the editor uses the logical coordinates in the
+frame. Pins are process-local. The clipboard transfers PNG/DIB or text
+to Windows and needs no resident child. Native notification actions
+and file URI clipboard offers are unavailable.
+
 ## 1. Screen Capture & Pixel Normalization (`crates/wayland/src/capture/`)
 
 ### Desktop backend contract

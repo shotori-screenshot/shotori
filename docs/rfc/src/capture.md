@@ -27,7 +27,7 @@ works even when the panels have the same resolution and scale.
 
 ## What a backend supplies
 
-`crates/desktop/src/capture.rs` selects `BACKEND` at compile time. The
+`crates/desktop/src/lib.rs` selects the native driver at compile time. The
 three operations on `DesktopBackend` have independent callers.
 
 | Operation | Result | Consumer |
@@ -49,6 +49,28 @@ A missing protocol or unavailable operation yields `BackendError::Unsupported`.
 Both survive as typed causes in `anyhow::Error`. Preserve transport errors
 and report individual frame failures at the driver. A screencopy failure
 alone cannot tell us whether the user refused permission.
+
+## Windows discovery and acquisition
+
+The Win32 driver requests per-monitor DPI awareness before starting any
+workers. Each operation enumerates monitors independently. The identity
+join above uses the DNS UUID v5 of all 32 UTF-16 device-name slots in
+big-endian order, including zero padding, matching GPUI 0.3. Monitor
+handles are only valid for the current layout.
+
+The primary monitor anchors the logical desktop. Walk shared edges from
+there, placing each neighbor once. Disconnected displays retain their
+DPI-scaled origins. Popup placement uses the physical monitor directly.
+A 1920-pixel primary at 100% and a 1920-pixel right neighbor at 150%
+meet at logical x = 1920. The neighbor spans 1280 logical units.
+
+GDI copies the displayed orientation with `BitBlt`. Deselect the bitmap
+before reading a top-down 32-bit DIB, convert BGRX to opaque RGBA and
+release both device contexts and the bitmap on every path. An incomplete
+read fails the freeze. Scroll samples convert each edge separately and
+stop if the monitor disappears, moves or changes scale or dimensions.
+Run `cargo test -p desktop windows_geometry` for identity, negative origins,
+mixed DPI and fractional edges.
 
 ## Wayland discovery and acquisition
 
