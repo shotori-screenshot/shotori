@@ -12,15 +12,19 @@ The driver implements `Platform` from `crates/platform/src/driver.rs`.
 The reference binding is `crates/wayland/src/driver.rs`. Native paths
 below are relative to `crates/wayland/src/` unless qualified.
 
-- `SurfaceBackend::configure` receives the role and mutable GPUI options.
-  Keep the display ID, focus policy and logical bounds coherent. Return
-  setup errors before opening the window. Validate empty input regions
-  during pin and scroll startup so failed handoffs keep the editor alive.
-  `restrict_input` uses window-local logical rectangles. Empty means
-  click-through. The driver also owns pin occlusion during file picking,
-  custom window controls and teardown delay.
-- `PinBackend` defaults to local scenes. `Platform::snapshot` defaults to
-  unsupported discovery. `SurfaceBackend::preview` defaults to direct
+- `SurfaceBackend::configure` translates the neutral spec into native options.
+  Preserve the display, focus and logical bounds. Never interpret a namespace
+  as a role. `apply` runs with a native window before the first frame.
+  `SurfacePlan::open` installs initial pass-through and closes the new window
+  on setup failure without running the view builder. For live updates
+  `restrict_input` takes window-local logical rectangles. Empty passes every
+  pointer event through. A driver without this capability must return an error.
+- `Platform::connect` only probes an owner. Only `connect_or_bind` may elect
+  one. Both default to local-only operation. A transport provides
+  private streams and listener ownership. The shared pin adapter owns framing,
+  validation and the acknowledgement after scene acceptance.
+- `Platform::snapshot` defaults to
+  unsupported discovery. `PreviewBackend::preview` defaults to direct
   editor startup. None of these requires a protocol stub.
 - `platform::mock::MockPlatform` is available with `test-support`. The
   mock source disconnects after the first sample. The real scroll worker
@@ -139,21 +143,24 @@ startup budget starts at dispatch, including time spent freezing outputs.
 ### Repeated region sampling
 
 - Implement `ScrollBackend::open_region`. Open and
-  release the source on the scroll worker. Keep native protocol objects
-  and any temporary effects guard alive together.
-- Snapshot the logical request before copying. Return its exact geometry
+  release the source on the scroll worker. The shared worker holds the
+  effects guard and samples the selection before each copy.
+- Validate each `FrameSource::capture_region(rect)` request against the output. Return its exact geometry
   and displayed RGBA bytes together via `platform::scroll::RegionFrame::new`.
   Never query the UI's current rectangle to interpret a completed copy.
 - `session::run` owns the initial scale and sheet limits. Keep manual
   input pass-through in the window integration. See the
   [worked example](../rfc/src/scroll.md).
 
-### Compositor Transparency & Blur Guard (`crates/wayland/src/effects.rs`)
+### Compositor Transparency & Blur Guard
+
+`crates/system/src/effects.rs` owns custom hooks, mode dispatch and restoration.
+Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
 
 - Shared by both regular screen capture (`[capture] disable_transparency = true`, scoped to `AllOutputs`) and scroll capture (`[scroll] transparency_mode` = `auto` | `custom` | `off`, default `auto`, scoped to `ScrollRegion`).
-- Held as an RAII `EffectsGuard`:
+- Scoped by `desktop::effects::enter` as an RAII `EffectsGuard`:
   - For regular screen capture (`capture_all_outputs_with_effects`), dropped immediately once `capture_all_outputs()` returns (before overlays open, pins stay alive, or long capture starts — preventing niri double-toggles or leaked opaque state).
-  - For scroll capture (`wayland::scroll::open`), kept alive until the scroll session ends (Copy, Save, Pin, Cancel, idle timeout, or failure — before a pinned result keeps the process alive or a portal dialog opens).
+  - For scroll capture (`scroll_capture::prepare_for`), kept alive until the scroll session ends (Copy, Save, Pin, Cancel, idle timeout, or failure — before a pinned result keeps the process alive or a portal dialog opens).
 - When `capture.disable_transparency = true`, `Settings::capture_effects_config()` reuses `[scroll]`'s `enter_command` / `exit_command` when `scroll.transparency_mode = "custom"`, and otherwise uses built-in `auto` detection.
 - Built-in `auto` mode only touches compositors whose prior state can be restored cleanly: **Hyprland** (`j/getoption` + `keyword` over the shared `windowsnap::hyprland::ipc_request` socket), **niri** (`ToggleWindowRuleOpacity` on visible active-workspace windows — intersecting the selection for scroll capture or across all outputs for full-screen capture — toggled back symmetrically), and **KDE KWin** (session D-Bus `org.kde.KWin /Effects` `isEffectLoaded`/`unloadEffect`/`loadEffect("blur")`).
 - `custom` mode runs user hooks via `/bin/sh -c` with a 3 s timeout; scroll-capture hooks also receive `SHOTORI_SCROLL_OUTPUT` / `SHOTORI_SCROLL_{X,Y,W,H}` env vars.
@@ -175,6 +182,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
   Clipboard and notification children use `crate::reap_child` so resident
   pin windows can collect them without blocking the UI.
 - When `[export] clipboard_file_uri = true` (opt-in, default `false`),
+  `system::clipboard_files` manages unique paths and retention.
   `copy_image` passes `--file-uri` so the daemon also writes the PNG to
   a private `0600` file under `$XDG_RUNTIME_DIR/shotori/clipboard/`
   (`0700`) and offers `text/uri-list`, allowing X11/Xwayland clients
@@ -185,7 +193,8 @@ startup budget starts at dispatch, including time spent freezing outputs.
   `File::write_all`: wlroots' Xwayland bridge passes an `O_NONBLOCK`
   pipe fd, so bare `write_all` fails with `EAGAIN` after the first
   64 KiB pipe buffer and truncates large PNG pastes.
-- `read_clipboard` reads `image/*` or UTF-8 `text/plain*` offers via
+- `clipboard` specifies the ordered format preferences.
+  `read_clipboard` reads `image/*` or UTF-8 `text/plain*` offers via
   `zwlr_data_control_device_v1` + `std::io::pipe` (capped at `128 MiB` and 10 s) to
   power `shotori pin --clipboard` and `Ctrl+V` paste-as-pin. Compare
   media types case-insensitively but echo the exact advertised string to

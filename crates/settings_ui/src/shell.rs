@@ -196,8 +196,8 @@ pub(super) fn reset_button(
 }
 
 fn window_controls(window: &Window, pill_hover: Hsla, cx: &App) -> Option<Stateful<Div>> {
-    use ::platform::driver::SurfaceBackend;
-    if !desktop::backend().custom_window_controls() {
+    use ::platform::driver::Platform;
+    if !desktop::backend().capabilities().custom_window_controls {
         return None;
     }
     let supported = window.window_controls();

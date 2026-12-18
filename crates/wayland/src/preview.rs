@@ -46,17 +46,25 @@ struct State {
     held: bool,
     events: Sender<Input>,
     keys: keys::Keys,
-    scroll: f64,
+
     cancelled: bool,
     limits: Point<Pixels>,
 }
 
 pub fn show(
+    spec: platform::surface::SurfaceSpec<Point<Pixels>>,
     c: Arc<Capture>,
     dim: [u8; 4],
     events: Sender<Input>,
     mapped: Arc<AtomicBool>,
 ) -> anyhow::Result<()> {
+    use platform::surface::{Keyboard, Level, Placement, Pointer};
+    // This single-buffer path only handles interactive full-display surfaces.
+    // Fall back to GPUI if the caller changes that contract.
+    ensure!(
+        spec.placement == Placement::FillDisplay && spec.pointer == Pointer::Interactive,
+        "unsupported preview surface"
+    );
     let (w, h) = c.logical_size.context("missing logical output geometry")?;
     ensure!(
         w > 0 && h > 0 && c.width >= w as u32 && c.height >= h as u32,
@@ -74,7 +82,7 @@ pub fn show(
         pointer: Point::default(),
         held: false,
         keys: keys::Keys::default(),
-        scroll: 0.,
+
         cancelled: false,
         limits: point(px(w as f32), px(h as f32)),
     };
@@ -95,14 +103,21 @@ pub fn show(
     let role = manager.get_layer_surface(
         &surface,
         Some(&output),
-        shell::Layer::Overlay,
-        "shotori-overlay".into(),
+        match spec.level {
+            Level::Overlay => shell::Layer::Overlay,
+            Level::Floating => shell::Layer::Top,
+        },
+        spec.name.into(),
         q,
         (),
     );
     role.set_anchor(layer::Anchor::all());
     role.set_exclusive_zone(-1);
-    role.set_keyboard_interactivity(layer::KeyboardInteractivity::Exclusive);
+    role.set_keyboard_interactivity(match spec.keyboard {
+        Keyboard::Capture => layer::KeyboardInteractivity::Exclusive,
+        Keyboard::None => layer::KeyboardInteractivity::None,
+        Keyboard::OnDemand => anyhow::bail!("preview requires layer-shell v1 keyboard modes"),
+    });
     surface.commit();
     conn.flush()?;
     draw::attach(&c, &surface, &globals, q, w, h, dim)?;
@@ -142,7 +157,7 @@ pub fn show(
         )?;
     }
     if state.cancelled {
-        state.emit(Input::Cancel);
+        state.emit(Input::Closed);
     } else {
         let keys = std::mem::take(&mut state.keys);
         match keys.strokes() {
@@ -250,11 +265,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
         _: &QueueHandle<Self>,
     ) {
         if s.keys.event(e) == Some(true) {
-            if s.held {
-                s.emit(Input::Escape);
-            } else {
-                s.cancelled = true;
-            }
+            s.emit(Input::Escape);
         }
     }
 }
@@ -316,18 +327,17 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 button: 0x111,
                 state: WEnum::Value(Pressed),
                 ..
-            } => s.cancelled = true,
+            } => s.emit(Input::SecondaryDown),
             Axis {
                 axis: WEnum::Value(wl_pointer::Axis::VerticalScroll),
                 value,
                 ..
-            } if !s.held => {
-                s.scroll += (-value * 3. / 40.).clamp(-1., 1.);
-                if s.scroll.abs() >= 1. {
-                    let step = s.scroll.signum();
-                    s.scroll -= step;
-                    s.emit(Input::Scroll(step as i32));
-                }
+            } => {
+                // Match GPUI's Wayland axis units. The editor owns notch thresholds.
+                s.emit(Input::Scroll {
+                    position: s.pointer,
+                    pixels: -value as f32 * 3.,
+                });
             }
             _ => {}
         }

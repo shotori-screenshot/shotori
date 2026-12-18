@@ -14,7 +14,7 @@
 
 use std::sync::Arc;
 
-use desktop::surface::{DesktopWindow, SurfaceRole};
+use desktop::surface::SurfaceRole;
 use gpui_kit::*;
 
 use desktop::capture::Capture;
@@ -379,11 +379,11 @@ impl Overlay {
 
     /// Use the captured output's displayed logical size, including rotation
     /// and fractional scale, even when GPUI reports different bounds.
-    pub fn window_options(
+    pub fn surface_plan(
         display_id: Option<DisplayId>,
         logical_size: Size<Pixels>,
-    ) -> anyhow::Result<WindowOptions> {
-        SurfaceRole::Overlay.window_options(display_id, logical_size)
+    ) -> anyhow::Result<desktop::surface::SurfacePlan> {
+        SurfaceRole::Overlay.plan(display_id, logical_size)
     }
 }
 

@@ -8,7 +8,7 @@ use gpui_kit::*;
 impl Overlay {
     /// Escape finishes active text editing, cancels active number-badge value
     /// editing, or exits the current canvas interaction.
-    pub(super) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.ocr_setup.is_some() {
             self.ocr_setup_cancel(window, cx);
         } else if self.text_editing.is_some() {

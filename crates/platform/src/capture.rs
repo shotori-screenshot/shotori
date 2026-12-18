@@ -1,7 +1,6 @@
 //! Normalized desktop frames and display discovery. The selected backend
 //! owns native acquisition, orientation and display identity.
 
-use crate::effects::EffectsConfig;
 use std::borrow::Borrow;
 use uuid::Uuid;
 
@@ -44,7 +43,7 @@ pub trait DesktopBackend {
 
     /// Return successful outputs in global logical coordinates. Normalize
     /// row order, rotation and channel layout before returning ownership.
-    fn freeze(&self, effects: &EffectsConfig) -> anyhow::Result<Vec<Capture>>;
+    fn freeze(&self) -> anyhow::Result<Vec<Capture>>;
 
     /// Identity in GPUI's namespace. Never guess from desktop positions.
     fn display_uuid(&self, name: &str) -> Option<Uuid>;
@@ -207,11 +206,8 @@ impl Capture {
 }
 
 /// Validate frame metadata without scanning or copying pixel buffers.
-pub fn capture_with(
-    backend: &dyn DesktopBackend,
-    effects: &EffectsConfig,
-) -> anyhow::Result<Vec<Capture>> {
-    let frames = backend.freeze(effects)?;
+pub fn capture_with(backend: &dyn DesktopBackend) -> anyhow::Result<Vec<Capture>> {
+    let frames = backend.freeze()?;
     anyhow::ensure!(!frames.is_empty(), "all output captures failed");
     for (i, frame) in frames.iter().enumerate() {
         let name = &frame.output_name;
@@ -243,7 +239,7 @@ pub struct Synthetic(pub fn() -> anyhow::Result<Vec<Capture>>);
 
 #[cfg(any(test, feature = "test-support"))]
 impl DesktopBackend for Synthetic {
-    fn freeze(&self, _: &EffectsConfig) -> anyhow::Result<Vec<Capture>> {
+    fn freeze(&self) -> anyhow::Result<Vec<Capture>> {
         (self.0)()
     }
 
@@ -285,7 +281,7 @@ mod tests {
                 }])
             }
 
-            fn freeze(&self, _: &EffectsConfig) -> anyhow::Result<Vec<Capture>> {
+            fn freeze(&self) -> anyhow::Result<Vec<Capture>> {
                 Err(BackendError::Unsupported("screen capture").into())
             }
 
@@ -299,9 +295,7 @@ mod tests {
         assert_eq!(layout.logical_pos, (-1280, 20));
         assert_eq!(layout.logical_size, (1280., 720.));
         assert_eq!(layout.display_scale, 1.5);
-        let err = capture_with(&MetadataOnly, &EffectsConfig::off())
-            .err()
-            .unwrap();
+        let err = capture_with(&MetadataOnly).err().unwrap();
         assert_eq!(
             err.downcast_ref(),
             Some(&BackendError::Unsupported("screen capture"))
@@ -311,7 +305,7 @@ mod tests {
     #[test]
     fn backend_preserves_denial_and_independent_capability_errors() {
         let denied = Synthetic(|| Err(BackendError::PermissionDenied("capture").into()));
-        let err = capture_with(&denied, &EffectsConfig::off()).err().unwrap();
+        let err = capture_with(&denied).err().unwrap();
         assert_eq!(
             err.downcast_ref(),
             Some(&BackendError::PermissionDenied("capture"))
@@ -325,10 +319,7 @@ mod tests {
     #[test]
     fn backend_checks_layout_and_frame_storage_before_editing() {
         let valid = Synthetic(|| Ok(vec![pixel()]));
-        assert_eq!(
-            capture_with(&valid, &EffectsConfig::off()).unwrap()[0].rgba,
-            [1, 2, 3, 255]
-        );
+        assert_eq!(capture_with(&valid).unwrap()[0].rgba, [1, 2, 3, 255]);
         for invalid in [
             Synthetic(|| Ok(vec![])),
             Synthetic(|| Ok(vec![pixel(), pixel()])),
@@ -364,7 +355,7 @@ mod tests {
                 }])
             }),
         ] {
-            assert!(capture_with(&invalid, &EffectsConfig::off()).is_err());
+            assert!(capture_with(&invalid).is_err());
         }
     }
 }

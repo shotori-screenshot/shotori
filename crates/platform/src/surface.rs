@@ -1,11 +1,29 @@
-//! Window roles keep pointer placement generic over the frontend coordinate type.
-#[derive(Clone, Copy)]
-pub enum SurfaceRole<P> {
+//! Native surface requests use display-local logical coordinates. The driver
+//! never interprets the stable name, which users can target in window rules.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceSpec<P> {
+    pub name: &'static str,
+    pub placement: Placement<P>,
+    pub level: Level,
+    pub keyboard: Keyboard,
+    pub pointer: Pointer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Placement<P> {
+    /// Cover reserved areas as well as the work area.
+    FillDisplay,
+    At(P),
+    /// Respect reserved panels. Offset is in logical pixels.
+    WorkAreaTopCenter {
+        offset: f32,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    Floating,
     Overlay,
-    Pin,
-    ScrollFrame { chrome_free: bool },
-    ScrollPreview { origin: P },
-    Progress,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,14 +33,9 @@ pub enum Keyboard {
     None,
 }
 
-impl<P> SurfaceRole<P> {
-    pub fn keyboard(&self) -> Keyboard {
-        match self {
-            Self::Overlay
-            | Self::ScrollFrame { chrome_free: true }
-            | Self::ScrollPreview { .. } => Keyboard::Capture,
-            Self::Pin => Keyboard::OnDemand,
-            Self::Progress | Self::ScrollFrame { chrome_free: false } => Keyboard::None,
-        }
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pointer {
+    Interactive,
+    /// Start with an empty hit region until the view publishes its controls.
+    Passthrough,
 }

@@ -35,13 +35,7 @@ impl EffectsConfig {
 
 /// Output-local logical region passed for scroll-capture scoping and custom
 /// `SHOTORI_SCROLL_*` hook variables.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CaptureRegion {
-    pub x: i32,
-    pub y: i32,
-    pub width: i32,
-    pub height: i32,
-}
+pub use crate::scroll::ScrollRect as CaptureRegion;
 
 /// Whether the effects guard covers all outputs (one-shot capture) or a
 /// single scroll-capture selection.
@@ -50,3 +44,6 @@ pub enum EffectsScope {
     AllOutputs,
     ScrollRegion { output: String, rect: CaptureRegion },
 }
+
+/// Only successful native changes return an undo operation.
+pub type Restore = Box<dyn FnOnce() + Send>;

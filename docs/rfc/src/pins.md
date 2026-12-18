@@ -25,12 +25,17 @@ list must make the entire surface transparent to pointer events.
 ## Ownership and recovery
 
 `crates/desktop/src/pin.rs` separates the initial pixels and placement from the
-optional stream of scene requests. A forwarded pin opens no window. A
+optional stream of scene requests in `crates/desktop/src/pin/scene.rs`.
+Control commands use `connect` and never claim ownership. Adding a pin
+uses `connect_or_bind`. A missing acknowledgement fails the request
+because the owner may already have applied it. A forwarded pin opens no window. A
 local scene can display its first pin without a transport.
 
-`crates/wayland/src/pin.rs` uses a lock to choose an owner per Wayland
-session and a private Unix socket for bounded pixel payloads and control
-requests. The sender waits for the scene to apply a request. Acceptance
+The session contract in `crates/platform/src/ipc.rs` exposes streams.
+`crates/wayland/src/ipc.rs` elects a listener with a lock per display and
+channel and provides a private Unix socket. The desktop adapter retains
+the SHTRPIN2 wire format and validates metadata, geometry and pixel counts.
+The sender waits for the scene to apply a request. Acceptance
 by the socket alone would let a sender close its editor before learning
 that the receiving scene had failed.
 

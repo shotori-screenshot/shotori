@@ -1,13 +1,4 @@
 //! A sampled region and its exact geometry travel together.
-use crate::effects::EffectsConfig;
-use std::sync::{Arc, Mutex};
-
-pub struct RegionRequest {
-    pub output: String,
-    pub rect: Arc<Mutex<ScrollRect>>,
-    pub effects: EffectsConfig,
-}
-
 /// A long-screenshot capture region: output-local logical integer px,
 /// the coordinate contract of `capture_output_region` (see
 /// the editor selection).
@@ -17,6 +8,23 @@ pub struct ScrollRect {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+}
+
+impl ScrollRect {
+    pub fn fits(self, width: i32, height: i32) -> bool {
+        self.x >= 0
+            && self.y >= 0
+            && self.width > 0
+            && self.height > 0
+            && self
+                .x
+                .checked_add(self.width)
+                .is_some_and(|right| right <= width)
+            && self
+                .y
+                .checked_add(self.height)
+                .is_some_and(|bottom| bottom <= height)
+    }
 }
 
 /// Each buffer carries the exact request that produced it. Looking up a
@@ -59,7 +67,7 @@ impl RegionFrame {
 }
 
 pub trait FrameSource {
-    fn capture_once(&mut self) -> anyhow::Result<RegionFrame>;
+    fn capture_region(&mut self, rect: ScrollRect) -> anyhow::Result<RegionFrame>;
 }
 
 /// Pre-canvas startup errors mapped onto localized `scroll.fail.*` keys
@@ -76,5 +84,31 @@ pub enum StartupError {
 impl From<anyhow::Error> for StartupError {
     fn from(err: anyhow::Error) -> Self {
         Self::Other(err)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_edges_are_inclusive_but_overflow_is_invalid() {
+        let rect = ScrollRect {
+            x: 9,
+            y: 19,
+            width: 1,
+            height: 1,
+        };
+        assert!(rect.fits(10, 20));
+        assert!(!rect.fits(9, 20));
+        assert!(!rect.fits(10, 19));
+        assert!(!ScrollRect { width: 0, ..rect }.fits(10, 20));
+        assert!(
+            !ScrollRect {
+                y: i32::MAX,
+                ..rect
+            }
+            .fits(10, i32::MAX)
+        );
     }
 }

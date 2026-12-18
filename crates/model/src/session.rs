@@ -1449,10 +1449,7 @@ mod tests {
     }
 
     fn session() -> ScreenshotSession {
-        use ::platform::{
-            capture::{Synthetic, capture_with},
-            effects::EffectsConfig,
-        };
+        use ::platform::capture::{Synthetic, capture_with};
 
         // Exercise the production frame boundary in the mixed-DPI selection,
         // annotation and PNG export tests, without requiring a compositor.
@@ -1462,7 +1459,7 @@ mod tests {
                 frame("right", (0, 0), 2., [0, 255, 0, 255]),
             ])
         });
-        let frames = capture_with(&backend, &EffectsConfig::off()).unwrap();
+        let frames = capture_with(&backend).unwrap();
         ScreenshotSession::new(frames.into_iter().map(Arc::new).collect(), Vec::new())
     }
 

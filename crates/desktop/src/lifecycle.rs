@@ -61,10 +61,10 @@ pub fn quit_after_close(window: &mut Window, cx: &mut App) {
 }
 
 pub fn quit_after_flush(cx: &mut App) {
-    use platform::driver::SurfaceBackend;
+    use platform::driver::Platform;
     cx.spawn(async move |cx| {
         cx.background_executor()
-            .timer(crate::backend().close_delay())
+            .timer(crate::backend().capabilities().close_delay)
             .await;
         cx.update(|cx| cx.quit());
     })

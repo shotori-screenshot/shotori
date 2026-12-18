@@ -6,6 +6,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+tempfile.workspace = true
+anyhow.workspace = true
 platform.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -14,3 +16,4 @@ linux.workspace = true
 [features]
 dialogs = ["linux/dialogs"]
 test-support = ["linux/test-support"]
+

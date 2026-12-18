@@ -400,7 +400,7 @@ fn main() {
                 let mut opened_any = false;
                 for (cap, did) in targets {
                     // True logical size (fractional scale + transform)
-                    // for the layer surface request; see window_options
+                    // for the layer surface request; see surface_plan
                     let (lw, lh) = cap.logical_size_f32();
                     let logical = size(px(lw), px(lh));
                     // perf warm-window suite: remember the first
@@ -409,20 +409,21 @@ fn main() {
                     if perf_warm && warm_reopen.is_none() {
                         warm_reopen = Some((cap.clone(), did, session.clone(), logical));
                     }
-                    let opened = match Overlay::window_options(did, logical) {
+                    let opened = match Overlay::surface_plan(did, logical) {
                         Ok(options) => {
                             let session = session.clone();
                             let cap = cap.clone();
                             let preview = preview.take();
-                            cx.open_window(options, move |window, cx| {
-                                let overlay =
-                                    cx.new(|cx| Overlay::new(cap, session.clone(), window, cx));
-                                if let Some(preview) = preview {
-                                    preview.handoff(session, window, cx);
-                                }
-                                overlay
-                            })
-                            .await
+                            options
+                                .open(cx, move |window, cx| {
+                                    let overlay =
+                                        cx.new(|cx| Overlay::new(cap, session.clone(), window, cx));
+                                    if let Some(preview) = preview {
+                                        preview.handoff(session, overlay.clone(), window, cx);
+                                    }
+                                    overlay
+                                })
+                                .await
                         }
                         Err(error) => Err(error),
                     };
@@ -479,12 +480,13 @@ fn main() {
                         .timer(std::time::Duration::from_millis(400))
                         .await;
                     ::platform::boot_mark("warm reopen requested");
-                    let opened = match Overlay::window_options(did, logical) {
+                    let opened = match Overlay::surface_plan(did, logical) {
                         Ok(options) => {
-                            cx.open_window(options, move |window, cx| {
-                                cx.new(|cx| Overlay::new(cap, session, window, cx))
-                            })
-                            .await
+                            options
+                                .open(cx, move |window, cx| {
+                                    cx.new(|cx| Overlay::new(cap, session, window, cx))
+                                })
+                                .await
                         }
                         Err(error) => Err(error),
                     };

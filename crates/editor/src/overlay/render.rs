@@ -25,6 +25,134 @@ use ui::hud::{
 };
 use ui::toolbar::selection_toolbar;
 
+impl Overlay {
+    pub(crate) fn right_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if GlobalState::is_in_deferred_context(cx)
+            || (self.session.read(cx).blocked() && self.text_editing.is_none())
+        {
+            return;
+        }
+        if model::settings::current().capture().right_click_cancel {
+            self.escape(window, cx);
+            return;
+        }
+        self.finish_text(true, window, cx);
+        window.focus(&self.focus_handle, cx);
+        self.session.update(cx, |s, cx| {
+            s.finish_or_exit_annotation();
+            cx.notify();
+        });
+        cx.stop_propagation();
+    }
+
+    // Use the same accumulator and selection/tool routing during startup.
+    pub(crate) fn wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        if GlobalState::is_in_deferred_context(cx) || self.text_editing.is_some() {
+            cx.propagate();
+            return;
+        }
+        let lines = match event.delta {
+            ScrollDelta::Lines(l) => l.y,
+            ScrollDelta::Pixels(p) => f32::from(p.y) / 40.,
+        };
+        // One discrete notch must be one step, but a notch
+        // arrives (on niri) as Pixels(40 × 3): gpui's wayland
+        // backend hard-codes a ×3 amplification of the axis
+        // value, and the per-notch value has no cross-
+        // compositor standard (continuous pixels also outrank
+        // the discrete event, so Lines never reaches us here).
+        // Clamping each EVENT to ±1 line lands one notch = one
+        // step on any compositor whose notch value reaches the
+        // /40 divisor, while touchpads (many small events)
+        // still accumulate to full steps below.
+        let lines = lines.clamp(-1., 1.);
+        self.size_scroll_acc += lines;
+        // Phase 0 — the crop owns the wheel once it exists.
+        // `edit_kind()` also covers a selected shape (the wheel
+        // then tunes THAT, phase 2's job), and a lit tool means
+        // the user is annotating, not reframing.
+        let zoomable = {
+            let session = self.session.read(cx);
+            session.annotations().edit_kind().is_none() && session.selection().is_selected()
+        };
+        if zoomable {
+            let mut consumed = false;
+            while self.size_scroll_acc >= 1.0 {
+                self.session.update(cx, |s, _| s.zoom_selection(1));
+                consumed = true;
+                self.size_scroll_acc -= 1.0;
+            }
+            while self.size_scroll_acc <= -1.0 {
+                self.session.update(cx, |s, _| s.zoom_selection(-1));
+                consumed = true;
+                self.size_scroll_acc += 1.0;
+            }
+            if consumed {
+                // Even a notch that hit the zoom limit belongs to
+                // the crop, not to whatever sits under the overlay.
+                cx.notify();
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if self.session.read(cx).annotations().edit_kind().is_none() {
+            // phase 1 — hierarchy stepping (drains whole units)
+            let mut consumed = false;
+            while self.size_scroll_acc >= 1.0 {
+                consumed |= self.session.update(cx, |s, _| s.smart_step(1));
+                self.size_scroll_acc -= 1.0;
+            }
+            while self.size_scroll_acc <= -1.0 {
+                consumed |= self.session.update(cx, |s, _| s.smart_step(-1));
+                self.size_scroll_acc += 1.0;
+            }
+            if consumed {
+                cx.notify();
+                cx.stop_propagation();
+                return;
+            }
+            cx.propagate();
+            return;
+        }
+        if !self.session.read(cx).annotations().edit_kind().is_some() {
+            cx.propagate();
+            return;
+        }
+        // phase 2 — preset stepping
+        let mut changed = false;
+        while self.size_scroll_acc >= 1.0 {
+            self.session.update(cx, |s, _| {
+                let position = s.to_global(&self.capture.output_name, event.position);
+                s.edit_annotations(|a| {
+                    changed |= if a.edit_kind() == Some(annotation::ShapeKind::Spotlight) {
+                        a.step_spotlight(spotlight_adjustment(event), true)
+                    } else {
+                        a.step_size_at(position, true)
+                    };
+                });
+            });
+            self.size_scroll_acc -= 1.0;
+        }
+        while self.size_scroll_acc <= -1.0 {
+            self.session.update(cx, |s, _| {
+                let position = s.to_global(&self.capture.output_name, event.position);
+                s.edit_annotations(|a| {
+                    changed |= if a.edit_kind() == Some(annotation::ShapeKind::Spotlight) {
+                        a.step_spotlight(spotlight_adjustment(event), false)
+                    } else {
+                        a.step_size_at(position, false)
+                    };
+                });
+            });
+            self.size_scroll_acc += 1.0;
+        }
+        if changed {
+            cx.notify();
+        }
+        cx.stop_propagation();
+    }
+}
+
 impl Render for Overlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Closest observable proxy for "layer mapped & selectable": the
@@ -545,139 +673,9 @@ impl Render for Overlay {
             // hit-testing would drop)
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, _, window, cx| {
-                    if GlobalState::is_in_deferred_context(cx)
-                        || (this.session.read(cx).blocked() && this.text_editing.is_none())
-                    {
-                        return;
-                    }
-                    if model::settings::current().capture().right_click_cancel {
-                        this.escape(window, cx);
-                        return;
-                    }
-                    this.finish_text(true, window, cx);
-                    window.focus(&this.focus_handle, cx);
-                    this.session.update(cx, |s, cx| {
-                        s.finish_or_exit_annotation();
-                        cx.notify();
-                    });
-                    cx.stop_propagation();
-                }),
+                cx.listener(|this, _, window, cx| this.right_click(window, cx)),
             )
-            // Wheel has three phases. (0) A FINALIZED selection with no
-            // annotation edit target: zoom the crop in place, equal ratio
-            // about its centre — "my box came out a little small, don't
-            // make me redraw it". (1) Pre-selection with no annotation
-            // tool lit: step the smart-region hierarchy under the
-            // pointer (child ↔ parent ↔ whole window/screen). (2) With
-            // a tool lit: step its S/M/L size preset (issue #3). Each
-            // phase only consumes the event when IT is the state's
-            // meaning; otherwise the event bubbles.
-            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                if GlobalState::is_in_deferred_context(cx) || this.text_editing.is_some() {
-                    cx.propagate();
-                    return;
-                }
-                let lines = match event.delta {
-                    ScrollDelta::Lines(l) => l.y,
-                    ScrollDelta::Pixels(p) => f32::from(p.y) / 40.,
-                };
-                // One discrete notch must be one step, but a notch
-                // arrives (on niri) as Pixels(40 × 3): gpui's wayland
-                // backend hard-codes a ×3 amplification of the axis
-                // value, and the per-notch value has no cross-
-                // compositor standard (continuous pixels also outrank
-                // the discrete event, so Lines never reaches us here).
-                // Clamping each EVENT to ±1 line lands one notch = one
-                // step on any compositor whose notch value reaches the
-                // /40 divisor, while touchpads (many small events)
-                // still accumulate to full steps below.
-                let lines = lines.clamp(-1., 1.);
-                this.size_scroll_acc += lines;
-                // Phase 0 — the crop owns the wheel once it exists.
-                // `edit_kind()` also covers a selected shape (the wheel
-                // then tunes THAT, phase 2's job), and a lit tool means
-                // the user is annotating, not reframing.
-                let zoomable = {
-                    let session = this.session.read(cx);
-                    session.annotations().edit_kind().is_none() && session.selection().is_selected()
-                };
-                if zoomable {
-                    let mut consumed = false;
-                    while this.size_scroll_acc >= 1.0 {
-                        this.session.update(cx, |s, _| s.zoom_selection(1));
-                        consumed = true;
-                        this.size_scroll_acc -= 1.0;
-                    }
-                    while this.size_scroll_acc <= -1.0 {
-                        this.session.update(cx, |s, _| s.zoom_selection(-1));
-                        consumed = true;
-                        this.size_scroll_acc += 1.0;
-                    }
-                    if consumed {
-                        // Even a notch that hit the zoom limit belongs to
-                        // the crop, not to whatever sits under the overlay.
-                        cx.notify();
-                    }
-                    cx.stop_propagation();
-                    return;
-                }
-                if this.session.read(cx).annotations().edit_kind().is_none() {
-                    // phase 1 — hierarchy stepping (drains whole units)
-                    let mut consumed = false;
-                    while this.size_scroll_acc >= 1.0 {
-                        consumed |= this.session.update(cx, |s, _| s.smart_step(1));
-                        this.size_scroll_acc -= 1.0;
-                    }
-                    while this.size_scroll_acc <= -1.0 {
-                        consumed |= this.session.update(cx, |s, _| s.smart_step(-1));
-                        this.size_scroll_acc += 1.0;
-                    }
-                    if consumed {
-                        cx.notify();
-                        cx.stop_propagation();
-                        return;
-                    }
-                    cx.propagate();
-                    return;
-                }
-                if !this.session.read(cx).annotations().edit_kind().is_some() {
-                    cx.propagate();
-                    return;
-                }
-                // phase 2 — preset stepping
-                let mut changed = false;
-                while this.size_scroll_acc >= 1.0 {
-                    this.session.update(cx, |s, _| {
-                        let position = s.to_global(&this.capture.output_name, event.position);
-                        s.edit_annotations(|a| {
-                            changed |= if a.edit_kind() == Some(annotation::ShapeKind::Spotlight) {
-                                a.step_spotlight(spotlight_adjustment(event), true)
-                            } else {
-                                a.step_size_at(position, true)
-                            };
-                        });
-                    });
-                    this.size_scroll_acc -= 1.0;
-                }
-                while this.size_scroll_acc <= -1.0 {
-                    this.session.update(cx, |s, _| {
-                        let position = s.to_global(&this.capture.output_name, event.position);
-                        s.edit_annotations(|a| {
-                            changed |= if a.edit_kind() == Some(annotation::ShapeKind::Spotlight) {
-                                a.step_spotlight(spotlight_adjustment(event), false)
-                            } else {
-                                a.step_size_at(position, false)
-                            };
-                        });
-                    });
-                    this.size_scroll_acc += 1.0;
-                }
-                if changed {
-                    cx.notify();
-                }
-                cx.stop_propagation();
-            }))
+            .on_scroll(cx.listener(|this, event, _, cx| this.wheel(event, cx)))
             // ── Layer stack (bottom to top) ─────────────────────────────
             // ① The frozen screen image (opaque, filling the window)
             .child(img(self.frozen.clone()).size_full())

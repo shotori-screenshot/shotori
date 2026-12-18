@@ -193,10 +193,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mode = args.first().map(String::as_str).unwrap_or("region");
     if mode == "lib" {
-        match platform::capture::capture_with(
-            &wayland::capture::BACKEND,
-            &platform::effects::EffectsConfig::off(),
-        ) {
+        match platform::capture::capture_with(&wayland::capture::BACKEND) {
             Ok(caps) => println!(
                 "probe: lib capture OK: {}",
                 caps.iter()

@@ -1,6 +1,6 @@
 //! Pure scroll-session coordinator and preview camera.
 //!
-//! Separated from Wayland wire mechanics behind [`FrameSource`] so the
+//! Separated from Wayland wire mechanics behind [`Sampler`] so the
 //! idle timeout, pause/resume clock, height-cap handling, HiDPI preview
 //! scaling and backpressure guarantees are unit-tested deterministically
 //! without a compositor.
@@ -10,12 +10,13 @@ use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
 
+use super::Sampler;
 #[cfg(test)]
 use super::ScrollRect;
 use super::{Cmd, ScrollEvent, ScrollSpec, StartupError};
+use ::platform::scroll::Geometry;
 #[cfg(test)]
 use ::platform::scroll::RegionFrame;
-use ::platform::scroll::{FrameSource, Geometry};
 use model::scroll_sheet::{
     Axis, Fold, Phase, PreviewGeometry, Refusal, ScrollSheet, SheetLimits, phase_of,
     preview_scale_for, preview_window,
@@ -64,7 +65,7 @@ impl Default for SessionTimings {
 
 /// All drivers use the same first-frame scale, memory budget and event order.
 pub(super) fn run(
-    mut source: impl FrameSource,
+    mut source: impl Sampler,
     spec: &ScrollSpec,
     limits: SheetLimits,
     events: &Sender<ScrollEvent>,
@@ -354,7 +355,7 @@ impl Preview {
 fn run_session(
     mut sheet: ScrollSheet,
     mut geometry: Geometry,
-    capturer: &mut impl FrameSource,
+    capturer: &mut impl Sampler,
     events: &Sender<ScrollEvent>,
     cmds: &Receiver<Cmd>,
     preview: &mut Preview,
@@ -592,7 +593,7 @@ mod tests {
         height: H,
     };
 
-    impl FrameSource for ScriptedFrames {
+    impl Sampler for ScriptedFrames {
         fn capture_once(&mut self) -> anyhow::Result<RegionFrame> {
             RegionFrame::new(
                 GEOMETRY.rect,
@@ -606,7 +607,7 @@ mod tests {
     // A finite native stream makes both startup and disconnect deterministic.
     struct OneFrame(Option<RegionFrame>);
 
-    impl FrameSource for OneFrame {
+    impl Sampler for OneFrame {
         fn capture_once(&mut self) -> anyhow::Result<RegionFrame> {
             self.0.take().ok_or_else(|| anyhow::anyhow!("disconnected"))
         }
@@ -802,7 +803,7 @@ mod tests {
             resized: bool,
             captured: bool,
         }
-        impl FrameSource for ChangedRegion {
+        impl Sampler for ChangedRegion {
             fn capture_once(&mut self) -> anyhow::Result<RegionFrame> {
                 anyhow::ensure!(!self.captured);
                 self.captured = true;

@@ -10,12 +10,12 @@
 
 use ::system::{DirectoryBackend, System};
 use platform::BackendError;
-use platform::clipboard::{ClipboardBackend, ClipboardData};
+use platform::clipboard::{ClipboardBackend, ClipboardData, Format};
 
 use std::io::{Read as _, Write as _};
 use std::os::fd::{AsFd as _, OwnedFd};
 use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::OpenOptionsExt as _;
+
 #[cfg(test)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -69,8 +69,8 @@ impl ClipboardBackend for Backend {
         spawn_daemon(TEXT_MIME, text.as_bytes(), false)
     }
 
-    fn read(&self) -> anyhow::Result<ClipboardData> {
-        read_clipboard(self.decode_image)
+    fn read(&self, preferences: &[Format]) -> anyhow::Result<ClipboardData> {
+        read_clipboard(self.decode_image, preferences)
     }
 }
 
@@ -78,13 +78,6 @@ impl ClipboardBackend for Backend {
 /// runaway clipboard owner cannot exhaust memory.
 const MAX_CLIPBOARD_READ: u64 = platform::MAX_IMAGE_BYTES;
 
-const IMAGE_MIMES: &[&str] = &[
-    "image/png",
-    "image/webp",
-    "image/jpeg",
-    "image/bmp",
-    "image/tiff",
-];
 const TEXT_MIMES: &[&str] = &[
     "text/plain;charset=utf-8",
     "UTF8_STRING",
@@ -92,22 +85,29 @@ const TEXT_MIMES: &[&str] = &[
     "STRING",
 ];
 
-// Preference is ours, but receive must echo the owner's exact spelling.
-fn preferred_offer(offered: &[String]) -> Option<(&str, bool)> {
-    [(IMAGE_MIMES, true), (TEXT_MIMES, false)]
-        .into_iter()
-        .find_map(|(preferences, image)| {
-            preferences.iter().find_map(|want| {
-                offered
-                    .iter()
-                    .find(|name| name.eq_ignore_ascii_case(want))
-                    .map(|name| (name.as_str(), image))
-            })
+// Echo the owner's exact spelling even for case-insensitive matches.
+fn preferred_offer<'a>(offered: &'a [String], preferences: &[Format]) -> Option<(&'a str, bool)> {
+    preferences.iter().find_map(|format| {
+        let aliases: &[&str] = match format {
+            Format::Png => &["image/png"],
+            Format::Webp => &["image/webp"],
+            Format::Jpeg => &["image/jpeg"],
+            Format::Bmp => &["image/bmp"],
+            Format::Tiff => &["image/tiff"],
+            Format::Text => TEXT_MIMES,
+        };
+        aliases.iter().find_map(|want| {
+            offered
+                .iter()
+                .find(|name| name.eq_ignore_ascii_case(want))
+                .map(|name| (name.as_str(), *format != Format::Text))
         })
+    })
 }
 
 fn read_clipboard(
     decode_image: fn(&[u8]) -> anyhow::Result<ClipboardData>,
+    preferences: &[Format],
 ) -> anyhow::Result<ClipboardData> {
     let conn = Connection::connect_to_env().context(
         "cannot connect to the Wayland display (is WAYLAND_DISPLAY set?), cannot read clipboard",
@@ -152,7 +152,7 @@ fn read_clipboard(
         .map(|(_, m)| m.clone())
         .unwrap_or_default();
 
-    let Some((mime, is_image)) = preferred_offer(&offered_mimes) else {
+    let Some((mime, is_image)) = preferred_offer(&offered_mimes, preferences) else {
         cleanup(&mut reader, device);
         anyhow::bail!(
             "clipboard contains no supported image or text (offered: {})",
@@ -316,10 +316,6 @@ impl Dispatch<ZwlrDataControlOfferV1, ()> for ClipReader {
     }
 }
 
-/// Maximum number of temporary clipboard image files retained on disk.
-const FILE_URI_KEEP: usize = 20;
-const FILE_URI_PREFIX: &str = "shotori-clipboard-";
-
 /// Resolve a per-user private directory (`0700`) for `text/uri-list`
 /// clipboard copies. Prefers `$XDG_RUNTIME_DIR/shotori/clipboard` (tmpfs,
 /// per-user `0700`, cleared on logout), falling back to XDG cache before
@@ -355,98 +351,8 @@ fn publish_image_file(png: &[u8]) -> anyhow::Result<String> {
 }
 
 fn publish_image_file_in(dir: &Path, png: &[u8]) -> anyhow::Result<String> {
-    anyhow::ensure!(
-        dir.is_absolute(),
-        "clipboard file directory must be absolute: {}",
-        dir.display()
-    );
-
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis())
-        .unwrap_or_default();
-    let pid = std::process::id();
-
-    let (path, mut file) = create_unique_clipboard_file(dir, stamp, pid)?;
-    if let Err(err) = file.write_all(png).and_then(|()| file.flush()) {
-        if let Err(rm_err) = std::fs::remove_file(&path)
-            && rm_err.kind() != std::io::ErrorKind::NotFound
-        {
-            eprintln!(
-                "[shotori] failed cleaning up partial clipboard file {}: {rm_err}",
-                path.display()
-            );
-        }
-        return Err(err).context("cannot write the clipboard image file");
-    }
-    prune_old_copies_keeping(dir, FILE_URI_KEEP);
+    let path = system::clipboard_files::publish(dir, png)?;
     Ok(format!("file://{}", percent_encoded_path(&path)))
-}
-
-/// Create a fresh `0600` file with `O_CREAT | O_EXCL` so symlinks are never
-/// followed and rapid same-millisecond copies never collide.
-fn create_unique_clipboard_file(
-    dir: &Path,
-    stamp_ms: u128,
-    pid: u32,
-) -> anyhow::Result<(PathBuf, std::fs::File)> {
-    for attempt in 0u32..64 {
-        let name = if attempt == 0 {
-            format!("{FILE_URI_PREFIX}{stamp_ms:016}-{pid}.png")
-        } else {
-            format!("{FILE_URI_PREFIX}{stamp_ms:016}-{pid}-{attempt}.png")
-        };
-        let path = dir.join(name);
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-        {
-            Ok(file) => return Ok((path, file)),
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(err) => {
-                return Err(err).with_context(|| {
-                    format!("cannot create clipboard image file {}", path.display())
-                });
-            }
-        }
-    }
-    anyhow::bail!(
-        "exhausted unique filenames in clipboard directory {}",
-        dir.display()
-    )
-}
-
-/// Keep only the newest `keep` clipboard files, dropping the rest: a chat
-/// client still pointing at a pruned path re-fetches its image from its own
-/// server, and bounding the count keeps tmpfs usage strictly capped. Names
-/// use zero-padded millisecond timestamps, making lexicographical order
-/// chronological.
-fn prune_old_copies_keeping(dir: &Path, keep: usize) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut names: Vec<_> = entries
-        .flatten()
-        .map(|entry| entry.file_name())
-        .filter(|name| {
-            let name = name.to_string_lossy();
-            name.starts_with(FILE_URI_PREFIX) && name.ends_with(".png")
-        })
-        .collect();
-    names.sort();
-    for name in names.into_iter().rev().skip(keep) {
-        let path = dir.join(name);
-        if let Err(err) = std::fs::remove_file(&path)
-            && err.kind() != std::io::ErrorKind::NotFound
-        {
-            eprintln!(
-                "[shotori] failed pruning old clipboard file {}: {err}",
-                path.display()
-            );
-        }
-    }
 }
 
 /// Percent-encode everything outside the URI-unreserved set directly from
@@ -908,9 +814,17 @@ mod tests {
     #[test]
     fn preserve_offer_spelling_and_image_priority() {
         let offers = ["Text/Plain".into(), "image/JPEG".into(), "IMAGE/PNG".into()];
-        assert_eq!(preferred_offer(&offers), Some(("IMAGE/PNG", true)));
-        assert_eq!(preferred_offer(&offers[..1]), Some(("Text/Plain", false)));
-        assert_eq!(preferred_offer(&[]), None);
+        let formats = &[Format::Png, Format::Jpeg, Format::Text];
+        assert_eq!(
+            preferred_offer(&offers, &[Format::Text, Format::Png]),
+            Some(("Text/Plain", false))
+        );
+        assert_eq!(preferred_offer(&offers, formats), Some(("IMAGE/PNG", true)));
+        assert_eq!(
+            preferred_offer(&offers[..1], formats),
+            Some(("Text/Plain", false))
+        );
+        assert_eq!(preferred_offer(&[], formats), None);
     }
 
     #[test]
@@ -1073,35 +987,5 @@ mod tests {
             contents,
             vec![b"\x89PNG-one".to_vec(), b"\x89PNG-two".to_vec()]
         );
-    }
-
-    #[test]
-    fn prune_old_copies_keeps_newest_and_preserves_unrelated_files() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let unrelated = dir.path().join("keep-me.png");
-        std::fs::write(&unrelated, b"keep").unwrap();
-
-        for stamp in 1u128..=5 {
-            let path = dir
-                .path()
-                .join(format!("{FILE_URI_PREFIX}{stamp:016}-1.png"));
-            std::fs::write(&path, stamp.to_le_bytes()).unwrap();
-        }
-
-        prune_old_copies_keeping(dir.path(), 2);
-
-        for stamp in 1u128..=3 {
-            let path = dir
-                .path()
-                .join(format!("{FILE_URI_PREFIX}{stamp:016}-1.png"));
-            assert!(!path.exists(), "older file {stamp} should be pruned");
-        }
-        for stamp in 4u128..=5 {
-            let path = dir
-                .path()
-                .join(format!("{FILE_URI_PREFIX}{stamp:016}-1.png"));
-            assert!(path.exists(), "newest file {stamp} must be kept");
-        }
-        assert!(unrelated.exists(), "unrelated file must never be deleted");
     }
 }

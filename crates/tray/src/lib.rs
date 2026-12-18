@@ -49,7 +49,7 @@ pub fn run() {
     application().with_quit_mode(QuitMode::Explicit).run(|cx| {
         if let Err(e) = setup(cx) {
             eprintln!("[shotori] tray unavailable: {e:#}");
-            use ::platform::driver::SurfaceBackend;
+            use ::platform::driver::Platform;
             if let Some(hint) = desktop::backend().tray_hint() {
                 eprintln!("[shotori] hint: {hint}");
             }

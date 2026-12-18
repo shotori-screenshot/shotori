@@ -7,7 +7,7 @@ Writing the lowest-cost guess could permanently duplicate a paragraph.
 
 ## Acquisition and the comparison base
 
-`crates/scroll_capture/src/session.rs` consumes a FrameSource. The
+`crates/scroll_capture/src/session.rs` consumes a shared sampler. The
 Wayland source repeatedly captures one output-local rectangle. The
 manual loop spends the remainder of a 28 ms budget sleeping after capture
 and matching. A 40 ms iteration therefore adds no further scheduled wait.
@@ -74,6 +74,9 @@ Implement `ScrollBackend::open_region`. The opener runs on the
 new worker so even a thread-affine native source can live there. It must
 resolve the target and validate the starting rectangle against that
 output. The returned `FrameSource` performs one request per call.
+The worker holds the effects guard and snapshots the current selection.
+It releases the selection lock before calling `capture_region(rect)`.
+Validate each rectangle, including later resizes.
 
 ```d2
 # A native source supplies a coherent sample. Only the shared worker builds a sheet or publishes a partial canvas.
@@ -83,7 +86,7 @@ seed: Scale and seed
 loop: Fold or reseed
 fail: Failure without an image
 partial: Failure with the last canvas
-native -> sample: capture_once
+native -> sample: capture_region
 sample -> seed: First frame
 seed -> fail: Rejected
 seed -> loop: Started and Axis

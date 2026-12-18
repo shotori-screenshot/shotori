@@ -3,7 +3,7 @@
 use super::capture::Capture;
 use async_channel::Receiver;
 use gpui_kit::{Keystroke, Pixels, Point};
-use platform::driver::SurfaceBackend;
+use platform::driver::PreviewBackend;
 use std::{
     sync::{Arc, atomic::AtomicBool},
     thread,
@@ -35,7 +35,13 @@ fn start_with(c: Arc<Capture>, dim: [u8; 4], producer: Option<Producer>) -> Opti
     let worker = thread::Builder::new()
         .name("shotori-preview".into())
         .spawn(move || {
-            if let Err(err) = show(c, dim, tx, ready) {
+            if let Err(err) = show(
+                crate::surface::SurfaceRole::Overlay.spec(),
+                c,
+                dim,
+                tx,
+                ready,
+            ) {
                 eprintln!("[shotori] preview unavailable: {err:#}");
             }
         });
@@ -61,7 +67,7 @@ mod tests {
         let preview = start_with(
             frame,
             [0; 4],
-            Some(|_, _, _, _| anyhow::bail!("no display")),
+            Some(|_, _, _, _, _| anyhow::bail!("no display")),
         )
         .unwrap();
         assert!(preview.events.recv_blocking().is_err());
@@ -74,10 +80,11 @@ mod tests {
         let preview = start_with(
             frame.clone(),
             [4; 4],
-            Some(|frame, dim, events, mapped| {
+            Some(|spec, frame, dim, events, mapped| {
+                assert_eq!(spec, crate::surface::SurfaceRole::Overlay.spec());
                 assert_eq!(frame.output_name, "test-output");
                 assert_eq!(dim, [4; 4]);
-                events.send_blocking(Input::Scroll(1))?;
+                events.send_blocking(Input::SecondaryDown)?;
                 while !mapped.load(Ordering::Acquire) && !events.is_closed() {
                     thread::sleep(std::time::Duration::from_millis(1));
                 }
@@ -88,7 +95,7 @@ mod tests {
         assert_eq!(preview.output, frame.output_name);
         assert!(matches!(
             preview.events.recv_blocking(),
-            Ok(Input::Scroll(1))
+            Ok(Input::SecondaryDown)
         ));
         preview.mapped.store(true, Ordering::Release);
         assert!(preview.events.recv_blocking().is_err());

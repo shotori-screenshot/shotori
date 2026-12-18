@@ -5,7 +5,7 @@
 //! scroll stitcher or leaks backdrop into static screenshots when
 //! `[capture] disable_transparency = true`).
 //!
-//! [`EffectsGuard::enter`] runs right before capturing and its [`Drop`]
+//! The shared guard runs right before capturing and its [`Drop`]
 //! restores state immediately when the capture or scroll session ends
 //! (before overlays open, pins stay alive, or a portal save dialog opens).
 //!
@@ -27,15 +27,13 @@
 //! transparency (e.g. terminal self-rendered alpha) are handled via `Custom`
 //! enter/exit shell commands.
 
-use ::system::{ProcessBackend, System};
-use platform::effects::{CaptureRegion, EffectsConfig, EffectsMode, EffectsScope};
+use platform::effects::Restore;
+use platform::effects::{CaptureRegion, EffectsScope};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
-use std::process::{Command, Stdio};
 use std::time::Duration;
-#[cfg(test)]
-use std::time::Instant;
+use system::effects::log_tag;
 
 use niri_ipc::{Action, Output, Reply, Request, Response, Window, Workspace};
 use serde_json::Value;
@@ -44,45 +42,8 @@ use serde_json::Value;
 /// compositor renders opaque windows before screencopy grabs a frame.
 pub const EFFECTS_SETTLE_DELAY: Duration = Duration::from_millis(120);
 
-/// Hard wall-clock cap for custom shell enter/exit commands so a hung user
-/// hook never freezes capture startup or exit.
-const CUSTOM_CMD_TIMEOUT: Duration = Duration::from_secs(3);
-
 /// Hard cap for KWin D-Bus calls (matches `windowsnap`'s 1 s IPC ceiling).
 const DBUS_TIMEOUT: Duration = Duration::from_secs(1);
-
-fn log_tag(scope: &EffectsScope) -> &'static str {
-    match scope {
-        EffectsScope::AllOutputs => "capture",
-        EffectsScope::ScrollRegion { .. } => "scroll",
-    }
-}
-
-/// Environment variables passed to custom enter/exit shell commands.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct CommandEnv {
-    scroll_region: Option<(String, CaptureRegion)>,
-}
-
-impl CommandEnv {
-    fn from_scope(scope: &EffectsScope) -> Self {
-        let scroll_region = match scope {
-            EffectsScope::AllOutputs => None,
-            EffectsScope::ScrollRegion { output, rect } => Some((output.clone(), *rect)),
-        };
-        Self { scroll_region }
-    }
-
-    fn apply(&self, cmd: &mut Command) {
-        if let Some((output, rect)) = &self.scroll_region {
-            cmd.env("SHOTORI_SCROLL_OUTPUT", output)
-                .env("SHOTORI_SCROLL_X", rect.x.to_string())
-                .env("SHOTORI_SCROLL_Y", rect.y.to_string())
-                .env("SHOTORI_SCROLL_W", rect.width.to_string())
-                .env("SHOTORI_SCROLL_H", rect.height.to_string());
-        }
-    }
-}
 
 /// Name of the detected built-in compositor supported by `Auto` mode, if any.
 /// Used by the Settings UI to tell the user whether their current desktop is
@@ -123,80 +84,9 @@ fn is_kde_session(
     current_desktop.is_some_and(mentions_kde) || session_desktop.is_some_and(mentions_kde)
 }
 
-/// What [`EffectsGuard::restore`] must undo when the capture or scroll session ends.
-enum RestoreAction {
-    Hyprland(Vec<(&'static str, String)>),
-    Niri(Vec<u64>),
-    KWinBlur,
-    Custom { command: String, env: CommandEnv },
-}
-
-/// RAII guard for compositor effects modified during capture or scroll capture.
-/// Dropping restores the original state at most once.
-pub struct EffectsGuard {
-    /// True when enter actually changed compositor state or ran a start
-    /// command, signalling that the caller should wait a short repaint beat
-    /// before grabbing a frame.
-    entered: bool,
-    tag: &'static str,
-    restore: Option<RestoreAction>,
-}
-
-impl EffectsGuard {
-    fn noop() -> Self {
-        Self {
-            entered: false,
-            tag: "",
-            restore: None,
-        }
-    }
-
-    /// True if `enter` changed compositor effects or ran an enter command.
-    pub fn is_active(&self) -> bool {
-        self.entered
-    }
-
-    /// Apply the configured transparency/blur guard before capturing.
-    /// Never fails the capture: IPC or command errors log to stderr and
-    /// degrade to a no-op.
-    pub fn enter(scope: &EffectsScope, config: &EffectsConfig) -> Self {
-        match config.mode {
-            EffectsMode::Off => Self::noop(),
-            EffectsMode::Auto => enter_auto(scope),
-            EffectsMode::Custom => enter_custom(
-                scope,
-                config.enter_command.as_deref(),
-                config.exit_command.as_deref(),
-            ),
-        }
-    }
-
-    /// Undo any effects applied on [`Self::enter`]. Idempotent.
-    pub fn restore(&mut self) {
-        let Some(action) = self.restore.take() else {
-            return;
-        };
-        let tag = self.tag;
-        match action {
-            RestoreAction::Hyprland(pairs) => restore_hyprland(tag, &pairs),
-            RestoreAction::Niri(ids) => restore_niri(tag, &ids),
-            RestoreAction::KWinBlur => restore_kwin_blur(tag),
-            RestoreAction::Custom { command, env } => {
-                run_shell_command(tag, "exit", &command, &env, CUSTOM_CMD_TIMEOUT);
-            }
-        }
-    }
-}
-
-impl Drop for EffectsGuard {
-    fn drop(&mut self) {
-        self.restore();
-    }
-}
-
 // ── Auto dispatch ────────────────────────────────────────────────────
 
-fn enter_auto(scope: &EffectsScope) -> EffectsGuard {
+pub fn enter_auto(scope: &EffectsScope) -> Option<Restore> {
     let tag = log_tag(scope);
     if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
         return enter_hyprland(tag);
@@ -207,7 +97,7 @@ fn enter_auto(scope: &EffectsScope) -> EffectsGuard {
     if is_kde_session_env() {
         return enter_kwin_blur(tag);
     }
-    EffectsGuard::noop()
+    None
 }
 
 // ── Hyprland ─────────────────────────────────────────────────────────
@@ -263,7 +153,7 @@ fn hyprland_keyword_ok(reply: &str) -> bool {
     !trimmed.is_empty() && !trimmed.to_ascii_lowercase().contains("err")
 }
 
-fn enter_hyprland(tag: &'static str) -> EffectsGuard {
+fn enter_hyprland(tag: &'static str) -> Option<Restore> {
     use crate::windowsnap::hyprland::ipc_request;
 
     let blur = ipc_request(&format!("j/getoption {HYPR_BLUR}"))
@@ -281,7 +171,7 @@ fn enter_hyprland(tag: &'static str) -> EffectsGuard {
 
     let plan = plan_hyprland_overrides(blur, active, inactive, fullscreen);
     if plan.is_empty() {
-        return EffectsGuard::noop();
+        return None;
     }
 
     let mut applied = Vec::new();
@@ -298,17 +188,13 @@ fn enter_hyprland(tag: &'static str) -> EffectsGuard {
         }
     }
     if applied.is_empty() {
-        return EffectsGuard::noop();
+        return None;
     }
     println!(
         "[shotori] {tag}: temporarily disabled Hyprland transparency/blur ({} option(s))",
         applied.len()
     );
-    EffectsGuard {
-        entered: true,
-        tag,
-        restore: Some(RestoreAction::Hyprland(applied)),
-    }
+    Some(Box::new(move || restore_hyprland(tag, &applied)))
 }
 
 fn restore_hyprland(tag: &'static str, pairs: &[(&'static str, String)]) {
@@ -499,22 +385,20 @@ fn select_niri_window_ids_all_outputs(
     ids
 }
 
-fn enter_niri(scope: &EffectsScope) -> EffectsGuard {
+fn enter_niri(scope: &EffectsScope) -> Option<Restore> {
     let tag = log_tag(scope);
-    let Some(mut socket) = connect_niri() else {
-        return EffectsGuard::noop();
-    };
+    let mut socket = connect_niri()?;
     let windows = match niri_send(&mut socket, Request::Windows) {
         Some(Reply::Ok(Response::Windows(v))) => v,
-        _ => return EffectsGuard::noop(),
+        _ => return None,
     };
     let workspaces = match niri_send(&mut socket, Request::Workspaces) {
         Some(Reply::Ok(Response::Workspaces(v))) => v,
-        _ => return EffectsGuard::noop(),
+        _ => return None,
     };
     let outputs = match niri_send(&mut socket, Request::Outputs) {
         Some(Reply::Ok(Response::Outputs(v))) => v,
-        _ => return EffectsGuard::noop(),
+        _ => return None,
     };
 
     let targets = match scope {
@@ -526,7 +410,7 @@ fn enter_niri(scope: &EffectsScope) -> EffectsGuard {
         }
     };
     if targets.is_empty() {
-        return EffectsGuard::noop();
+        return None;
     }
 
     let mut toggled = Vec::new();
@@ -544,17 +428,13 @@ fn enter_niri(scope: &EffectsScope) -> EffectsGuard {
         }
     }
     if toggled.is_empty() {
-        return EffectsGuard::noop();
+        return None;
     }
     println!(
         "[shotori] {tag}: toggled niri window-rule opacity for {} window(s)",
         toggled.len()
     );
-    EffectsGuard {
-        entered: true,
-        tag,
-        restore: Some(RestoreAction::Niri(toggled)),
-    }
+    Some(Box::new(move || restore_niri(tag, &toggled)))
 }
 
 fn restore_niri(tag: &'static str, ids: &[u64]) {
@@ -588,7 +468,7 @@ fn run_with_timeout<T: Send + 'static>(
     rx.recv_timeout(timeout).ok()
 }
 
-fn enter_kwin_blur(tag: &'static str) -> EffectsGuard {
+fn enter_kwin_blur(tag: &'static str) -> Option<Restore> {
     let unloaded = run_with_timeout(DBUS_TIMEOUT, || -> Result<bool, zbus::Error> {
         let conn = zbus::blocking::Connection::session()?;
         let reply = conn.call_method(
@@ -615,20 +495,16 @@ fn enter_kwin_blur(tag: &'static str) -> EffectsGuard {
     match unloaded {
         Some(Ok(true)) => {
             println!("[shotori] {tag}: temporarily unloaded KDE KWin blur effect");
-            EffectsGuard {
-                entered: true,
-                tag,
-                restore: Some(RestoreAction::KWinBlur),
-            }
+            Some(Box::new(move || restore_kwin_blur(tag)))
         }
-        Some(Ok(false)) => EffectsGuard::noop(),
+        Some(Ok(false)) => None,
         Some(Err(e)) => {
             eprintln!("[shotori] {tag}: KDE KWin blur check/unload failed: {e}");
-            EffectsGuard::noop()
+            None
         }
         None => {
             eprintln!("[shotori] {tag}: KDE KWin D-Bus call timed out");
-            EffectsGuard::noop()
+            None
         }
     }
 }
@@ -650,88 +526,6 @@ fn restore_kwin_blur(tag: &'static str) {
         Some(Err(e)) => eprintln!("[shotori] {tag}: KDE KWin blur restore failed: {e}"),
         None => eprintln!("[shotori] {tag}: KDE KWin blur restore timed out"),
     }
-}
-
-// ── Custom shell commands ────────────────────────────────────────────
-
-fn enter_custom(
-    scope: &EffectsScope,
-    enter_cmd: Option<&str>,
-    exit_cmd: Option<&str>,
-) -> EffectsGuard {
-    let tag = log_tag(scope);
-    let env = CommandEnv::from_scope(scope);
-    let enter_cmd = enter_cmd.map(str::trim).filter(|s| !s.is_empty());
-    let exit_cmd = exit_cmd.map(str::trim).filter(|s| !s.is_empty());
-
-    let entered = if let Some(cmd) = enter_cmd {
-        run_shell_command(tag, "enter", cmd, &env, CUSTOM_CMD_TIMEOUT);
-        true
-    } else {
-        false
-    };
-    let restore = exit_cmd.map(|cmd| RestoreAction::Custom {
-        command: cmd.to_owned(),
-        env,
-    });
-    EffectsGuard {
-        entered,
-        tag,
-        restore,
-    }
-}
-
-/// Run a user-supplied shell command via `/bin/sh -c` with a bounded timeout.
-/// Returns `true` when the command exited cleanly with status 0.
-fn run_shell_command(
-    tag: &'static str,
-    phase: &str,
-    script: &str,
-    env: &CommandEnv,
-    timeout: Duration,
-) -> bool {
-    let mut cmd = Command::new("/bin/sh");
-    cmd.arg("-c")
-        .arg(script)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    env.apply(&mut cmd);
-    let mut child = match System::spawn_group(&mut cmd) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("[shotori] {tag}: failed to spawn {phase} command: {e}");
-            return false;
-        }
-    };
-
-    let stderr = child.stderr.take();
-    let status = match System::wait_group(child, timeout) {
-        Ok(status) if status.success() => return true,
-        Ok(status) => status,
-        Err(error) => {
-            eprintln!("[shotori] {tag}: {phase} command failed: {error}");
-            return false;
-        }
-    };
-    // A background descendant may still hold the pipe open after the
-    // shell exits. Only collect diagnostics already available.
-    let mut detail = Vec::new();
-    if let Some(stderr) = stderr {
-        use std::io::Read;
-        if let Err(error) = rustix::io::ioctl_fionbio(&stderr, true)
-            .map_err(std::io::Error::from)
-            .and_then(|()| stderr.take(4096).read_to_end(&mut detail))
-            && error.kind() != std::io::ErrorKind::WouldBlock
-        {
-            eprintln!("[shotori] {tag}: stderr read failed: {error}");
-        }
-    }
-    eprintln!(
-        "[shotori] {tag}: {phase} command exited with {status}: {}",
-        String::from_utf8_lossy(&detail).trim()
-    );
-    false
 }
 
 #[cfg(test)]
@@ -1011,142 +805,5 @@ mod tests {
         assert!(is_kde_session(false, None, Some("plasmawayland")));
         assert!(!is_kde_session(false, Some("niri"), Some("niri")));
         assert!(!is_kde_session(false, None, None));
-    }
-
-    #[test]
-    fn custom_commands_run_with_env_and_restore_exactly_once_on_drop() {
-        let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("events.log");
-        let scope = EffectsScope::ScrollRegion {
-            output: "DP-1".into(),
-            rect: CaptureRegion {
-                x: 12,
-                y: 34,
-                width: 560,
-                height: 780,
-            },
-        };
-        let cfg = EffectsConfig {
-            mode: EffectsMode::Custom,
-            enter_command: Some(format!(
-                "echo \"enter:$SHOTORI_SCROLL_OUTPUT:$SHOTORI_SCROLL_X,$SHOTORI_SCROLL_Y,$SHOTORI_SCROLL_W,$SHOTORI_SCROLL_H\" >> '{}'",
-                log.display()
-            )),
-            exit_command: Some(format!(
-                "echo \"exit:$SHOTORI_SCROLL_OUTPUT\" >> '{}'",
-                log.display()
-            )),
-        };
-
-        let mut guard = EffectsGuard::enter(&scope, &cfg);
-        assert!(guard.is_active());
-        assert_eq!(
-            std::fs::read_to_string(&log).unwrap(),
-            "enter:DP-1:12,34,560,780\n"
-        );
-
-        // Explicit restore + subsequent drop must run exit_command only once.
-        guard.restore();
-        drop(guard);
-        assert_eq!(
-            std::fs::read_to_string(&log).unwrap(),
-            "enter:DP-1:12,34,560,780\nexit:DP-1\n"
-        );
-    }
-
-    #[test]
-    fn all_outputs_custom_commands_run_without_scroll_env_and_restore_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("capture_events.log");
-        let cfg = EffectsConfig {
-            mode: EffectsMode::Custom,
-            enter_command: Some(format!(
-                "echo \"enter:${{SHOTORI_SCROLL_OUTPUT:-unset}}:${{SHOTORI_SCROLL_X:-unset}}\" >> '{}'",
-                log.display()
-            )),
-            exit_command: Some(format!(
-                "echo \"exit:${{SHOTORI_SCROLL_OUTPUT:-unset}}\" >> '{}'",
-                log.display()
-            )),
-        };
-
-        let mut guard = EffectsGuard::enter(&EffectsScope::AllOutputs, &cfg);
-        assert!(guard.is_active());
-        assert_eq!(
-            std::fs::read_to_string(&log).unwrap(),
-            "enter:unset:unset\n"
-        );
-
-        guard.restore();
-        drop(guard);
-        assert_eq!(
-            std::fs::read_to_string(&log).unwrap(),
-            "enter:unset:unset\nexit:unset\n"
-        );
-    }
-
-    #[test]
-    fn off_mode_and_failing_custom_commands_never_panic() {
-        let scope = EffectsScope::ScrollRegion {
-            output: "DP-1".into(),
-            rect: CaptureRegion {
-                x: 0,
-                y: 0,
-                width: 100,
-                height: 100,
-            },
-        };
-        let off = EffectsConfig {
-            mode: EffectsMode::Off,
-            enter_command: Some("exit 1".into()),
-            exit_command: Some("exit 1".into()),
-        };
-        let guard = EffectsGuard::enter(&scope, &off);
-        assert!(!guard.is_active());
-        drop(guard);
-
-        let dir = tempfile::tempdir().unwrap();
-        let marker = dir.path().join("restored");
-        let failing_enter = EffectsConfig {
-            mode: EffectsMode::Custom,
-            enter_command: Some("echo oops >&2; exit 42".into()),
-            exit_command: Some(format!("touch '{}'", marker.display())),
-        };
-        {
-            let _guard = EffectsGuard::enter(&scope, &failing_enter);
-        }
-        assert!(
-            marker.exists(),
-            "exit_command must still run after a failing enter_command"
-        );
-    }
-
-    #[test]
-    fn hung_custom_command_is_killed_after_timeout() {
-        let env = CommandEnv {
-            scroll_region: Some((
-                "DP-1".into(),
-                CaptureRegion {
-                    x: 0,
-                    y: 0,
-                    width: 100,
-                    height: 100,
-                },
-            )),
-        };
-        let start = Instant::now();
-        let ok = run_shell_command(
-            "scroll",
-            "test",
-            "sleep 10",
-            &env,
-            Duration::from_millis(80),
-        );
-        assert!(!ok);
-        assert!(
-            start.elapsed() < Duration::from_secs(2),
-            "hung command must be killed promptly, took {:?}",
-            start.elapsed()
-        );
     }
 }

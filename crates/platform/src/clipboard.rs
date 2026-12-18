@@ -6,6 +6,17 @@ pub enum ClipboardData {
     Text(String),
 }
 
+/// Ordered by the caller. Native backends translate each choice to local formats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Png,
+    Webp,
+    Jpeg,
+    Bmp,
+    Tiff,
+    Text,
+}
+
 /// A port can support individual clipboard operations independently.
 /// Borrowed bytes are valid only for the duration of the call. Complete
 /// the native handoff before returning success.
@@ -27,7 +38,7 @@ pub trait ClipboardBackend {
         Err(BackendError::Unsupported("clipboard text copy").into())
     }
 
-    fn read(&self) -> anyhow::Result<ClipboardData> {
+    fn read(&self, _preferences: &[Format]) -> anyhow::Result<ClipboardData> {
         Err(BackendError::Unsupported("clipboard read").into())
     }
 }
@@ -53,7 +64,7 @@ mod tests {
         backend.copy_text(&text).unwrap();
         drop(text);
         assert_eq!(
-            backend.read().unwrap_err().downcast_ref(),
+            backend.read(&[]).unwrap_err().downcast_ref(),
             Some(&BackendError::Unsupported("clipboard read"))
         );
         assert_eq!(

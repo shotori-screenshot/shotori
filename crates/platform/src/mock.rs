@@ -5,18 +5,17 @@ use crate::{
     clipboard::ClipboardBackend,
     diagnostics::Session,
     driver::{
-        Decoder, Notification, NotificationBackend, PinBackend, Platform, ScrollBackend,
+        Decoder, Notification, NotificationBackend, Platform, PreviewBackend, ScrollBackend,
         SurfaceBackend,
     },
-    effects::EffectsConfig,
-    scroll::{FrameSource, RegionFrame, RegionRequest, ScrollRect, StartupError},
-    surface::{Keyboard, SurfaceRole},
+    scroll::{FrameSource, RegionFrame, ScrollRect, StartupError},
+    surface::{Keyboard, SurfaceSpec},
 };
 
 pub struct MockPlatform;
 
 impl DesktopBackend for MockPlatform {
-    fn freeze(&self, _: &EffectsConfig) -> anyhow::Result<Vec<Capture>> {
+    fn freeze(&self) -> anyhow::Result<Vec<Capture>> {
         Ok(vec![Capture {
             output_name: "synthetic".into(),
             identity: crate::capture::OutputIdentity::Native,
@@ -31,41 +30,30 @@ impl DesktopBackend for MockPlatform {
     }
 }
 
-struct Sample(Option<RegionFrame>);
+struct Sample(bool);
 impl FrameSource for Sample {
-    fn capture_once(&mut self) -> anyhow::Result<RegionFrame> {
-        self.0
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("mock display disconnected"))
-    }
-}
-
-impl ScrollBackend for MockPlatform {
-    fn open_region(
-        &self,
-        request: RegionRequest,
-    ) -> Result<impl FrameSource + 'static, StartupError> {
-        let rect = *request
-            .rect
-            .lock()
-            .map_err(|_| anyhow::anyhow!("poisoned region"))?;
-        if request.output != "synthetic"
-            || rect.x < 0
-            || rect.y < 0
-            || rect.width <= 0
-            || rect.height <= 0
-            || rect.x.saturating_add(rect.width) > 160
-            || rect.y.saturating_add(rect.height) > 120
-        {
-            return Err(StartupError::OutsideOutput);
-        }
-        let frame = RegionFrame::new(
+    fn capture_region(&mut self, rect: ScrollRect) -> anyhow::Result<RegionFrame> {
+        anyhow::ensure!(!self.0, "mock display disconnected");
+        self.0 = true;
+        anyhow::ensure!(rect.fits(160, 120), "outside display");
+        RegionFrame::new(
             rect,
             rect.width as u32,
             rect.height as u32,
             vec![255; (rect.width * rect.height * 4) as usize],
-        )?;
-        Ok(Sample(Some(frame)))
+        )
+    }
+}
+impl ScrollBackend for MockPlatform {
+    fn open_region(
+        &self,
+        output: String,
+        rect: ScrollRect,
+    ) -> Result<impl FrameSource + 'static, StartupError> {
+        if output != "synthetic" || !rect.fits(160, 120) {
+            return Err(StartupError::OutsideOutput);
+        }
+        Ok(Sample(false))
     }
 }
 
@@ -74,13 +62,13 @@ impl SurfaceBackend for MockPlatform {
     type Bounds = ScrollRect;
     type Window = std::cell::RefCell<Vec<ScrollRect>>;
     type Options = Keyboard;
-    type Key = String;
+
     fn configure(
         &self,
-        role: SurfaceRole<Self::Point>,
+        spec: SurfaceSpec<Self::Point>,
         options: &mut Keyboard,
     ) -> anyhow::Result<()> {
-        *options = role.keyboard();
+        *options = spec.keyboard;
         Ok(())
     }
     fn restrict_input(&self, window: &Self::Window, regions: &[ScrollRect]) -> anyhow::Result<()> {
@@ -88,7 +76,10 @@ impl SurfaceBackend for MockPlatform {
         Ok(())
     }
 }
-impl PinBackend for MockPlatform {}
+
+impl PreviewBackend for MockPlatform {
+    type Key = String;
+}
 impl NotificationBackend for MockPlatform {
     fn notify(&self, _: Notification<'_>) -> anyhow::Result<bool> {
         Ok(false)
@@ -113,22 +104,18 @@ impl Platform for MockPlatform {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        BackendError,
-        capture::capture_with,
-        pin::{PinSpec, Prepared},
-    };
+    use crate::{BackendError, capture::capture_with, ipc::Channel};
     #[test]
     fn mock_desktop_without_helpers_or_ipc() {
         let driver = MockPlatform;
-        let frames = capture_with(&driver, &EffectsConfig::off()).unwrap();
+        let frames = capture_with(&driver).unwrap();
         assert_eq!(frames[0].output_name, driver.session().display);
         assert!(driver.preview().is_none());
         assert!(driver.clipboard_helper(None).is_none());
         assert_eq!(
             driver
                 .clipboard(|_| unreachable!())
-                .read()
+                .read(&[])
                 .unwrap_err()
                 .downcast_ref(),
             Some(&BackendError::Unsupported("clipboard read"))
@@ -144,14 +131,23 @@ mod tests {
         assert!(window.borrow().is_empty());
         let mut keyboard = Keyboard::None;
         driver
-            .configure(SurfaceRole::Overlay, &mut keyboard)
+            .configure(
+                SurfaceSpec {
+                    name: "synthetic",
+                    keyboard: Keyboard::Capture,
+                    level: crate::surface::Level::Overlay,
+                    placement: crate::surface::Placement::FillDisplay,
+                    pointer: crate::surface::Pointer::Interactive,
+                },
+                &mut keyboard,
+            )
             .unwrap();
         assert_eq!(keyboard, Keyboard::Capture);
         assert!(matches!(
             driver
-                .prepare_pin(PinSpec::new(1, 1, vec![0; 4], rect))
+                .connect_or_bind("test", std::time::Duration::from_secs(1))
                 .unwrap(),
-            Prepared::Local(_)
+            Channel::LocalOnly
         ));
     }
 }
