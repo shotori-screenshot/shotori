@@ -11,6 +11,16 @@ pub use wayland::{DAEMON_ARG, daemon_main};
 #[cfg(target_os = "linux")]
 const BACKEND: wayland::Wayland = wayland::Wayland;
 
+/// A resident offer is optional. Dispatch before CLI parsing so a backend
+/// without a helper never needs to register a hidden command.
+pub fn run_helper(arg: Option<&std::ffi::OsStr>) -> Option<anyhow::Result<()>> {
+    #[cfg(target_os = "linux")]
+    if arg == Some(std::ffi::OsStr::new(DAEMON_ARG)) {
+        return Some(daemon_main());
+    }
+    None
+}
+
 /// Decoded clipboard payload for `shotori pin --clipboard` / `Ctrl+V`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ClipboardData {

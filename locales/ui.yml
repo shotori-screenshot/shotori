@@ -329,9 +329,9 @@ settings:
       copied:
         en: Copied ✓
         zh-CN: 已复制 ✓
-      wayland:
-        en: Wayland display
-        zh-CN: Wayland 显示套接字
+      display:
+        en: "%{protocol} display"
+        zh-CN: "%{protocol} 显示套接字"
       desktop:
         en: Desktop session
         zh-CN: 当前桌面会话

@@ -1,4 +1,4 @@
-//! The pinned scene's element tree: dynamic Wayland input regions (with
+//! The pinned scene's element tree: dynamic pointer regions (with
 //! native click-through exclusion for ghost pins), framed images, collapsed
 //! thumbnail cards, in-pin annotation overlays, HUD status badges, and the
 //! context menu.
@@ -90,7 +90,7 @@ impl Render for PinSurface {
                     }
                     rects
                 };
-                window.set_input_region(Some(&regions));
+                crate::platform::surface::restrict_input(window, &regions);
 
                 let moving = board.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {

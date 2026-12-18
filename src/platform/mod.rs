@@ -4,7 +4,10 @@
 //! platform-neutral signatures:
 //! - [`capture`]: desktop backend, normalized frames and output metadata
 //! - [`display`]: match backend identities to GPUI display UUIDs
-//! - `surface`: native window options for desktop roles
+//! - `surface`: desktop roles, keyboard policy and native hit regions
+//! - `preview`: optional static frame and early input handoff
+//! - `pin`: scene ownership and control transport
+//! - `diagnostics`: advertised desktop and window discovery provider
 //! - [`effects`]: temporary compositor transparency & blur guard (shared by
 //!   one-shot capture and scroll capture)
 //! - [`windowsnap`]: window-rect backends for click-to-capture —
@@ -13,8 +16,11 @@
 //!   capture on one dedicated connection
 
 pub mod capture;
+pub(crate) mod diagnostics;
 pub mod display;
 pub mod effects;
+pub(crate) mod pin;
+pub(crate) mod preview;
 pub(crate) mod process;
 pub mod scroll_capture;
 pub(crate) mod surface;

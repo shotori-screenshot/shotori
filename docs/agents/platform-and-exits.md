@@ -59,7 +59,7 @@ Read before modifying `src/platform/`, `src/clipboard.rs`,
     true logical position and logical size (with fractional scale and
     transform applied); `wl_output` only reports integer `ceil` scale and
     unrotated mode size.
-- **Format swizzling & rotation (`capture/pixels.rs`)**:
+- **Format swizzling & rotation (`capture/shm.rs` and `capture/pixels.rs`)**:
   - Shotori targets little-endian Linux. The crate rejects other targets
     explicitly because of Wayland dependencies and native pixel swizzles.
   - Asymmetric matrix tests cover all eight output orientations. A headless
@@ -73,7 +73,7 @@ Read before modifying `src/platform/`, `src/clipboard.rs`,
     and `Rgb888` as `B, G, R` (and `wl_shm::Format` uses ordinals `0`/`1`
     for `Argb8888`/`Xrgb8888` and DRM fourccs for everything else).
   - **Fail soft on unsupported formats / bad strides**: `shm_bytes_per_pixel`
-    is the single allow-list shared by `capture/pixels.rs`,
+    is the single allow-list shared by `capture/shm.rs`,
     `capture/wayland.rs`, and `scroll_capture/wayland.rs` — supporting
     32-bit (`Xrgb8888`, `Argb8888`, `Xbgr8888`, `Abgr8888`) and 24-bit
     (`Bgr888`, `Rgb888`). Unsupported 10-bit/HDR shm formats (e.g. KWin
@@ -128,7 +128,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
   input pass-through in the window integration. See the
   [worked example](../rfc/src/scroll.md).
 
-### Compositor Transparency & Blur Guard (`src/platform/effects.rs`)
+### Compositor Transparency & Blur Guard (`src/platform/effects/linux.rs`)
 
 - Shared by both regular screen capture (`[capture] disable_transparency = true`, scoped to `AllOutputs`) and scroll capture (`[scroll] transparency_mode` = `auto` | `custom` | `off`, default `auto`, scoped to `ScrollRegion`).
 - Held as an RAII `EffectsGuard`:
@@ -144,7 +144,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
 
 - Select a `ClipboardBackend` independently from screenshot capture.
   Implement only supported operations. Never retain borrowed image data
-  beyond the call. Keep Linux child and protocol code in `clipboard/wayland.rs`.
+  beyond the call. Dispatch optional child entry points via `clipboard::run_helper`. Keep Linux child and protocol code in `clipboard/wayland.rs`.
 - Wayland requires a live `zwlr_data_control_source_v1` owner to serve
   paste requests. `copy_image` (`image/png`) and `copy_text`
   (`text/plain;charset=utf-8`) spawn `shotori --clipboard-daemon <mime> [--file-uri]`

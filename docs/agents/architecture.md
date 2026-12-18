@@ -41,13 +41,18 @@ Keep the editor independent of native APIs. The current path is:
 1. `main.rs` starts the window snapshot query before capture. The GUI and
    `commands.rs` use `capture_all_outputs_with_effects`. The `outputs`
    command and file pin placement can call `probe_outputs` independently.
-2. On Linux a single untargeted capture can start `ui/fast_select.rs`
+2. A single untargeted capture can start `platform/preview.rs` via `ui/fast_select.rs`
    while GPUI initializes. Both share an `Arc<Capture>`. After the first
    event-loop pass, `platform/display.rs` pairs frames with GPUI displays.
    The overlay and pin registry consume the same geometry.
 3. `ScreenshotSession` owns global logical selection and annotations.
    `model/session/export.rs` crops and composites the frozen frames.
    `model/export.rs` encodes the result for the chosen exit.
+
+Keep native window kinds and pointer pass-through in `platform/surface`,
+pin ownership in `platform/pin`, and session metadata in
+`platform/diagnostics.rs`. The shared views own the geometry and apply
+incoming requests. They never open a compositor connection.
 
 Follow [RFC 0001](../rfc/src/0001-desktop.md) for target selection,
 the remaining native integrations and regression tests. Use the

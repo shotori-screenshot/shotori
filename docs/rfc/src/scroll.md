@@ -205,7 +205,9 @@ the [desktop surfaces](startup.md). A panel over the selected rectangle
 would appear in later captures. Try a side strip, then another display.
 When neither fits, the frame alone takes keyboard focus and exposes its
 toolbar. With a preview, the panel takes the keyboard and the frame
-continues to restrict pointer input to its controls. The frame maps first
+publishes its live control rectangles through `surface::restrict_input`.
+The native implementation replaces the previous region every frame so
+the old handle position stops intercepting wheel events. The frame maps first
 so the selected area remains visible during the transition.
 
 A panel offset of (43, 17) logical pixels becomes a top margin of 17 and

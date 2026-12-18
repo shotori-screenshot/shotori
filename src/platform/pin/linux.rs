@@ -6,7 +6,7 @@
 //! all, restore last closed). Acknowledgement happens only after the scene
 //! accepts and applies the request, never merely after a socket write.
 
-use super::PinSpec;
+use super::{ControlCommand, Incoming, PinSpec, Prepared, Request};
 use gpui_kit::{Bounds, point, px, size};
 use std::{
     fs::{File, OpenOptions},
@@ -31,14 +31,6 @@ const MAX_BYTES: usize = 512 * 1024 * 1024;
 const MAX_META_LEN: usize = 512;
 const TIMEOUT: Duration = Duration::from_secs(15);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ControlCommand {
-    UnlockAll,
-    ToggleVisibility,
-    CloseAll,
-    RestoreLast,
-}
-
 impl ControlCommand {
     const fn to_tag(self) -> u8 {
         match self {
@@ -60,21 +52,6 @@ impl ControlCommand {
     }
 }
 
-pub(crate) enum Prepared {
-    Forwarded,
-    Owner(PinSpec, Server),
-}
-
-pub(super) enum Incoming {
-    Add(PinSpec),
-    Control(ControlCommand),
-}
-
-pub(super) struct Request {
-    pub incoming: Incoming,
-    pub reply: std::sync::mpsc::Sender<Result<(), String>>,
-}
-
 /// Keep the lock inode stable. Only the elected owner may unlink a stale
 /// socket, and removal must happen before releasing the lock.
 struct Ownership {
@@ -94,7 +71,7 @@ pub(crate) struct Server {
 }
 
 impl Server {
-    pub(super) fn start(self) -> anyhow::Result<async_channel::Receiver<Request>> {
+    pub(crate) fn start(self) -> anyhow::Result<async_channel::Receiver<Request>> {
         self.listener.set_nonblocking(true)?;
         let (tx, rx) = async_channel::bounded(4);
         std::thread::Builder::new()
@@ -459,14 +436,16 @@ mod tests {
         // Before an owner exists, control commands report `Ok(false)` cleanly.
         assert!(!send_control_at(ControlCommand::UnlockAll, &socket).unwrap());
 
-        let Prepared::Owner(_, server) = prepare_at(spec(), &socket).unwrap() else {
-            panic!("first session must own the scene")
-        };
-        let requests = server.start().unwrap();
+        let scene = prepare_at(spec(), &socket)
+            .unwrap()
+            .into_scene()
+            .unwrap()
+            .unwrap();
+        let requests = scene.requests.unwrap();
         let mut client = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "ui::pin::transport::tests::forward_from_a_separate_process",
+                "platform::pin::linux::tests::forward_from_a_separate_process",
                 "--nocapture",
             ])
             .env("SHOTORI_TEST_PIN_SOCKET", &socket)

@@ -24,7 +24,6 @@
 
 pub(crate) mod color_picker;
 pub mod e2e;
-#[cfg(target_os = "linux")]
 pub mod fast_select;
 pub mod hud;
 pub mod image_util;

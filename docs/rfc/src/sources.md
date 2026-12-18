@@ -83,15 +83,25 @@ Paths are relative to the repository root at the same revision as the book.
 | `src/platform/capture/driver.rs` | [Freezing the desktop](capture.md) |
 | `src/platform/capture/mod.rs` | [Freezing the desktop](capture.md) |
 | `src/platform/capture/pixels.rs` | [Freezing the desktop](capture.md) |
+| `src/platform/capture/shm.rs` | [Freezing the desktop](capture.md) |
 | `src/platform/capture/wayland.rs` | [Freezing the desktop](capture.md) |
+| `src/platform/diagnostics.rs` | [Choosing a visible window](windows.md) |
 | `src/platform/display.rs` | [Freezing the desktop](capture.md) |
 | `src/platform/effects.rs` | [Freezing the desktop](capture.md) |
+| `src/platform/effects/linux.rs` | [Freezing the desktop](capture.md) |
 | `src/platform/mod.rs` | [Freezing the desktop](capture.md) |
+| `src/platform/pin.rs` | [Keeping a pin on screen](pins.md) |
+| `src/platform/pin/linux.rs` | [Keeping a pin on screen](pins.md) |
+| `src/platform/preview.rs` | [From command to window](startup.md) |
+| `src/platform/preview/wayland.rs` | [From command to window](startup.md) |
+| `src/platform/preview/wayland/draw.rs` | [From command to window](startup.md) |
+| `src/platform/preview/wayland/keys.rs` | [From command to window](startup.md) |
 | `src/platform/process.rs` | [Clipboard, files and helpers](exits.md) |
+| `src/platform/scroll_capture.rs` | [Stitching a scrolling page](scroll.md) |
 | `src/platform/scroll_capture/session.rs` | [Stitching a scrolling page](scroll.md) |
 | `src/platform/scroll_capture/wayland.rs` | [Stitching a scrolling page](scroll.md) |
-| `src/platform/scroll_capture.rs` | [Stitching a scrolling page](scroll.md) |
 | `src/platform/surface.rs` | [From command to window](startup.md) |
+| `src/platform/surface/wayland.rs` | [From command to window](startup.md) |
 | `src/platform/wayland_wait.rs` | [Freezing the desktop](capture.md) |
 | `src/platform/windowsnap/hyprland.rs` | [Choosing a visible window](windows.md) |
 | `src/platform/windowsnap/linux.rs` | [Choosing a visible window](windows.md) |
@@ -105,8 +115,6 @@ Paths are relative to the repository root at the same revision as the book.
 | `src/tray.rs` | [Clipboard, files and helpers](exits.md) |
 | `src/ui/color_picker.rs` | [Settings, themes and input](settings.md) |
 | `src/ui/e2e.rs` | [Building and verifying Shotori](engineering.md) |
-| `src/ui/fast_select/draw.rs` | [From command to window](startup.md) |
-| `src/ui/fast_select/keys.rs` | [From command to window](startup.md) |
 | `src/ui/fast_select.rs` | [From command to window](startup.md) |
 | `src/ui/hud.rs` | [Selection across displays](selection.md) |
 | `src/ui/image_util.rs` | [Composing the final pixels](export.md) |
@@ -125,7 +133,6 @@ Paths are relative to the repository root at the same revision as the book.
 | `src/ui/pin/ops.rs` | [Keeping a pin on screen](pins.md) |
 | `src/ui/pin/render/images.rs` | [Keeping a pin on screen](pins.md) |
 | `src/ui/pin/render.rs` | [Keeping a pin on screen](pins.md) |
-| `src/ui/pin/transport.rs` | [Keeping a pin on screen](pins.md) |
 | `src/ui/pin.rs` | [Keeping a pin on screen](pins.md) |
 | `src/ui/pin_history.rs` | [Keeping a pin on screen](pins.md) |
 | `src/ui/scroll_bar/exits.rs` | [Stitching a scrolling page](scroll.md) |

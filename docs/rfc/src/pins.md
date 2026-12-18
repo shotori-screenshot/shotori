@@ -19,11 +19,16 @@ window fails to open, close the ones already created for that board.
 In `ui/pin/render.rs`, intersect each visible pin with the output and
 subtract the output origin before publishing the local input region.
 A ghost contributes its chip alone. The annotation bar contributes
-its own clipped rectangle. These regions change as pins move.
+its own clipped rectangle. Pass these rectangles to `surface::restrict_input` as pins move. An empty
+list must make the entire surface transparent to pointer events.
 
 ## Ownership and recovery
 
-`src/ui/pin/transport.rs` uses a lock to choose an owner per Wayland
+`platform/pin.rs` separates the initial pixels and placement from the
+optional stream of scene requests. A forwarded pin opens no window. A
+local scene can display its first pin without a transport.
+
+`src/platform/pin/linux.rs` uses a lock to choose an owner per Wayland
 session and a private Unix socket for bounded pixel payloads and control
 requests. The sender waits for the scene to apply a request. Acceptance
 by the socket alone would let a sender close its editor before learning

@@ -6,10 +6,11 @@ use uuid::Uuid;
 
 mod pixels;
 
-// Re-exported at crate level for the microbenchmark harness (`--bench`)
-pub(crate) use pixels::convert_to_rgba;
-pub(crate) use pixels::shm_bytes_per_pixel;
+#[cfg(target_os = "linux")]
+mod shm;
 pub(crate) use pixels::{rotate_clockwise, rotate_rgba, transpose_rgba};
+#[cfg(target_os = "linux")]
+pub(crate) use shm::{convert_to_rgba, convert_xrgb, shm_bytes_per_pixel};
 
 #[cfg(target_os = "linux")]
 mod driver;
@@ -87,6 +88,11 @@ pub struct OutputInfo {
 }
 
 impl OutputInfo {
+    /// Preserve the public field and legacy JSON key for existing Linux clients.
+    pub fn native_scale(&self) -> f32 {
+        self.wl_scale
+    }
+
     /// Effective physical-to-logical scale factor (e.g. `1.5` on a fractional HiDPI panel).
     pub fn effective_scale(&self) -> f32 {
         let lw = self.logical_size.0.max(1) as f32;

@@ -19,8 +19,9 @@ and focus:
 
 Use `platform::surface::SurfaceRole` for these desktop surfaces and the
 OCR/custom-action progress chip. Keep native GPUI layer-shell options
-in `src/platform/surface.rs`. Compute dynamic input regions in the view
-that owns the hit geometry. The raw Wayland startup preview keeps its own
+in `src/platform/surface/wayland.rs`. Compute dynamic input regions in the
+view that owns the hit geometry and pass window-local logical rectangles
+to `surface::restrict_input`. An empty list must pass all input through. The raw Wayland startup preview keeps its own
 connection to finish early pointer grabs. See the [role table](../rfc/src/startup.md).
 
 ### Startup & Teardown Rules
@@ -137,7 +138,7 @@ to the originating window and draft input identity.
 ### Static startup preview on Linux
 
 For a plain single-output capture, `ui/fast_select.rs` starts a Wayland
-worker immediately after screencopy. The worker shares the frozen capture
+worker in `platform/preview/wayland.rs` immediately after screencopy. The worker shares the frozen capture
 with the editor and commits one opaque SHM frame with the theme's dim
 color already blended in byte space. It verifies the output name and
 configured logical size. Missing protocols or unsuitable geometry leave

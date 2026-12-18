@@ -6,8 +6,8 @@
 //!   opacity, ghost click-through, collapse, nudge, and pin cycling
 //! - [`annotate`]: in-pin secondary annotation state & floating toolbar
 //! - [`menu`]: flagship context menu & transient HUD pill
-//! - [`render`]: Wayland input-region management & GPUI element tree
-//! - [`transport`]: single-owner Unix-socket IPC (`SHTRPIN2`)
+//! - [`render`]: pointer hit geometry & GPUI element tree
+//! - [`crate::platform::pin`]: single-owner IPC (`SHTRPIN2`)
 
 use std::sync::{Arc, OnceLock};
 
@@ -626,30 +626,6 @@ impl PinSurface {
     }
 }
 
-pub(crate) struct PinSpec {
-    pub w: u32,
-    pub h: u32,
-    pub rgba: Vec<u8>,
-    pub rect: Bounds<Pixels>,
-    pub opacity: Option<u8>,
-    pub history_id: Option<String>,
-    pub label: Option<String>,
-}
-
-impl PinSpec {
-    pub(crate) fn new(w: u32, h: u32, rgba: Vec<u8>, rect: Bounds<Pixels>) -> Self {
-        Self {
-            w,
-            h,
-            rgba,
-            rect,
-            opacity: None,
-            history_id: None,
-            label: None,
-        }
-    }
-}
-
 /// Build the scene once. Later requests add to this same scene rather than
 /// opening more layer surfaces whose stacking would be compositor-dependent.
 fn open_board(spec: PinSpec, cx: &mut App) -> anyhow::Result<Entity<PinBoard>> {
@@ -683,96 +659,69 @@ fn open_board(spec: PinSpec, cx: &mut App) -> anyhow::Result<Entity<PinBoard>> {
 mod annotate;
 mod menu;
 mod ops;
-#[cfg(target_os = "linux")]
 mod render;
-mod transport;
 
-#[cfg(target_os = "linux")]
-pub(crate) use transport::{ControlCommand, Prepared, prepare, send_control};
-
-#[cfg(not(target_os = "linux"))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ControlCommand {
-    UnlockAll,
-    ToggleVisibility,
-    CloseAll,
-    RestoreLast,
-}
-#[cfg(not(target_os = "linux"))]
-pub(crate) struct Prepared(PinSpec);
-#[cfg(not(target_os = "linux"))]
-pub(crate) fn prepare(spec: PinSpec) -> anyhow::Result<Prepared> {
-    Ok(Prepared(spec))
-}
-#[cfg(not(target_os = "linux"))]
-pub(crate) fn send_control(_cmd: ControlCommand) -> anyhow::Result<bool> {
-    Ok(false)
-}
+use crate::platform::pin::Incoming;
+pub(crate) use crate::platform::pin::{ControlCommand, PinSpec, Prepared, prepare, send_control};
 
 pub(crate) fn open(prepared: Prepared, cx: &mut App) -> anyhow::Result<()> {
-    #[cfg(target_os = "linux")]
-    match prepared {
-        Prepared::Forwarded => Ok(()),
-        Prepared::Owner(spec, server) => {
-            let requests = server.start()?;
-            let board = open_board(spec, cx)?;
-            cx.spawn(async move |cx| {
-                while let Ok(request) = requests.recv().await {
-                    let result = cx.update(|cx| {
-                        anyhow::ensure!(
-                            !board.read(cx).pins.is_empty(),
-                            "pin session is closing; try again"
-                        );
-                        match request.incoming {
-                            transport::Incoming::Add(spec) => {
-                                board.update(cx, |board, cx| board.add(spec, cx));
+    let Some(scene) = prepared.into_scene()? else {
+        return Ok(());
+    };
+    let board = open_board(scene.spec, cx)?;
+    if let Some(requests) = scene.requests {
+        cx.spawn(async move |cx| {
+            while let Ok(request) = requests.recv().await {
+                let result = cx.update(|cx| {
+                    anyhow::ensure!(
+                        !board.read(cx).pins.is_empty(),
+                        "pin session is closing; try again"
+                    );
+                    match request.incoming {
+                        Incoming::Add(spec) => {
+                            board.update(cx, |board, cx| board.add(spec, cx));
+                            Ok(())
+                        }
+                        Incoming::Control(cmd) => match cmd {
+                            ControlCommand::UnlockAll => {
+                                board.update(cx, |b, cx| b.unlock_all_ghosts(cx));
                                 Ok(())
                             }
-                            transport::Incoming::Control(cmd) => match cmd {
-                                ControlCommand::UnlockAll => {
-                                    board.update(cx, |b, cx| b.unlock_all_ghosts(cx));
-                                    Ok(())
-                                }
-                                ControlCommand::ToggleVisibility => {
-                                    board.update(cx, |b, cx| b.toggle_visibility(cx));
-                                    Ok(())
-                                }
-                                ControlCommand::CloseAll => {
-                                    let handles = board.update(cx, |b, cx| {
-                                        let ids: Vec<u64> = b.pins.iter().map(|p| p.id).collect();
-                                        for id in ids {
-                                            b.remove_pin_by_id(id, cx);
-                                        }
-                                        b.windows.clone()
-                                    });
-                                    for handle in handles {
-                                        drop(handle.update(cx, |_, w, _| w.remove_window()));
+                            ControlCommand::ToggleVisibility => {
+                                board.update(cx, |b, cx| b.toggle_visibility(cx));
+                                Ok(())
+                            }
+                            ControlCommand::CloseAll => {
+                                let handles = board.update(cx, |b, cx| {
+                                    let ids: Vec<u64> = b.pins.iter().map(|p| p.id).collect();
+                                    for id in ids {
+                                        b.remove_pin_by_id(id, cx);
                                     }
-                                    Ok(())
+                                    b.windows.clone()
+                                });
+                                for handle in handles {
+                                    drop(handle.update(cx, |_, w, _| w.remove_window()));
                                 }
-                                ControlCommand::RestoreLast => {
-                                    let ok = board.update(cx, |b, cx| b.restore_last_closed(cx));
-                                    anyhow::ensure!(ok, "no closed pin available to restore");
-                                    Ok(())
-                                }
-                            },
-                        }
-                    });
-                    drop(
-                        request
-                            .reply
-                            .send(result.map_err(|error: anyhow::Error| error.to_string())),
-                    );
-                }
-            })
-            .detach();
-            Ok(())
-        }
+                                Ok(())
+                            }
+                            ControlCommand::RestoreLast => {
+                                let ok = board.update(cx, |b, cx| b.restore_last_closed(cx));
+                                anyhow::ensure!(ok, "no closed pin available to restore");
+                                Ok(())
+                            }
+                        },
+                    }
+                });
+                drop(
+                    request
+                        .reply
+                        .send(result.map_err(|error: anyhow::Error| error.to_string())),
+                );
+            }
+        })
+        .detach();
     }
-    #[cfg(not(target_os = "linux"))]
-    {
-        open_board(prepared.0, cx).map(|_| ())
-    }
+    Ok(())
 }
 
 #[cfg(test)]

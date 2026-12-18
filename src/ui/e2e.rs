@@ -112,7 +112,6 @@ pub fn init() {
 }
 
 /// Scripted scenes and perf children need the editor without a pointer press.
-#[cfg(target_os = "linux")]
 pub(crate) fn needs_editor() -> bool {
     SCENE.action.is_some()
         || SCENE.editing.is_some()

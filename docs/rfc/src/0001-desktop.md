@@ -67,7 +67,7 @@ The first migration moved acquisition and connector hashing into the
 frames and compared native startup and pixels against the previous path.
 The second migration moved GPUI layer-shell options for overlays, pins,
 scroll controls and progress indicators into [desktop roles](startup.md).
-The UI still owns scene construction, dynamic input regions and teardown.
+The UI owns scene construction, hit geometry and teardown.
 Keep that lifecycle independent from one-shot capture. A metadata-only
 backend can place a file pin without acquiring a frame.
 
@@ -83,6 +83,15 @@ pairs an output-local request with physical pixels. A shared coordinator
 seeds the sheet and handles partial delivery. A desktop that supports
 one-shot capture need not implement repeated acquisition.
 
+The fifth migration isolates startup input, pointer pass-through, scene
+ownership, effects and desktop diagnostics. Keep raw handles on the
+owning side. A port can omit the startup producer and use local-only
+pins. For repeated capture, test that scrolling reaches the underlying
+application while the grip and preview still receive their own events.
+
+Run `cargo test platform::preview` for the optional producer and its
+retirement signal, `cargo test platform::surface` for role mapping and
+`cargo test platform::scroll_capture` for injected region sources.
 Run `cargo test platform::capture` for capability and storage errors,
 `cargo test platform::display` for a disconnected display, and
 `cargo test rectangle_crosses_mixed_dpi_outputs` for the synthetic desktop.
@@ -101,15 +110,18 @@ commit, first overlay render and preview retirement.
 Implement `DesktopBackend` beside `src/platform/capture/driver.rs` and select
 it at `capture::BACKEND` with a target cfg. Scope dependencies to the target
 in `Cargo.toml`. The crate guards in `src/lib.rs` still require Linux and
-little endian. Audit Wayland pixel helpers, benchmarks and Unix process
-helpers before lifting those guards.
+little endian. Keep the shared channel dependency available on every target.
+Wayland format conversion and its benchmark are Linux-only. Audit Unix
+process helpers, notifications and target-specific dependencies before
+lifting the guards.
 
-| Area | Work still tied to Linux |
+| Area | Porting checklist |
 | --- | --- |
-| CLI and startup | `commands.rs` exposes `wl_output_scale` in JSON. `main.rs` starts the Wayland static preview. |
-| Windows | Implement `SurfaceRole::window_options` for the target in `src/platform/surface.rs`. Verify per-display placement, focus and click-through. The static preview needs a separate input handoff. |
+| CLI and startup | Preserve the legacy `wl_output_scale` JSON key. Leave `preview::PRODUCER` unset until native early input and retirement work. |
+| Windows | Implement `SurfaceRole::native_kind` and `surface::restrict_input` beside `platform/surface/wayland.rs`. Use window-local logical rectangles. Empty means fully click-through. Verify per-display placement and keyboard ownership. |
+| Pins | Local scenes need no IPC. To share pins across processes, implement owner election, forwarding and a request stream beside `platform/pin/linux.rs`. Acknowledge only after the scene applies the request. |
 | Exits | Select a `ClipboardBackend` in `src/clipboard.rs`. Verify paste after exit and replacement. Portal dialogs still require overlay teardown. |
-| Snapping and effects | Select a worker-safe snapshot function in `SnapshotQuery::start`. Linux environment detection and IPC stay in `windowsnap`. Effects still need separate platform support. |
+| Snapping and effects | Select a worker-safe function in `SnapshotQuery::start` and supply session metadata in `platform/diagnostics.rs`. Keep reversible effects inside the native capture drivers. On platforms without automatic effects report no built-in compositor. |
 | Scrolling | Supply an opener for `start_with` and keep the native source on its worker. Pass wheel input through to the underlying application. |
 
 Before a native port, verify on hardware how display identity survives

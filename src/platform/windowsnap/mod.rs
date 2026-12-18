@@ -37,6 +37,8 @@ pub(crate) mod hyprland;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
+pub(crate) use linux::advertised_backend;
+#[cfg(target_os = "linux")]
 mod niri;
 #[cfg(target_os = "linux")]
 mod sway;

@@ -11,7 +11,9 @@ normally include the user's marks.
 A Wayland clipboard is an offer served on demand. If a short-lived editor
 wrote PNG bytes into memory and quit, a paste five seconds later would have
 no source. The Linux implementation in `src/clipboard/wayland.rs`
-re-executes the binary as a daemon. It serves
+re-executes the binary as a daemon. The entry point calls
+`clipboard::run_helper` before CLI parsing. Backends without a resident
+helper return `None`. It serves
 image/png until replaced. The optional file URI offer gives clients that
 cannot transfer large images a private runtime file to read. Reading from
 the clipboard for a pin goes the other way and can yield text or an image.

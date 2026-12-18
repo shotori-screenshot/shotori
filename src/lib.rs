@@ -21,7 +21,10 @@
 //! │  ├─ capture/              DesktopBackend, normalized RGBA frames,
 //! │  │                        Wayland discovery and screencopy
 //! │  ├─ display               capture ↔ gpui display matching
-//! │  ├─ surface               native desktop window roles
+//! │  ├─ surface               window roles, keyboard and pointer policy
+//! │  ├─ preview               optional startup frame and early input
+//! │  ├─ pin                   scene ownership and control transport
+//! │  ├─ diagnostics           advertised desktop and snapshot provider
 //! │  ├─ effects               compositor transparency & blur guard
 //! │  ├─ scroll_capture        live region sampling & long-capture coordinator
 //! │  └─ windowsnap/           window-rect backends: niri / sway /

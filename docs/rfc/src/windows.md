@@ -7,6 +7,10 @@ visibility, focus and stacking information before applying a size tie-break.
 
 ## One deadline for discovery
 
+`platform/diagnostics.rs` reports the first advertised provider from the
+same ordered list that drives discovery. Reading settings never initiates
+an IPC request. The actual query can fall through to another provider.
+
 `src/platform/windowsnap/mod.rs::SnapshotQuery::start` sets a deadline
 one second ahead through `SnapshotQuery::start_with`. Its worker takes
 a single function from deadline to `Result<CompositorSnapshot>`. Return

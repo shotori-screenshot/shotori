@@ -577,7 +577,6 @@ pub fn run_pin(args: &PinArgs) -> i32 {
         }
     };
 
-    #[cfg(target_os = "linux")]
     if matches!(prepared, crate::ui::pin::Prepared::Forwarded) {
         eprintln!("[shotori] pinned {pw}x{ph}");
         return 0;
@@ -820,7 +819,7 @@ pub fn format_outputs(outputs: &[OutputInfo], focused: Option<&str>, json: bool)
                         "height": o.logical_size.1,
                     },
                     "scale": scale,
-                    "wl_output_scale": o.wl_scale as i32,
+                    "wl_output_scale": o.native_scale() as i32,
                     "transform": o.transform.as_str(),
                     "refresh_hz": refresh_hz,
                 })
@@ -1078,6 +1077,7 @@ mod tests {
         assert_eq!(js[0]["name"], "DP-1");
         assert_eq!(js[0]["focused"], true);
         assert_eq!(js[0]["scale"], 1.5);
+        assert_eq!(js[0]["wl_output_scale"], 2);
         assert_eq!(js[1]["focused"], false);
         assert_eq!(js[1]["transform"], "90");
     }

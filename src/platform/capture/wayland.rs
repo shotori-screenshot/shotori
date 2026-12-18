@@ -156,8 +156,7 @@ impl FrameState {
             stride,
             ..
         } = self.buffer.context("ready without a mapped buffer")?;
-        let rgba =
-            super::pixels::convert_to_rgba(&mmap, format, width, height, stride, self.y_invert);
+        let rgba = super::convert_to_rgba(&mmap, format, width, height, stride, self.y_invert);
         anyhow::ensure!(!rgba.is_empty(), "malformed pixels");
         Ok((width as u32, height as u32, rgba))
     }

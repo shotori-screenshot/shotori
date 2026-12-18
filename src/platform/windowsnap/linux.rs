@@ -7,19 +7,33 @@ use std::time::Instant;
 
 type Query = fn() -> Option<CompositorSnapshot>;
 
+const PROVIDERS: [(&str, &str, Query); 3] = [
+    ("NIRI_SOCKET", "niri (NIRI_SOCKET)", niri::query),
+    ("SWAYSOCK", "sway / i3 IPC (SWAYSOCK)", sway::query),
+    (
+        "HYPRLAND_INSTANCE_SIGNATURE",
+        "Hyprland (HYPRLAND_INSTANCE_SIGNATURE)",
+        hyprland::query,
+    ),
+];
+
+fn advertised(has: impl Fn(&str) -> bool) -> impl Iterator<Item = (&'static str, Query)> {
+    PROVIDERS
+        .into_iter()
+        .filter(move |(key, _, _)| has(key))
+        .map(|(_, label, query)| (label, query))
+}
+
+fn available() -> impl Iterator<Item = (&'static str, Query)> {
+    advertised(|key| std::env::var_os(key).is_some())
+}
+
+pub(crate) fn advertised_backend() -> Option<&'static str> {
+    available().next().map(|(label, _)| label)
+}
+
 pub(super) fn snapshot(deadline: Instant) -> anyhow::Result<CompositorSnapshot> {
-    let providers: [(&str, Query); 3] = [
-        ("NIRI_SOCKET", niri::query),
-        ("SWAYSOCK", sway::query),
-        ("HYPRLAND_INSTANCE_SIGNATURE", hyprland::query),
-    ];
-    first_available(
-        deadline,
-        providers
-            .into_iter()
-            .filter(|(key, _)| std::env::var_os(key).is_some())
-            .map(|(_, query)| query),
-    )
+    first_available(deadline, available().map(|(_, query)| query))
 }
 
 fn first_available(
@@ -45,6 +59,16 @@ fn first_available(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostics_follow_query_priority_without_connecting() {
+        assert_eq!(advertised(|_| true).next().unwrap().0, "niri (NIRI_SOCKET)");
+        assert_eq!(
+            advertised(|k| k != "NIRI_SOCKET").next().unwrap().0,
+            "sway / i3 IPC (SWAYSOCK)"
+        );
+        assert!(advertised(|_| false).next().is_none());
+    }
 
     #[test]
     fn empty_desktop_is_a_success_and_stops_fallback() {

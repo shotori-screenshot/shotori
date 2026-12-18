@@ -614,7 +614,7 @@ impl Render for FrameView {
                 self.dock,
             ));
         }
-        window.set_input_region(Some(&hit));
+        crate::platform::surface::restrict_input(window, &hit);
         FrameView::render(self, cx)
     }
 }

@@ -54,7 +54,7 @@ alone cannot tell us whether the user refused permission.
 
 In `src/platform/capture/mod.rs`, `probe_outputs` asks for metadata only.
 The CLI can list outputs or place a file pin even if the compositor lacks
-screencopy. The Wayland driver in `capture/driver.rs` holds an effects guard across
+screencopy. The Wayland driver in `capture/driver.rs` holds an effects guard from `effects/linux.rs` across
 the capture, waiting for repaint only when active. Returning releases it
 even if discovery fails. Capturing does its own discovery, so a previous
 list cannot silently decide which frames belong to this session.
@@ -76,7 +76,8 @@ list cannot silently decide which frames belong to this session.
 
 ## From native words to rows
 
-`capture/pixels.rs` checks format and stride. Take a little-endian XRGB8888
+`capture/shm.rs` checks format and stride. The shared orientation functions
+in `capture/pixels.rs` consume packed RGBA. Take a little-endian XRGB8888
 word 0x00112233. Its bytes are 33 22 11 00 in hex. The normalized RGBA
 pixel is 11 22 33 FF. Respect row padding and inversion before correcting
 orientation. A 3 by 2 image becomes 2 by 3 on a quarter turn. Pure rotations

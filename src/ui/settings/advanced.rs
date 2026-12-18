@@ -1,11 +1,12 @@
 //! Advanced preferences: configuration file access & live reload, local
-//! cache/state inspection & cleanup, Wayland session diagnostics, and safe
+//! cache/state inspection & cleanup, desktop session diagnostics, and safe
 //! two-step factory reset.
 
 use gpui_kit::base::Button;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 
+use crate::platform::diagnostics::{self, Session};
 use crate::ui::theme::load::{self, ThemeFile};
 
 use super::{SettingsWindow, card_group, open_external, page_body, page_header};
@@ -24,45 +25,24 @@ pub(super) struct AdvancedPageState {
     pub(super) copied_diag_flash: bool,
 }
 
-pub(super) fn session_diagnostics_summary() -> (String, String, Option<&'static str>) {
-    let wayland = std::env::var("WAYLAND_DISPLAY")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_default();
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            std::env::var("XDG_SESSION_DESKTOP")
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-        })
-        .unwrap_or_default();
-    let snap_backend = if std::env::var_os("NIRI_SOCKET").is_some() {
-        Some("niri (NIRI_SOCKET)")
-    } else if std::env::var_os("SWAYSOCK").is_some() {
-        Some("sway / i3 IPC (SWAYSOCK)")
-    } else if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-        Some("Hyprland (HYPRLAND_INSTANCE_SIGNATURE)")
-    } else {
-        None
-    };
-    (wayland, desktop, snap_backend)
-}
-
 impl SettingsWindow {
     /// Build and copy a concise Markdown diagnostic report for issue filing.
     pub(super) fn copy_diagnostic_report(&mut self, from_about: bool, cx: &mut Context<Self>) {
-        let (wayland, desktop, snap) = session_diagnostics_summary();
+        let Session {
+            protocol,
+            display,
+            desktop,
+            snap_backend: snap,
+        } = diagnostics::session();
         let report = format!(
-            "Shotori v{} ({}/{})\nWayland: {}\nDesktop: {}\nWindow-snap IPC: {}\nConfig: {}\nOCR model: {}",
+            "Shotori v{} ({}/{})\n{protocol}: {}\nDesktop: {}\nWindow-snap IPC: {}\nConfig: {}\nOCR model: {}",
             env!("CARGO_PKG_VERSION"),
             std::env::consts::OS,
             std::env::consts::ARCH,
-            if wayland.is_empty() {
+            if display.is_empty() {
                 "unset"
             } else {
-                wayland.as_str()
+                display.as_str()
             },
             if desktop.is_empty() {
                 "unset"
@@ -241,7 +221,12 @@ impl SettingsWindow {
 
         // Session diagnostics
         let s = super::palette::surfaces(cx);
-        let (wayland, desktop, snap_backend) = session_diagnostics_summary();
+        let Session {
+            protocol,
+            display,
+            desktop,
+            snap_backend,
+        } = diagnostics::session();
         let unset_label = crate::i18n::t!("settings.advanced.diag.unset").to_string();
         let diag_badge = |text: String, active: bool| {
             div()
@@ -382,14 +367,15 @@ impl SettingsWindow {
                 vec![
                     super::layout::compact_row(
                         cx,
-                        crate::i18n::t!("settings.advanced.diag.wayland").to_string(),
+                        crate::i18n::t!("settings.advanced.diag.display", protocol = protocol)
+                            .to_string(),
                         None,
                         None,
                         diag_badge(
-                            if wayland.is_empty() {
+                            if display.is_empty() {
                                 unset_label.clone()
                             } else {
-                                wayland
+                                display
                             },
                             true,
                         ),

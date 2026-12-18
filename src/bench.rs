@@ -234,7 +234,6 @@ pub fn bench_main() -> i32 {
     // ── Capture format conversion (Linux screencopy path) ────────────
     #[cfg(target_os = "linux")]
     if matches!(requested.as_str(), "all" | "convert") {
-        use wayland_client::protocol::wl_shm;
         let (w, h) = (3840, 2160);
         // 4K XRGB8888 buffer in memory byte order B,G,R,X (stride = w*4)
         let src = ui(w, h);
@@ -245,25 +244,11 @@ pub fn bench_main() -> i32 {
         );
         let xrgb2 = xrgb.clone();
         let workload: Workload = Box::new(move || {
-            crate::platform::capture::convert_to_rgba(
-                &xrgb,
-                wl_shm::Format::Xrgb8888,
-                w as i32,
-                h as i32,
-                w as i32 * 4,
-                false,
-            )
+            crate::platform::capture::convert_xrgb(&xrgb, w as i32, h as i32, false)
         });
         run("convert4k-xrgb", workload);
         let workload: Workload = Box::new(move || {
-            crate::platform::capture::convert_to_rgba(
-                &xrgb2,
-                wl_shm::Format::Xrgb8888,
-                w as i32,
-                h as i32,
-                w as i32 * 4,
-                true,
-            )
+            crate::platform::capture::convert_xrgb(&xrgb2, w as i32, h as i32, true)
         });
         run("convert4k-xrgb-yinvert", workload);
         ran += 2;

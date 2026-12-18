@@ -83,6 +83,7 @@ opt-level = 2
 # Root/CSD poisoning case"). We only use the base layer + assets.
 gpui-kit = { version = "0.10", default-features = false, features = ["assets", "component"] }
 anyhow = "1.0"
+async-channel = "2"
 png = "0.18"
 
 # System tray (Linux StatusNotifierItem over zbus, native AppKit/Win32 — one
@@ -145,7 +146,6 @@ sys-locale = "0.3"
 # ── Linux (Wayland): screencopy capture, wlr-data-control clipboard,
 #    D-Bus notifications, compositor IPC for window snapping ──────────
 [target.'cfg(target_os = "linux")'.dependencies]
-async-channel = "2"
 wayland-client = "0.31"
 xkbcommon = { version = "0.8", default-features = false }
 # Bounded poll() on the wayland socket in the capture wait loop, plus

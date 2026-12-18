@@ -112,6 +112,15 @@ mod tests {
             ("zh-CN", "截图失败", "无效", "再次"),
         ] {
             assert_eq!(t!("notify.capture_failed.title", locale = locale), capture);
+            let display = t!(
+                "settings.advanced.diag.display",
+                locale = locale,
+                protocol = "Wayland"
+            );
+            assert!(
+                display.starts_with("Wayland ") && !display.contains("%{"),
+                "{display}"
+            );
             let color = t!(
                 "settings.config.invalid_color",
                 locale = locale,

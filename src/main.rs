@@ -62,12 +62,8 @@ fn main() {
         std::process::exit(shotori::perf::perf_main());
     }
 
-    // Clipboard daemon (Linux only): the background resident process
-    // behind the copy action (see the resident-offer model in
-    // clipboard.rs).
-    #[cfg(target_os = "linux")]
-    if first_arg().as_deref() == Some(std::ffi::OsStr::new(clipboard::DAEMON_ARG)) {
-        if let Err(e) = clipboard::daemon_main() {
+    if let Some(result) = clipboard::run_helper(first_arg().as_deref()) {
+        if let Err(e) = result {
             eprintln!("[shotori] clipboard daemon exiting: {e:#}");
             std::process::exit(1);
         }
@@ -183,7 +179,6 @@ fn main() {
     // The splash shares the frozen pixels with the editor. Never wait for
     // pointer input (or even a successful splash) to initialize gpui.
     let caps: Vec<_> = caps.into_iter().map(std::sync::Arc::new).collect();
-    #[cfg(target_os = "linux")]
     let preview = match caps.as_slice() {
         [cap] if gui_args.target().is_none() => shotori::ui::fast_select::start(cap.clone()),
         _ => None,
@@ -283,7 +278,6 @@ fn main() {
             // becomes usable after the first event-loop pass — match each
             // capture to a display_id and open windows here
             cx.spawn(async move |cx| {
-                #[cfg(target_os = "linux")]
                 let mut preview = preview;
                 let targets = display::await_display_ids(caps, cx).await;
                 shotori::boot_mark("displays matched");
@@ -382,7 +376,6 @@ fn main() {
                                 let overlay = cx.new(|cx| {
                                     Overlay::new(cap.clone(), session.clone(), window, cx)
                                 });
-                                #[cfg(target_os = "linux")]
                                 if let Some(preview) = preview.take() {
                                     preview.handoff(session.clone(), window, cx);
                                 }

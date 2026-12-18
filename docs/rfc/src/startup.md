@@ -32,8 +32,10 @@ and command arguments. A missing snapshot should leave manual selection usable.
 
 ## Who owns an early drag?
 
-In `src/ui/fast_select.rs` the preview paints a static frame while GPUI
-starts. It forwards input through a bounded channel. If the user presses
+The optional worker in `src/platform/preview/wayland.rs` paints a static
+frame while GPUI starts. The UI supplies the dim color. The worker keeps
+XKB and the native connection local and forwards logical pointer events
+and decoded shortcuts to `src/ui/fast_select.rs` through a bounded channel. If the user presses
 before the editor appears, Wayland keeps the grab on that surface. Keep
 the connection alive until release or the editor could receive a press
 without its matching release. No selection is drawn by that preview.
@@ -48,9 +50,10 @@ dispatch can lose the update.
 ## Which window gets the keyboard?
 
 After [display matching](capture.md), each GPUI desktop view chooses a
-`SurfaceRole` from `src/platform/surface.rs`. The Linux implementation of
-`window_options` translates the role, display ID and logical size into
-a transparent layer-shell window. The caller opens a bare view and owns
+`SurfaceRole` from `src/platform/surface.rs`. The role determines keyboard
+ownership and initial focus together. In `platform/surface/wayland.rs`,
+`native_kind` maps it to layer-shell. The shared options retain the display
+ID and logical size. The caller opens a bare view and owns
 its lifetime. Settings and pin history still use regular decorated windows.
 
 | Role | Layer | Keyboard | Placement |
@@ -105,10 +108,13 @@ compositor-free parts see [selection](selection.md) and [export](export.md).
 
 ### Retiring the static preview
 
-`ui/fast_select.rs::start` creates a bounded 256-event channel for the
+`ui/fast_select.rs::start` calls `platform/preview.rs`, which creates a bounded 256-event channel for the
 single-output fast path. Debug scenes that require the editor skip it.
 A missing logical size or unexpected configure prevents the preview from
-committing. The full editor can still open.
+committing. The full editor can still open. The Wayland worker precomputes
+three 256-entry tint tables for the frozen frame. Each lookup reproduces
+the rounded byte blend before packing the opaque XRGB pixel. Check
+`cargo test tint_matches_rounded_byte_blend`.
 
 `Preview::handoff` drains the queued prefix before layout. A press and
 release already in that prefix can make the toolbar visible on frame one.
@@ -126,7 +132,7 @@ Test both event orders with `cargo test early_reverse_drag` and
 | Copy | `clipboard/wayland.rs` pipes PNG or UTF-8 to a re-executed owner. Wait for its one-byte acknowledgement after selection registration. EOF before that byte is a failed copy. A new selection ends the old owner. See [clipboard transfers](exits.md). |
 | Save | `ui/overlay/exits.rs::save_crop` can keep the editor open during automatic saving. For a picker it stashes the crop and calls `save_dialog.rs::quit_after_close`. Remove surfaces and allow 150 ms for pending teardown before quitting. `complete_pending` uses a fixed path when supplied or asks for a destination. Cancelling writes nothing. |
 | OCR and QR | Both take the original crop. OCR setup can keep the overlay for confirmation. Background work can show a progress chip without taking keyboard focus. QR tries several passes on the same crop. See [recognition](recognition.md). |
-| Pin | `ui/pin/transport.rs` forwards to an existing owner or opens a scene on registered outputs. The owning scene acknowledges acceptance. A ghost exposes its chip while the rest of its body passes clicks through. See [pin ownership](pins.md). |
+| Pin | `platform/pin/linux.rs` forwards to an existing owner or opens a scene on registered outputs. The owning scene acknowledges acceptance. A ghost exposes its chip while the rest of its body passes clicks through. See [pin ownership](pins.md). |
 | Scroll | Open the frame before closing overlays so the application keeps a window. User wheel input passes through the capture area to the underlying application. The preview takes the keyboard if present, otherwise the frame does. See [live acquisition](scroll.md). |
 
 ### Reproducing the native checks
