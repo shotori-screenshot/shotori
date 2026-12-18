@@ -27,7 +27,7 @@ works even when the panels have the same resolution and scale.
 
 ## What a backend supplies
 
-`crates/shotori/src/platform/capture.rs` selects `BACKEND` at compile time. The
+`crates/desktop/src/capture.rs` selects `BACKEND` at compile time. The
 three operations on `DesktopBackend` have independent callers.
 
 | Operation | Result | Consumer |
@@ -52,7 +52,7 @@ alone cannot tell us whether the user refused permission.
 
 ## Wayland discovery and acquisition
 
-In `crates/shotori/src/platform/capture.rs`, `probe_outputs` asks for metadata only.
+In `crates/desktop/src/capture.rs`, `probe_outputs` asks for metadata only.
 The CLI can list outputs or place a file pin even if the compositor lacks
 screencopy. The Wayland driver in `crates/wayland/src/capture/driver.rs` holds an effects guard from `crates/wayland/src/effects.rs` across
 the capture, waiting for repaint only when active. Returning releases it
@@ -85,19 +85,19 @@ use the inverse transform and each reflection is its own inverse. Applying
 the transform again at export would rotate an already upright image.
 
 The returned `Capture` holds displayed dimensions and RGBA8. Only
-`crates/shotori/src/render_image.rs` converts that data for a BGRA GPUI image.
+`crates/annotation/src/render_image.rs` converts that data for a BGRA GPUI image.
 Run `cargo test -p pixels` and `cargo test -p wayland capture` for asymmetric rotation and format cases.
 
 ## Matching and startup
 
 `crates/shotori/src/main.rs` overlaps window discovery with capture. A single untargeted
-frame can start `ui/fast_select.rs` while GPUI initializes. The static
+frame can start `crates/editor/src/fast_select.rs` while GPUI initializes. The static
 preview and editor share the frame through an Arc. A preview failure leaves
 the normal editor path available.
 
-After the first event-loop pass, `platform/display.rs::await_display_ids`
+After the first event-loop pass, `crates/desktop/src/display.rs::await_display_ids`
 polls GPUI. The Wayland driver computes UUID v5 in the DNS namespace over
 the exact connector name. The matcher claims each ID at most once. Missing identities remain
 unmatched. On timeout the GUI warns and leaves placement to the compositor.
 The session never substitutes a different output for a missing crop.
-Run `cargo test platform::display` to exercise reordered, late and absent IDs.
+Run `cargo test -p desktop display` to exercise reordered, late and absent IDs.

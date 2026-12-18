@@ -2,7 +2,7 @@
 
 A clipboard offer has to survive the process that took the screenshot.
 That constraint explains why `crates/shotori/src/main.rs` examines private child-process
-arguments before clap parses the public commands in `crates/shotori/src/args.rs`.
+arguments before clap parses the public commands in `crates/cli/src/lib.rs`.
 Re-execution gives clipboard and notification work their own lifetimes.
 The tray can launch short-lived captures without taking over their editor state.
 
@@ -35,7 +35,7 @@ and command arguments. A missing snapshot should leave manual selection usable.
 The optional worker in `crates/wayland/src/preview.rs` paints a static
 frame while GPUI starts. The UI supplies the dim color. The worker keeps
 XKB and the native connection local and forwards logical pointer events
-and decoded shortcuts to `crates/shotori/src/ui/fast_select.rs` through a bounded channel. If the user presses
+and decoded shortcuts to `crates/editor/src/fast_select.rs` through a bounded channel. If the user presses
 before the editor appears, Wayland keeps the grab on that surface. Keep
 the connection alive until release or the editor could receive a press
 without its matching release. No selection is drawn by that preview.
@@ -43,7 +43,7 @@ without its matching release. No selection is drawn by that preview.
 The real overlay uses bare layer-shell windows pinned by display ID.
 A normal decorated root would paint over the frozen image and change
 the surface inset. Route actions along the focused window's path.
-`actions.rs` defines the vocabulary, while the view handling the action
+`crates/actions/src/lib.rs` defines the vocabulary, while the view handling the action
 already owns the mutable window. Trying to look up that same window during
 dispatch can lose the update.
 
@@ -82,13 +82,13 @@ overlay render and preview retirement separately.
 ## Native handoffs from capture to exit
 
 Use this trace to locate the last owner of a frame, a pointer grab or
-a clipboard offer. The paths below are relative to `crates/shotori/src/`. For the
+a clipboard offer. For the
 compositor-free parts see [selection](selection.md) and [export](export.md).
 
 ### Acquiring a usable desktop
 
 1. `main.rs` can start [window discovery](windows.md) while
-   `platform/capture` freezes the outputs. An empty window list still
+   `crates/platform/src/capture.rs` freezes the outputs. An empty window list still
    permits a manual crop. A failed batch with no usable pixels does not.
    For example, if the left frame is ready when the right times out,
    retain the left mapping. Never assign its pixels to the right output.
@@ -108,7 +108,7 @@ compositor-free parts see [selection](selection.md) and [export](export.md).
 
 ### Retiring the static preview
 
-`ui/fast_select.rs::start` calls `platform/preview.rs`, which creates a bounded 256-event channel for the
+`crates/editor/src/fast_select.rs::start` calls `crates/desktop/src/preview.rs`, which creates a bounded 256-event channel for the
 single-output fast path. Debug scenes that require the editor skip it.
 A missing logical size or unexpected configure prevents the preview from
 committing. The full editor can still open. The Wayland worker precomputes
@@ -122,15 +122,15 @@ The first frame callback can precede buffer attachment, so a second
 callback marks the editor ready. The worker checks for retirement at
 five-millisecond intervals on a quiet seat. It waits out a held press and
 performs another round trip before retiring to catch a queued press.
-Test both event orders with `cargo test early_reverse_drag` and
-`cargo test escape_during_preview_grab`.
+Test both event orders with `cargo test --workspace early_reverse_drag` and
+`cargo test --workspace escape_during_preview_grab`.
 
 ### Which owner must stay alive?
 
 | Exit | Handoff and failure behavior |
 | --- | --- |
 | Copy | `crates/wayland/src/clipboard.rs` pipes PNG or UTF-8 to a re-executed owner. Wait for its one-byte acknowledgement after selection registration. EOF before that byte is a failed copy. A new selection ends the old owner. See [clipboard transfers](exits.md). |
-| Save | `ui/overlay/exits.rs::save_crop` can keep the editor open during automatic saving. For a picker it stashes the crop and calls `save_dialog.rs::quit_after_close`. Remove surfaces and allow 150 ms for pending teardown before quitting. `complete_pending` uses a fixed path when supplied or asks for a destination. Cancelling writes nothing. |
+| Save | `crates/editor/src/overlay/exits.rs::save_crop` can keep the editor open during automatic saving. For a picker it stashes the crop and calls `save_dialog.rs::quit_after_close`. Remove surfaces and allow 150 ms for pending teardown before quitting. `complete_pending` uses a fixed path when supplied or asks for a destination. Cancelling writes nothing. |
 | OCR and QR | Both take the original crop. OCR setup can keep the overlay for confirmation. Background work can show a progress chip without taking keyboard focus. QR tries several passes on the same crop. See [recognition](recognition.md). |
 | Pin | `crates/wayland/src/pin.rs` forwards to an existing owner or opens a scene on registered outputs. The owning scene acknowledges acceptance. A ghost exposes its chip while the rest of its body passes clicks through. See [pin ownership](pins.md). |
 | Scroll | Open the frame before closing overlays so the application keeps a window. User wheel input passes through the capture area to the underlying application. The preview takes the keyboard if present, otherwise the frame does. See [live acquisition](scroll.md). |

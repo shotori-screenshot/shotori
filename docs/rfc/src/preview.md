@@ -8,9 +8,9 @@ The copy must represent the final 540 by 540 blur inside the selection.
 
 The worker, display and export decisions are separate. Follow
 `ScreenshotSession::request_filtered_preview` and `crop_job` in
-`crates/shotori/src/model/session/export.rs`. The dimensions above come from
+`crates/model/src/session/export.rs`. The dimensions above come from
 `background_preview_coalesces_updates_and_rejects_cancelled_geometry`
-in `crates/shotori/src/model/session.rs`.
+in `crates/model/src/session.rs`.
 
 ## Deciding where to render
 
@@ -119,7 +119,7 @@ immediate export with the final crop and the BGRA display image after
 channel conversion. It then exercises cancellation and a display-size
 change.
 
-- `cargo test background_preview_coalesces_updates_and_rejects_cancelled_geometry`
-- `cargo test background_preview_preserves_release_and_never_reuses_a_cancelled_gesture`
-- `cargo test background_crop_keeps_the_requested_geometry_across_later_edits`
-- `cargo test multi_selection_edit_keeps_display_preview_while_worker_drains`
+- `cargo test --workspace background_preview_coalesces_updates_and_rejects_cancelled_geometry`
+- `cargo test --workspace background_preview_preserves_release_and_never_reuses_a_cancelled_gesture`
+- `cargo test --workspace background_crop_keeps_the_requested_geometry_across_later_edits`
+- `cargo test --workspace multi_selection_edit_keeps_display_preview_while_worker_drains`

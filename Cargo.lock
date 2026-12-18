@@ -99,6 +99,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "actions"
+version = "0.20.1"
+dependencies = [
+ "gpui-kit",
+ "serde",
+]
+
+[[package]]
 name = "addr2line"
 version = "0.27.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -204,6 +212,19 @@ dependencies = [
  "anstyle",
  "memchr",
  "unicode-width",
+]
+
+[[package]]
+name = "annotation"
+version = "0.20.1"
+dependencies = [
+ "ab_glyph",
+ "anyhow",
+ "cosmic-text",
+ "gpui-kit",
+ "image",
+ "lyon_tessellation",
+ "smallvec",
 ]
 
 [[package]]
@@ -1042,6 +1063,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
+name = "cli"
+version = "0.20.1"
+dependencies = [
+ "clap",
+]
+
+[[package]]
 name = "cocoa"
 version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1461,6 +1489,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "desktop"
+version = "0.20.1"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "gpui-kit",
+ "pixels",
+ "platform",
+ "uuid",
+ "wayland",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1600,6 +1641,29 @@ name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
+
+[[package]]
+name = "editor"
+version = "0.20.1"
+dependencies = [
+ "actions",
+ "annotation",
+ "anyhow",
+ "desktop",
+ "gpui-kit",
+ "i18n",
+ "image",
+ "model",
+ "pin",
+ "platform",
+ "qr",
+ "region_detect",
+ "rust-i18n",
+ "scroll_capture",
+ "services",
+ "tempfile",
+ "ui",
+]
 
 [[package]]
 name = "either"
@@ -3567,6 +3631,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "i18n"
+version = "0.20.1"
+dependencies = [
+ "annotation",
+ "rust-i18n",
+ "settings",
+ "sys-locale",
+ "tempfile",
+]
+
+[[package]]
 name = "iana-time-zone"
 version = "0.1.65"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3788,6 +3863,18 @@ checksum = "525e9ff3e1a4be2fbea1fdf0e98686a6d98b4d8f937e1bf7402245af1909e8c3"
 dependencies = [
  "byteorder-lite",
  "quick-error 2.0.1",
+]
+
+[[package]]
+name = "image_codec"
+version = "0.20.1"
+dependencies = [
+ "anyhow",
+ "image",
+ "platform",
+ "png 0.18.1",
+ "rustix",
+ "tempfile",
 ]
 
 [[package]]
@@ -4455,6 +4542,27 @@ dependencies = [
  "log",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "model"
+version = "0.20.1"
+dependencies = [
+ "annotation",
+ "anyhow",
+ "chrono",
+ "cli",
+ "gpui-kit",
+ "image",
+ "image_codec",
+ "platform",
+ "region_detect",
+ "serde",
+ "serde_json",
+ "settings",
+ "stitch",
+ "tempfile",
+ "toml 1.2.1+spec-1.1.0",
 ]
 
 [[package]]
@@ -5164,6 +5272,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ocr"
+version = "0.20.1"
+dependencies = [
+ "anyhow",
+ "image",
+ "image_codec",
+ "ort",
+ "pixels",
+ "rapidocr-core",
+ "reqwest",
+ "sha2 0.11.1",
+ "tempfile",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5500,6 +5623,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5be167a7af36ee22fe3115051bc51f6e6c7054c9348e28deb4f49bd6f705a315"
 
 [[package]]
+name = "pin"
+version = "0.20.1"
+dependencies = [
+ "actions",
+ "annotation",
+ "anyhow",
+ "async-channel",
+ "desktop",
+ "gpui-kit",
+ "i18n",
+ "image",
+ "model",
+ "platform",
+ "qr",
+ "rust-i18n",
+ "services",
+ "tempfile",
+ "ui",
+]
+
+[[package]]
 name = "pin-project"
 version = "1.1.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5803,6 +5947,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "qr"
+version = "0.20.1"
+dependencies = [
+ "anyhow",
+ "image",
+ "qrcode",
+ "rqrr",
 ]
 
 [[package]]
@@ -6237,6 +6391,10 @@ name = "regex-syntax"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+
+[[package]]
+name = "region_detect"
+version = "0.20.1"
 
 [[package]]
 name = "renderdoc-sys"
@@ -6714,6 +6872,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "scroll_capture"
+version = "0.20.1"
+dependencies = [
+ "actions",
+ "anyhow",
+ "async-channel",
+ "desktop",
+ "gpui-kit",
+ "i18n",
+ "model",
+ "pin",
+ "platform",
+ "rust-i18n",
+ "services",
+ "tempfile",
+ "ui",
+]
+
+[[package]]
 name = "scrollprobe"
 version = "0.1.0"
 dependencies = [
@@ -6897,6 +7074,69 @@ dependencies = [
 ]
 
 [[package]]
+name = "services"
+version = "0.20.1"
+dependencies = [
+ "anyhow",
+ "desktop",
+ "gpui-kit",
+ "i18n",
+ "image",
+ "model",
+ "notify-rust",
+ "ocr",
+ "platform",
+ "rfd",
+ "rust-i18n",
+ "rustix",
+ "serde",
+ "serde_json",
+ "settings",
+ "tempfile",
+]
+
+[[package]]
+name = "settings"
+version = "0.20.1"
+dependencies = [
+ "actions",
+ "annotation",
+ "anyhow",
+ "chrono",
+ "gpui-kit",
+ "image_codec",
+ "platform",
+ "serde",
+ "stitch",
+ "tempfile",
+ "toml 1.2.1+spec-1.1.0",
+]
+
+[[package]]
+name = "settings_ui"
+version = "0.20.1"
+dependencies = [
+ "actions",
+ "annotation",
+ "anyhow",
+ "async-channel",
+ "chrono",
+ "cli",
+ "desktop",
+ "gpui-kit",
+ "i18n",
+ "image",
+ "model",
+ "platform",
+ "rust-i18n",
+ "services",
+ "tempfile",
+ "theme",
+ "toml 1.2.1+spec-1.1.0",
+ "ui",
+]
+
+[[package]]
 name = "sha1_smol"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6943,40 +7183,28 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 name = "shotori"
 version = "0.20.1"
 dependencies = [
- "ab_glyph",
+ "actions",
+ "annotation",
  "anyhow",
- "async-channel",
- "chrono",
  "clap",
- "cosmic-text",
+ "cli",
+ "desktop",
+ "editor",
  "gpui-kit",
- "gpui-tray",
+ "i18n",
  "image",
- "lyon_tessellation",
- "notify-rust",
- "ort",
- "pixels",
+ "model",
+ "ocr",
+ "pin",
  "platform",
- "png 0.18.1",
- "qrcode",
- "rapidocr-core",
- "reqwest",
- "rfd",
- "rqrr",
- "rust-embed",
+ "qr",
  "rust-i18n",
- "rustix",
- "serde",
  "serde_json",
- "sha2 0.11.1",
- "smallvec",
- "stitch",
- "sys-locale",
+ "services",
+ "settings_ui",
  "tempfile",
- "toml 1.2.1+spec-1.1.0",
- "unicode-segmentation",
- "uuid",
- "wayland",
+ "tray",
+ "ui",
 ]
 
 [[package]]
@@ -7443,6 +7671,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "theme"
+version = "0.20.1"
+dependencies = [
+ "cli",
+ "gpui-kit",
+ "i18n",
+ "rust-i18n",
+ "serde",
+ "settings",
+ "tempfile",
+ "toml 1.2.1+spec-1.1.0",
+]
+
+[[package]]
 name = "thiserror"
 version = "1.0.69"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7797,6 +8039,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tray"
+version = "0.20.1"
+dependencies = [
+ "gpui-kit",
+ "gpui-tray",
+ "i18n",
+ "image",
+ "platform",
+ "rust-i18n",
+ "services",
+]
+
+[[package]]
 name = "triomphe"
 version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7837,6 +8092,26 @@ dependencies = [
  "memoffset",
  "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ui"
+version = "0.20.1"
+dependencies = [
+ "actions",
+ "annotation",
+ "anyhow",
+ "cosmic-text",
+ "gpui-kit",
+ "i18n",
+ "image",
+ "model",
+ "platform",
+ "rust-embed",
+ "rust-i18n",
+ "tempfile",
+ "theme",
+ "unicode-segmentation",
 ]
 
 [[package]]

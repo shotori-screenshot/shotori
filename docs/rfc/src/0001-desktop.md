@@ -98,10 +98,10 @@ to check the acquisition path without GPUI.
 
 Run `cargo test --workspace preview` for the optional producer and its
 retirement signal, `cargo test --workspace surface` for role mapping and
-`cargo test scroll_capture` for injected region sources.
+`cargo test -p scroll_capture` for injected region sources.
 Run `cargo test -p platform capture` for capability and storage errors,
-`cargo test platform::display` for a disconnected display, and
-`cargo test rectangle_crosses_mixed_dpi_outputs` for the synthetic desktop.
+`cargo test -p desktop display` for a disconnected display, and
+`cargo test --workspace rectangle_crosses_mixed_dpi_outputs` for the synthetic desktop.
 That last test injects frames through `capture_with`, selects across the
 seam, adds a mark, decodes the exported PNG and checks the clean OCR crop.
 
@@ -116,8 +116,8 @@ commit, first overlay render and preview retirement.
 
 Implement `platform::capture::DesktopBackend` in a sibling driver crate.
 Use `crates/wayland/src/capture/driver.rs` as the reference. Export
-`capture::BACKEND` and select the driver as `native` in `crates/shotori/src/platform/mod.rs`.
-Scope its dependency to the target in `crates/shotori/Cargo.toml`.
+`capture::BACKEND` and select the driver as `native` in `crates/desktop/src/lib.rs`.
+Scope its dependency to the target in `crates/desktop/Cargo.toml`.
 The crate guards in `crates/shotori/src/lib.rs` still require Linux and
 little endian. Keep the shared channel dependency available on every target.
 Wayland format conversion and its benchmark are Linux-only. Audit Unix
@@ -129,7 +129,7 @@ lifting the guards.
 | CLI and startup | Preserve the legacy `wl_output_scale` JSON key. Leave `preview::PRODUCER` unset until native early input and retirement work. |
 | Windows | Implement `surface::native_kind` and `surface::restrict_input` beside `crates/wayland/src/surface.rs`. Use window-local logical rectangles. Empty means fully click-through. Verify per-display placement and keyboard ownership. |
 | Pins | Local scenes need no IPC. To share pins across processes, implement owner election, forwarding and a request stream beside `crates/wayland/src/pin.rs`. Acknowledge only after the scene applies the request. |
-| Exits | Select a `ClipboardBackend` in `crates/shotori/src/clipboard.rs`. Verify paste after exit and replacement. Portal dialogs still require overlay teardown. |
+| Exits | Select a `ClipboardBackend` in `crates/services/src/clipboard.rs`. Verify paste after exit and replacement. Portal dialogs still require overlay teardown. |
 | Snapping and effects | Select a worker-safe function in `SnapshotQuery::start` and supply session metadata in `crates/wayland/src/diagnostics.rs`. Keep reversible effects inside the native capture drivers. On platforms without automatic effects report no built-in compositor. |
 | Scrolling | Supply an opener for `prepare_with` and keep the native source on its worker. Pass wheel input through to the underlying application. |
 

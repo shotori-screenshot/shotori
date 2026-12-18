@@ -6,7 +6,7 @@ separator. Keep the provenance of each rectangle until the final choice.
 
 ## From pixels to rectangles
 
-1. `crates/shotori/src/model/regiondetect.rs::detect_regions` limits analysis to a
+1. `crates/region_detect/src/lib.rs::detect_regions` limits analysis to a
    1280-pixel long edge. A 2560 by 1440 image therefore begins at 1280
    by 720. Rectangles use half-open edges so adjacent cells share a
    boundary without sharing a pixel.
@@ -53,7 +53,7 @@ windows -> pick: fallback
 [Window discovery](windows.md) queries niri, Sway or Hyprland in global logical
 coordinates. For example, niri tiles lacking workspace-view positions
 cannot supply usable tile bounds. Clip visible geometry to the owning
-output. `model/session/smart.rs` bridges the desktop and each detector's
+output. `crates/model/src/session/smart.rs` bridges the desktop and each detector's
 physical pixel grid. Late detector results arrive by output name.
 
 `RegionDetector::region_at` considers rectangles containing the point.
@@ -74,5 +74,5 @@ its full bounds. Wheel traversal skips near-identical border twins.
 pixels of its anchor, or 12 after manual traversal. At 2×, that larger
 allowance means six logical pixels of hand movement.
 
-Run `cargo test model::regiondetect`. In particular, isolated floating
+Run `cargo test -p region_detect`. In particular, isolated floating
 dividers must not synthesize full-screen panels.

@@ -1,35 +1,35 @@
 # Annotation Engine & Canvas Interaction Spec
 
 Read alongside [`docs/annotation-parity.md`](../annotation-parity.md)
-before editing `crates/shotori/src/annotation*`, `crates/shotori/src/model/session/annotations.rs`,
-`crates/shotori/src/ui/toolbar/*`, or `crates/shotori/src/ui/overlay/text_edit.rs`.
+before editing `crates/annotation/src/*`, `crates/model/src/session/annotations.rs`,
+`crates/ui/src/toolbar/*`, or `crates/editor/src/overlay/text_edit.rs`.
 
 ## 1. Module Map & Responsibilities
 
-`crates/shotori/src/annotation.rs` is a private crate module tree coordinated through
-`ScreenshotSession` (`crates/shotori/src/model/session/annotations.rs`) and rendered by
-`Overlay` + `model/export.rs`:
+`crates/annotation/src/lib.rs` is a private crate module tree coordinated through
+`ScreenshotSession` (`crates/model/src/session/annotations.rs`) and rendered by
+`Overlay` + `crates/model/src/export.rs`:
 
 | Module | Owns |
 | --- | --- |
-| `annotation/defaults.rs` | Tool defaults and factory swatches. `Settings::new_annotations` seeds each session. A pin refreshes its palette on entry to annotation mode. |
-| `crates/shotori/src/annotation.rs` | `ShapeKind`, `Shape`, `SizeSpec` / `size_spec`, `Annotations` container, active tool state |
-| `annotation/parameters.rs` | `ShapeParameters`, `ArrowStyle`, `LineStyle`, `LineEnds`, `EndMarker`, `FilterArea`, `NumberFormat` |
-| `annotation/geometry.rs` | Bounds math, rotation (`ROTATION_HANDLE`), corner/sector/arc handles, square/circle & angle constraints |
-| `annotation/gesture.rs` | Pointer press/drag/release state machine, move/handle drags, uncommitted-gesture cancellation |
-| `annotation/select.rs` | Hit-testing (`ShapeHover`), single & `Shift` multi-select, marquee sweep, group movement & crop clamping |
-| `annotation/history.rs` | Undo/redo stacks, grouped deletions, optional sequence-badge renumbering (`renumber_on_delete`) |
-| `annotation/chrome.rs` | Selection frames, tiered handle roles (`Primary` / `Edge` / `Modifier`) & progressive corner-radius reveal, ellipse contours for overlay HUD |
-| `annotation/line.rs` | Straight/curved lines, arrows (7 silhouettes), polylines, smoothed pencil, `lyon_tessellation` stroke/draft paths & coverage |
-| `annotation/highlighter.rs` | Brush & rectangle highlighter, `Multiply` vs `Translucent` blending, `HighlighterCache` |
-| `annotation/filter.rs` | Mosaic & Gaussian/box blur (rectangle & brush coverage), reversible intensity/diameter |
-| `annotation/number.rs` | Sequence badges (`Decimal`, `Alphabetic`, `Roman`), drag-out leader arrows, `ab_glyph` rasterization & `NumberCache` |
-| `annotation/text.rs` | `cosmic-text` multilingual shaping, `TextStyle` (font, bold/italic, HSLA outline & background, padding, radius, `TextWrap`) |
-| `annotation/spotlight.rs` | Rectangle/ellipse cutout regions, shared dimming mask/opacity, optional outline, wheel modifiers |
-| `annotation/magnifier.rs` | Rectangular loupe source + destination lens, `1..=8` zoom, 4 `LensConnector` styles, shadow, antialiasing, annotation-sampling toggle |
-| `annotation/eraser.rs` | Whole-object brush (`Eraser`) mark erasure bound to mark visibility/history |
-| `annotation/raster.rs` | Authoritative CPU RGBA8 pixel compositor shared by canvas caches and exported images, plus `BakedLayer` dual-matte sprite extraction for zero-reupload GPU drag planes |
-| `ui/toolbar/*_options.rs` | Secondary toolbar row controls (`annot_options`, `geometry_options`, `line_options`, `number_options`, `spotlight_options`, `text_options`) |
+| `crates/annotation/src/defaults.rs` | Tool defaults and factory swatches. `Settings::new_annotations` seeds each session. A pin refreshes its palette on entry to annotation mode. |
+| `crates/annotation/src/lib.rs` | `ShapeKind`, `Shape`, `SizeSpec` / `size_spec`, `Annotations` container, active tool state |
+| `crates/annotation/src/parameters.rs` | `ShapeParameters`, `ArrowStyle`, `LineStyle`, `LineEnds`, `EndMarker`, `FilterArea`, `NumberFormat` |
+| `crates/annotation/src/geometry.rs` | Bounds math, rotation (`ROTATION_HANDLE`), corner/sector/arc handles, square/circle & angle constraints |
+| `crates/annotation/src/gesture.rs` | Pointer press/drag/release state machine, move/handle drags, uncommitted-gesture cancellation |
+| `crates/annotation/src/select.rs` | Hit-testing (`ShapeHover`), single & `Shift` multi-select, marquee sweep, group movement & crop clamping |
+| `crates/annotation/src/history.rs` | Undo/redo stacks, grouped deletions, optional sequence-badge renumbering (`renumber_on_delete`) |
+| `crates/annotation/src/chrome.rs` | Selection frames, tiered handle roles (`Primary` / `Edge` / `Modifier`) & progressive corner-radius reveal, ellipse contours for overlay HUD |
+| `crates/annotation/src/line.rs` | Straight/curved lines, arrows (7 silhouettes), polylines, smoothed pencil, `lyon_tessellation` stroke/draft paths & coverage |
+| `crates/annotation/src/highlighter.rs` | Brush & rectangle highlighter, `Multiply` vs `Translucent` blending, `HighlighterCache` |
+| `crates/annotation/src/filter.rs` | Mosaic & Gaussian/box blur (rectangle & brush coverage), reversible intensity/diameter |
+| `crates/annotation/src/number.rs` | Sequence badges (`Decimal`, `Alphabetic`, `Roman`), drag-out leader arrows, `ab_glyph` rasterization & `NumberCache` |
+| `crates/annotation/src/text.rs` | `cosmic-text` multilingual shaping, `TextStyle` (font, bold/italic, HSLA outline & background, padding, radius, `TextWrap`) |
+| `crates/annotation/src/spotlight.rs` | Rectangle/ellipse cutout regions, shared dimming mask/opacity, optional outline, wheel modifiers |
+| `crates/annotation/src/magnifier.rs` | Rectangular loupe source + destination lens, `1..=8` zoom, 4 `LensConnector` styles, shadow, antialiasing, annotation-sampling toggle |
+| `crates/annotation/src/eraser.rs` | Whole-object brush (`Eraser`) mark erasure bound to mark visibility/history |
+| `crates/annotation/src/raster.rs` | Authoritative CPU RGBA8 pixel compositor shared by canvas caches and exported images, plus `BakedLayer` dual-matte sprite extraction for zero-reupload GPU drag planes |
+| `crates/ui/src/toolbar/*_options.rs` | Secondary toolbar row controls (`annot_options`, `geometry_options`, `line_options`, `number_options`, `spotlight_options`, `text_options`) |
 
 ## 2. Core Data & Geometry Invariants
 
@@ -50,7 +50,7 @@ before editing `crates/shotori/src/annotation*`, `crates/shotori/src/model/sessi
     the raster layer on release.
 - **Unified `SizeSpec` (`size_spec`)**: slider bounds and mouse-wheel
   stepping read the exact same `(min, max)` range per `ShapeKind`. Never
-  hardcode separate min/max constants in `ui/toolbar/`.
+  hardcode separate min/max constants in `crates/ui/src/toolbar/`.
 - **Crop containment**: moving or nudging selected marks (single or
   multi-selection) clamps the group inside the active crop bounds while
   preserving relative spacing between grouped marks.

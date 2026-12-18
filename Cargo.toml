@@ -1,28 +1,78 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/actions",
+    "crates/annotation",
+    "crates/cli",
+    "crates/desktop",
+    "crates/editor",
+    "crates/i18n",
+    "crates/image_codec",
+    "crates/model",
+    "crates/ocr",
+    "crates/pin",
     "crates/pixels",
     "crates/platform",
+    "crates/qr",
+    "crates/region_detect",
+    "crates/scroll_capture",
     "crates/scrollprobe",
+    "crates/services",
+    "crates/settings",
+    "crates/settings_ui",
     "crates/shotori",
     "crates/stitch",
+    "crates/theme",
+    "crates/tray",
+    "crates/ui",
     "crates/vptr",
     "crates/wayland",
 ]
 default-members = ["crates/shotori"]
 
 [workspace.package]
+homepage = "https://shotori.mengh04.top"
+repository = "https://github.com/shotori-screenshot/shotori"
 version = "0.20.1"
 edition = "2024"
 license = "MIT"
 publish = false
 
 [workspace.dependencies]
+tray = { path = "crates/tray" }
+editor = { path = "crates/editor" }
+scroll_capture = { path = "crates/scroll_capture" }
+pin = { path = "crates/pin" }
+settings_ui = { path = "crates/settings_ui" }
+ui = { path = "crates/ui" }
+services = { path = "crates/services" }
+model = { path = "crates/model" }
+desktop = { path = "crates/desktop" }
+ocr = { path = "crates/ocr" }
+theme = { path = "crates/theme" }
+i18n = { path = "crates/i18n" }
+settings = { path = "crates/settings" }
+cli = { path = "crates/cli" }
+annotation = { path = "crates/annotation" }
+actions = { path = "crates/actions" }
+image_codec = { path = "crates/image_codec" }
+region_detect = { path = "crates/region_detect" }
+qr = { path = "crates/qr" }
 pixels = { path = "crates/pixels" }
 platform = { path = "crates/platform" }
 stitch = { path = "crates/stitch" }
 wayland = { path = "crates/wayland" }
 
+smallvec = "1"
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1"
+chrono = "0.4"
+rust-i18n = "4"
+unicode-segmentation = "1"
+clap = { version = "4.6.8", features = ["derive"] }
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
+png = "0.18"
+cosmic-text = "0.19.0"
 ab_glyph = "0.2.32"
 anyhow = "1.0"
 async-channel = "2"

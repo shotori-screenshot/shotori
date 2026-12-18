@@ -6,13 +6,13 @@ next capture reads the new value. No running gesture changes meaning.
 
 ## What survives a save?
 
-`crates/shotori/src/model/settings/file.rs` deserializes known sections with defaults.
+`crates/settings/src/file.rs` deserializes known sections with defaults.
 The settings editor preserves unknown keys and sections when writing the
 merged TOML. Comments do not survive that round trip. This lets an older
 binary edit a known value without deleting a newer section. Test malformed
 input separately from unknown but valid TOML.
 
-`model/settings.rs::current` returns an owned Arc snapshot. Keep the owner
+`crates/settings/src/lib.rs::current` returns an owned Arc snapshot. Keep the owner
 alive while borrowing fields. Annotation palette changes use copy-on-write.
 The settings window has a working copy and writes through to the file.
 Capture, export, toolbar, annotation, custom action and OCR modules keep
@@ -21,16 +21,16 @@ result with `docs/settings.example.toml`.
 
 ## From a shortcut to a handler
 
-`actions.rs` ties stable settings IDs to action types. Runtime keystrokes
+`crates/actions/src/lib.rs` ties stable settings IDs to action types. Runtime keystrokes
 pass through `parse_keystroke` and `KeyBinding::load`. The recorder in
-`ui/settings/keys.rs` handles conflicts including confirmation for canvas
+`crates/settings_ui/src/keys.rs` handles conflicts including confirmation for canvas
 overrides. A toolbar button dispatches the same action as its shortcut.
 The focused window handles it. A text editor can own a keystroke while
 it has focus, so testing only the parser misses dispatch errors.
 
 ## From theme to pixels
 
-`ui/theme/load.rs` selects a complete base palette and applies field
+`crates/theme/src/load.rs` selects a complete base palette and applies field
 overrides through ColorKey. With system following enabled the light and
 dark bases differ, while a flat override applies to both. For example, an
 explicit dim opacity stays fixed during an appearance switch. Keep the
@@ -39,25 +39,25 @@ schema aligned with `docs/theme.example.toml`.
 The settings toplevel wraps its view in Root for regular window services
 such as managed tooltips. Capture and pin layers use bare windows.
 `locales/ui.yml` supplies English and Simplified Chinese text with English
-fallback. `i18n/settings.rs` keeps translation on the presentation side of
+fallback. `crates/i18n/src/settings.rs` keeps translation on the presentation side of
 the model boundary.
 
-Run `cargo test model::settings`, `cargo test actions::` and
-`cargo test ui::settings` to cover persistence, parsing and widget behavior.
+Run `cargo test -p settings`, `cargo test -p actions` and
+`cargo test -p settings_ui` to cover persistence, parsing and widget behavior.
 
 ## From each control to disk
 
-Start at `crates/shotori/src/ui/settings/shell.rs` for the page routing. The files in
-the table are relative to `crates/shotori/src/ui/settings/`. Keys without a section
+Start at `crates/settings_ui/src/shell.rs` for the page routing. The files in
+the table are relative to `crates/settings_ui/src/`. Keys without a section
 belong at the top of `settings.toml`. A row with a section lists its
 members. See `docs/settings.example.toml` for serialized values and
-`crates/shotori/src/model/settings/file.rs` for validation on load.
+`crates/settings/src/file.rs` for validation on load.
 
 | Page and source | Controls | Stored keys |
 | --- | --- | --- |
 | Appearance · `appearance.rs` | Language and motion | `language`, `capture.reduce_motion` |
 | Appearance · `appearance.rs`, `theme_cards.rs` | System following, base palettes, color overrides | Separate `theme.toml`, including `follow_system`. See `docs/theme.example.toml` |
-| Sidebar · `../settings.rs` | Collapse or expand | `sidebar_collapsed` |
+| Sidebar · `lib.rs` | Collapse or expand | `sidebar_collapsed` |
 | Capture · `capture_page.rs` | Region candidates, window detection, compositor effects | `smart_region`, `capture.window_snap`, `capture.disable_transparency` |
 | Capture | Pointer aids and label units | `[capture]` crosshair, size_label, loupe, loupe_on_select, loupe_zoom, loupe_size |
 | Capture | Completion and mouse actions | `[capture]` keep_open_after_copy, keep_open_after_save, double_click_copy, right_click_cancel |
@@ -91,6 +91,6 @@ defaults. It preserves reduced motion because Appearance owns that
 control. If a dim override existed, the reset clears it and applies the
 theme separately. Reload reads both files, reapplies language and palette,
 and resynchronizes controls. A factory reset starts from defaults for both
-files. Check these paths with `cargo test reset_helpers_preserve`,
-`cargo test every_settings_page_renders`, `cargo test search_auto_navigates`
-and `cargo test custom_actions_render_on_capture`.
+files. Check these paths with `cargo test --workspace reset_helpers_preserve`,
+`cargo test --workspace every_settings_page_renders`, `cargo test --workspace search_auto_navigates`
+and `cargo test --workspace custom_actions_render_on_capture`.

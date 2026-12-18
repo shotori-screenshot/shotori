@@ -1,0 +1,22 @@
+[package]
+name = "tray"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+services.workspace = true
+platform.workspace = true
+i18n.workspace = true
+rust-i18n.workspace = true
+image.workspace = true
+
+# System tray (Linux StatusNotifierItem over zbus, native AppKit/Win32 — one
+# crate). The gpui-kit feature makes its types interoperate with our
+# gpui-pre 0.3.x directly.
+gpui-tray = { version = "0.3.0", default-features = false, features = [
+    "gpui-kit",
+    "menu-state",
+] }

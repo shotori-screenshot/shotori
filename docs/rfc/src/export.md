@@ -24,7 +24,7 @@ a -> image: x = 0
 | Destination columns | [0,40) | [40,80) |
 | Sampling | triangle resize | direct placement |
 
-`crates/shotori/src/model/session/export.rs` intersects the selection with the screens.
+`crates/model/src/session/export.rs` intersects the selection with the screens.
 Take the union of participating intersections and the maximum participating
 pixel ratio. The ratio comes from captured width divided by actual logical
 width. A higher density screen outside the crop has no vote. Allocate an
@@ -33,7 +33,7 @@ transparent. The single-screen path can crop directly.
 
 ## Why a one-pixel seam appears
 
-`model/export.rs::crop` checks the buffer length and clamps independently
+`crates/model/src/export.rs::crop` checks the buffer length and clamps independently
 rounded edges. At scale 1.25, logical x=2 with width 2 maps to [3,5).
 Rounding the scaled width separately would give 3 pixels and end at 6.
 For the composite, round both edges relative to the shared extent so
@@ -66,6 +66,6 @@ original crop available to recognition. A pin also needs its global bounds.
 A scroll region must fit entirely on one output because the sampler needs
 a single output-local logical rectangle.
 
-Run `cargo test rectangle_crosses_mixed_dpi_outputs_and_is_encoded_but_not_used_for_ocr`.
+Run `cargo test --workspace rectangle_crosses_mixed_dpi_outputs_and_is_encoded_but_not_used_for_ocr`.
 The test decodes the PNG and checks both the marked seam and untouched
 source. This catches a correct preview paired with a broken export.

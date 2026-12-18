@@ -7,7 +7,7 @@ Match the verification tier to what your change touches.
 
 | Tier | Command / Tool | Compositor Needed? | What It Proves |
 | --- | --- | --- | --- |
-| **1. Pure Unit Tests** | `cargo test --workspace` (`mod tests` in `stitch`, `platform`, `pixels`, `model/`, `annotation/`, `args.rs`, `i18n.rs`, `ocr.rs`) | No | State machines, placement sweep, smart-region detection, `scroll_sheet` pixel-prefix invariants, rasterizer math, config round-trips, CLI parsing |
+| **1. Pure Unit Tests** | `cargo test --workspace` (`mod tests` in `stitch`, `platform`, `pixels`, `model`, `annotation`, `cli`, `i18n`, `ocr`) | No | State machines, placement sweep, smart-region detection, `scroll_sheet` pixel-prefix invariants, rasterizer math, config round-trips, CLI parsing |
 | **2. Headless Widget Tests** | `cargo test` (`#[gpui_kit::test]` + `gpui_kit::test::TestWindowExt`) | No | Real GPUI widget layout, hit-testing, menu clicks, focus restoration, shortcut dispatch, `TextInput` / `TextEditor` / `Overlay` interaction |
 | **3. Private Headless Wayland E2E** | Headless `sway` (`WLR_RENDERER=vulkan`) + `grim` via `niri msg action spawn` + `vptr keep` or `SHOTORI_DEBUG_*` ([`docs/headless-e2e.md`](../headless-e2e.md)) | Private in-memory `sway` (`WLR_BACKENDS=headless`) | Real Vulkan (`blade`) rendering, `BGRA` swap, `wlr-layer-shell` geometry, `wlr-screencopy`, real pointer drag/click/wheel & keyboard focus, fractional HiDPI (`1.25×`) |
 | **4. Perf & Live Protocol Probes** | `--bench`, `--perf` (`--features perf`), `SHOTORI_BOOT=1`, `crates/scrollprobe`, `crates/vptr` | `--bench`: No · `--perf` / `scrollprobe` / `vptr`: Yes | Pixel/PNG throughput, long-capture matching and preview (`--bench stitch`), cold-start phase latency & RSS, screencopy/pointer protocol diagnostics |
@@ -18,9 +18,9 @@ Match the verification tier to what your change touches.
 >   `scroll_sheet` and rasterizer tests fast (~5 s) while sharing cached `dev`
 >   dependency artifacts with `cargo build`.
 > - `#[gpui_kit::test]` works cleanly on pinned `gpui-kit 0.10` (see
->   `crates/shotori/src/ui/text_input.rs`, `crates/shotori/src/ui/text_editor.rs`,
->   `crates/shotori/src/ui/overlay/interaction_tests.rs`,
->   `crates/shotori/src/ui/overlay/multi_output_tests.rs`, `crates/shotori/src/model/session.rs`). If a
+>   `crates/ui/src/text_input.rs`, `crates/ui/src/text_editor.rs`,
+>   `crates/editor/src/overlay/interaction_tests.rs`,
+>   `crates/editor/src/overlay/multi_output_tests.rs`, `crates/model/src/session.rs`). If a
 >   dependency bump ever reintroduces a `rustc` SIGSEGV in macro expansion,
 >   stop and report the regression — never silently downgrade widget tests.
 
@@ -34,7 +34,7 @@ Headless Wayland sessions (`WLR_LIBINPUT_NO_DEVICES=1`) start `seat0` with
   `move`, `click`/`dclick`/`rclick`, `drag`, `scroll`/`hscroll`, `mods`, and
   `key` commands over the FIFO ([`docs/headless-e2e.md`](../headless-e2e.md)).
 - **Deterministic scene/action seeds (`SHOTORI_DEBUG_*`)**: fast one-shot
-  state injection in `crates/shotori/src/ui/e2e.rs` when pointer choreography is unnecessary.
+  state injection in `crates/editor/src/e2e.rs` when pointer choreography is unnecessary.
 
 ### Overlay & Capture Backdoors
 
@@ -73,7 +73,7 @@ Always run headless settings checks with isolated `HOME`,
 | `SHOTORI_BOOT` | `1` | Prints cumulative millisecond startup phase traces (`[boot] ... ms`) to stderr |
 | `SHOTORI_DEBUG_SHEET_LOG` | `/abs/path/sheet.log` | Installs an append-only decision log sink for `model::scroll_sheet` |
 | `SHOTORI_SCROLL_TEST_ARTIFACTS` | `/abs/path/dir` | Writes diagnostic PNGs from `crates/stitch/src/scene_tests.rs` |
-| `SHOTORI_NOTIFY_TIMEOUT_SECS` | `<seconds>` | Overrides notification child auto-exit timeout (`crates/shotori/src/notify.rs`) |
+| `SHOTORI_NOTIFY_TIMEOUT_SECS` | `<seconds>` | Overrides notification child auto-exit timeout (`crates/services/src/notify.rs`) |
 | `SHOTORI_PIN_HISTORY_DIR` | `/abs/path/dir` | Overrides the persistent pin history store directory (`$XDG_DATA_HOME/shotori/pin-history`) for isolated E2E runs |
 
 ## 3. Mandatory Verification Gates by Change Type
@@ -87,7 +87,7 @@ Always run headless settings checks with isolated `HOME`,
     key returns the raw key path string — assert inequality against the
     key name).
   - Serialize any test calling `rust_i18n::set_locale` behind a process
-    mutex (`LOCALE_LOCK` in `crates/shotori/src/i18n.rs`), because cargo runs unit tests
+    mutex (`LOCALE_LOCK` in `crates/i18n/src/lib.rs`), because cargo runs unit tests
     on parallel threads.
 - **Annotation / pixel / chrome geometry edits**:
   - Cover fractional scale (`1.25`), `0×0` / `1×1` degenerate bounds,

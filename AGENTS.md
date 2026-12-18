@@ -16,9 +16,9 @@ and routes a selection to six exits: **clipboard**, **save** (portal
 dialog or direct save), **OCR**, **QR scan**, **pin** (floating
 always-on-top crop), and **long-capture** (`scroll`).
 
-The virtual workspace defaults to `crates/shotori`. Sibling crates hold
-desktop contracts (`platform`), the Linux driver (`wayland`), shared pixels
-(`pixels`), stitching (`stitch`) and developer tools (`vptr`, `scrollprobe`).
+The virtual workspace defaults to `crates/shotori`. See the
+[package map](docs/agents/architecture.md) for dependency directions.
+`vptr` and `scrollprobe` are dev-only Wayland tools.
 
 ## Read Before Editing (Progressive Disclosure)
 
@@ -61,18 +61,13 @@ libxkbcommon-dev libwayland-dev`.
 
 ## Architecture Invariants
 
-- **Strict dependency DAG** (`crates/shotori/src/lib.rs`): `ui → model → platform`,
-  never back up. The app owns live scroll coordination and drives
-  `stitch` through the portable frame source. `actions.rs` and `render_image.rs` are leaf
-  modules referenced across layers; never introduce upward imports.
-- **Pure logic in `model/`**: state machines, placement math, smart
-  regions, scroll stitching, and settings persistence stay compositor-free
-  and unit-tested in `model/` (or `annotation/`), never buried in `ui/`
-  assembly.
-- **Debug backdoors stay isolated**: `ui/e2e.rs` owns `SHOTORI_DEBUG_*`
-  entry points; keep production assembly free of ad-hoc test branches.
-
-## Hard Rules
+- **Strict dependency DAG**: `editor → ui → model → platform`.
+  Keep backend selection in `desktop`, protocol code in `wayland` and
+  live region coordination in `scroll_capture`.
+- **Pure logic**: keep state machines, placement math, smart regions and
+  stitching in their model or algorithm crates with compositor-free tests.
+- **Debug backdoors stay isolated**: `crates/editor/src/e2e.rs` and
+  `crates/ui/src/e2e.rs` own `SHOTORI_DEBUG_*` entry points.
 
 ### Windows & the Wayland compositor
 
@@ -113,15 +108,15 @@ libxkbcommon-dev libwayland-dev`.
   report as `(0, 0)` for every output), storing outputs in a randomized
   `HashMap`. Instead, match `display.uuid()` against
   `Uuid::new_v5(&Uuid::NAMESPACE_DNS, output_name.as_bytes())`
-  (`platform/display.rs`).
+  (`crates/desktop/src/display.rs`).
 - **Round each edge independently** (`round_px`); never compute opposite
   edges as `round(l) + round(w)` ("the 1px white-line bleed bug").
 - **`RenderImage` expects BGRA** (Vulkan); PNG/annotation buffers use
-  RGBA. Route every `RenderImage` conversion through `crates/shotori/src/render_image.rs`
-  (re-exported at `ui/image_util.rs`) — never hand-swap channels elsewhere.
+  RGBA. Route every `RenderImage` conversion through `crates/annotation/src/render_image.rs`
+  (re-exported at `crates/ui/src/image_util.rs`) — never hand-swap channels elsewhere.
 - **Single geometry source per concept.** Visual layout, cursor regions,
   and hit-test rects must read the same constants (e.g.
-  `model/placement.rs` and `session.toolbar_bounds()`), never layout side
+  `crates/model/src/placement.rs` and `session.toolbar_bounds()`), never layout side
   effects ("the grip/cursor alignment trap").
 
 ### gpui API & runtime pitfalls
@@ -160,11 +155,11 @@ libxkbcommon-dev libwayland-dev`.
 - **English everywhere**: doc comments, inline comments, identifiers,
   commit messages, test names. **The sole exception is user-facing UI
   copy**, which MUST live in `locales/ui.yml` (`en` + `zh-CN`, fallback
-  `en`) and resolve via `crate::i18n::t!` — never inline UI strings.
+  `en`) and resolve via `i18n::t!` — never inline UI strings.
 - **No god files**: when a file mixes a shell with pages or a core type
   with large vocabularies (~1000+ lines of non-test code), split into
   `foo.rs` + `foo/*.rs` children and keep external paths stable with
-  `pub use` (`ui/overlay`, `ui/settings`, `model/settings`, `annotation`).
+  `pub use` (`editor`, `settings_ui`, `settings`, `annotation`).
 - **Comments explain *why*, not *what*** — preserve war stories,
   measured numbers, and rejected alternatives next to the code.
 - **Zero runtime panics / silent drops**: no `unwrap()`/`expect()` on

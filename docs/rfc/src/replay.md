@@ -5,11 +5,11 @@ The mosaic must sample the stroke at its new position. A screenshot
 of the old mosaic would preserve the wrong colors even if the stroke
 itself moved perfectly.
 
-`crates/shotori/src/ui/overlay/render.rs` first tries independent image layers for a
+`crates/editor/src/overlay/render.rs` first tries independent image layers for a
 body drag on a participating output. If that fails, it asks the session
 for a filtered preview. A valid set of layers may stay on screen after
 release while a worker finishes. The logic lives in
-`crates/shotori/src/model/session/export.rs`.
+`crates/model/src/session/export.rs`.
 
 ## When three images suffice
 
@@ -39,7 +39,7 @@ sprite cannot represent the stack [A,B,C]. A spotlight or magnifier
 anywhere also rules out this path.
 
 Every moving and higher mark must support source-over compositing.
-In `annotation/raster.rs::is_source_over_layerable`, blur, mosaic and
+In `crates/annotation/src/raster.rs::is_source_over_layerable`, blur, mosaic and
 multiply highlighter all need destination information. A mosaic below
 the moving group can be part of the stable base. Move the same mosaic
 above the group and the optimization no longer applies.
@@ -119,6 +119,6 @@ generation invalidates stroke state from the previous gesture.
 Continue with [background work and export](preview.md). Compare the
 optimized frame against a fresh rasterization with these tests.
 
-- `cargo test drag_under_higher_z_ink_and_filters_preserves_z_order_and_export_parity`
-- `cargo test dirty_rect_multi_step_drag_reuses_buffer_and_leaves_no_ghost_pixels`
-- `cargo test arrow_key_nudge_uses_split_plane_dirty_rect_and_dynamic_replay_without_ghosts`
+- `cargo test --workspace drag_under_higher_z_ink_and_filters_preserves_z_order_and_export_parity`
+- `cargo test --workspace dirty_rect_multi_step_drag_reuses_buffer_and_leaves_no_ghost_pixels`
+- `cargo test --workspace arrow_key_nudge_uses_split_plane_dirty_rect_and_dynamic_replay_without_ghosts`

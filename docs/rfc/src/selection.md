@@ -8,13 +8,13 @@ the left edge of the seam would throw away half the selection.
 
 ## One rectangle, several views
 
-`ScreenshotSession` in `crates/shotori/src/model/session.rs` holds a global pointer and
+`ScreenshotSession` in `crates/model/src/session.rs` holds a global pointer and
 selection. Translate using the receiving window's origin. A newly visible
 toolbar can now inspect the same pointer even if its own window has seen
 no motion. On each display, translate back for local drawing. Use window
 listeners for a grabbed gesture because element hit tests stop at the edge.
 
-`model/selection.rs` normalizes endpoints with coordinate-wise minima and
+`crates/model/src/selection.rs` normalizes endpoints with coordinate-wise minima and
 maxima. Reversing the example drag still gives a 40 by 20 rectangle.
 During editing, a handle changes its own edges, a body drag translates the
 box, and cancel can restore the starting bounds. The hit zone extends
@@ -24,14 +24,14 @@ agree on valid desktop bounds.
 
 ## Keeping controls reachable
 
-`model/placement.rs::toolbar_anchor` centers the bar and tries a 10-unit
+`crates/model/src/placement.rs::toolbar_anchor` centers the bar and tries a 10-unit
 gap below. With a selection ending at y=760 on an 800-high screen and a
 44-high bar, 760 + 44 + 10 + 12 exceeds 800. Place the bar inside at
 y=706. Clamp to an 8-unit margin. `toolbar_bounds` also accounts for a
 narrow window. Rendering, cursor changes and drag tests consume the same
 geometry, so empty space underneath a one-row bar stays clickable.
 
-Run `cargo test cross_output_drag_normalizes_negative_origins_and_mixed_dpi`
-and `cargo test ui::overlay::multi_output_tests`. Continue with
+Run `cargo test --workspace cross_output_drag_normalizes_negative_origins_and_mixed_dpi`
+and `cargo test -p editor overlay::multi_output_tests`. Continue with
 [region selection](regions.md), [editing gestures](gestures.md) or
 [physical pixels](export.md).

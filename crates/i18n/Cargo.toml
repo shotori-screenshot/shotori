@@ -1,0 +1,15 @@
+[package]
+name = "i18n"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+annotation.workspace = true
+rust-i18n.workspace = true
+settings.workspace = true
+sys-locale = "0.3"
+
+[dev-dependencies]
+tempfile.workspace = true

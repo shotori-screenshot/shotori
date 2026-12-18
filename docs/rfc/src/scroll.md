@@ -7,7 +7,7 @@ Writing the lowest-cost guess could permanently duplicate a paragraph.
 
 ## Acquisition and the comparison base
 
-`crates/shotori/src/scroll_capture/session.rs` consumes a FrameSource. The
+`crates/scroll_capture/src/session.rs` consumes a FrameSource. The
 Wayland source repeatedly captures one output-local rectangle. The
 manual loop spends the remainder of a 28 ms budget sleeping after capture
 and matching. A 40 ms iteration therefore adds no further scheduled wait.
@@ -65,8 +65,8 @@ unlocked axis, then pass the sheet to `session.rs::run_session`.
 The production engine observes manual scrolling. The development
 injector in `crates/vptr` drives tests. A new backend needs repeated
 region capture and input pass-through. Check
-`cargo test moving_or_resizing_a_locked_region` and
-`cargo test height_cap_delivers_partial` for partial results.
+`cargo test --workspace moving_or_resizing_a_locked_region` and
+`cargo test --workspace height_cap_delivers_partial` for partial results.
 
 ### How to supply a native region source
 
@@ -105,8 +105,8 @@ so a horizontal limit of 128 logical units accommodates the 160-pixel
 seed. Release the temporary buffer once the sheet owns its copy. A
 disconnect on the next request delivers the original 160 by 120 image
 in display orientation, even though the internal sheet was transposed.
-Run `cargo test native_source_scales`, `cargo test region_frame_rejects`
-and `cargo test startup_failure_never_announces`.
+Run `cargo test --workspace native_source_scales`, `cargo test --workspace region_frame_rejects`
+and `cargo test --workspace startup_failure_never_announces`.
 
 ## Estimating displacement
 
@@ -204,7 +204,7 @@ The viewport moves in both directions while the sheet extent only grows.
 
 ## Window placement and keyboard ownership
 
-`crates/shotori/src/ui/scroll_bar.rs` decides where the preview can fit before opening
+`crates/scroll_capture/src/scroll_bar.rs` decides where the preview can fit before opening
 the [desktop surfaces](startup.md). A panel over the selected rectangle
 would appear in later captures. Try a side strip, then another display.
 When neither fits, the frame alone takes keyboard focus and exposes its
@@ -233,6 +233,6 @@ together. Backpressure can skip preview images while control and terminal
 events still need delivery. Accepted folds and resume reset the ten-minute
 idle clock. Resume still requires overlap.
 
-Run `cargo test -p stitch` and `cargo test scroll_capture`.
+Run `cargo test -p stitch` and `cargo test -p scroll_capture`.
 The scene tests cover stationary panes, sticky edges and recovery. See
 `docs/long-capture.md` for remaining trade-offs and measurement recipes.

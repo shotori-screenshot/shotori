@@ -7,9 +7,9 @@ publish.workspace = true
 description = "wlr virtual pointer injector for interactive e2e tests (Linux/Wayland)"
 
 [dependencies]
+niri-ipc.workspace = true
 wayland-client.workspace = true
 wayland-protocols-wlr = { workspace = true, features = ["client"] }
-niri-ipc.workspace = true
 
 [dependencies.wayland-scanner]
 version = "0.31"

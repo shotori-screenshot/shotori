@@ -1,0 +1,26 @@
+[package]
+name = "services"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+desktop.workspace = true
+gpui-kit.workspace = true
+i18n.workspace = true
+image.workspace = true
+model.workspace = true
+ocr.workspace = true
+platform.workspace = true
+rfd.workspace = true
+rust-i18n.workspace = true
+rustix = { workspace = true, features = ["process", "fs"] }
+serde.workspace = true
+serde_json.workspace = true
+settings.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+notify-rust = "4"

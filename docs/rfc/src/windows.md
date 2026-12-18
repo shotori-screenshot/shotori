@@ -11,7 +11,7 @@ visibility, focus and stacking information before applying a size tie-break.
 same ordered list that drives discovery. Reading settings never initiates
 an IPC request. The actual query can fall through to another provider.
 
-`crates/shotori/src/platform/windowsnap.rs::SnapshotQuery::start` sets a deadline
+`crates/desktop/src/windowsnap.rs::SnapshotQuery::start` sets a deadline
 one second ahead through `SnapshotQuery::start_with`. Its worker takes
 a single function from deadline to `Result<CompositorSnapshot>`. Return
 visible `SnapRect` values in signed global logical coordinates. Use the

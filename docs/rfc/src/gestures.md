@@ -8,7 +8,7 @@ bug where a click unexpectedly changes the exported image.
 
 ## Who receives the press?
 
-In `crates/shotori/src/model/session/annotations.rs`, `ScreenshotSession::pointer_down`
+In `crates/model/src/session/annotations.rs`, `ScreenshotSession::pointer_down`
 ignores input while blocked. Otherwise it closes a keyboard nudge and
 records the global pointer. With a crop in place, the first applicable
 route wins.
@@ -68,7 +68,7 @@ group together.
 
 ### A partly clipped mark should move by one pixel
 
-`model/session/editing.rs::movement_delta` clamps each axis independently.
+`crates/model/src/session/editing.rs::movement_delta` clamps each axis independently.
 For ink spanning [a,b] that fits within a crop of width H−L, the allowed
 translation interval includes zero even when an edge is already outside.
 
@@ -91,7 +91,7 @@ can therefore finish a move even if no intermediate motion arrived.
 The model then records the group change or clone batch. See
 [preview reuse](replay.md) for how the editor displays intermediate moves.
 
-`annotation/gesture.rs::end` applies a different rule to new marks.
+`crates/annotation/src/gesture.rs::end` applies a different rule to new marks.
 A line or arrow needs length at least two. A normal box needs both
 dimensions at least two. A freehand stroke or brush filter can be a dot.
 A polyline keeps a live endpoint between releases. Confirming a segment
@@ -114,7 +114,7 @@ Text editing also has its own focus and composition handling.
 | Undo during a handle or body drag | Original shape snapshots, without popping a previous edit |
 | Release a repeated keyboard nudge | Finish one grouped edit for the held key |
 
-`annotation/history.rs::record_selection` clears redo only for changed
+`crates/annotation/src/history.rs::record_selection` clears redo only for changed
 bounds. An outside click that never became a replacement therefore
 leaves redo intact. During a text edit, the original mark is parked at
 an index. Canvas undo refuses to shift that index under the editor.
@@ -128,8 +128,8 @@ remembers changed badge values and the numbering override.
 
 ### Check the transitions
 
-- `cargo test shift_click_prefers_nested_ink_over_the_selected_outer_frame`
-- `cargo test partly_clipped_marks_move_one_pixel_without_jumping_into_the_crop`
-- `cargo test outside_click_and_cancelled_reselection_preserve_crop_marks_and_redo`
-- `cargo test crop_and_mark_changes_undo_and_redo_in_operation_order`
-- `cargo test escape_cancels_gesture_then_tool_before_closing`
+- `cargo test --workspace shift_click_prefers_nested_ink_over_the_selected_outer_frame`
+- `cargo test --workspace partly_clipped_marks_move_one_pixel_without_jumping_into_the_crop`
+- `cargo test --workspace outside_click_and_cancelled_reselection_preserve_crop_marks_and_redo`
+- `cargo test --workspace crop_and_mark_changes_undo_and_redo_in_operation_order`
+- `cargo test --workspace escape_cancels_gesture_then_tool_before_closing`

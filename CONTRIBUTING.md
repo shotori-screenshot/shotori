@@ -60,20 +60,19 @@ change per commit.
 - [`AGENTS.md`](AGENTS.md) and [`docs/agents/README.md`](docs/agents/README.md)
   — engineering invariants, Wayland/gpui traps, and subsystem specs for
   contributors and coding agents alike.
-- [`crates/shotori/src/lib.rs`](crates/shotori/src/lib.rs) header — the module map and the
-  dependency contract: `ui → model → platform`, never back up.
-  `actions.rs` is the shared vocabulary between keybindings, toolbar
-  buttons and overlay handlers.
-- `model/` is pure logic and state, unit-tested without a compositor —
-  new interactive logic belongs there, not in overlay assembly.
-- `ui/e2e.rs` owns the `SHOTORI_DEBUG_*` backdoors for headless e2e
-  runs; production assembly stays free of them.
+- The [workspace map](docs/agents/architecture.md) describes dependency
+  directions and the roles of the crates. Run `cargo test -p annotation`
+  for canvas tests or `cargo test -p editor` for overlay interactions.
+- Keep compositor-free state in `model`. Register shared shortcuts in
+  `actions`. Window handlers consume those actions on the focus path.
+- Keep `SHOTORI_DEBUG_*` hooks in `crates/editor/src/e2e.rs` and
+  `crates/ui/src/e2e.rs` for isolated headless runs.
 
 ## Code conventions
 
 - English everywhere: doc comments, inline comments, identifiers, test
   names. User-facing UI strings are the sole exception: add them to
-  `locales/ui.yml` (`en` + `zh-CN`) and resolve via `crate::i18n::t!`,
+  `locales/ui.yml` (`en` + `zh-CN`) and resolve via `i18n::t!`,
   never inline.
 - Comments explain **why**, not what — especially traps and rejected
   alternatives, next to the code they concern.
@@ -82,7 +81,7 @@ change per commit.
 - Tests live in-file next to the logic (`mod tests`); prefer extending
   existing files over creating new small ones.
 - One geometry source per concept — visual, cursor and hit-test rects
-  derive from the same constants (`model/placement.rs`).
+  derive from the same constants (`crates/model/src/placement.rs`).
 - Failure paths (offline, corrupt files, missing protocols) are
   mandatory testing for lazy-loading designs; a success-path test
   alone is not enough.

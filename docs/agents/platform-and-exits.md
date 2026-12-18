@@ -1,8 +1,8 @@
 # Platform Capture, Window Snapping & Desktop Exits
 
-Read before modifying `crates/platform/`, `crates/wayland/`, `crates/shotori/src/platform/`, `crates/shotori/src/clipboard.rs`,
-`crates/shotori/src/save_dialog.rs`, `crates/shotori/src/ocr.rs`, `crates/shotori/src/qr.rs`, `crates/shotori/src/notify.rs`, or
-`crates/shotori/src/tray.rs`.
+Read before modifying `crates/platform/`, `crates/wayland/`, `crates/desktop/src/`, `crates/services/src/clipboard.rs`,
+`crates/services/src/save_dialog.rs`, `crates/ocr/src/lib.rs`, `crates/qr/src/lib.rs`, `crates/services/src/notify.rs`, or
+`crates/tray/src/lib.rs`.
 
 ## 1. Screen Capture & Pixel Normalization (`crates/wayland/src/capture/`)
 
@@ -85,7 +85,7 @@ section are relative to `crates/wayland/src/` unless qualified.
     skip the frame/output cleanly instead of scrambling channels or
     panicking inside the Wayland event loop.
 
-## 2. Display Matching (`crates/shotori/src/platform/display.rs`)
+## 2. Display Matching (`crates/desktop/src/display.rs`)
 
 - GPUI's Wayland connection and Shotori's capture connection do not share
   `wl_output` object IDs; both bind `wl_output` up to v4 and receive the
@@ -143,7 +143,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
 
 ## 4. Selection Exits & Resident Helpers
 
-### Clipboard (`crates/shotori/src/clipboard.rs`)
+### Clipboard (`crates/services/src/clipboard.rs`)
 
 - Select a `ClipboardBackend` independently from screenshot capture.
   Implement only supported operations. Never retain borrowed image data
@@ -176,7 +176,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
 - Error reporting distinguishes missing `WAYLAND_DISPLAY` from a
   compositor lacking `zwlr_data_control_manager_v1`.
 
-### Save Flow (`crates/shotori/src/save_dialog.rs` & `crates/shotori/src/model/export.rs`)
+### Save Flow (`crates/services/src/save_dialog.rs` & `crates/model/src/export.rs`)
 
 - **Portal dialog path** (`auto_save = false`):
   1. Overlay crops RGBA8 pixels into `save_dialog::stash` (`PENDING`).
@@ -189,7 +189,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
      after the loop returns. The child runs rfd (portal or zenity) and
      returns only a path. The parent encodes PNG/JPEG/WebP, notifies
      and optionally copies the result.
-- Screenshots, pins, history and settings share `save_dialog/picker.rs`.
+- Screenshots, pins, history and settings share `crates/services/src/save_dialog/picker.rs`.
   The parent stops the picker process group after 120 s and discards
   any late reply. Pin boards restore visibility on every completion,
   including cancellation and worker startup failure. Path bytes travel
@@ -201,7 +201,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
   `SHOTORI_DEBUG_SAVE_PATH`: writes directly without opening the portal
   and supports `keep_open_after_save`.
 
-### External input limits (`crates/shotori/src/model/input.rs`)
+### External input limits (`crates/image_codec/src/lib.rs`)
 
 - CLI images, clipboard images and custom action results share a 128 MiB
   encoded ceiling and a 256 MiB decoded pixel budget. The decoder checks
@@ -214,7 +214,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
 - Custom commands are trusted local scripts. JSON image fields accept
   regular files, including symlink targets. See `docs/settings.example.toml`.
 
-### On-Device OCR (`crates/shotori/src/ocr.rs` & `crates/shotori/src/ui/ocr_setup.rs`)
+### On-Device OCR (`crates/ocr/src/lib.rs` & `crates/editor/src/ocr_setup.rs`)
 
 - Runs `rapidocr-core` (`PP-OCRv5` / `PP-OCRv6` presets or user
   `[ocr] custom_config`, documented in
@@ -231,7 +231,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
     errors surface to the user and leave `OnceLock` unset so retries
     succeed after fixing files or finishing downloads.
 
-### QR Code Scanner (`crates/shotori/src/qr.rs`)
+### QR Code Scanner (`crates/qr/src/lib.rs`)
 
 - Uses `rqrr` on cropped RGBA8 buffers:
   1. Alpha-composites transparent pixels over white before luma
@@ -241,7 +241,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
   3. Retries on **inverted luma** (`255 - y`) when the normal pass finds
      nothing, because `rqrr` only binarizes dark-on-light modules.
 
-### Desktop Notifications (`crates/shotori/src/notify.rs`)
+### Desktop Notifications (`crates/services/src/notify.rs`)
 
 - Spawns detached `shotori --notify <summary> <body> [image] [open_path]`
   (`org.freedesktop.Notifications` over D-Bus) so `cx.quit()` never
@@ -255,7 +255,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
 - Missing/failing notification daemons log/ignore silently — notifications
   must never fail a capture exit.
 
-### System Tray (`crates/shotori/src/tray.rs`)
+### System Tray (`crates/tray/src/lib.rs`)
 
 - `shotori tray` acquires an OS single-instance lock, runs under
   `QuitMode::Explicit` (zero windows), and hosts a `StatusNotifierItem`

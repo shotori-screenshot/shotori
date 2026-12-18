@@ -1,7 +1,7 @@
 # Long capture — open questions and verification notes
 
 Working notes for the manual long-screenshot engine (`crates/stitch/src`
-+ `crates/shotori/src/scroll_capture` + `ui/scroll_bar`). Not user documentation:
++ `crates/scroll_capture/src/` + `crates/scroll_capture/src/scroll_bar`). Not user documentation:
 everything here is an open design question, a tradeoff worth re-reading
 before touching the matcher, or a measurement nobody has made yet.
 **Delete an entry when it is resolved** — the reasoning that outlives the
@@ -9,7 +9,7 @@ fix belongs in a code comment next to the logic, which is where the rest
 of this subsystem's war stories already live.
 
 Current session invariants (covered by unit tests in
-`crates/stitch/src/tests.rs` and `crates/shotori/src/scroll_capture/session.rs`):
+`crates/stitch/src/tests.rs` and `crates/scroll_capture/src/session.rs`):
 
 - a refused frame writes *nothing* (one position base, `stable_profile`);
 - the ten-minute limit is a true idle timeout refreshed on every accepted
@@ -86,7 +86,7 @@ candidate receives the full check so ambiguity cannot be hidden.
 ## Not verified yet
 
 - **screencopy roundtrip cost.** `MANUAL_POLL = 28 ms`
-  (`crates/shotori/src/scroll_capture/session.rs`) sleeps only the *remainder*, so
+  (`crates/scroll_capture/src/session.rs`) sleeps only the *remainder*, so
   the real rate is `max(capture + matching + preview, 28 ms)`. If a frame takes 40 ms+, the
   loop is capture-bound and the step sizes are bigger than the fixtures
   assume. The loop logs `frame #N → … (NNms)` — read that first.

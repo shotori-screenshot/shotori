@@ -1,6 +1,6 @@
 # Clipboard, files and helpers
 
-`crates/shotori/src/ui/overlay/exits.rs::with_crop` blocks competing actions while a crop
+`crates/editor/src/overlay/exits.rs::with_crop` blocks competing actions while a crop
 job runs. The session is shared by all overlays. Closing the triggering
 output during the job must not leave another overlay permanently blocked.
 [Recognition](recognition.md) requests the original pixels. Copy and save
@@ -20,7 +20,7 @@ the clipboard for a pin goes the other way and can yield text or an image.
 
 ### When can the caller exit?
 
-`crates/shotori/src/clipboard.rs` selects a `ClipboardBackend` independently of the
+`crates/services/src/clipboard.rs` selects a `ClipboardBackend` independently of the
 capture driver. A port may implement image writes, text writes and reads
 separately. Omitted operations return `BackendError::Unsupported`.
 Both image representations are borrowed for the call. A native owner
@@ -59,7 +59,7 @@ clipboard. Run `cargo test --workspace clipboard` for status, timeout and format
 
 ## File and notification lifetimes
 
-`model/export.rs` owns encoding and filename construction. A direct save
+`crates/model/src/export.rs` owns filename construction and hands pixels to `image_codec` for encoding. A direct save
 already has a destination. A portal save needs a normal interactive
 window, so `save_dialog.rs` removes exclusive layer surfaces first.
 Quitting the event loop alone can strand unflushed close requests.
@@ -74,7 +74,7 @@ GUI process it starts.
 
 ## External input and commands
 
-`model/input.rs::read_limited` reads at most limit + 1 bytes. With a
+`crates/image_codec/src/lib.rs::read_limited` reads at most limit + 1 bytes. With a
 four-byte limit a fifth byte distinguishes an exact fit from truncation.
 Separate configuration and image budgets prevent treating small text
 files like large pixel buffers. A packed image also needs a valid decoded
@@ -87,6 +87,6 @@ Bound the captured pipes. A shell can fork a child that keeps the pipe
 open after the shell exits, so `crates/platform/src/process.rs` provides process
 group handling for timeouts.
 
-Run `cargo test --workspace clipboard`, `cargo test model::input` and
-`cargo test custom_action`. A clipboard unit test alone cannot establish
+Run `cargo test --workspace clipboard`, `cargo test -p image_codec` and
+`cargo test --workspace custom_action`. A clipboard unit test alone cannot establish
 that an external client can paste after the editor has quit.

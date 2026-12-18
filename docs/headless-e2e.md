@@ -9,7 +9,7 @@ screencopy, and — when paired with `vptr keep` — real pointer clicks, drags,
 wheel scrolling, and keyboard shortcuts in a compositor that exists only in
 memory.
 
-Set `SHOTORI_DEBUG_*` before launching each process. `ui/e2e.rs` caches
+Set `SHOTORI_DEBUG_*` before launching each process. `crates/editor/src/e2e.rs` caches
 scene and settings inputs on first use. It installs the fixed save path
 and optional sheet logger at startup. A fixed path overrides automatic
 saving. These hooks also support release-mode reviews and the perf harness.
@@ -189,7 +189,7 @@ both:
 
 When you only need a fast deterministic snapshot of a pre-built scene (without
 scripting pointer coordinates), use the `SHOTORI_DEBUG_*` backdoors in
-`crates/shotori/src/ui/e2e.rs` directly; when testing end-to-end pointer drags, handle bends,
+`crates/editor/src/e2e.rs` directly; when testing end-to-end pointer drags, handle bends,
 sidebar clicks, or wheel scrolling, drive `vptr keep`.
 
 ## When pixels are the wrong tool
@@ -198,7 +198,7 @@ Behaviour, focus, layout and callbacks are cheaper and sharper in-process:
 `#[gpui_kit::test]` plus `gpui_kit::test::{TestWindowExt, …}` renders real
 widgets with real hit testing and keyboard dispatch in a headless window, with
 no compositor at all, under plain `cargo test`. In-tree examples:
-`crates/shotori/src/ui/text_input.rs`, `crates/shotori/src/ui/text_editor.rs`, `crates/shotori/src/model/session.rs`.
+`crates/ui/src/text_input.rs`, `crates/ui/src/text_editor.rs`, `crates/model/src/session.rs`.
 
 Linux has **no** pixel capture there (`is_screen_capture_supported()` is false;
 the golden-image target is Metal-only), so the split is: `#[gpui_kit::test]` for
@@ -230,5 +230,5 @@ behaviour, this page for pixels.
   keyboard injector (`zwlr_virtual_pointer_v1` + `zwp_virtual_keyboard_v1`) for
   headless sway e2e and live sessions.
 - `crates/scrollprobe` — frame-sequence driver for the long-capture matcher.
-- `crates/shotori/src/ui/e2e.rs` — deterministic `SHOTORI_DEBUG_*` scene/action backdoors for
+- `crates/editor/src/e2e.rs` — deterministic `SHOTORI_DEBUG_*` scene/action backdoors for
   fast single-shot headless snapshots.

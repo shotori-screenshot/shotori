@@ -1,0 +1,1168 @@
+//! Pure scroll-session coordinator and preview camera.
+//!
+//! Separated from Wayland wire mechanics behind [`FrameSource`] so the
+//! idle timeout, pause/resume clock, height-cap handling, HiDPI preview
+//! scaling and backpressure guarantees are unit-tested deterministically
+//! without a compositor.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use async_channel::{Receiver, Sender};
+
+#[cfg(test)]
+use super::ScrollRect;
+use super::{Cmd, ScrollEvent, ScrollSpec, StartupError};
+#[cfg(test)]
+use ::platform::scroll::RegionFrame;
+use ::platform::scroll::{FrameSource, Geometry};
+use model::scroll_sheet::{
+    Axis, Fold, Phase, PreviewGeometry, Refusal, ScrollSheet, SheetLimits, phase_of,
+    preview_scale_for, preview_window,
+};
+
+/// Polling cadence. One capture interval is the largest scroll step the
+/// matcher ever has to bridge, and it is also the preview's refresh
+/// period. We sleep only the REMAINDER of this budget after capture +
+/// matching so the real cadence is `max(capture_cost, MANUAL_POLL)`.
+const MANUAL_POLL: Duration = Duration::from_millis(28);
+
+/// True inactivity timeout measured from the last accepted fold (and
+/// refreshed on resume after a pause). Actively scrolling sessions stay
+/// alive indefinitely; an abandoned session stops after ten idle
+/// minutes while preserving everything captured so far.
+const IDLE_DEADLINE: Duration = Duration::from_secs(600);
+
+/// Polls with nothing changed for this long read as "the user stopped
+/// scrolling" rather than "the capture is broken": the HUD says
+/// *waiting*, which is what a reader pausing mid-capture is doing.
+const WAIT_HINT: Duration = Duration::from_millis(1200);
+
+/// Maximum unconsumed events in the channel before preview
+/// bitmaps skip slicing. Terminal and state events always go through
+/// (the channel is unbounded); this bounds preview memory and CPU when
+/// the UI event loop lags behind the capture thread.
+const MAX_QUEUED_EVENTS: usize = 3;
+
+/// Timing parameters for [`run_session`], injectable by unit tests.
+#[derive(Clone, Copy)]
+struct SessionTimings {
+    pub poll: Duration,
+    pub idle_deadline: Duration,
+    pub wait_hint: Duration,
+}
+
+impl Default for SessionTimings {
+    fn default() -> Self {
+        Self {
+            poll: MANUAL_POLL,
+            idle_deadline: IDLE_DEADLINE,
+            wait_hint: WAIT_HINT,
+        }
+    }
+}
+
+/// All drivers use the same first-frame scale, memory budget and event order.
+pub(super) fn run(
+    mut source: impl FrameSource,
+    spec: &ScrollSpec,
+    limits: SheetLimits,
+    events: &Sender<ScrollEvent>,
+    cmds: &Receiver<Cmd>,
+) -> Result<(), StartupError> {
+    let (geometry, rgba) = source.capture_once()?.into_parts();
+    let Geometry {
+        rect,
+        width,
+        height,
+    } = geometry;
+    let scale = (width as f32 / rect.width as f32).max(1.);
+    let axis = spec.axis;
+    let sheet =
+        ScrollSheet::new_with_axis(width, height, &rgba, limits.scaled_for_display(scale), axis)
+            .map_err(|reason| {
+                eprintln!("[shotori] scroll: cannot seed selection ({reason:?})");
+                if reason == Refusal::TooTall {
+                    StartupError::SelectionTooLarge
+                } else {
+                    StartupError::SelectionTooSmall
+                }
+            })?;
+    // The sheet owns the seed now. Do not keep another viewport until exit.
+    drop(rgba);
+    println!(
+        "[shotori] scroll: started {width}x{height} (scale {scale:.2}x, cap {}) on {}",
+        sheet.height_limit(),
+        spec.output
+    );
+    drop(events.try_send(ScrollEvent::Started { width, height }));
+    drop(events.try_send(ScrollEvent::Axis {
+        axis,
+        locked: false,
+    }));
+    run_session(
+        sheet,
+        geometry,
+        &mut source,
+        events,
+        cmds,
+        &mut Preview::new(spec.preview.clone()),
+        SessionTimings::default(),
+    );
+    Ok(())
+}
+
+/// Terminal failure that PRESERVES the capture so far: send one
+/// `Failed` carrying the partial canvas, then end the loop cleanly.
+fn fail_with_partial(events: &Sender<ScrollEvent>, sheet: ScrollSheet, reason: String) {
+    // The partial image must be in OUTPUT orientation: a horizontal
+    // session's canvas is still transposed internally.
+    let (w, h, rgba) = sheet.into_output();
+    eprintln!("[shotori] scroll: failing with partial canvas: {reason}");
+    drop(events.try_send(ScrollEvent::Failed {
+        reason,
+        partial: Some((w, h, Arc::new(rgba))),
+    }));
+}
+
+/// Ship the finished canvas and log the session summary.
+fn deliver(events: &Sender<ScrollEvent>, sheet: ScrollSheet) {
+    let (pushed, accepted) = sheet.stats();
+    let (w, h, rgba) = sheet.into_output();
+    println!("[shotori] scroll: finished {w}x{h} ({accepted}/{pushed} frames folded)");
+    drop(events.try_send(ScrollEvent::Finished {
+        width: w,
+        height: h,
+        rgba: Arc::new(rgba),
+    }));
+}
+
+/// The live preview's camera.
+///
+/// The panel is a **viewfinder**, not a scrollable second copy of the
+/// sheet: it paints [a window the size of its own well](preview_window)
+/// at a fixed downscale derived from the panel's published physical
+/// sample width, keeping the viewport's bottom edge on the window's
+/// bottom edge.
+struct Preview {
+    geom: PreviewGeometry,
+    /// Identity of the bitmap the panel currently holds: `(window top,
+    /// rows, sample_w, sheet top-shift revision, peeking, horizontal)`.
+    /// Including `sample_w`, `peeking` and axis ensures a geometry,
+    /// axis or scrub update immediately refreshes the panel state.
+    shown: Option<(u32, u32, u32, u32, bool, bool)>,
+    /// The panel stepped off the live edge: the sheet row the window
+    /// should end at. `None` = follow the viewport.
+    peek_end: Option<u32>,
+    /// Last delivered phase, recorded only after `try_send` succeeds.
+    phase: Option<Phase>,
+}
+
+impl Preview {
+    fn new(geom: PreviewGeometry) -> Self {
+        Self {
+            geom,
+            shown: None,
+            peek_end: None,
+            phase: None,
+        }
+    }
+
+    /// True when no preview panel has published metrics (chrome-free
+    /// full-screen single-monitor session).
+    fn is_chrome_free(&self) -> bool {
+        self.geom.get_box().is_none()
+    }
+
+    /// `(window_rows_in_sheet, sample_w)` for `width`, or `None` when
+    /// there is no panel (or it has not sized itself yet).
+    fn window(&self, width: u32) -> Option<(u32, u32)> {
+        let (well_along, well_cross, sample_w) = self.geom.get_box()?;
+        if width == 0 {
+            return None;
+        }
+        let rows = PreviewGeometry::window_rows_for(width, well_along, well_cross);
+        Some((rows, sample_w))
+    }
+
+    /// Snap back to live-edge following when new page scroll movement folds in.
+    fn resume_follow(&mut self) {
+        self.peek_end = None;
+    }
+
+    /// Aim, then repaint the panel if its bitmap is out of date. `force`
+    /// rebuilds even when nothing moved (axis switch, peek, first frame).
+    fn push(&mut self, sheet: &ScrollSheet, events: &Sender<ScrollEvent>, force: bool) {
+        let (w, h) = sheet.dimensions();
+        let Some((win_rows, sample_w)) = self.window(w) else {
+            return;
+        };
+        let (vt, vh) = sheet.viewport_span();
+        let peeking = self.peek_end.is_some();
+        let aimed = match self.peek_end {
+            Some(end) => end.saturating_sub(vh),
+            None => vt,
+        };
+        let (top, rows) = preview_window(h, aimed, vh, win_rows);
+        let axis = sheet.axis();
+        let identity = (
+            top,
+            rows,
+            sample_w,
+            sheet.top_revision(),
+            peeking,
+            axis == Axis::Horizontal,
+        );
+        if force || self.shown != Some(identity) {
+            if events.len() >= MAX_QUEUED_EVENTS {
+                // Coalesce even forced scrubs. Retry the latest camera
+                // position after draining, including while paused.
+                self.shown = None;
+                return;
+            }
+            let (out_w, out_h, rgba) =
+                PreviewGeometry::slice_oriented(sheet.canvas(), w, h, top, rows, sample_w, axis);
+            let preview_along = match axis {
+                Axis::Vertical => out_h,
+                Axis::Horizontal => out_w,
+            };
+            let (v_top, v_h) = self.mapping(sheet, top, rows, preview_along);
+            if events
+                .try_send(ScrollEvent::Preview {
+                    width: out_w,
+                    height: out_h,
+                    rgba: Arc::new(rgba),
+                    viewport_top: v_top,
+                    viewport_height: v_h,
+                    sheet_len: h,
+                    window_top: top,
+                    window_rows: rows,
+                    sheet_viewport_top: vt,
+                    sheet_viewport_len: vh,
+                    peeking,
+                })
+                .is_ok()
+            {
+                self.shown = Some(identity);
+            }
+        } else if events.len() < MAX_QUEUED_EVENTS {
+            let (_, pw) = preview_scale_for(w, sample_w);
+            let preview_along =
+                ((u64::from(rows) * u64::from(pw)).div_ceil(u64::from(w.max(1)))).max(1) as u32;
+            if let (Some(v_top), v_h) = self.mapping(sheet, top, rows, preview_along) {
+                drop(events.try_send(ScrollEvent::Viewport {
+                    top: v_top,
+                    height: v_h,
+                    sheet_len: h,
+                    window_top: top,
+                    window_rows: rows,
+                    sheet_viewport_top: vt,
+                    sheet_viewport_len: vh,
+                    peeking,
+                }));
+            }
+        }
+    }
+
+    /// Where the viewport sits inside `[top, top + rows)` in preview
+    /// along-axis pixels (`0..preview_along`).
+    fn mapping(
+        &self,
+        sheet: &ScrollSheet,
+        top: u32,
+        rows: u32,
+        preview_along: u32,
+    ) -> (Option<u32>, u32) {
+        let preview_along = preview_along.max(1);
+        let rows = rows.max(1);
+        let (vt, vh) = sheet.viewport_span();
+        let v_h = ((u64::from(vh) * u64::from(preview_along)).div_ceil(u64::from(rows)))
+            .max(1)
+            .min(u64::from(preview_along)) as u32;
+        if vt.saturating_add(vh) <= top || vt >= top.saturating_add(rows) {
+            return (None, v_h);
+        }
+        let v_top = ((u64::from(vt.saturating_sub(top)) * u64::from(preview_along))
+            / u64::from(rows)) as u32;
+        (Some(v_top.min(preview_along - v_h)), v_h)
+    }
+
+    /// Wheel in the strip: move the camera by `delta` preview pixels
+    /// (positive = wheel up / back toward sheet start), or return to
+    /// the live edge with `None`.
+    fn peek(&mut self, delta: Option<i32>, sheet: &ScrollSheet, events: &Sender<ScrollEvent>) {
+        let (w, h) = sheet.dimensions();
+        let Some((win_rows, sample_w)) = self.window(w) else {
+            return;
+        };
+        let (_, vh) = sheet.viewport_span();
+        let rows = win_rows.max(vh.min(h)).min(h).max(1);
+        match delta {
+            None => self.peek_end = None,
+            Some(delta) => {
+                let (vt, vh) = sheet.viewport_span();
+                let (_, pw) = preview_scale_for(w, sample_w);
+                let base = self.peek_end.unwrap_or((vt + vh).min(h)) as i64;
+                let step = (i64::from(delta) * i64::from(w.max(1))) / i64::from(pw.max(1));
+                let step = if step == 0 {
+                    i64::from(delta.signum())
+                } else {
+                    step
+                };
+                let lowest = rows.min(h) as i64;
+                self.peek_end = Some((base - step).clamp(lowest, i64::from(h)) as u32);
+            }
+        }
+        self.push(sheet, events, true);
+    }
+
+    /// Scrub the preview window along `[0.0, 1.0]` of the captured sheet.
+    fn peek_ratio(&mut self, ratio: f32, sheet: &ScrollSheet, events: &Sender<ScrollEvent>) {
+        let (w, h) = sheet.dimensions();
+        let Some((win_rows, _)) = self.window(w) else {
+            return;
+        };
+        let (_, vh) = sheet.viewport_span();
+        let rows = win_rows.max(vh.min(h)).min(h).max(1);
+        let lowest = rows.min(h);
+        let span = h.saturating_sub(lowest);
+        let end = lowest
+            + ((f64::from(span) * f64::from(ratio.clamp(0.0, 1.0))).round() as u32).min(span);
+        self.peek_end = Some(end.clamp(lowest, h));
+        self.push(sheet, events, true);
+    }
+
+    /// First paint once the panel publishes its dimensions.
+    fn ensure_first(&mut self, sheet: &ScrollSheet, events: &Sender<ScrollEvent>) {
+        if self.shown.is_none() {
+            self.push(sheet, events, true);
+        }
+    }
+
+    /// Report a phase transition, recording `self.phase` ONLY after the
+    /// event actually enters the channel so a transient send failure
+    /// retries on the next poll instead of desynchronising the HUD.
+    fn report(&mut self, phase: Phase, events: &Sender<ScrollEvent>) {
+        if self.phase != Some(phase) && events.try_send(ScrollEvent::Phase(phase)).is_ok() {
+            self.phase = Some(phase);
+        }
+    }
+}
+
+/// Pure capture-and-fold loop: watches `capturer`, folds into `sheet`,
+/// drives `preview`, and honours commands until a terminal condition.
+fn run_session(
+    mut sheet: ScrollSheet,
+    mut geometry: Geometry,
+    capturer: &mut impl FrameSource,
+    events: &Sender<ScrollEvent>,
+    cmds: &Receiver<Cmd>,
+    preview: &mut Preview,
+    timings: SessionTimings,
+) {
+    println!("[shotori] scroll: started — you scroll, the engine folds");
+    preview.push(&sheet, events, true);
+    let mut streak: Option<(u32, Refusal)> = None;
+    let mut last_accept = Instant::now();
+    let mut paused = false;
+    loop {
+        let tick = Instant::now();
+        if !paused && last_accept.elapsed() > timings.idle_deadline {
+            fail_with_partial(
+                events,
+                sheet,
+                i18n::t!("scroll.fail.idle_timeout").into_owned(),
+            );
+            return;
+        }
+        match cmds.try_recv() {
+            Ok(Cmd::Finish) => {
+                deliver(events, sheet);
+                return;
+            }
+            Ok(Cmd::Cancel) => {
+                drop(events.try_send(ScrollEvent::Cancelled));
+                return;
+            }
+            Ok(Cmd::Pause) => {
+                paused = true;
+                println!("[shotori] scroll: paused");
+                continue;
+            }
+            Ok(Cmd::Resume) => {
+                paused = false;
+                // A deliberate pause is not idle neglect: give the user
+                // a fresh idle budget from the moment sampling resumes.
+                last_accept = Instant::now();
+                println!("[shotori] scroll: resumed");
+                continue;
+            }
+            Ok(Cmd::SetAxis(next)) => {
+                if sheet.set_axis(next) {
+                    println!("[shotori] scroll: axis → {next:?}");
+                    preview.push(&sheet, events, true);
+                }
+                drop(events.try_send(ScrollEvent::Axis {
+                    axis: sheet.axis(),
+                    locked: sheet.axis_locked(),
+                }));
+                continue;
+            }
+            Ok(Cmd::Peek(delta)) => {
+                preview.peek(delta, &sheet, events);
+                continue;
+            }
+            Ok(Cmd::PeekRatio(ratio)) => {
+                preview.peek_ratio(ratio, &sheet, events);
+                continue;
+            }
+            Err(async_channel::TryRecvError::Empty) => {}
+            Err(async_channel::TryRecvError::Closed) => {
+                // The UI dropped its command channel: deliver what we
+                // have rather than leaking a zombie capture thread.
+                deliver(events, sheet);
+                return;
+            }
+        }
+        preview.ensure_first(&sheet, events);
+        if paused {
+            std::thread::sleep(timings.poll);
+            continue;
+        }
+        let (sampled, frame) = match capturer.capture_once() {
+            Ok(frame) => frame.into_parts(),
+            Err(e) => {
+                fail_with_partial(
+                    events,
+                    sheet,
+                    i18n::t!("scroll.fail.capture_lost", error = format!("{e:#}")).into_owned(),
+                );
+                return;
+            }
+        };
+        let outcome = if sampled == geometry {
+            sheet.push(&frame)
+        } else if sampled.width != geometry.width
+            || sampled.height != geometry.height
+            || sampled.rect.width != geometry.rect.width
+            || sampled.rect.height != geometry.rect.height
+        {
+            Fold::Refused(Refusal::TooSmall)
+        } else if sheet.reseed(&frame).is_ok() {
+            geometry = sampled;
+            last_accept = Instant::now();
+            streak = None;
+            preview.resume_follow();
+            preview.push(&sheet, events, true);
+            Fold::Still
+        } else {
+            fail_with_partial(
+                events,
+                sheet,
+                i18n::t!("scroll.fail.region_moved").into_owned(),
+            );
+            return;
+        };
+        if !matches!(outcome, Fold::Unchanged) {
+            println!(
+                "[shotori] scroll: frame #{} → {outcome:?} ({}ms)",
+                sheet.stats().0,
+                tick.elapsed().as_millis()
+            );
+        }
+        match outcome {
+            Fold::GrewBottom { .. } | Fold::GrewTop { .. } | Fold::Shifted { .. } => {
+                last_accept = Instant::now();
+                streak = None;
+                // Scrolling the live page immediately exits wheel-peek so
+                // the preview never stays frozen on historical rows.
+                preview.resume_follow();
+                drop(events.try_send(ScrollEvent::Progress {
+                    extent: sheet.captured_extent(),
+                    total: sheet.dimensions().1,
+                }));
+            }
+            Fold::Refused(Refusal::TooTall) => {
+                if preview.is_chrome_free() {
+                    // No panel exists to show a truncation chip: stop
+                    // now with a localized partial-delivery notice so
+                    // the user knows why the image stopped growing.
+                    fail_with_partial(
+                        events,
+                        sheet,
+                        i18n::t!("scroll.fail.max_length").into_owned(),
+                    );
+                    return;
+                }
+                // Panel session: keep the window open and surface
+                // `Phase::MaxLength` in the chip so the truncation is
+                // unmistakable and the user can choose Copy or Save.
+                streak = Some((1, Refusal::TooTall));
+            }
+            Fold::Refused(Refusal::TooSmall) => {
+                fail_with_partial(
+                    events,
+                    sheet,
+                    i18n::t!("scroll.fail.region_changed").into_owned(),
+                );
+                return;
+            }
+            Fold::Refused(reason) => {
+                streak = Some(match streak {
+                    Some((count, _)) => (count.saturating_add(1), reason),
+                    None => (1, reason),
+                });
+            }
+            // A still frame clears transient refusal streaks, EXCEPT
+            // `TooTall`: pausing at the height cap does not make room
+            // for more rows, so the truncation chip must stay visible.
+            Fold::Unchanged | Fold::Still => {
+                if !matches!(streak, Some((_, Refusal::TooTall))) {
+                    streak = None;
+                }
+            }
+        }
+        let phase = match streak {
+            None if sheet.has_incomplete_column() => Phase::Unstable,
+            None if last_accept.elapsed() >= timings.wait_hint => Phase::Waiting,
+            None => Phase::Following,
+            Some((count, reason)) => phase_of(count, reason),
+        };
+        preview.report(phase, events);
+        if !matches!(outcome, Fold::Unchanged | Fold::Still) {
+            preview.push(&sheet, events, false);
+        }
+        std::thread::sleep(timings.poll.saturating_sub(tick.elapsed()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use super::*;
+
+    const W: u32 = 160;
+    const H: u32 = 160;
+
+    /// Non-periodic textured page so `ScrollSheet` matches exact offsets.
+    fn frame_at(y0: u32) -> Vec<u8> {
+        let mut rgba = vec![248u8; (W * H * 4) as usize];
+        for y in 0..H {
+            let py = y0 + y;
+            for x in 0..W {
+                let ink = ((py.wrapping_mul(131) ^ x.wrapping_mul(17)).wrapping_add(py / 7))
+                    .is_multiple_of(29)
+                    && (12..W - 12).contains(&x);
+                let i = ((y * W + x) * 4) as usize;
+                let v = if ink { 28 } else { 248 };
+                rgba[i] = v;
+                rgba[i + 1] = v;
+                rgba[i + 2] = (py % 251) as u8;
+                rgba[i + 3] = 255;
+            }
+        }
+        rgba
+    }
+
+    struct ScriptedFrames {
+        frames: VecDeque<Vec<u8>>,
+        last: Vec<u8>,
+    }
+
+    impl ScriptedFrames {
+        fn new(frames: impl IntoIterator<Item = Vec<u8>>) -> Self {
+            let mut frames: VecDeque<Vec<u8>> = frames.into_iter().collect();
+            let last = frames.back().cloned().unwrap_or_else(|| frame_at(0));
+            if frames.is_empty() {
+                frames.push_back(last.clone());
+            }
+            Self { frames, last }
+        }
+    }
+
+    const GEOMETRY: Geometry = Geometry {
+        rect: ScrollRect {
+            x: 0,
+            y: 0,
+            width: W as i32,
+            height: H as i32,
+        },
+        width: W,
+        height: H,
+    };
+
+    impl FrameSource for ScriptedFrames {
+        fn capture_once(&mut self) -> anyhow::Result<RegionFrame> {
+            RegionFrame::new(
+                GEOMETRY.rect,
+                W,
+                H,
+                self.frames.pop_front().unwrap_or_else(|| self.last.clone()),
+            )
+        }
+    }
+
+    // A finite native stream makes both startup and disconnect deterministic.
+    struct OneFrame(Option<RegionFrame>);
+
+    impl FrameSource for OneFrame {
+        fn capture_once(&mut self) -> anyhow::Result<RegionFrame> {
+            self.0.take().ok_or_else(|| anyhow::anyhow!("disconnected"))
+        }
+    }
+
+    fn spec(axis: Axis) -> ScrollSpec {
+        ScrollSpec {
+            output: "synthetic".into(),
+            rect: Arc::new(std::sync::Mutex::new(GEOMETRY.rect)),
+            axis,
+            preview: PreviewGeometry::new(),
+            effects: Default::default(),
+        }
+    }
+
+    #[test]
+    fn region_frame_rejects_invalid_geometry_and_byte_counts() {
+        let rect = GEOMETRY.rect;
+        for invalid in [
+            ScrollRect { x: -1, ..rect },
+            ScrollRect { height: 0, ..rect },
+        ] {
+            assert!(RegionFrame::new(invalid, W, H, frame_at(0)).is_err());
+        }
+        assert!(RegionFrame::new(rect, u32::MAX, u32::MAX, vec![0; 4]).is_err());
+        assert!(RegionFrame::new(rect, W, H, vec![0; 4]).is_err());
+        assert!(RegionFrame::new(rect, 0, H, Vec::new()).is_err());
+    }
+
+    #[test]
+    fn native_source_scales_from_sampled_rect_and_preserves_horizontal_seed() {
+        // The current UI width is 160, but this request sampled 128 logical
+        // units. Only 1.25x scaling makes the 160-pixel horizontal seed fit.
+        let rect = ScrollRect {
+            x: 10,
+            y: 20,
+            width: 128,
+            height: 96,
+        };
+        let pixels = frame_at(0)[..160 * 120 * 4].to_vec();
+        let seed = RegionFrame::new(rect, 160, 120, pixels.clone()).unwrap();
+        let limits = SheetLimits {
+            max_height: 128,
+            ..SheetLimits::default()
+        };
+        let (_controls, events, start) =
+            super::super::prepare_with(spec(Axis::Horizontal), limits, move |_| {
+                Ok(OneFrame(Some(seed)))
+            });
+        assert!(events.is_empty());
+        start();
+        assert!(matches!(
+            events.recv_blocking().unwrap(),
+            ScrollEvent::Started {
+                width: 160,
+                height: 120
+            }
+        ));
+        assert!(matches!(
+            events.recv_blocking().unwrap(),
+            ScrollEvent::Axis {
+                axis: Axis::Horizontal,
+                locked: false
+            }
+        ));
+        let mut failures = 0;
+        while let Ok(event) = events.recv_blocking() {
+            match event {
+                ScrollEvent::Failed {
+                    partial: Some((w, h, bytes)),
+                    ..
+                } => {
+                    assert_eq!((w, h), (160, 120));
+                    assert_eq!(bytes.as_ref(), &pixels);
+                    failures += 1;
+                }
+                ScrollEvent::Failed { .. }
+                | ScrollEvent::Finished { .. }
+                | ScrollEvent::Cancelled => panic!("unexpected terminal event"),
+                _ => {}
+            }
+        }
+        assert_eq!(failures, 1);
+    }
+
+    #[test]
+    fn closed_preview_skips_native_acquisition() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (_controls, events, start) =
+            super::super::prepare_with(spec(Axis::Vertical), SheetLimits::default(), move |_| {
+                tx.send(()).unwrap();
+                Ok(OneFrame(None))
+            });
+        drop(events);
+        start();
+        assert!(rx.recv().is_err());
+    }
+
+    #[test]
+    fn startup_failure_never_announces_a_sheet_or_partial_image() {
+        for denied in [true, false] {
+            let (_controls, events, start) = super::super::prepare_with(
+                spec(Axis::Vertical),
+                SheetLimits::default(),
+                move |_| {
+                    if denied {
+                        return Err(super::super::StartupError::Other(
+                            desktop::BackendError::PermissionDenied("region capture").into(),
+                        ));
+                    }
+                    Ok(OneFrame(Some(RegionFrame::new(
+                        GEOMETRY.rect,
+                        1,
+                        1,
+                        vec![0; 4],
+                    )?)))
+                },
+            );
+            start();
+            let ScrollEvent::Failed {
+                reason,
+                partial: None,
+            } = events.recv_blocking().unwrap()
+            else {
+                panic!("startup must fail without a partial image");
+            };
+            if denied {
+                assert!(reason.contains("region capture"));
+            } else {
+                assert_eq!(reason, i18n::t!("scroll.fail.selection_too_small"));
+            }
+            assert!(events.recv_blocking().is_err());
+        }
+    }
+
+    #[test]
+    fn terminal_controls_survive_a_full_scrub_queue() {
+        for finish in [false, true] {
+            let (tx, rx) = async_channel::bounded(2);
+            let controls = super::super::ScrollControls { tx };
+            controls.peek_ratio(0.2);
+            controls.peek_ratio(0.6);
+            if finish {
+                controls.finish()
+            } else {
+                controls.cancel()
+            }
+            assert!(matches!(rx.try_recv(), Ok(Cmd::PeekRatio(_))));
+            assert!(matches!(
+                (finish, rx.try_recv()),
+                (true, Ok(Cmd::Finish)) | (false, Ok(Cmd::Cancel))
+            ));
+        }
+    }
+
+    #[test]
+    fn moving_or_resizing_a_locked_region_preserves_the_last_canvas() {
+        struct ChangedRegion {
+            resized: bool,
+            captured: bool,
+        }
+        impl FrameSource for ChangedRegion {
+            fn capture_once(&mut self) -> anyhow::Result<RegionFrame> {
+                anyhow::ensure!(!self.captured);
+                self.captured = true;
+                let mut rect = GEOMETRY.rect;
+                // Even identical byte lengths can describe different rows.
+                let (width, height) = if self.resized {
+                    (W * 2, H / 2)
+                } else {
+                    rect.y += 1;
+                    (W, H)
+                };
+                RegionFrame::new(rect, width, height, frame_at(48))
+            }
+        }
+        for resized in [false, true] {
+            let mut sheet = ScrollSheet::new(W, H, &frame_at(0), SheetLimits::default()).unwrap();
+            assert!(matches!(sheet.push(&frame_at(24)), Fold::GrewBottom { .. }));
+            let expected = sheet.canvas().to_vec();
+            let (tx, rx) = async_channel::unbounded();
+            let (_commands, cmds) = async_channel::bounded(2);
+            run_session(
+                sheet,
+                GEOMETRY,
+                &mut ChangedRegion {
+                    resized,
+                    captured: false,
+                },
+                &tx,
+                &cmds,
+                &mut Preview::new(PreviewGeometry::new()),
+                SessionTimings::default(),
+            );
+            drop(tx);
+            let mut delivered = false;
+            while let Ok(event) = rx.try_recv() {
+                if let ScrollEvent::Failed {
+                    reason,
+                    partial: Some((_, _, pixels)),
+                } = event
+                {
+                    assert_eq!(
+                        reason,
+                        if resized {
+                            i18n::t!("scroll.fail.region_changed")
+                        } else {
+                            i18n::t!("scroll.fail.region_moved")
+                        }
+                    );
+                    assert!(pixels.as_slice() == expected);
+                    delivered = true;
+                }
+            }
+            assert!(delivered);
+        }
+    }
+
+    #[test]
+    fn active_scrolling_refreshes_idle_deadline_until_truly_idle() {
+        let sheet =
+            ScrollSheet::new(W, H, &frame_at(0), SheetLimits::default()).expect("valid seed");
+        // Each step takes 8 ms (`poll`); idle deadline is 22 ms. Four
+        // active scroll steps span ~32 ms (> 22 ms wall clock) and MUST
+        // all succeed because each accepted fold refreshes `last_accept`;
+        // once scrolling stops, the session times out and preserves the
+        // partial canvas.
+        let mut src = ScriptedFrames::new([frame_at(24), frame_at(48), frame_at(72), frame_at(96)]);
+        let (ev_tx, ev_rx) = async_channel::unbounded();
+        let (_cmd_tx, cmd_rx) = async_channel::bounded(4);
+        let mut preview = Preview::new(PreviewGeometry::new());
+        run_session(
+            sheet,
+            GEOMETRY,
+            &mut src,
+            &ev_tx,
+            &cmd_rx,
+            &mut preview,
+            SessionTimings {
+                poll: Duration::from_millis(8),
+                idle_deadline: Duration::from_millis(22),
+                wait_hint: Duration::from_millis(10),
+            },
+        );
+        let mut partial_h = None;
+        let mut reason_msg = String::new();
+        while let Ok(ev) = ev_rx.try_recv() {
+            if let ScrollEvent::Failed {
+                reason,
+                partial: Some((_, h, _)),
+            } = ev
+            {
+                reason_msg = reason;
+                partial_h = Some(h);
+            }
+        }
+        assert_eq!(
+            partial_h,
+            Some(H + 96),
+            "all four folds past wall deadline must be preserved before idle expiry"
+        );
+        assert!(
+            !reason_msg.is_empty(),
+            "idle timeout must carry localized reason"
+        );
+    }
+
+    #[test]
+    fn pause_suspends_idle_timeout_and_resume_refreshes_budget() {
+        let sheet =
+            ScrollSheet::new(W, H, &frame_at(0), SheetLimits::default()).expect("valid seed");
+        let mut src = ScriptedFrames::new([frame_at(24)]);
+        let (ev_tx, ev_rx) = async_channel::unbounded();
+        let (cmd_tx, cmd_rx) = async_channel::bounded(8);
+        cmd_tx.try_send(Cmd::Pause).expect("queue pause");
+
+        let handle = std::thread::spawn(move || {
+            let mut preview = Preview::new(PreviewGeometry::new());
+            run_session(
+                sheet,
+                GEOMETRY,
+                &mut src,
+                &ev_tx,
+                &cmd_rx,
+                &mut preview,
+                SessionTimings {
+                    poll: Duration::from_millis(4),
+                    idle_deadline: Duration::from_millis(20),
+                    wait_hint: Duration::from_millis(10),
+                },
+            );
+            ev_rx
+        });
+
+        // Stay paused well past `idle_deadline`, then resume + finish.
+        std::thread::sleep(Duration::from_millis(40));
+        cmd_tx.try_send(Cmd::Resume).expect("queue resume");
+        std::thread::sleep(Duration::from_millis(10));
+        cmd_tx.try_send(Cmd::Finish).expect("queue finish");
+
+        let ev_rx = handle.join().expect("session thread");
+        let mut finished_h = None;
+        while let Ok(ev) = ev_rx.try_recv() {
+            if let ScrollEvent::Finished { height, .. } = ev {
+                finished_h = Some(height);
+            }
+        }
+        assert_eq!(finished_h, Some(H + 24));
+    }
+
+    #[test]
+    fn height_cap_surfaces_max_length_phase_on_panel_and_waits_for_finish() {
+        let limits = SheetLimits {
+            max_height: H + 40,
+            ..SheetLimits::default()
+        };
+        let sheet = ScrollSheet::new(W, H, &frame_at(0), limits).expect("valid seed");
+        // First scroll reaches H + 30 (ok); second would reach H + 60
+        // (`TooTall`), then stays still until user finishes.
+        let mut src = ScriptedFrames::new([frame_at(30), frame_at(60), frame_at(60)]);
+        let (ev_tx, ev_rx) = async_channel::unbounded();
+        let (cmd_tx, cmd_rx) = async_channel::bounded(4);
+        let geom = PreviewGeometry::new();
+        geom.set(320, PreviewGeometry::sample_width_for_scale(2.0));
+
+        let handle = std::thread::spawn(move || {
+            let mut preview = Preview::new(geom);
+            run_session(
+                sheet,
+                GEOMETRY,
+                &mut src,
+                &ev_tx,
+                &cmd_rx,
+                &mut preview,
+                SessionTimings {
+                    poll: Duration::from_millis(3),
+                    idle_deadline: Duration::from_secs(5),
+                    wait_hint: Duration::from_secs(1),
+                },
+            );
+        });
+
+        let mut phases = Vec::new();
+        let mut preview_widths = Vec::new();
+        let mut finished_h = None;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if let Ok(ev) = ev_rx.try_recv() {
+                let hit_cap = matches!(ev, ScrollEvent::Phase(Phase::MaxLength));
+                match ev {
+                    ScrollEvent::Phase(p) => phases.push(p),
+                    ScrollEvent::Preview { width, .. } => preview_widths.push(width),
+                    ScrollEvent::Finished { height, .. } => finished_h = Some(height),
+                    _ => {}
+                }
+                if hit_cap {
+                    // Let several still frames poll at the cap before finishing.
+                    std::thread::sleep(Duration::from_millis(12));
+                    break;
+                }
+            } else {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        cmd_tx.try_send(Cmd::Finish).expect("finish after cap");
+        handle.join().expect("session thread");
+
+        while let Ok(ev) = ev_rx.try_recv() {
+            match ev {
+                ScrollEvent::Phase(p) => phases.push(p),
+                ScrollEvent::Preview { width, .. } => preview_widths.push(width),
+                ScrollEvent::Finished { height, .. } => finished_h = Some(height),
+                _ => {}
+            }
+        }
+        assert!(
+            phases.contains(&Phase::MaxLength),
+            "panel must surface Phase::MaxLength and keep it across still frames, got {phases:?}"
+        );
+        assert_eq!(
+            phases.last().copied(),
+            Some(Phase::MaxLength),
+            "still frames at the cap must not clear the MaxLength chip: {phases:?}"
+        );
+        assert!(
+            preview_widths.contains(&W),
+            "2× sample_w (508) >= W (160) must keep k=1 crisp width, got {preview_widths:?}"
+        );
+        assert_eq!(finished_h, Some(H + 30));
+    }
+
+    #[test]
+    fn height_cap_delivers_partial_with_notice_when_chrome_free() {
+        let limits = SheetLimits {
+            max_height: H + 40,
+            ..SheetLimits::default()
+        };
+        let sheet = ScrollSheet::new(W, H, &frame_at(0), limits).expect("valid seed");
+        let mut src = ScriptedFrames::new([frame_at(30), frame_at(60)]);
+        let (ev_tx, ev_rx) = async_channel::unbounded();
+        let (_cmd_tx, cmd_rx) = async_channel::bounded(4);
+        // Chrome-free: `PreviewGeometry::new()` stays unset (`None`).
+        let mut preview = Preview::new(PreviewGeometry::new());
+        run_session(
+            sheet,
+            GEOMETRY,
+            &mut src,
+            &ev_tx,
+            &cmd_rx,
+            &mut preview,
+            SessionTimings {
+                poll: Duration::from_millis(1),
+                idle_deadline: Duration::from_secs(5),
+                wait_hint: Duration::from_secs(1),
+            },
+        );
+
+        let mut got_partial = None;
+        while let Ok(ev) = ev_rx.try_recv() {
+            if let ScrollEvent::Failed {
+                reason,
+                partial: Some((_, h, _)),
+            } = ev
+            {
+                got_partial = Some((reason, h));
+            }
+        }
+        let (reason, h) = got_partial.expect("chrome-free cap must deliver partial");
+        assert_eq!(h, H + 30);
+        assert!(!reason.is_empty());
+    }
+
+    #[test]
+    fn closed_command_channel_delivers_sheet_instead_of_hanging() {
+        let sheet =
+            ScrollSheet::new(W, H, &frame_at(0), SheetLimits::default()).expect("valid seed");
+        let mut src = ScriptedFrames::new([frame_at(0)]);
+        let (ev_tx, ev_rx) = async_channel::unbounded();
+        let (cmd_tx, cmd_rx) = async_channel::bounded(1);
+        drop(cmd_tx);
+        let mut preview = Preview::new(PreviewGeometry::new());
+        run_session(
+            sheet,
+            GEOMETRY,
+            &mut src,
+            &ev_tx,
+            &cmd_rx,
+            &mut preview,
+            SessionTimings::default(),
+        );
+        let mut finished = false;
+        while let Ok(ev) = ev_rx.try_recv() {
+            if matches!(ev, ScrollEvent::Finished { height: H, .. }) {
+                finished = true;
+            }
+        }
+        assert!(finished);
+    }
+
+    #[test]
+    fn forced_scrubs_are_bounded_and_retry_the_latest_position() {
+        let mut sheet = ScrollSheet::new(W, H, &frame_at(0), SheetLimits::default()).unwrap();
+        sheet.push(&frame_at(40));
+        let geom = PreviewGeometry::new();
+        geom.set_box(160, 160, 160);
+        let mut preview = Preview::new(geom);
+        let (tx, rx) = async_channel::unbounded();
+        for _ in 0..20 {
+            preview.peek_ratio(0., &sheet, &tx);
+        }
+        preview.peek_ratio(1., &sheet, &tx);
+        assert_eq!(tx.len(), MAX_QUEUED_EVENTS);
+        while rx.try_recv().is_ok() {}
+        preview.ensure_first(&sheet, &tx);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ScrollEvent::Preview { window_top: 40, .. })
+        ));
+    }
+
+    #[test]
+    fn wheel_peek_scrubs_history_and_live_scroll_auto_resumes_following() {
+        let mut sheet =
+            ScrollSheet::new(W, H, &frame_at(0), SheetLimits::default()).expect("valid seed");
+        for step in [40, 80, 120, 160, 200] {
+            assert!(matches!(
+                sheet.push(&frame_at(step)),
+                Fold::GrewBottom { .. }
+            ));
+        }
+        let geom = PreviewGeometry::new();
+        geom.set_box(160, 160, 160);
+        let mut preview = Preview::new(geom);
+        let (ev_tx, ev_rx) = async_channel::unbounded();
+
+        // Scrub to the very top of the sheet via PeekRatio(0.0).
+        preview.peek_ratio(0.0, &sheet, &ev_tx);
+        let mut last_preview = None;
+        while let Ok(ev) = ev_rx.try_recv() {
+            if let ScrollEvent::Preview {
+                window_top,
+                peeking,
+                sheet_len,
+                ..
+            } = ev
+            {
+                last_preview = Some((window_top, peeking, sheet_len));
+            }
+        }
+        assert_eq!(last_preview, Some((0, true, H + 200)));
+
+        // Now run a live scroll step (frame_at(240)): `run_session` must
+        // clear `peek_end` automatically and emit `peeking == false`
+        // anchored back at the live bottom tail.
+        let mut src = ScriptedFrames::new([frame_at(240)]);
+        let (cmd_tx, cmd_rx) = async_channel::bounded(4);
+        let handle = std::thread::spawn(move || {
+            run_session(
+                sheet,
+                GEOMETRY,
+                &mut src,
+                &ev_tx,
+                &cmd_rx,
+                &mut preview,
+                SessionTimings {
+                    poll: Duration::from_millis(3),
+                    idle_deadline: Duration::from_secs(5),
+                    wait_hint: Duration::from_secs(1),
+                },
+            );
+        });
+        let mut resumed_tail = None;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while resumed_tail.is_none() && Instant::now() < deadline {
+            if let Ok(ev) = ev_rx.try_recv() {
+                if let ScrollEvent::Preview {
+                    window_top,
+                    window_rows,
+                    sheet_len,
+                    peeking,
+                    ..
+                } = ev
+                    && sheet_len == H + 240
+                {
+                    resumed_tail = Some((window_top + window_rows, sheet_len, peeking));
+                }
+            } else {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        cmd_tx.try_send(Cmd::Finish).expect("finish");
+        handle.join().expect("session thread");
+        assert_eq!(
+            resumed_tail,
+            Some((H + 240, H + 240, false)),
+            "live page scroll must clear peeking and re-anchor at sheet tail"
+        );
+    }
+}

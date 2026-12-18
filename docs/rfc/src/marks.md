@@ -7,8 +7,8 @@ the gesture state, layer order and preview cache.
 
 ## From a gesture to one history entry
 
-The toolbar edits parameters. `crates/shotori/src/annotation.rs` holds the ordered shapes
-and active tool. `annotation/gesture.rs` tracks a draft or an edit against
+The toolbar edits parameters. `crates/annotation/src/lib.rs` holds the ordered shapes
+and active tool. `crates/annotation/src/gesture.rs` tracks a draft or an edit against
 its starting geometry. `geometry.rs` supplies handles and constraints and
 `select.rs` resolves hit tests and group moves. The visible selection
 frame belongs to editor chrome and must never appear in the PNG.
@@ -40,7 +40,7 @@ group all the way to the front uses a stable partition by membership.
 
 ## How pencil motion becomes ink
 
-`annotation/gesture.rs::drag_to_with` keeps a continuous ink position
+`crates/annotation/src/gesture.rs::drag_to_with` keeps a continuous ink position
 separate from the last recorded point. Let p be the clamped pointer,
 u the current ink position and d the distance between them in logical
 pixels. With smoothing enabled, the radius R is two.
@@ -93,9 +93,9 @@ A 25-unit move with radius four produces seven samples about 3.57 units
 apart. Each sample can remove several marks. The [history entry](gestures.md)
 groups the removals for the sweep.
 
-Run `cargo test freehand_smoothing_damps_tremor_and_trails_fast_flicks`,
-`cargo test shift_replaces_only_the_live_segment_and_releases_back_to_freehand`
-and `cargo test all_angle_constraints_clip_length_without_changing_direction`.
+Run `cargo test --workspace freehand_smoothing_damps_tremor_and_trails_fast_flicks`,
+`cargo test --workspace shift_replaces_only_the_live_segment_and_releases_back_to_freehand`
+and `cargo test --workspace all_angle_constraints_clip_length_without_changing_direction`.
 
 ## From geometry to coverage
 
@@ -103,7 +103,7 @@ and `cargo test all_angle_constraints_clip_length_without_changing_direction`.
   becomes a disc. Reversals share coverage. `highlighter.rs` applies a
   translucent stroke once so a join does not get a second coat.
 - `text.rs` shapes text with cosmic-text and caches font and glyph work
-  per thread. `ui/text_input.rs` delegates wrapping, cursor hit tests and
+  per thread. `crates/ui/src/text_input.rs` delegates wrapping, cursor hit tests and
   edits to the same family of layout primitives. GPUI supplies IME events.
   Finishing composition and committing a canvas mark are separate steps.
 - `spotlight.rs` preserves the union of the cutouts. Two overlapping
@@ -137,7 +137,7 @@ ellipse restricts which pixels receive the result.
 
 ## What a drag can reuse
 
-`model/session/export.rs` pads ink bounds for strokes and filter fringes.
+`crates/model/src/session/export.rs` pads ink bounds for strokes and filter fringes.
 A source-over group can be baked as a small straight-alpha sprite.
 Overlapping marks above it must still appear above it. Operations that
 read destination pixels require replay with the correct background.
@@ -145,9 +145,9 @@ Restoring the previous dirty area avoids leaving a trail.
 [Follow the replay example](replay.md) to see why a label that never
 touches the moving stroke can still need repainting.
 
-Run `cargo test blur_matches_naive_alpha_weighted_reference`,
-`cargo test move_drag_preview_matches_full_rasterization` and
-`cargo test eraser_deletes_touched_marks_across_outputs_and_undo_restores`.
+Run `cargo test --workspace blur_matches_naive_alpha_weighted_reference`,
+`cargo test --workspace move_drag_preview_matches_full_rasterization` and
+`cargo test --workspace eraser_deletes_touched_marks_across_outputs_and_undo_restores`.
 
 ## How tool geometry survives export
 
@@ -157,7 +157,7 @@ especially at arrowheads. Use the painted outline when constraining a drag.
 
 ### Rectangle corners, ellipse sectors and holes
 
-In `crates/shotori/src/annotation/geometry.rs::polygons_with_mode`, limit the stroke to
+In `crates/annotation/src/geometry.rs::polygons_with_mode`, limit the stroke to
 the shorter side. For an outline, inset the centerline by half the stroke.
 A 40 by 20 rectangle with stroke 4 leaves a 36 by 16 centerline box.
 A requested radius of 15 becomes 13 after the inset, then clamps to 8
@@ -177,7 +177,7 @@ The 36 by 16 example uses 82 intervals. A partial sector closes through
 the center. A ring instead traverses its inner contour backwards to
 preserve the hole during tessellation. Check a pixel inside the hole and
 one in the ring at fractional scale with
-`cargo test filled_export_has_solid_interiors`.
+`cargo test --workspace filled_export_has_solid_interiors`.
 
 ### Lines, polylines and arrows
 
@@ -202,8 +202,8 @@ gap. For an open arrow, `arrow_geometry` trims the path backwards from
 the tip by the smaller of 30% of path length and the larger of 10 or
 four stroke widths. At length 20 and width 3 the head is 6 long and
 its wings extend 2.7 on either side of the base. The separate triangle
-style uses `styled_geometry`. See `cargo test free_bend_handle`,
-`cargo test patterned_lines_keep_phase` and `cargo test arrow_tip_and_head`.
+style uses `styled_geometry`. See `cargo test --workspace free_bend_handle`,
+`cargo test --workspace patterned_lines_keep_phase` and `cargo test --workspace arrow_tip_and_head`.
 
 ### Number pointers and text
 
@@ -213,9 +213,9 @@ starts the shaft at (56, 40) with width 2. A tip no farther than 18
 from the center produces no arrow. When the full ink bounds cross the
 crop, `drag_number_tip` bisects the center-to-pointer segment 24 times
 to constrain the tip while leaving the badge at the press position.
-Check `cargo test number_pointer`. Rotated text has distinct edit and
+Check `cargo test --workspace number_pointer`. Rotated text has distinct edit and
 paint geometry. Verify the upright editor, rotated picking and restored
-ink bounds with `cargo test rotated_text_updates`.
+ink bounds with `cargo test --workspace rotated_text_updates`.
 
 ### Lens placement and spotlight overlap
 
@@ -227,9 +227,9 @@ a 20 by 10 source at (170, 40) and 2× zoom needs a 40 by 20 destination.
 The right candidate clamps to x = 160 and covers the source. The left
 candidate at (114, 35) fits without overlap or correction and wins.
 Store the center offset so moving the lens preserves the sampled region.
-Check `cargo test drawing_places_a_separate_image`.
+Check `cargo test --workspace drawing_places_a_separate_image`.
 
 `spotlight.rs::rasterize` takes the strongest opacity across all regions.
 At 25% and 75%, an outside channel of 200 becomes 50. A pixel inside
 either cutout keeps its original value even where the two overlap.
-The mask preserves alpha. Check `cargo test regions_share_one_mask`.
+The mask preserves alpha. Check `cargo test --workspace regions_share_one_mask`.

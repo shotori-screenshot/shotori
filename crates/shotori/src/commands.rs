@@ -16,12 +16,12 @@ use std::time::Duration;
 use anyhow::Context as _;
 use gpui_kit::*;
 
-use crate::args::{
+use cli::{
     FullArgs, OcrArgs, OutputsArgs, PinArgs, PointSpec, QrArgs, RegionSpec, SelectionTarget,
 };
-use crate::model::session::ScreenshotSession;
-use crate::platform::capture::{self, Capture, DisplayGeometry, OutputInfo};
-use crate::platform::windowsnap::{self, CompositorSnapshot};
+use desktop::capture::{self, Capture, DisplayGeometry, OutputInfo};
+use desktop::windowsnap::{self, CompositorSnapshot};
+use model::session::ScreenshotSession;
 
 /// Sleep before screen capture when `--delay` was requested.
 /// Values are already validated as finite and `>= 0` by clap; capped at one
@@ -106,7 +106,7 @@ pub fn apply_target(
             {
                 return Ok(());
             }
-            if let Some(win) = snapshot.focused_window().map(windowsnap::bounds)
+            if let Some(win) = snapshot.focused_window().map(model::windowsnap::bounds)
                 && let Some(dom) = session.dominant_output_for(win).map(str::to_owned)
                 && session.select_output(&dom)
             {
@@ -149,7 +149,7 @@ pub fn apply_target(
             }
         }
         SelectionTarget::FocusedWindow => {
-            let Some(bounds) = snapshot.focused_window().map(windowsnap::bounds) else {
+            let Some(bounds) = snapshot.focused_window().map(model::windowsnap::bounds) else {
                 return Err(TargetError::NoFocusedWindow);
             };
             if session.select_bounds(bounds) {
@@ -173,15 +173,15 @@ pub fn run_full(args: &FullArgs) -> i32 {
         CompositorSnapshot::default()
     };
 
-    let effects = crate::model::settings::current().capture_effects_config();
+    let effects = model::settings::current().capture_effects_config();
     let caps = match capture::capture_all_outputs_with_effects(&effects) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("[shotori] capture failed: {e:#}");
             if !args.no_notify {
-                crate::notify::send(
-                    crate::i18n::t!("notify.capture_failed.title").as_ref(),
-                    crate::i18n::t!("notify.capture_failed.body").as_ref(),
+                services::notify::send(
+                    i18n::t!("notify.capture_failed.title").as_ref(),
+                    i18n::t!("notify.capture_failed.body").as_ref(),
                 );
             }
             return 1;
@@ -210,7 +210,7 @@ pub fn run_full(args: &FullArgs) -> i32 {
 
     let mut ok = true;
     let fast_png = if to_clipboard || to_stdout {
-        match crate::model::export::encode_clipboard_png(w, h, &rgba) {
+        match model::export::encode_clipboard_png(w, h, &rgba) {
             Ok(png) => Some(png),
             Err(e) => {
                 eprintln!("[shotori] PNG encode failed: {e:#}");
@@ -223,11 +223,11 @@ pub fn run_full(args: &FullArgs) -> i32 {
     };
 
     if to_clipboard && let Some(png) = fast_png.as_deref() {
-        if let Err(e) = crate::clipboard::copy_image(w, h, &rgba, png) {
+        if let Err(e) = services::clipboard::copy_image(w, h, &rgba, png) {
             eprintln!("[shotori] clipboard: {e:#}");
             ok = false;
         } else if !args.no_notify {
-            crate::notify::copied(png);
+            services::notify::copied(png);
         }
     }
 
@@ -241,14 +241,14 @@ pub fn run_full(args: &FullArgs) -> i32 {
 
     if let Some(p) = file_dest {
         let file = if p.is_dir() {
-            p.join(crate::save_dialog::suggested_name_for(w, h))
+            p.join(services::save_dialog::suggested_name_for(w, h))
         } else {
             p.to_path_buf()
         };
-        match crate::model::export::save_image(&file, w, h, &rgba) {
+        match model::export::save_image(&file, w, h, &rgba) {
             Ok(()) => {
                 if !args.no_notify {
-                    crate::notify::saved(&file);
+                    services::notify::saved(&file);
                 }
             }
             Err(e) => {
@@ -284,21 +284,21 @@ impl CliTextKind {
 
     fn notify_empty(self) {
         match self {
-            Self::Ocr => crate::notify::send(
-                crate::i18n::t!("notify.ocr.empty.title").as_ref(),
-                crate::i18n::t!("notify.ocr.empty.body").as_ref(),
+            Self::Ocr => services::notify::send(
+                i18n::t!("notify.ocr.empty.title").as_ref(),
+                i18n::t!("notify.ocr.empty.body").as_ref(),
             ),
-            Self::Qr => crate::notify::send(
-                crate::i18n::t!("notify.qr.empty.title").as_ref(),
-                crate::i18n::t!("notify.qr.empty.body").as_ref(),
+            Self::Qr => services::notify::send(
+                i18n::t!("notify.qr.empty.title").as_ref(),
+                i18n::t!("notify.qr.empty.body").as_ref(),
             ),
         }
     }
 
     fn notify_copied(self, text: &str, preview: &str) {
         match self {
-            Self::Ocr => crate::notify::ocr_copied(text, preview),
-            Self::Qr => crate::notify::qr_copied(text, preview),
+            Self::Ocr => services::notify::ocr_copied(text, preview),
+            Self::Qr => services::notify::qr_copied(text, preview),
         }
     }
 }
@@ -321,7 +321,7 @@ fn load_or_capture_rgba(
     } else {
         CompositorSnapshot::default()
     };
-    let effects = crate::model::settings::current().capture_effects_config();
+    let effects = model::settings::current().capture_effects_config();
     let caps = capture::capture_all_outputs_with_effects(&effects).map_err(|e| {
         eprintln!("[shotori] capture failed: {e:#}");
         1
@@ -377,11 +377,11 @@ fn deliver_cli_text(
             if !no_notify {
                 kind.notify_empty();
             }
-        } else if let Err(e) = crate::clipboard::copy_text(text.to_owned()) {
+        } else if let Err(e) = services::clipboard::copy_text(text.to_owned()) {
             eprintln!("[shotori] {} clipboard copy failed: {e:#}", kind.label());
             ok = false;
         } else if !no_notify {
-            let preview = crate::notify::preview_snippet(text);
+            let preview = services::notify::preview_snippet(text);
             kind.notify_copied(text, &preview);
         }
     }
@@ -413,12 +413,12 @@ pub fn run_ocr(args: &OcrArgs) -> i32 {
         Err(code) => return code,
     };
 
-    if crate::ocr::models_missing() {
+    if services::ocr::models_missing() {
         if !args.download {
             eprintln!(
                 "[shotori] OCR models are not downloaded yet (stored in {}).\n\
                  Pass `--download` to download them now, or open `shotori settings ocr`.",
-                crate::ocr::model_dir_display()
+                services::ocr::model_dir_display()
             );
             return 1;
         }
@@ -428,11 +428,10 @@ pub fn run_ocr(args: &OcrArgs) -> i32 {
         }
     }
 
-    let text = match crate::ocr::run_ocr(&rgba, w, h) {
-        Ok(t) => crate::ocr::normalize_recognized_text(
-            t,
-            crate::model::settings::current().ocr_join_lines(),
-        ),
+    let text = match services::ocr::run_ocr(&rgba, w, h) {
+        Ok(t) => {
+            services::ocr::normalize_recognized_text(t, model::settings::current().ocr_join_lines())
+        }
         Err(e) => {
             eprintln!("[shotori] OCR failed: {e:#}");
             return 1;
@@ -461,14 +460,14 @@ pub fn run_qr(args: &QrArgs) -> i32 {
         Err(code) => return code,
     };
 
-    let payloads = match crate::qr::scan_qr(&rgba, w, h) {
+    let payloads = match qr::scan_qr(&rgba, w, h) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("[shotori] QR scan failed: {e:#}");
             return 1;
         }
     };
-    let text = crate::qr::join_payloads(&payloads);
+    let text = qr::join_payloads(&payloads);
     deliver_cli_text(
         CliTextKind::Qr,
         &text,
@@ -480,8 +479,8 @@ pub fn run_qr(args: &QrArgs) -> i32 {
 }
 
 fn download_ocr_models_cli() -> anyhow::Result<()> {
-    let progress = Arc::new(crate::ocr::DownloadProgress::for_selected_set());
-    crate::ocr::spawn_download(progress.clone());
+    let progress = Arc::new(services::ocr::download_progress());
+    services::ocr::spawn_download(progress.clone());
     let mut last_idx = 0u8;
     while progress.is_running() {
         let idx = progress.file_idx.load(Ordering::Relaxed);
@@ -491,7 +490,7 @@ fn download_ocr_models_cli() -> anyhow::Result<()> {
                 "[shotori] downloading OCR model {}/{}: {}…",
                 idx,
                 progress.file_count,
-                crate::ocr::asset_name(idx)
+                services::ocr::asset_name(idx)
             );
         }
         std::thread::sleep(Duration::from_millis(80));
@@ -510,10 +509,10 @@ fn download_ocr_models_cli() -> anyhow::Result<()> {
 /// `--toggle-hide`, `--close-all`).
 pub fn run_pin(args: &PinArgs) -> i32 {
     if args.history {
-        return crate::ui::pin_history::run();
+        return pin::pin_history::run();
     }
     if args.unlock {
-        return match crate::ui::pin::send_control(crate::ui::pin::ControlCommand::UnlockAll) {
+        return match pin::send_control(pin::ControlCommand::UnlockAll) {
             Ok(true) => {
                 eprintln!("[shotori] unlocked click-through pins");
                 0
@@ -529,8 +528,7 @@ pub fn run_pin(args: &PinArgs) -> i32 {
         };
     }
     if args.toggle_hide {
-        return match crate::ui::pin::send_control(crate::ui::pin::ControlCommand::ToggleVisibility)
-        {
+        return match pin::send_control(pin::ControlCommand::ToggleVisibility) {
             Ok(true) => 0,
             Ok(false) => {
                 eprintln!("[shotori] no active pins on this display");
@@ -543,7 +541,7 @@ pub fn run_pin(args: &PinArgs) -> i32 {
         };
     }
     if args.close_all {
-        return match crate::ui::pin::send_control(crate::ui::pin::ControlCommand::CloseAll) {
+        return match pin::send_control(pin::ControlCommand::CloseAll) {
             Ok(_) => 0,
             Err(e) => {
                 eprintln!("[shotori] pin close-all failed: {e:#}");
@@ -553,7 +551,7 @@ pub fn run_pin(args: &PinArgs) -> i32 {
     }
     if args.restore
         && matches!(
-            crate::ui::pin::send_control(crate::ui::pin::ControlCommand::RestoreLast),
+            pin::send_control(pin::ControlCommand::RestoreLast),
             Ok(true)
         )
     {
@@ -569,7 +567,7 @@ pub fn run_pin(args: &PinArgs) -> i32 {
         }
     };
     let (pw, ph) = (spec.w, spec.h);
-    let prepared = match crate::ui::pin::prepare(spec) {
+    let prepared = match pin::prepare(spec) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("[shotori] pin: {e:#}");
@@ -577,7 +575,7 @@ pub fn run_pin(args: &PinArgs) -> i32 {
         }
     };
 
-    if matches!(prepared, crate::ui::pin::Prepared::Forwarded) {
+    if matches!(prepared, pin::Prepared::Forwarded) {
         eprintln!("[shotori] pinned {pw}x{ph}");
         return 0;
     }
@@ -585,23 +583,23 @@ pub fn run_pin(args: &PinArgs) -> i32 {
     let exit_code = Arc::new(std::sync::atomic::AtomicI32::new(0));
     let exit_out = exit_code.clone();
     application()
-        .with_assets(crate::ui::toolbar::ToolbarSource)
+        .with_assets(ui::toolbar::ToolbarSource)
         .run(move |cx| {
-            cx.set_app_identity(crate::APP_ID, "Shotori");
+            cx.set_app_identity(::platform::APP_ID, "Shotori");
             gpui_kit::base::init(cx);
             gpui_kit::component::init(cx);
-            crate::actions::bind_keys(cx, crate::model::settings::current().keys())
+            actions::bind_keys(cx, model::settings::current().keys())
                 .into_iter()
                 .for_each(|id| eprintln!("[shotori] keys: {id} could not be bound"));
 
             let exit_code = exit_out.clone();
             cx.spawn(async move |cx| {
-                let targets = crate::platform::display::await_display_ids(layout, cx).await;
+                let targets = desktop::display::await_display_ids(layout, cx).await;
                 cx.update(|cx| {
                     for (output, did) in targets {
                         let (lw, lh) = output.logical_size;
                         let logical = size(px(lw), px(lh));
-                        crate::ui::pin::register_output(
+                        pin::register_output(
                             Bounds::new(
                                 point(
                                     px(output.logical_pos.0 as f32),
@@ -613,7 +611,7 @@ pub fn run_pin(args: &PinArgs) -> i32 {
                             output.display_scale,
                         );
                     }
-                    if let Err(e) = crate::ui::pin::open(prepared, cx) {
+                    if let Err(e) = pin::open(prepared, cx) {
                         eprintln!("[shotori] pin failed: {e:#}");
                         exit_code.store(1, Ordering::Relaxed);
                         cx.quit();
@@ -649,11 +647,9 @@ fn select_target_output_info<'a>(
     }
 }
 
-fn build_pin_payload(
-    args: &PinArgs,
-) -> anyhow::Result<(crate::ui::pin::PinSpec, Vec<DisplayGeometry>)> {
+fn build_pin_payload(args: &PinArgs) -> anyhow::Result<(pin::PinSpec, Vec<DisplayGeometry>)> {
     if args.restore || args.restore_id.is_some() {
-        let store = crate::model::pin_history::PinHistoryStore::default_store()?;
+        let store = model::pin_history::PinHistoryStore::default_store()?;
         let target_id = match &args.restore_id {
             Some(id) => id.clone(),
             None => store
@@ -664,8 +660,7 @@ fn build_pin_payload(
         let (entry, rgba) = store.load_entry(&target_id)?;
         let infos = capture::probe_outputs()?;
         let layout = infos.into_iter().map(DisplayGeometry::from).collect();
-        let mut spec =
-            crate::ui::pin::PinSpec::new(entry.width, entry.height, rgba, entry.logical_bounds());
+        let mut spec = pin::PinSpec::new(entry.width, entry.height, rgba, entry.logical_bounds());
         spec.opacity = Some(entry.opacity);
         spec.history_id = Some(entry.id);
         spec.label = entry.label;
@@ -676,23 +671,19 @@ fn build_pin_payload(
         let infos = capture::probe_outputs()?;
         let target_info = select_target_output_info(&infos, args.output.as_ref())?;
         let scale = target_info.effective_scale().max(1.0);
-        let c = crate::ui::theme::c();
-        let (w, h, rgba, label) = match crate::clipboard::read_clipboard()? {
-            crate::clipboard::ClipboardData::Image { w, h, rgba } => (w, h, rgba, None),
-            crate::clipboard::ClipboardData::Text(text) => {
+        let c = ui::theme::c();
+        let (w, h, rgba, label) = match services::clipboard::read_clipboard()? {
+            services::clipboard::ClipboardData::Image { w, h, rgba } => (w, h, rgba, None),
+            services::clipboard::ClipboardData::Text(text) => {
                 let first_line = Some(text.lines().next().unwrap_or("").to_owned());
-                let (w, h, rgba) = crate::annotation::text::render_text_card(
-                    &text,
-                    scale,
-                    c.toolbar_bg,
-                    c.toolbar_text,
-                )?;
+                let (w, h, rgba) =
+                    annotation::text::render_text_card(&text, scale, c.toolbar_bg, c.toolbar_text)?;
                 (w, h, rgba, first_line)
             }
         };
         let rect = compute_image_pin_bounds(w, h, target_info, args.at);
         let layout = infos.into_iter().map(DisplayGeometry::from).collect();
-        let mut spec = crate::ui::pin::PinSpec::new(w, h, rgba, rect);
+        let mut spec = pin::PinSpec::new(w, h, rgba, rect);
         spec.label = label;
         return Ok((spec, layout));
     }
@@ -703,7 +694,7 @@ fn build_pin_payload(
         let target_info = select_target_output_info(&infos, args.output.as_ref())?;
         let rect = compute_image_pin_bounds(w, h, target_info, args.at);
         let layout = infos.into_iter().map(DisplayGeometry::from).collect();
-        return Ok((crate::ui::pin::PinSpec::new(w, h, rgba, rect), layout));
+        return Ok((pin::PinSpec::new(w, h, rgba, rect), layout));
     }
 
     let target = args.capture_target().context(
@@ -715,7 +706,7 @@ fn build_pin_payload(
     } else {
         CompositorSnapshot::default()
     };
-    let effects = crate::model::settings::current().capture_effects_config();
+    let effects = model::settings::current().capture_effects_config();
     let caps = capture::capture_all_outputs_with_effects(&effects)?;
     let arc_caps: Vec<Arc<Capture>> = caps.into_iter().map(Arc::new).collect();
     let mut session = ScreenshotSession::new(arc_caps.clone(), snapshot.rects.clone());
@@ -733,7 +724,7 @@ fn build_pin_payload(
         .map(|frame| DisplayGeometry::from(frame.as_ref()))
         .collect();
     Ok((
-        crate::ui::pin::PinSpec::new(crop.width, crop.height, crop.rgba, crop.bounds),
+        pin::PinSpec::new(crop.width, crop.height, crop.rgba, crop.bounds),
         layout,
     ))
 }
@@ -872,7 +863,7 @@ pub fn format_outputs(outputs: &[OutputInfo], focused: Option<&str>, json: bool)
 }
 
 fn load_rgba_path(path: &Path) -> anyhow::Result<(u32, u32, Vec<u8>)> {
-    use crate::model::input::{MAX_IMAGE_BYTES, read_limited};
+    use model::input::{MAX_IMAGE_BYTES, read_limited};
     let bytes = if path == Path::new("-") {
         read_limited(std::io::stdin().lock(), MAX_IMAGE_BYTES)
             .context("reading image from stdin")?
@@ -885,7 +876,7 @@ fn load_rgba_path(path: &Path) -> anyhow::Result<(u32, u32, Vec<u8>)> {
 }
 
 fn decode_rgba_bytes(bytes: &[u8]) -> anyhow::Result<(u32, u32, Vec<u8>)> {
-    let rgba = crate::model::input::decode(bytes)?.into_rgba8();
+    let rgba = model::input::decode(bytes)?.into_rgba8();
     let (w, h) = rgba.dimensions();
     anyhow::ensure!(w > 0 && h > 0, "image has zero dimensions");
     Ok((w, h, rgba.into_raw()))
@@ -896,11 +887,11 @@ mod tests {
     use super::{
         TargetError, apply_target, compute_image_pin_bounds, decode_rgba_bytes, format_outputs,
     };
-    use crate::args::{PointSpec, RegionSpec, SelectionTarget};
-    use crate::model::session::ScreenshotSession;
-    use crate::platform::capture::{Capture, OutputInfo, Transform};
-    use crate::platform::windowsnap::{CompositorSnapshot, SnapRect};
+    use cli::{PointSpec, RegionSpec, SelectionTarget};
+    use desktop::capture::{Capture, OutputInfo, Transform};
+    use desktop::windowsnap::{CompositorSnapshot, SnapRect};
     use gpui_kit::{Bounds, point, px, size};
+    use model::session::ScreenshotSession;
     use std::sync::Arc;
 
     fn screen(name: &str, pos: (i32, i32), scale: f32) -> Arc<Capture> {
@@ -1088,7 +1079,7 @@ mod tests {
             255, 0, 0, 255, 0, 255, 0, 255, //
             0, 0, 255, 255, 255, 255, 0, 255,
         ];
-        let png = crate::model::export::encode_png_fast(2, 2, &src).unwrap();
+        let png = model::export::encode_png_fast(2, 2, &src).unwrap();
         let (w, h, decoded) = decode_rgba_bytes(&png).unwrap();
         assert_eq!((w, h), (2, 2));
         assert_eq!(decoded, src);

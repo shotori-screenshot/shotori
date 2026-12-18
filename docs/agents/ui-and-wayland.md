@@ -1,6 +1,6 @@
 # UI Surfaces, Wayland Layer-Shell, Theme & i18n
 
-Read before modifying anything under `crates/shotori/src/ui/`, `crates/shotori/src/model/placement.rs`,
+Read before modifying anything under `crates/ui/src/`, `crates/model/src/placement.rs`,
 or `locales/ui.yml`.
 
 ## 1. Window Surface Taxonomy
@@ -11,11 +11,11 @@ and focus:
 
 | Surface | Module | Wayland Role | `Root` Wrapper? | `display_id` Pinning? | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Capture `Overlay` | `ui/overlay.rs` | `wlr-layer-shell` (`Layer::Overlay`, exclusive keyboard) | **NEVER** (bare `cx.open_window`) | **REQUIRED** (one window per output) | Unmap before launching any `xdg-desktop-portal` file dialog |
-| Floating `Pin` | `ui/pin.rs` | `wlr-layer-shell` (`Layer::Top`, on-demand keyboard) | **NEVER** | **REQUIRED** (shared scene across registered `PinOutput`s) | Neon focus halo renders **only** on the focused pin while its surface holds focus; ghost pins exclude their body from `set_input_region` |
-| `PinHistoryWindow` | `ui/pin_history.rs` | Regular XDG toplevel (`940×640` default, client `TitleBar`) | **YES** (`gpui_kit::component::Root`) | Compositor-placed | Launched via `shotori pin --history` / detached child so `Root` never touches layer-shell pin surfaces |
-| Long-capture `ScrollBar` | `ui/scroll_bar.rs` | `wlr-layer-shell` (region frame + preview deck) | **NEVER** | **REQUIRED** | If no side strip fits on the capture output, docks preview on `other_output_than(display)` so `wlr-screencopy` never captures its own HUD |
-| `SettingsWindow` | `ui/settings.rs` | Regular XDG toplevel (`1120×780` default, floating-island sidebar + client drag headers) | **YES** (`gpui_kit::component::Root`) | Compositor-placed | `Root` provides `WindowState` for managed tooltips on the collapsed sidebar; harmless on a regular toplevel |
+| Capture `Overlay` | `crates/editor/src/overlay.rs` | `wlr-layer-shell` (`Layer::Overlay`, exclusive keyboard) | **NEVER** (bare `cx.open_window`) | **REQUIRED** (one window per output) | Unmap before launching any `xdg-desktop-portal` file dialog |
+| Floating `Pin` | `crates/pin/src/lib.rs` | `wlr-layer-shell` (`Layer::Top`, on-demand keyboard) | **NEVER** | **REQUIRED** (shared scene across registered `PinOutput`s) | Neon focus halo renders **only** on the focused pin while its surface holds focus; ghost pins exclude their body from `set_input_region` |
+| `PinHistoryWindow` | `crates/pin/src/pin_history.rs` | Regular XDG toplevel (`940×640` default, client `TitleBar`) | **YES** (`gpui_kit::component::Root`) | Compositor-placed | Launched via `shotori pin --history` / detached child so `Root` never touches layer-shell pin surfaces |
+| Long-capture `ScrollBar` | `crates/scroll_capture/src/scroll_bar.rs` | `wlr-layer-shell` (region frame + preview deck) | **NEVER** | **REQUIRED** | If no side strip fits on the capture output, docks preview on `other_output_than(display)` so `wlr-screencopy` never captures its own HUD |
+| `SettingsWindow` | `crates/settings_ui/src/lib.rs` | Regular XDG toplevel (`1120×780` default, floating-island sidebar + client drag headers) | **YES** (`gpui_kit::component::Root`) | Compositor-placed | `Root` provides `WindowState` for managed tooltips on the collapsed sidebar; harmless on a regular toplevel |
 
 Use `platform::surface::SurfaceRole` for these desktop surfaces and the
 OCR/custom-action progress chip. Keep native GPUI layer-shell options
@@ -29,14 +29,14 @@ connection to finish early pointer grabs. See the [role table](../rfc/src/startu
 - **Open windows asynchronously after startup**: `cx.displays()` is empty
   during synchronous `App::run` setup. Always spawn an async task so one
   event-loop tick populates `cx.displays()` before matching `Capture`s to
-  `DisplayId`s (`platform/display.rs`).
+  `DisplayId`s (`crates/desktop/src/display.rs`).
 - **Flush Wayland requests before exit**: `cx.quit()` exits the loop
   without guaranteeing pending surface destroys or buffer releases have
   flushed to the Wayland socket. When surfaces must cleanly unmap or hand
   off (portal save flow, tray), set `QuitMode::Explicit`, remove windows,
   and quit after a ~150 ms timer.
 
-## 2. Single-Source Chrome Placement (`model/placement.rs`)
+## 2. Single-Source Chrome Placement (`crates/model/src/placement.rs`)
 
 Overlay chrome uses a strict **two-zone non-intersecting contract**:
 
@@ -50,11 +50,11 @@ Overlay chrome uses a strict **two-zone non-intersecting contract**:
     hugging row-one content so `flex_1` never opens a dead gap.
   - Two-row options width (tool active): `TB_W` (`672.`). Whenever row-one
     default buttons or row-two option controls grow, update the constants
-    in `model/placement.rs` and keep the probe tests green
+    in `crates/model/src/placement.rs` and keep the probe tests green
     (`toolbar_hugs_its_content` and the 35-geometry placement sweep).
   - Narrow selections/screens: toolbar rows stay strictly single-row with no
     scrollbar; trailing controls that exceed the display's available width
-    spill into a `...` overflow popover (`ui/toolbar/row.rs`), and both rows
+    spill into a `...` overflow popover (`crates/ui/src/toolbar/row.rs`), and both rows
     stay clamped within display bounds.
 - **Hit-testing & cursor alignment**: drag grips (`GRIP_W`, `BAR_PAD`),
   resize handles, and toolbar hover regions MUST read the exact bounds
@@ -65,7 +65,7 @@ Overlay chrome uses a strict **two-zone non-intersecting contract**:
 
 Shotori separates **chrome appearance** from **brush configuration**:
 
-1. **Overlay & Chrome Palette (`crates/shotori/src/ui/theme/`, `theme.toml`)**:
+1. **Overlay & Chrome Palette (`crates/theme/src/`, `theme.toml`)**:
    - Frosted capsule chrome (floating bars, concentric rounded controls,
      rounded-rect SDF-masked loupe, elevated jewel handles) derives all colors
      from `Theme` (`Copy` struct of `0xRRGGBBAA` `u32` colors +
@@ -88,7 +88,7 @@ Shotori separates **chrome appearance** from **brush configuration**:
      `save` writes `follow_system = true` only while following is on, while
      preserving `base` and any explicitly chosen `light` / `dark` halves so
      toggling off and back on across restarts restores both modes.
-   - Any change to `ColorKey` or `ThemeFile` in `crates/shotori/src/ui/theme/load.rs`
+   - Any change to `ColorKey` or `ThemeFile` in `crates/theme/src/load.rs`
      **must** update [`docs/theme.example.toml`](../theme.example.toml).
 2. **`gpui-component` Shell Sync (`ui::settings::sync_theme_for(appearance, cx)`)**:
    - `SettingsWindow`, `Overlay`, `PinSurface`, and `PinHistoryWindow` call
@@ -98,32 +98,30 @@ Shotori separates **chrome appearance** from **brush configuration**:
      Shotori palette instead of `gpui-component`'s stock theme. Always
      read the appearance through `e2e::window_appearance` so the
      `SHOTORI_DEBUG_APPEARANCE` backdoor works for headless reviews.
-3. **Annotation Swatch Board (`crates/shotori/src/annotation/defaults.rs`, re-exported by `model/settings.rs`)**:
+3. **Annotation Swatch Board (`crates/annotation/src/defaults.rs`, re-exported by `crates/settings/src/lib.rs`)**:
    - The 7 brush colors (`PALETTE = 7`, `DEFAULT_ANNOTATION_COLORS`,
      `[toolbar] colors` in `settings.toml`) are user tool configuration,
      **not** theme fields. Palette slots are opaque (`0xRRGGBBFF`) so
      exported strokes stay solid; only text outlines/backgrounds expose
      alpha (`HSLA` picker tab).
 
-Overlay pointer listeners live in `ui/overlay/render/pointer.rs`. Pin image
-bodies and gestures live in `ui/pin/render/images.rs`. The custom action
+Overlay pointer listeners live in `crates/editor/src/overlay/render/pointer.rs`. Pin image
+bodies and gestures live in `crates/pin/src/render/images.rs`. The custom action
 manager delegates row controls, editing and SVG imports to
-`ui/settings/custom_actions/{row,editor,icons}.rs`. The SVG picker is tied
+`crates/settings_ui/src/custom_actions/{row,editor,icons}.rs`. The SVG picker is tied
 to the originating window and draft input identity.
 
-## 4. Internationalization (`crates/shotori/src/i18n.rs` & `locales/ui.yml`)
+## 4. Internationalization (`crates/i18n/src/lib.rs` & `locales/ui.yml`)
 
-- Settings labels live in `crates/shotori/src/i18n/settings.rs`. Search checks all shipped locales in `settings.search_terms` without changing the process locale.
+- Settings labels live in `crates/i18n/src/settings.rs`. Search checks all shipped locales in `settings.search_terms` without changing the process locale.
 - **Zero inline UI copy**: every user-visible label, tooltip, placeholder,
   notification body, and status string belongs in `locales/ui.yml` with
-  both `en` and `zh-CN` entries, resolved through `crate::i18n::t!("key")`.
-- **Crate-root wiring (`crates/shotori/src/lib.rs`)**:
-  - `rust_i18n::i18n!("locales", fallback = "en")` must remain at crate
-    root so `t!` macro expansions resolve `crate::_rust_i18n_translate`.
-  - `const _LOCALES_UI_YML: &str = include_str!("../locales/ui.yml");`
-    keeps `locales/ui.yml` in Cargo's rebuild dependency graph (proc
-    macros alone do not emit `cargo:rerun-if-changed`, causing stale
-    embedded tables if removed).
+  both `en` and `zh-CN` entries, resolved through `i18n::t!("key")`.
+- **Translation wiring**: `crates/i18n/src/lib.rs` embeds the shared locale
+  table once. Keep its `include_str!` so Cargo rebuilds after a YAML edit.
+  Consumers depend on `i18n` and `rust-i18n` and import
+  `use i18n::_rust_i18n_try_translate;` at the crate root. The translation
+  macro looks up this function in its caller. The key audit scans all crates.
 - **YAML 1.1 boolean-key trap**: quote keys like `"on"`, `"off"`,
   `"yes"`, `"no"` in `locales/ui.yml` — unquoted YAML 1.1 parses `off:` as
   boolean `false`, silently breaking `t!("...off")` lookups (returning the
@@ -137,7 +135,7 @@ to the originating window and draft input identity.
 
 ### Static startup preview on Linux
 
-For a plain single-output capture, `ui/fast_select.rs` starts a Wayland
+For a plain single-output capture, `crates/editor/src/fast_select.rs` starts a Wayland
 worker in `crates/wayland/src/preview.rs` immediately after screencopy. The worker shares the frozen capture
 with the editor and commits one opaque SHM frame with the theme's dim
 color already blended in byte space. It verifies the output name and

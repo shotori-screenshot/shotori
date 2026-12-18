@@ -265,7 +265,7 @@ fn suite_capture(runs: usize, json: bool) -> anyhow::Result<serde_json::Value> {
         json,
         &format!("[perf] capture: {runs} runs (steady state, first connect excluded)…"),
     );
-    let caps = crate::platform::capture::capture_all_outputs()?;
+    let caps = desktop::capture::capture_all_outputs()?;
     let screens = caps.len();
     drop(caps);
 
@@ -275,7 +275,7 @@ fn suite_capture(runs: usize, json: bool) -> anyhow::Result<serde_json::Value> {
         // spacing so the compositor has fresh frames to copy
         std::thread::sleep(Duration::from_millis(120));
         let t = Instant::now();
-        crate::platform::capture::capture_all_outputs()?;
+        desktop::capture::capture_all_outputs()?;
         row.push(t.elapsed().as_secs_f64() * 1e3);
         // captures are dropped between runs; what stays resident shows
         // the allocator's high-water behavior under repeated freezes
@@ -296,7 +296,7 @@ fn suite_export(runs: usize, json: bool) -> anyhow::Result<serde_json::Value> {
         json,
         &format!("[perf] export: {runs} runs on a live capture…"),
     );
-    let caps = crate::platform::capture::capture_all_outputs()?;
+    let caps = desktop::capture::capture_all_outputs()?;
     let cap = &caps[0];
     let (w, h) = (cap.width, cap.height);
 
@@ -319,25 +319,25 @@ fn suite_export(runs: usize, json: bool) -> anyhow::Result<serde_json::Value> {
 
     for _ in 0..runs {
         let t = Instant::now();
-        let bal = crate::model::export::encode_png(w, h, &cap.rgba)?;
+        let bal = model::export::encode_png(w, h, &cap.rgba)?;
         full_bal.push(t.elapsed().as_secs_f64() * 1e3);
         size_bal.push(bal.len() as f64 / 1024.0);
         drop(bal);
 
         let t = Instant::now();
-        let fast = crate::model::export::encode_png_fast(w, h, &cap.rgba)?;
+        let fast = model::export::encode_png_fast(w, h, &cap.rgba)?;
         full_fast.push(t.elapsed().as_secs_f64() * 1e3);
         size_fast.push(fast.len() as f64 / 1024.0);
         drop(fast);
 
         let t = Instant::now();
-        let png = crate::model::export::encode_clipboard_png(w, h, &cap.rgba)?;
+        let png = model::export::encode_clipboard_png(w, h, &cap.rgba)?;
         clipboard.push(t.elapsed().as_secs_f64() * 1e3);
         clipboard_size.push(png.len() as f64 / 1024.0);
         drop(png);
 
         let t = Instant::now();
-        let Some((cw, ch, cropped)) = crate::model::export::crop(
+        let Some((cw, ch, cropped)) = model::export::crop(
             &cap.rgba,
             w,
             h,
@@ -349,7 +349,7 @@ fn suite_export(runs: usize, json: bool) -> anyhow::Result<serde_json::Value> {
         crop_row.push(t.elapsed().as_secs_f64() * 1e3);
 
         let t = Instant::now();
-        let png = crate::model::export::encode_png(cw, ch, &cropped)?;
+        let png = model::export::encode_png(cw, ch, &cropped)?;
         crop_bal.push(t.elapsed().as_secs_f64() * 1e3);
 
         // write through a temp file so suites don't litter ~/Pictures

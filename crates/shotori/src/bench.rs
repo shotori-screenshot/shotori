@@ -178,17 +178,16 @@ pub fn bench_main() -> i32 {
         for (suffix, encode) in [
             (
                 "-bal",
-                crate::model::export::encode_png as fn(u32, u32, &[u8]) -> anyhow::Result<Vec<u8>>,
+                model::export::encode_png as fn(u32, u32, &[u8]) -> anyhow::Result<Vec<u8>>,
             ),
             (
                 "-clipboard",
-                crate::model::export::encode_clipboard_png
+                model::export::encode_clipboard_png
                     as fn(u32, u32, &[u8]) -> anyhow::Result<Vec<u8>>,
             ),
             (
                 "-fast",
-                crate::model::export::encode_png_fast
-                    as fn(u32, u32, &[u8]) -> anyhow::Result<Vec<u8>>,
+                model::export::encode_png_fast as fn(u32, u32, &[u8]) -> anyhow::Result<Vec<u8>>,
             ),
         ] {
             for (tag, w, h, input) in cases() {
@@ -214,8 +213,8 @@ pub fn bench_main() -> i32 {
                 (0.0_f32, 0.0, 3840.0, 2160.0),
             ),
         ] {
-            use crate::model::export;
             use gpui_kit::{Bounds, point, px, size};
+            use model::export;
             let (x, y, sw, sh) = sel;
             let bounds = Bounds {
                 origin: point(px(x), px(y)),
@@ -243,13 +242,11 @@ pub fn bench_main() -> i32 {
                 .collect::<Vec<u8>>(),
         );
         let xrgb2 = xrgb.clone();
-        let workload: Workload = Box::new(move || {
-            crate::platform::capture::convert_xrgb(&xrgb, w as i32, h as i32, false)
-        });
+        let workload: Workload =
+            Box::new(move || desktop::capture::convert_xrgb(&xrgb, w as i32, h as i32, false));
         run("convert4k-xrgb", workload);
-        let workload: Workload = Box::new(move || {
-            crate::platform::capture::convert_xrgb(&xrgb2, w as i32, h as i32, true)
-        });
+        let workload: Workload =
+            Box::new(move || desktop::capture::convert_xrgb(&xrgb2, w as i32, h as i32, true));
         run("convert4k-xrgb-yinvert", workload);
         ran += 2;
     }
@@ -260,18 +257,18 @@ pub fn bench_main() -> i32 {
             let src = ui(w, h);
             run(
                 name,
-                Box::new(move || crate::platform::capture::rotate_clockwise(&src, w, h)),
+                Box::new(move || desktop::capture::rotate_clockwise(&src, w, h)),
             );
         }
         let src = ui(1920, 1080);
         run(
             "rotate1080p-180-with-copy",
             Box::new(move || {
-                crate::platform::capture::rotate_rgba(
+                desktop::capture::rotate_rgba(
                     src.clone(),
                     1920,
                     1080,
-                    crate::platform::capture::Transform::Rot180,
+                    desktop::capture::Transform::Rot180,
                 )
             }),
         );
@@ -280,7 +277,7 @@ pub fn bench_main() -> i32 {
 
     // ── Annotation filters on a 1080p selection (the drag-jank path) ─
     if matches!(requested.as_str(), "all" | "filter") {
-        use crate::annotation::{Annotations, ShapeKind};
+        use annotation::{Annotations, ShapeKind};
         use gpui_kit::{Bounds, point, px, size};
         let (w, h) = (1920u32, 1080u32);
         let sel = Bounds::new(point(px(0.), px(0.)), size(px(1920.), px(1080.)));
@@ -312,7 +309,7 @@ pub fn bench_main() -> i32 {
     // ── Dense freehand stroke export (the Ctrl+C cost after a long
     //    pencil stroke: full coverage() replay over every capsule) ──────
     if matches!(requested.as_str(), "all" | "stroke") {
-        use crate::annotation::{Annotations, ShapeKind};
+        use annotation::{Annotations, ShapeKind};
         use gpui_kit::{Bounds, point, px, size};
 
         for (w, h, n, tag) in [
@@ -348,7 +345,7 @@ pub fn bench_main() -> i32 {
     // (full-frame base copy + every committed shape re-rasterized) per
     // pointer move.
     if matches!(requested.as_str(), "all" | "move") {
-        use crate::annotation::{Annotations, ShapeKind};
+        use annotation::{Annotations, ShapeKind};
         use gpui_kit::{Bounds, point, px, size};
         for (lens, tag) in [
             (false, "move-frame-full-1080p"),
@@ -495,7 +492,7 @@ pub fn bench_main() -> i32 {
     // * `erase-rect-20x100pt` — area sweep releasing over 20 committed
     //   100-point strokes (`ink_bounds` intersection + removal).
     if matches!(requested.as_str(), "all" | "erase") {
-        use crate::annotation::{Annotations, ShapeKind};
+        use annotation::{Annotations, ShapeKind};
         use gpui_kit::{Bounds, point, px, size};
 
         let (w, h) = (1920u32, 1080u32);

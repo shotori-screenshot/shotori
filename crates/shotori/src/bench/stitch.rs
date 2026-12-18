@@ -1,7 +1,7 @@
 //! Fixed viewport walks isolate matching from capture and page generation.
 use super::{noise, run};
-use crate::model::scroll_sheet::{Axis, Fold, PreviewGeometry, ScrollSheet, SheetLimits};
-use crate::platform::capture::transpose_rgba;
+use desktop::capture::transpose_rgba;
+use model::scroll_sheet::{Axis, Fold, PreviewGeometry, ScrollSheet, SheetLimits};
 
 const W: u32 = 1200;
 const H: u32 = 700;

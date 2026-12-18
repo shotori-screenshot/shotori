@@ -1,5 +1,5 @@
 # Shotori UI strings. Embedded at compile time by rust-i18n (the same
-# engine gpui-component uses); `fallback = "en"` in crates/shotori/src/i18n.rs makes a
+# engine gpui-component uses); `fallback = "en"` in crates/i18n/src/lib.rs makes a
 # missing translation degrade to English. Keys are grouped by module.
 _version: 2
 osd:

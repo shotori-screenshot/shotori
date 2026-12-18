@@ -4,50 +4,44 @@ Read alongside the crate header in [`crates/shotori/src/lib.rs`](../../crates/sh
 
 ## 1. Dependency DAG
 
-The virtual workspace builds `crates/shotori` by default. The root manifest
-owns versions and shared dependencies. All packages inherit `publish = false`.
+The virtual workspace defaults to `shotori`. All members live under
+`crates/`, inherit `publish = false` and share one lockfile. The root
+manifest registers path dependencies and common external versions.
+Select a single package with `cargo test -p annotation` or run the full
+suite with `cargo test --workspace`.
+
+| Packages | Responsibilities |
+| --- | --- |
+| `shotori`, `cli` | Process dispatch, command execution, benchmarks and argument vocabulary |
+| `platform`, `desktop`, `wayland` | Portable contracts, selected GPUI adapters and the Linux driver |
+| `pixels`, `image_codec`, `region_detect`, `stitch`, `qr`, `ocr` | Independently testable image and recognition engines without GPUI |
+| `actions`, `annotation`, `settings`, `i18n`, `theme` | Shortcuts, canvas tools and rasterization, settings codec, translated labels and palettes |
+| `model`, `services` | Session and placement logic, export, process handoffs, clipboard, notifications and OCR delivery |
+| `ui` | Shared widgets, HUD, text editing, toolbar assets and component palette |
+| `editor`, `pin`, `scroll_capture`, `settings_ui`, `tray` | Overlay and specialized windows, each owning its lifecycle |
+| `vptr`, `scrollprobe` | Developer-only input and capture probes |
+
+Selected dependency paths follow. Arrows point to imported packages.
 
 ```text
-shotori → platform → pixels
-        → wayland → platform, pixels
-        → stitch → pixels
-        → pixels
+shotori → editor → scroll_capture → pin → ui → model → platform → pixels
+                 → services → desktop → wayland → platform
+                            → ocr → image_codec
+shotori → settings_ui → ui → theme → i18n → settings → actions, annotation
+shotori → tray → services
+model → region_detect, stitch, image_codec
 scrollprobe → wayland, platform
-vptr → Wayland client libraries
 ```
 
-The application selects `platform::native` at compile time. Only the app
-enables the driver's `gpui` feature for windows, early preview and pins.
-The `platform` and `stitch` crates have no GPUI or compositor dependencies.
-Paths below are relative to the application's source directory unless qualified.
-
-The principal capture dependencies are shown below. Keep assembly and
-presentation above the state machines they drive.
-
-```text
-main.rs / commands.rs                  CLI assembly with args.rs
-  ├─ ui/* → model/* → platform/*        capture, display, window geometry
-  │    ├─ platform/*                    direct display and overlay integration
-  │    └─ desktop services              OCR, clipboard, save, custom actions
-  ├─ ui/* and model/* → annotation/*    private canvas engine and tool defaults
-  └─ bench.rs / perf.rs                 developer harnesses (perf feature for perf.rs)
-
-Shared leaves     actions.rs, render_image.rs
-Presentation      i18n.rs and i18n/settings.rs → model/settings
-Desktop services  clipboard, custom_action, notify, ocr, qr, save_dialog, tray
-```
-
-The model accepts CLI vocabulary in session presets and settings startup.
-Presentation adapters in `i18n/settings.rs` keep translated methods on
-settings types without importing the locale engine into model code.
-The application coordinator in `scroll_capture/session.rs` consumes settings,
-drives `stitch` and translates failures. A native `FrameSource` delivers a
-validated buffer with its sampled geometry on each poll.
+`desktop` selects the native backend and enables its optional GPUI integration.
+The model takes normalized frames and snap rectangles from `platform`.
+`scroll_capture` prepares its UI channels before opening controls, defers
+the worker until overlay teardown and feeds the sampled regions to `stitch`.
+The shared UI never imports the editor or the settings window.
 
 `settings::current()` returns an owned `Arc<Settings>` snapshot. Keep it
-alive while borrowing fields. Capture palette edits use copy-on-write.
-The settings editor uses its own working copy for controls and persists
-edits for the next capture. Its file codec lives in `model/settings/file.rs`.
+alive while borrowing fields. The settings editor uses its own working copy.
+`i18n::settings` supplies the `Label` and `OcrLabels` presentation traits.
 
 ### Adding a desktop backend
 
@@ -57,13 +51,13 @@ Keep the editor independent of native APIs. The current path is:
 1. `main.rs` starts the window snapshot query before capture. The GUI and
    `commands.rs` use `capture_all_outputs_with_effects`. The `outputs`
    command and file pin placement can call `probe_outputs` independently.
-2. A single untargeted capture can start `platform/preview.rs` via `ui/fast_select.rs`
+2. A single untargeted capture can start `crates/desktop/src/preview.rs` via `crates/editor/src/fast_select.rs`
    while GPUI initializes. Both share an `Arc<Capture>`. After the first
-   event-loop pass, `platform/display.rs` pairs frames with GPUI displays.
+   event-loop pass, `crates/desktop/src/display.rs` pairs frames with GPUI displays.
    The overlay and pin registry consume the same geometry.
 3. `ScreenshotSession` owns global logical selection and annotations.
-   `model/session/export.rs` crops and composites the frozen frames.
-   `model/export.rs` encodes the result for the chosen exit.
+   `crates/model/src/session/export.rs` crops and composites the frozen frames.
+   `crates/model/src/export.rs` encodes the result for the chosen exit.
 
 Keep native window kinds and pointer pass-through in `crates/wayland/src/surface.rs`,
 pin ownership in `crates/wayland/src/pin.rs`, and session metadata in
@@ -74,22 +68,17 @@ Follow [RFC 0001](../rfc/src/0001-desktop.md) for target selection,
 the remaining native integrations and regression tests. Use the
 [headless guide](../headless-e2e.md) for Wayland verification.
 
-### Boundary Rules
+### Boundary rules
 
-- **`actions.rs` is a pure leaf.** Keybindings (`main.rs`), toolbar
-  controls (`ui/toolbar`), and window handlers (`ui/overlay`,
-  `ui/scroll_bar`, `ui/pin`) all import `actions.rs`; `actions.rs`
-  imports nothing from `crate::*`. Only dialog-private actions (e.g.
-  `OcrSetupConfirm` in `ui/ocr_setup.rs`) stay local to their module.
-- **`render_image.rs` is a pure leaf.** Both `model/` and `annotation/`
-  build `RenderImage` caches and cannot import `ui/`; `ui/image_util.rs`
-  re-exports `rgba_to_render_image` for UI callers.
-- **`model/` is compositor-free.** Selection state (`selection.rs`),
-  multi-output session orchestration (`session/`), chrome layout
-  (`placement.rs`), smart-region proposals (`regiondetect/`), long-capture
-  stitching (`stitch`), PNG/JPEG/WebP export (`export.rs`), and
-  config persistence (`settings/`) must compile and run under plain
-  `cargo test` with no Wayland socket.
+- Keep actions independent of their consumers. Declare actions in
+  `crates/actions/src/lib.rs` and handle them on the focused window.
+- Share BGRA conversion through `annotation::render_image`. The model
+  and annotation caches must not depend on widget assembly.
+- Keep native discovery in the driver. A session can be tested with
+  `platform` test fixtures without selecting a desktop backend.
+- The OCR engine takes a model id, orientation policy and optional
+  config path. Settings lookup and result delivery belong in `services::ocr`.
+
 ## 2. Multi-Process Execution Model
 
 Shotori intentionally uses short-lived processes plus detached child
@@ -99,8 +88,8 @@ entry points rather than one monolithic background daemon:
 | --- | --- | --- |
 | `shotori` / `shotori gui` | `clap` → `main.rs` | **Run-and-exit capture session.** Loads `settings.toml`, `theme.toml`, and locale once at startup (`init`), freezes screens via `wlr-screencopy`, opens one layer-shell `Overlay` per output, runs one exit, and terminates. No live config reload is needed or wanted. |
 | `shotori full \| ocr \| qr \| outputs` | `clap` → `commands.rs` | Non-interactive CLI pipelines (capture/decode/stdout/file/clipboard) that exit on completion. |
-| `shotori pin` (or Pin exit) | `clap` / in-process transition | Keeps layer-shell pin surfaces alive across outputs (`ui/pin`) until the last pin closes; also dispatches `--clipboard`, `--restore`, `--unlock`, `--toggle-hide`, `--close-all`, and the regular-toplevel `shotori pin --history` manager (`ui/pin_history`). |
-| `shotori settings` | `clap` or `launch_detached("settings")` | **Regular Wayland toplevel** (`ui/settings`). Writes every toggle/edit straight through to `settings.toml` / `theme.toml`; the next capture session picks changes up. |
+| `shotori pin` (or Pin exit) | `clap` / in-process transition | Keeps layer-shell pin surfaces alive across outputs (`crates/pin/src/`) until the last pin closes; also dispatches `--clipboard`, `--restore`, `--unlock`, `--toggle-hide`, `--close-all`, and the regular-toplevel `shotori pin --history` manager (`crates/pin/src/pin_history.rs`). |
+| `shotori settings` | `clap` or `launch_detached("settings")` | **Regular Wayland toplevel** (`crates/settings_ui/src/`). Writes every toggle/edit straight through to `settings.toml` / `theme.toml`; the next capture session picks changes up. |
 | `shotori tray` | `clap` → `tray.rs` | Resident `StatusNotifierItem` process (`gpui-tray`). Spawns fresh `shotori` child sessions via `launch_detached` and reaps them on a helper thread to prevent zombies. |
 | `shotori --notify ...` | `argv[1]` pre-`clap` in `main.rs` | Re-exec'd child owning D-Bus notification lifetime + action callbacks ("View image", "Open text") after the parent overlay exits. Calls `i18n::init_child()`. |
 | `shotori --file-dialog ...` | `argv[1]` pre-`clap` in `main.rs` | Path-only picker with the parent locale and a two-minute deadline. Only the parent writes user files. |
@@ -120,13 +109,13 @@ function boundary must know which of the three spaces its numbers inhabit:
      and back by subtracting the output's global origin.
 2. **Output-local logical `Pixels`**:
    - Used inside a single `Overlay` window's GPUI element tree, window
-     pointer events, and `model/placement.rs` (`ws: Size<Pixels>`).
+     pointer events, and `crates/model/src/placement.rs` (`ws: Size<Pixels>`).
    - Note: during an implicit pointer grab, cross-monitor drags produce
      negative or `> ws` output-local coordinates on the press window —
      never clamp before handing to `session`.
 3. **Physical capture pixels (`u32`, RGBA8 row-major)**:
-   - Used by `Capture` (`platform/capture`), `model/export.rs`,
-     `annotation/raster.rs`, `model/regiondetect`, and `crates/stitch/src`.
+   - Used by `Capture` (`crates/platform/src/capture.rs`), `crates/model/src/export.rs`,
+     `crates/annotation/src/raster.rs`, `crates/region_detect/src/`, and `crates/stitch/src`.
    - **Scale rule**: always compute physical-per-logical scale for an
      output as `capture.width as f32 / f32::from(window_logical_width)`.
      Never call `window.scale_factor()` for cropping or rasterization (it
@@ -140,40 +129,40 @@ function boundary must know which of the three spaces its numbers inhabit:
 
 ### Adding a New Configurable Overlay Action / Shortcut
 
-1. Declare the GPUI action in `crates/shotori/src/actions.rs` (`gpui_kit::actions!`).
+1. Declare the GPUI action in `crates/actions/src/lib.rs` (`gpui_kit::actions!`).
 2. If user-rebindable, add `("<id>", "<default_chord>")` to the
-   matching table in `crates/shotori/src/actions.rs` (`CAPTURE_KEYS`, `SELECTION_KEYS`,
+   matching table in `crates/actions/src/lib.rs` (`CAPTURE_KEYS`, `SELECTION_KEYS`,
    or `ANNOTATION_KEYS`) AND to `CONFIGURABLE_KEYS`, and give
    `overlay_action` an arm building it. `tests::registry_ids_have_bindings`
    checks the registry. Keep `escape` and `enter` in `RESERVED_KEYS`.
    Register fixed canvas operations in `canvas_keys!` so both editors
    and TOML validation warn on overrides. Keep replaceable aliases in
    `bind_fixed_annotation_keys`.
-2b. Add a `key_label` arm in `crates/shotori/src/ui/settings/keys.rs` (and include any new
+2b. Add a `key_label` arm in `crates/settings_ui/src/keys.rs` (and include any new
    group table in `KEY_GROUPS`) plus the `settings.keys_page.<id>` entry
    in `locales/ui.yml` (`en` + `zh-CN`); `every_configurable_key_has_a_localized_label`
    and `key_groups_cover_every_configurable_key` fail without them.
 3. Bind the keystroke in `main.rs` (via `actions::KeyBinding` /
    `parse_keystroke` path) and wire the handler on `Overlay`
-   (`crates/shotori/src/ui/overlay.rs` / `exits.rs`), **not** on `App::on_action`.
+   (`crates/editor/src/overlay.rs` / `exits.rs`), **not** on `App::on_action`.
 4. If exposed on the toolbar, add the variant to `ToolbarButton` in
-   `crates/shotori/src/model/settings/toolbar.rs`, wire its icon/dispatch in
-   `crates/shotori/src/ui/toolbar/buttons.rs`, and add UI labels/tooltips in `locales/ui.yml`.
+   `crates/settings/src/toolbar.rs`, wire its icon/dispatch in
+   `crates/ui/src/toolbar/buttons.rs`, and add UI labels/tooltips in `locales/ui.yml`.
 5. Mirror the key in [`docs/settings.example.toml`](../settings.example.toml)
    under `[keys]` (and `[toolbar] items` comment if applicable).
 
 ### Adding a Persistent Setting (`settings.toml`)
 
-1. Pick the domain child under `crates/shotori/src/model/settings/` (`capture.rs`,
+1. Pick the domain child under `crates/settings/src/` (`capture.rs`,
    `annotation.rs`, `export.rs`, `ocr.rs`, `toolbar.rs`) — colors of UI
-   chrome belong in `crates/shotori/src/ui/theme/`, not `settings.toml`.
+   chrome belong in `crates/theme/src/`, not `settings.toml`.
 2. **Forward/backward tolerance is mandatory**:
    - Missing keys default cleanly (`Default`).
    - Out-of-range or unknown enum strings degrade to defaults with a
      load warning — never fail `Settings::load`.
    - `Settings::save` must preserve unknown TOML keys/sections written by
-     newer binaries (round-trip test in `crates/shotori/src/model/settings.rs`).
-3. Wire the control into the matching `crates/shotori/src/ui/settings/*_page.rs` module
+     newer binaries (round-trip test in `crates/settings/src/lib.rs`).
+3. Wire the control into the matching `crates/settings_ui/src/*_page.rs` module
    using `persist` (write-through, no Apply/OK button) and localized
    strings in `locales/ui.yml`.
 4. Document the key and valid values in
@@ -183,11 +172,11 @@ function boundary must know which of the three spaces its numbers inhabit:
 
 ### Adding a CLI Flag or Subcommand
 
-1. Define clap structs/enums in `crates/shotori/src/args.rs` (respect existing
+1. Define clap structs/enums in `crates/cli/src/lib.rs` (respect existing
    `ArgGroup` mutual-exclusion groups such as `"target"`).
 2. Implement non-GUI execution in `crates/shotori/src/commands.rs` (or pre-selection
-   plumbing in `main.rs` + `model/session/preset.rs` for `gui`).
-3. Add argument-parsing unit tests in `crates/shotori/src/args.rs` covering defaults,
+   plumbing in `main.rs` + `crates/model/src/session/preset.rs` for `gui`).
+3. Add argument-parsing unit tests in `crates/cli/src/lib.rs` covering defaults,
    aliases, and conflicting-flag rejections.
 
 ### Splitting a Growing File ("No God Files")
