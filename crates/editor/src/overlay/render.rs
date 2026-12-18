@@ -534,7 +534,7 @@ impl Render for Overlay {
             // over. It boots slowly enough (wgpu init) that the overlay
             // is gone by the time its window maps.
             .on_action(cx.listener(|_, _: &OpenSettings, _, cx| {
-                services::launch_detached("settings");
+                launcher::launch_detached("settings");
                 cx.quit();
                 cx.stop_propagation();
             }))

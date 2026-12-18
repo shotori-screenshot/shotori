@@ -382,7 +382,7 @@ impl Overlay {
     pub fn window_options(
         display_id: Option<DisplayId>,
         logical_size: Size<Pixels>,
-    ) -> WindowOptions {
+    ) -> anyhow::Result<WindowOptions> {
         SurfaceRole::Overlay.window_options(display_id, logical_size)
     }
 }

@@ -90,7 +90,7 @@ pub(super) fn scroll_copy_exit(
             .background_executor()
             .spawn(async move {
                 let png = model::export::encode_clipboard_png(width, height, &rgba)?;
-                services::clipboard::copy_image(width, height, &rgba, &png)?;
+                clipboard::copy_image(width, height, &rgba, &png)?;
                 if model::settings::current().export().save_on_copy
                     && let Err(e) = model::export::save_to_default_dir(width, height, &rgba)
                 {
@@ -102,11 +102,11 @@ pub(super) fn scroll_copy_exit(
         match result {
             Ok(png) => {
                 println!("[shotori] long screenshot {width}x{height} copied");
-                services::notify::copied(&png);
+                notification::copied(&png);
             }
             Err(e) => {
                 eprintln!("[shotori] long screenshot copy failed: {e:#}");
-                services::notify::send(
+                notification::send(
                     i18n::t!("scroll.notify.copy_failed.title").as_ref(),
                     i18n::t!("scroll.notify.copy_failed.body").as_ref(),
                 );
@@ -135,18 +135,18 @@ pub(super) fn scroll_save_exit(
         close_surface(sibling, cx);
     }
     close_surface(host, cx);
-    if services::save_dialog::auto_save() {
+    if save_dialog::auto_save() {
         let work = cx.background_executor().spawn(async move {
-            services::save_dialog::save_direct_and_notify(width, height, &rgba);
+            save_dialog::save_direct_and_notify(width, height, &rgba);
         });
         cx.spawn(async move |cx| {
             work.await;
-            cx.update(services::save_dialog::quit_after_flush);
+            cx.update(desktop::lifecycle::quit_after_flush);
         })
         .detach();
     } else {
-        services::save_dialog::stash(width, height, Arc::unwrap_or_clone(rgba));
-        services::save_dialog::quit_after_flush(cx);
+        save_dialog::stash(width, height, Arc::unwrap_or_clone(rgba));
+        desktop::lifecycle::quit_after_flush(cx);
     }
 }
 
@@ -203,14 +203,14 @@ pub(super) fn scroll_pin_exit(
                 }
                 Err(error) => {
                     eprintln!("[shotori] long screenshot pin failed: {error:#}");
-                    services::notify::send(
+                    notification::send(
                         i18n::t!("notify.pin.failed.title").as_ref(),
                         i18n::t!("notify.pin.failed.body").as_ref(),
                     );
                 }
             }
             if !local_pin_opened {
-                services::save_dialog::quit_after_flush(cx);
+                desktop::lifecycle::quit_after_flush(cx);
             }
         });
     })

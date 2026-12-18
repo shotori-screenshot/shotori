@@ -1,12 +1,6 @@
-//! Desktop exits and process handoffs shared by application windows.
+//! Process launches shared by the tray and application windows.
 use ::system::{ProcessBackend, System};
 use i18n::_rust_i18n_try_translate;
-pub mod clipboard;
-pub mod custom_action;
-pub mod notify;
-pub mod ocr;
-pub mod save_dialog;
-
 /// Re-exec ourselves with a subcommand, detached: the child outlives
 /// this call and can outlive this process. The tray uses it to launch
 /// sessions; the overlay's settings button uses it to hand off to the
@@ -49,7 +43,7 @@ pub fn open_external(target: impl Into<std::ffi::OsString>) {
         let Err(detail) = System::open_target(target) else {
             return;
         };
-        crate::notify::send(
+        notification::send(
             i18n::t!("settings.general.open_failed.title").as_ref(),
             i18n::t!(
                 "settings.general.open_failed.body",

@@ -76,22 +76,22 @@ impl Overlay {
 
     fn save_crop(&mut self, crop: RasterSelection, window: &mut Window, cx: &mut Context<Self>) {
         let (w, h, rgba) = (crop.width, crop.height, crop.rgba);
-        if services::save_dialog::auto_save() {
+        if save_dialog::auto_save() {
             if model::settings::current().capture().keep_open_after_save {
                 cx.background_executor()
                     .spawn(async move {
-                        services::save_dialog::save_direct_and_notify(w, h, &rgba);
+                        save_dialog::save_direct_and_notify(w, h, &rgba);
                     })
                     .detach();
             } else {
                 cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
-                services::save_dialog::close_overlays(window, cx);
+                desktop::lifecycle::close_overlays(window, cx);
                 let work = cx.background_executor().spawn(async move {
-                    services::save_dialog::save_direct_and_notify(w, h, &rgba);
+                    save_dialog::save_direct_and_notify(w, h, &rgba);
                 });
                 cx.spawn(async move |_, cx| {
                     work.await;
-                    cx.update(services::save_dialog::quit_after_flush);
+                    cx.update(desktop::lifecycle::quit_after_flush);
                 })
                 .detach();
             }
@@ -101,11 +101,11 @@ impl Overlay {
             "[shotori] save: handing {w}x{h} (from {}) to the file dialog",
             self.capture.output_name
         );
-        services::save_dialog::stash(w, h, rgba);
+        save_dialog::stash(w, h, rgba);
         // Unmap all overlays — they would cover the save dialog (layer-shell
         // Overlay layer + exclusive keyboard) — and quit on a delay (see
         // quit_after_close)
-        services::save_dialog::quit_after_close(window, cx);
+        desktop::lifecycle::quit_after_close(window, cx);
     }
 
     /// Ctrl+L / toolbar [Scroll]: the fifth exit — a long screenshot.
@@ -122,17 +122,12 @@ impl Overlay {
         let session = self.session.read(cx);
         let Some(rect) = session.scroll_region(&self.capture.output_name) else {
             println!("[shotori] scroll: the selection must sit fully inside one screen");
-            services::notify::send(
+            notification::send(
                 i18n::t!("notify.scroll.start_failed.title").as_ref(),
                 i18n::t!("notify.scroll.start_failed.cross_screen").as_ref(),
             );
             return;
         };
-        // The bar lives on the output that hosts the selection (mixed-DPI
-        // placement is a lottery otherwise — AGENTS "the 240Hz case").
-        let (lw, lh) = self.capture.logical_size_f32();
-        let output_scale = self.capture.display_scale(lw);
-        let display_id = desktop::display::output_id(cx, &self.capture.output_name);
         let shared_rect = std::sync::Arc::new(std::sync::Mutex::new(rect));
         // Filled in by the preview panel once it knows its own well
         // height and output scale (unset = chrome-free: no panel, no
@@ -146,19 +141,9 @@ impl Overlay {
             axis: scroll_settings.default_axis.to_axis(),
             effects: scroll_capture::ScrollEffectsConfig::from_settings(&scroll_settings),
         };
-        let chrome = scroll_capture::scroll_bar::ScrollChrome {
-            display_id,
-            output_origin: point(
-                px(self.capture.logical_pos.0 as f32),
-                px(self.capture.logical_pos.1 as f32),
-            ),
-            output_width: lw,
-            output_height: lh,
-            output_scale,
-        };
-        if let Err(e) = scroll_capture::scroll_bar::launch(spec, chrome, cx) {
+        if let Err(e) = scroll_capture::scroll_bar::launch(spec, cx) {
             eprintln!("[shotori] scroll: could not open the control bar: {e:#}");
-            services::notify::send(
+            notification::send(
                 i18n::t!("notify.scroll.start_failed.title").as_ref(),
                 i18n::t!("notify.scroll.start_failed.no_bar").as_ref(),
             );
@@ -167,7 +152,7 @@ impl Overlay {
         // Overlay teardown LAST: the bar is up, the loop has a window.
         // Same flush caveat as the save flow — close_overlays removes
         // this window through its own reference.
-        services::save_dialog::close_overlays(window, cx);
+        desktop::lifecycle::close_overlays(window, cx);
     }
 
     /// Ctrl+P / toolbar [Pin]: crop → floating pinned layer surfaces →
@@ -198,11 +183,11 @@ impl Overlay {
                 match prepared.and_then(|prepared| pin::open(prepared, cx)) {
                     Ok(()) => {
                         println!("[shotori] pinned {w}x{h}");
-                        services::save_dialog::close_overlays(window, cx);
+                        desktop::lifecycle::close_overlays(window, cx);
                     }
                     Err(error) => {
                         eprintln!("[shotori] pin failed: {error:#}");
-                        services::notify::send(
+                        notification::send(
                             i18n::t!("notify.pin.failed.title").as_ref(),
                             i18n::t!("notify.pin.failed.body").as_ref(),
                         );
@@ -230,7 +215,7 @@ impl Overlay {
             s.set_blocked(true);
             cx.notify();
         });
-        if services::ocr::models_missing() {
+        if ocr_service::models_missing() {
             self.ocr_setup = Some(Box::new(crate::ocr_setup::OcrSetup::new(snapshot)));
             self.setup_focus.focus_confirm(window, cx);
             cx.notify();
@@ -273,7 +258,7 @@ impl Overlay {
         // (its doc says it serves lock holders that never render), and
         // this arc DOES render — a Default here showed "(2/0)" in the
         // file counter.
-        let fresh = std::sync::Arc::new(services::ocr::download_progress());
+        let fresh = std::sync::Arc::new(ocr_service::download_progress());
         if let Some(setup) = self.ocr_setup.as_mut() {
             if !matches!(setup.stage, crate::ocr_setup::Stage::Confirm)
                 && !matches!(setup.stage, crate::ocr_setup::Stage::Failed(_))
@@ -290,7 +275,7 @@ impl Overlay {
         };
         let progress = setup.progress.clone();
         self.setup_focus.focus_cancel(window, cx);
-        services::ocr::spawn_download(progress.clone());
+        ocr_service::spawn_download(progress.clone());
         cx.notify();
 
         let entity = cx.entity();
@@ -433,7 +418,7 @@ impl Overlay {
             println!("[shotori] empty selection, ignoring custom action {id:?}");
             return;
         };
-        let payload = services::custom_action::ActionPayload {
+        let payload = custom_action::ActionPayload {
             width,
             height,
             rgba,
@@ -448,15 +433,15 @@ impl Overlay {
                 i18n::t!("osd.custom_action_running", name = action.name.as_str()).into_owned();
             let osd = desktop::display::display_for_capture(&self.capture, cx)
                 .and_then(|did| crate::ocr_osd::open_with_label(Some(did), label, cx));
-            services::save_dialog::close_overlays(window, cx);
+            desktop::lifecycle::close_overlays(window, cx);
 
             let work = cx
                 .background_executor()
-                .spawn(async move { services::custom_action::execute(&action, payload) });
+                .spawn(async move { custom_action::execute(&action, payload) });
             cx.spawn(async move |_, cx| {
                 let outcome = work.await;
                 match outcome {
-                    services::custom_action::ActionOutcome::PinImage {
+                    custom_action::ActionOutcome::PinImage {
                         width,
                         height,
                         rgba,
@@ -474,24 +459,22 @@ impl Overlay {
                                 }
                                 Err(error) => {
                                     eprintln!("[shotori] custom action pin failed: {error:#}");
-                                    services::notify::send(
+                                    notification::send(
                                         i18n::t!("notify.pin.failed.title").as_ref(),
                                         i18n::t!("notify.pin.failed.body").as_ref(),
                                     );
-                                    services::save_dialog::quit_after_flush(cx);
+                                    desktop::lifecycle::quit_after_flush(cx);
                                 }
                             }
                         });
                     }
                     outcome => {
-                        if let services::custom_action::ActionOutcome::Failed { title, reason } =
-                            outcome
-                        {
-                            services::notify::send(&title, &reason);
+                        if let custom_action::ActionOutcome::Failed { title, reason } = outcome {
+                            notification::send(&title, &reason);
                         }
                         cx.update(|cx| {
                             close_osd(osd, cx);
-                            services::save_dialog::quit_after_flush(cx);
+                            desktop::lifecycle::quit_after_flush(cx);
                         });
                     }
                 }
@@ -500,9 +483,9 @@ impl Overlay {
         } else {
             let work = cx
                 .background_executor()
-                .spawn(async move { services::custom_action::execute(&action, payload) });
+                .spawn(async move { custom_action::execute(&action, payload) });
             cx.spawn_in(window, async move |this, cx| match work.await {
-                services::custom_action::ActionOutcome::PinImage {
+                custom_action::ActionOutcome::PinImage {
                     width,
                     height,
                     rgba,
@@ -514,10 +497,10 @@ impl Overlay {
                         .await;
                     if let Err(error) = this.update_in(cx, |_, window, cx| {
                         match prepared.and_then(|p| pin::open(p, cx)) {
-                            Ok(()) => services::save_dialog::close_overlays(window, cx),
+                            Ok(()) => desktop::lifecycle::close_overlays(window, cx),
                             Err(error) => {
                                 eprintln!("[shotori] custom action pin failed: {error:#}");
-                                services::notify::send(
+                                notification::send(
                                     i18n::t!("notify.pin.failed.title").as_ref(),
                                     i18n::t!("notify.pin.failed.body").as_ref(),
                                 );
@@ -527,10 +510,10 @@ impl Overlay {
                         eprintln!("[shotori] could not open custom action pin: {error}");
                     }
                 }
-                services::custom_action::ActionOutcome::Failed { title, reason } => {
-                    services::notify::send(&title, &reason);
+                custom_action::ActionOutcome::Failed { title, reason } => {
+                    notification::send(&title, &reason);
                 }
-                services::custom_action::ActionOutcome::Done => {}
+                custom_action::ActionOutcome::Done => {}
             })
             .detach();
         }
@@ -561,7 +544,7 @@ async fn copy_to_clipboard(
         .background_executor()
         .spawn(async move {
             let png = model::export::encode_clipboard_png(w, h, &rgba)?;
-            services::clipboard::copy_image(w, h, &rgba, &png)?;
+            clipboard::copy_image(w, h, &rgba, &png)?;
             if model::settings::current().export().save_on_copy
                 && let Err(e) = model::export::save_to_default_dir(w, h, &rgba)
             {
@@ -575,7 +558,7 @@ async fn copy_to_clipboard(
             println!("[shotori] copied {w}x{h} (from {name}) to clipboard");
             // The thumbnail renders inside the detached notify child —
             // the parent does no pixel work (see notify::copied)
-            services::notify::copied(&png);
+            notification::copied(&png);
             if !model::settings::current().capture().keep_open_after_copy {
                 cx.update(|cx| cx.quit());
             }
@@ -584,7 +567,7 @@ async fn copy_to_clipboard(
             // Stay in the overlay on failure: the user can still Ctrl+S
             eprintln!("[shotori] copy failed: {e:#}");
             entity.update(cx, |_, cx| cx.notify());
-            services::notify::send(
+            notification::send(
                 i18n::t!("notify.copy.failed.title").as_ref(),
                 i18n::t!("notify.copy.failed.body").as_ref(),
             );
@@ -623,10 +606,10 @@ async fn scan_qr_to_clipboard(
             }
             let count = payloads.len();
             let text = qr::join_payloads(&payloads);
-            if let Err(e) = services::clipboard::copy_text(text.clone()) {
+            if let Err(e) = clipboard::copy_text(text.clone()) {
                 return QrScanOutcome::CopyFailed(e);
             }
-            let preview = services::notify::preview_snippet(&text);
+            let preview = notification::preview_snippet(&text);
             QrScanOutcome::Copied {
                 count,
                 text,
@@ -650,7 +633,7 @@ async fn scan_qr_to_clipboard(
     match outcome {
         QrScanOutcome::Empty => {
             println!("[shotori] QR scan {w}x{h} (from {name}): no QR code found");
-            services::notify::send(
+            notification::send(
                 i18n::t!("notify.qr.empty.title").as_ref(),
                 i18n::t!("notify.qr.empty.body").as_ref(),
             );
@@ -664,14 +647,14 @@ async fn scan_qr_to_clipboard(
             println!(
                 "[shotori] QR scanned {w}x{h} (from {name}) → {count} code(s) → clipboard (preview: {preview})"
             );
-            services::notify::qr_copied(&text, &preview);
+            notification::qr_copied(&text, &preview);
             if !model::settings::current().capture().keep_open_after_copy {
                 cx.update(|cx| cx.quit());
             }
         }
         QrScanOutcome::CopyFailed(e) => {
             eprintln!("[shotori] QR copy failed: {e:#}");
-            services::notify::send(
+            notification::send(
                 i18n::t!("notify.qr.copy_failed.title").as_ref(),
                 i18n::t!("notify.qr.copy_failed.body").as_ref(),
             );
@@ -679,8 +662,8 @@ async fn scan_qr_to_clipboard(
         }
         QrScanOutcome::ScanFailed(e) => {
             eprintln!("[shotori] QR scan failed: {e:#}");
-            let reason = services::notify::short_error_reason(&e);
-            services::notify::send(
+            let reason = notification::short_error_reason(&e);
+            notification::send(
                 i18n::t!("notify.qr.failed.title").as_ref(),
                 i18n::t!("notify.qr.failed.body", reason = reason).as_ref(),
             );
@@ -696,7 +679,7 @@ async fn scan_qr_to_clipboard(
 /// screen, no stolen keyboard. On completion the text is delivered
 /// (clipboard + notification) and the process quits. `window` is the
 /// triggering overlay's window: the current window must remove itself
-/// through its own reference (see save_dialog's teardown notes). Shared by
+/// through its own reference (see desktop::lifecycle). Shared by
 /// the Ctrl+O fast path and the post-download handover.
 fn exit_into_background_ocr(
     snapshot: crate::ocr_setup::Snapshot,
@@ -713,17 +696,17 @@ fn exit_into_background_ocr(
     // display_for_capture for why Window::display is not usable here)
     let osd = desktop::display::display_for_capture(capture, cx)
         .and_then(|did| crate::ocr_osd::open(Some(did), cx));
-    services::save_dialog::close_overlays(window, cx);
+    desktop::lifecycle::close_overlays(window, cx);
 
     let work = cx.background_executor().spawn(async move {
-        let result = services::ocr::run_ocr(&rgba, w, h);
-        services::ocr::deliver_text(w, h, result);
+        let result = ocr_service::run_ocr(&rgba, w, h);
+        ocr_service::deliver_text(w, h, result);
     });
     cx.spawn(async move |cx| {
         work.await;
         cx.update(|cx| {
             close_osd(osd, cx);
-            services::save_dialog::quit_after_flush(cx);
+            desktop::lifecycle::quit_after_flush(cx);
         });
     })
     .detach();

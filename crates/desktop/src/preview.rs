@@ -19,6 +19,8 @@ pub struct Handoff {
 type Producer = platform::driver::Producer<Point<Pixels>, Keystroke>;
 
 pub fn start(c: Arc<Capture>, dim: [u8; 4]) -> Option<Handoff> {
+    use platform::capture::DisplayTarget;
+    c.native_name()?;
     start_with(c, dim, crate::backend().preview())
 }
 

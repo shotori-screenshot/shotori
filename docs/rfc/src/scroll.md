@@ -204,6 +204,11 @@ The viewport moves in both directions while the sheet extent only grows.
 
 ## Window placement and keyboard ownership
 
+`desktop::display::scroll_outputs` resolves the frame and preview from the
+same layout. If configuration, opening a window, installing pass-through
+or binding controls fails, close partial surfaces before returning the
+error to the editor. Start the worker only after a successful handoff.
+
 `crates/scroll_capture/src/scroll_bar.rs` decides where the preview can fit before opening
 the [desktop surfaces](startup.md). A panel over the selected rectangle
 would appear in later captures. Try a side strip, then another display.

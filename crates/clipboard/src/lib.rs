@@ -10,7 +10,7 @@ fn backend() -> impl ClipboardBackend {
 }
 
 fn decode_image(bytes: &[u8]) -> anyhow::Result<ClipboardData> {
-    let rgba = model::input::decode(bytes)?.into_rgba8();
+    let rgba = image_codec::decode(bytes)?.into_rgba8();
     let (w, h) = rgba.dimensions();
     anyhow::ensure!(w > 0 && h > 0, "clipboard image has zero dimensions");
     Ok(ClipboardData::Image {
@@ -27,7 +27,7 @@ pub fn run_helper(arg: Option<&std::ffi::OsStr>) -> Option<anyhow::Result<()>> {
 }
 
 pub fn copy_image(w: u32, h: u32, rgba: &[u8], png: &[u8]) -> anyhow::Result<()> {
-    let file_uri = model::settings::current().export().clipboard_file_uri;
+    let file_uri = settings::current().export().clipboard_file_uri;
     backend().copy_image(w, h, rgba, png, file_uri)
 }
 

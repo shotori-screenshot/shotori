@@ -53,14 +53,25 @@ impl SurfaceBackend for Wayland {
     type Bounds = Bounds<Pixels>;
     type Key = Keystroke;
 
-    fn configure(&self, role: SurfaceRole<Self::Point>, options: &mut WindowOptions) {
+    fn configure(
+        &self,
+        role: SurfaceRole<Self::Point>,
+        options: &mut WindowOptions,
+    ) -> anyhow::Result<()> {
         options.kind = surface::native_kind(role);
+        Ok(())
     }
-    fn restrict_input(&self, window: &Window, regions: &[Self::Bounds]) {
+    fn restrict_input(&self, window: &Window, regions: &[Self::Bounds]) -> anyhow::Result<()> {
         surface::restrict_input(window, regions);
+        Ok(())
     }
     fn preview(&self) -> Option<Producer<Self::Point, Self::Key>> {
         Some(preview::show)
+    }
+    fn tray_hint(&self) -> Option<&'static str> {
+        Some(
+            "A StatusNotifierItem host is required (waybar, KDE Plasma, or a GNOME appindicator extension)",
+        )
     }
     fn custom_window_controls(&self) -> bool {
         true

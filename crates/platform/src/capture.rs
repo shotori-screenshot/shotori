@@ -5,21 +5,30 @@ use crate::effects::EffectsConfig;
 use std::borrow::Borrow;
 use uuid::Uuid;
 
+/// A generated label is useful within one snapshot but cannot identify
+/// a display on a second connection, even if it resembles a real connector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputIdentity {
+    Native,
+    SessionOnly,
+}
+
 /// The only property needed to pair either a frozen frame or a pin layout
 /// with a native display. Borrowed captures remain usable without copying.
 pub trait DisplayTarget {
-    fn output_name(&self) -> &str;
+    fn native_name(&self) -> Option<&str>;
 }
 
 impl<C: Borrow<Capture>> DisplayTarget for C {
-    fn output_name(&self) -> &str {
-        &self.borrow().output_name
+    fn native_name(&self) -> Option<&str> {
+        let frame = self.borrow();
+        (frame.identity == OutputIdentity::Native).then_some(frame.output_name.as_str())
     }
 }
 
 impl DisplayTarget for DisplayGeometry {
-    fn output_name(&self) -> &str {
-        &self.output_name
+    fn native_name(&self) -> Option<&str> {
+        (self.identity == OutputIdentity::Native).then_some(self.output_name.as_str())
     }
 }
 
@@ -48,6 +57,7 @@ pub use pixels::Transform;
 #[derive(Clone, Debug, PartialEq)]
 pub struct OutputInfo {
     pub name: String,
+    pub identity: OutputIdentity,
     pub description: String,
     pub make: String,
     pub model: String,
@@ -83,6 +93,7 @@ impl OutputInfo {
     pub fn into_geometry_capture(self) -> Capture {
         Capture {
             output_name: self.name,
+            identity: self.identity,
             logical_pos: self.logical_pos,
             logical_size: Some(self.logical_size),
             scale: self.native_scale,
@@ -99,6 +110,7 @@ impl OutputInfo {
 #[derive(Debug, PartialEq)]
 pub struct DisplayGeometry {
     pub output_name: String,
+    pub identity: OutputIdentity,
     pub logical_pos: (i32, i32),
     pub logical_size: (f32, f32),
     pub display_scale: f32,
@@ -109,6 +121,7 @@ impl From<OutputInfo> for DisplayGeometry {
         Self {
             display_scale: info.effective_scale(),
             output_name: info.name,
+            identity: info.identity,
             logical_pos: info.logical_pos,
             logical_size: (info.logical_size.0 as f32, info.logical_size.1 as f32),
         }
@@ -120,6 +133,7 @@ impl From<&Capture> for DisplayGeometry {
         let logical_size = frame.logical_size_f32();
         Self {
             output_name: frame.output_name.clone(),
+            identity: frame.identity,
             logical_pos: frame.logical_pos,
             logical_size,
             display_scale: frame.display_scale(logical_size.0),
@@ -131,6 +145,7 @@ impl From<&Capture> for DisplayGeometry {
 /// tightly packed top-down RGBA8 pixels in displayed orientation.
 pub struct Capture {
     pub output_name: String,
+    pub identity: OutputIdentity,
     /// Signed origin in the global logical desktop.
     pub logical_pos: (i32, i32),
     /// Displayed logical dimensions, including fractional scaling.
@@ -179,6 +194,7 @@ impl Capture {
     pub fn for_test(logical_pos: (i32, i32), scale: f32) -> Self {
         Self {
             output_name: "test-output".into(),
+            identity: OutputIdentity::Native,
             logical_pos,
             logical_size: None,
             scale,
@@ -256,6 +272,7 @@ mod tests {
             fn outputs(&self) -> anyhow::Result<Vec<OutputInfo>> {
                 Ok(vec![OutputInfo {
                     name: "left".into(),
+                    identity: super::OutputIdentity::Native,
                     description: String::new(),
                     make: String::new(),
                     model: String::new(),

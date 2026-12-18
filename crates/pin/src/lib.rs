@@ -573,25 +573,39 @@ fn open_board(spec: PinSpec, cx: &mut App) -> anyhow::Result<Entity<PinBoard>> {
     let board = cx.new(|_| {
         PinBoard::new(outputs.iter().map(|output| output.bounds).collect()).with_default_history()
     });
-    board.update(cx, |board, cx| board.add(spec, cx));
+    // Validate every target before opening the first window. A board
+    // spanning only some outputs would let pins disappear during a drag.
+    let plans = outputs
+        .into_iter()
+        .map(|output| {
+            let options = SurfaceRole::Pin.window_options(output.display_id, output.bounds.size)?;
+            Ok((output, options))
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
     let mut windows: Vec<AnyWindowHandle> = Vec::new();
-    for output in outputs {
+    for (output, options) in plans {
         let st = board.clone();
-        let handle = cx.open_window(
-            SurfaceRole::Pin.window_options(output.display_id, output.bounds.size),
-            move |window, cx| cx.new(|cx| PinSurface::new(st, output, window, cx)),
-        );
-        match handle {
-            Ok(handle) => windows.push(handle.into()),
-            Err(error) => {
-                for handle in windows {
-                    drop(handle.update(cx, |_, window, _| window.remove_window()));
-                }
-                return Err(error);
+        let opened = cx
+            .open_window(options, move |window, cx| {
+                cx.new(|cx| PinSurface::new(st, output, window, cx))
+            })
+            .and_then(|handle| {
+                windows.push(handle.into());
+                handle.update(cx, |_, window, _| {
+                    desktop::surface::restrict_input(window, &[])
+                })?
+            });
+        if let Err(error) = opened {
+            for handle in windows {
+                drop(handle.update(cx, |_, window, _| window.remove_window()));
             }
+            return Err(error);
         }
     }
-    board.update(cx, |board, _| board.windows = windows);
+    board.update(cx, |board, cx| {
+        board.windows = windows;
+        board.add(spec, cx);
+    });
     Ok(board)
 }
 

@@ -82,7 +82,7 @@ fn parse_selection(s: &str) -> Option<Selection> {
 /// The sheet only receives a sink, keeping file I/O outside the matcher.
 pub fn init() {
     if let Some(path) = std::env::var_os("SHOTORI_DEBUG_SAVE_PATH") {
-        services::save_dialog::set_fixed_path(path.into());
+        save_dialog::set_fixed_path(path.into());
     }
     if let Some(path) = std::env::var_os("SHOTORI_DEBUG_SHEET_LOG") {
         use std::io::Write;

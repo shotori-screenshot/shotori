@@ -92,7 +92,12 @@ impl Render for PinSurface {
                     }
                     rects
                 };
-                desktop::surface::restrict_input(window, &regions);
+                if let Err(error) = desktop::surface::restrict_input(window, &regions) {
+                    eprintln!("[shotori] pin input region failed: {error:#}");
+                    // A transparent full-screen input sink would block the desktop.
+                    window.remove_window();
+                    return;
+                }
 
                 let moving = board.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
@@ -371,7 +376,7 @@ impl Render for PinSurface {
                     b.menu = None;
                     cx.notify();
                 });
-                services::launch_detached_args(&["pin", "--history"]);
+                launcher::launch_detached_args(&["pin", "--history"]);
             }))
             .on_action(cx.listener(|this, _: &ResetPinZoom, _, cx| {
                 this.board.update(cx, |b, cx| {

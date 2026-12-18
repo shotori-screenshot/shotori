@@ -125,7 +125,8 @@ pub(crate) fn open_with_label(
 ) -> Option<AnyWindowHandle> {
     let label = label.into();
     let options = SurfaceRole::Progress.window_options(display_id, size(px(OSD_W), px(OSD_H)));
-    match cx.open_window(options, |_, cx| cx.new(|_| OcrOsd { label })) {
+    match options.and_then(|options| cx.open_window(options, |_, cx| cx.new(|_| OcrOsd { label })))
+    {
         Ok(handle) => Some(handle.into()),
         Err(e) => {
             eprintln!("[shotori] could not open the progress indicator: {e:#}");

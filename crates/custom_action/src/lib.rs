@@ -12,6 +12,7 @@
 //!   runaway script can never wedge or OOM Shotori.
 
 use ::system::{ProcessBackend, System};
+use i18n::_rust_i18n_try_translate;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -81,7 +82,7 @@ pub fn execute(action: &CustomAction, payload: ActionPayload) -> ActionOutcome {
                     name = action.name.as_str()
                 )
                 .into_owned(),
-                reason: crate::notify::short_error_reason(&err),
+                reason: notification::short_error_reason(&err),
             };
         }
     };
@@ -99,7 +100,7 @@ pub fn execute(action: &CustomAction, payload: ActionPayload) -> ActionOutcome {
                     name = action.name.as_str()
                 )
                 .into_owned(),
-                reason: crate::notify::short_error_reason(&err),
+                reason: notification::short_error_reason(&err),
             }
         }
     }
@@ -158,10 +159,10 @@ fn run_process(action: &CustomAction, payload: &ActionPayload) -> anyhow::Result
             stdin_bytes = Some(encoded);
         }
         CustomActionInput::OcrText => {
-            if crate::ocr::models_missing() {
+            if ocr_service::models_missing() {
                 anyhow::bail!("OCR models are not downloaded yet — run OCR once first");
             }
-            let text = crate::ocr::run_ocr(&payload.rgba, payload.width, payload.height)
+            let text = ocr_service::run_ocr(&payload.rgba, payload.width, payload.height)
                 .context("running OCR before custom action")?;
             let mut file = tempfile::Builder::new()
                 .prefix("shotori-ocr-")
@@ -355,25 +356,25 @@ fn apply_output(action: &CustomAction, output: &CommandOutput) -> anyhow::Result
                 .context("command stdout is not valid UTF-8")?;
             let trimmed = text.trim();
             if trimmed.is_empty() {
-                crate::notify::custom_message(
+                notification::custom_message(
                     &action.name,
                     i18n::t!("notify.custom_action.empty_output").as_ref(),
                     None,
                 );
                 return Ok(ActionOutcome::Done);
             }
-            crate::clipboard::copy_text(trimmed.to_owned())
+            clipboard::copy_text(trimmed.to_owned())
                 .context("copying custom action stdout to clipboard")?;
             let url = detect_single_url(trimmed);
-            crate::notify::custom_text_copied(&action.name, trimmed, url);
+            notification::custom_text_copied(&action.name, trimmed, url);
             Ok(ActionOutcome::Done)
         }
         CustomActionOutput::CopyImage => {
             let (w, h, rgba) = decode_image_bytes(&output.stdout)?;
             let png = export::encode_png_fast(w, h, &rgba)?;
-            crate::clipboard::copy_image(w, h, &rgba, &png)
+            clipboard::copy_image(w, h, &rgba, &png)
                 .context("copying custom action image to clipboard")?;
-            crate::notify::copied(&png);
+            notification::copied(&png);
             Ok(ActionOutcome::Done)
         }
         CustomActionOutput::Pin => {
@@ -391,10 +392,10 @@ fn apply_output(action: &CustomAction, output: &CommandOutput) -> anyhow::Result
             let body = if trimmed.is_empty() {
                 i18n::t!("notify.custom_action.completed").into_owned()
             } else {
-                crate::notify::preview_snippet(trimmed)
+                notification::preview_snippet(trimmed)
             };
             let url = detect_single_url(trimmed);
-            crate::notify::custom_message(&action.name, &body, url);
+            notification::custom_message(&action.name, &body, url);
             Ok(ActionOutcome::Done)
         }
         CustomActionOutput::Json => {
@@ -414,7 +415,7 @@ fn apply_json_response(action: &CustomAction, resp: JsonResponse) -> anyhow::Res
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        crate::clipboard::copy_text(text.to_owned())
+        clipboard::copy_text(text.to_owned())
             .context("copying JSON clipboard_text to clipboard")?;
     }
     if let Some(img_path) = resp
@@ -427,7 +428,7 @@ fn apply_json_response(action: &CustomAction, resp: JsonResponse) -> anyhow::Res
             .with_context(|| format!("reading clipboard_image_path {img_path:?}"))?;
         let (w, h, rgba) = decode_image_bytes(&bytes)?;
         let png = export::encode_png_fast(w, h, &rgba)?;
-        crate::clipboard::copy_image(w, h, &rgba, &png)
+        clipboard::copy_image(w, h, &rgba, &png)
             .context("copying JSON clipboard_image_path to clipboard")?;
     }
     let pin_outcome = if let Some(pin_path) = resp
@@ -470,10 +471,10 @@ fn apply_json_response(action: &CustomAction, resp: JsonResponse) -> anyhow::Res
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(crate::notify::preview_snippet)
+                .map(notification::preview_snippet)
         });
     if let Some(body) = body {
-        crate::notify::custom_message(title, &body, open_url);
+        notification::custom_message(title, &body, open_url);
     }
 
     Ok(pin_outcome.unwrap_or(ActionOutcome::Done))

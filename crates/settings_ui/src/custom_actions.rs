@@ -453,7 +453,7 @@ impl SettingsWindow {
 
     fn open_actions_folder(&self) {
         let Some(cfg) = self.effective_config_dir() else {
-            services::notify::send(
+            notification::send(
                 i18n::t!("settings.general.open_failed.title").as_ref(),
                 i18n::t!("settings.no_config_dir").as_ref(),
             );
@@ -461,7 +461,7 @@ impl SettingsWindow {
         };
         let dir = actions_dir(&cfg);
         if let Err(e) = std::fs::create_dir_all(&dir) {
-            services::notify::send(
+            notification::send(
                 i18n::t!("settings.general.open_failed.title").as_ref(),
                 i18n::t!("settings.general.open_failed.body", error = format!("{e}")).as_ref(),
             );

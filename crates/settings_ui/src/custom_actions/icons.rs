@@ -80,7 +80,7 @@ pub(super) fn pick_svg_file(entity: Entity<SettingsWindow>, window: &Window, cx:
         .or_else(|| System::home().map(PathBuf::from));
     let task = cx
         .background_executor()
-        .spawn(async move { services::save_dialog::Picker::OpenSvg.choose(dir.as_deref(), "") });
+        .spawn(async move { save_dialog::Picker::OpenSvg.choose(dir.as_deref(), "") });
     cx.spawn(async move |cx| {
         let Some(path) = task.await else { return };
         if let Err(error) = handle.update(cx, |_, window, cx| {

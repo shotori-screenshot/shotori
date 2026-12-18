@@ -41,10 +41,18 @@ pub trait SurfaceBackend {
     type Options;
     type Key;
 
-    fn configure(&self, role: SurfaceRole<Self::Point>, options: &mut Self::Options);
+    fn configure(
+        &self,
+        role: SurfaceRole<Self::Point>,
+        options: &mut Self::Options,
+    ) -> anyhow::Result<()>;
     /// An empty list passes every pointer event through to the desktop.
-    fn restrict_input(&self, window: &Self::Window, regions: &[Self::Bounds]);
+    fn restrict_input(&self, window: &Self::Window, regions: &[Self::Bounds])
+    -> anyhow::Result<()>;
     fn preview(&self) -> Option<Producer<Self::Point, Self::Key>> {
+        None
+    }
+    fn tray_hint(&self) -> Option<&'static str> {
         None
     }
     fn custom_window_controls(&self) -> bool {

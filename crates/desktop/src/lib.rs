@@ -23,6 +23,7 @@ pub fn backend() -> &'static impl Platform<
 pub mod capture;
 pub mod display;
 pub mod effects;
+pub mod lifecycle;
 pub mod pin;
 pub mod preview;
 pub mod surface;

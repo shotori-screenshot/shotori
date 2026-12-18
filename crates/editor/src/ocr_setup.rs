@@ -1,7 +1,7 @@
 //! # First-run OCR setup UI: confirm dialog → progress bar → cancel/retry
 //!
 //! Shown inside the overlay when Ctrl+O is pressed and no models are cached.
-//! The download itself lives in [`services::ocr::spawn_download`]; this module
+//! The download itself lives in [`ocr_service::spawn_download`]; this module
 //! only owns UI state and rendering. The overlay polls the shared progress
 //! at ~80ms and transitions on completion.
 
@@ -12,7 +12,7 @@ use ui::labels::Label;
 use gpui_kit::base::Button;
 use gpui_kit::*;
 
-use services::ocr::DownloadProgress;
+use ocr_service::DownloadProgress;
 use ui::theme;
 
 gpui_kit::actions!([
@@ -84,7 +84,7 @@ impl OcrSetup {
         Self {
             stage: Stage::Confirm,
             snapshot,
-            progress: Arc::new(services::ocr::download_progress()),
+            progress: Arc::new(ocr_service::download_progress()),
         }
     }
 
@@ -164,7 +164,7 @@ fn card_body(setup: &OcrSetup, focus: &SetupFocus) -> impl IntoElement {
                 )),
                 text_line(&i18n::t!(
                     "ocr.setup.stored_at",
-                    dir = services::ocr::model_dir_display()
+                    dir = ocr_service::model_dir_display()
                 )),
             ],
             // Alert sheet button order: Cancel on the left, Primary action on the right
@@ -190,7 +190,7 @@ fn card_body(setup: &OcrSetup, focus: &SetupFocus) -> impl IntoElement {
             let bytes = p.bytes.load(Ordering::Relaxed);
             let total = p.total.load(Ordering::Relaxed);
             let idx = p.file_idx.load(Ordering::Relaxed);
-            let file = services::ocr::asset_name(idx);
+            let file = ocr_service::asset_name(idx);
             let pct = if total > 0 {
                 (bytes as f32 / total as f32).clamp(0., 1.)
             } else {
@@ -357,7 +357,7 @@ fn truncate(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::{OcrSetup, Snapshot, Stage};
-    use services::ocr::DownloadProgress;
+    use ocr_service::DownloadProgress;
     use std::sync::{Arc, atomic::Ordering};
 
     fn setup() -> OcrSetup {

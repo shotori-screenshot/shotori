@@ -25,7 +25,7 @@ const CUSTOM_CONFIG_FILE_NAME: &str = "shotori-custom-ocr.toml";
 
 #[derive(Default)]
 pub(super) struct OcrPageState {
-    pub(super) downloading: Option<(OcrModel, Arc<services::ocr::DownloadProgress>)>,
+    pub(super) downloading: Option<(OcrModel, Arc<ocr_service::DownloadProgress>)>,
     pub(super) download_error: Option<(OcrModel, String)>,
     pub(super) confirm_clear_cache: bool,
 }
@@ -52,12 +52,12 @@ impl SettingsWindow {
         }
         self.ocr_page.download_error = None;
         let upright = self.settings.ocr_assume_upright();
-        let progress = Arc::new(services::ocr::DownloadProgress::for_model(
+        let progress = Arc::new(ocr_service::DownloadProgress::for_model(
             model.id(),
             upright,
         ));
         self.ocr_page.downloading = Some((model, Arc::clone(&progress)));
-        services::ocr::spawn_download_for(model, upright, Arc::clone(&progress));
+        ocr_service::spawn_download_for(model, upright, Arc::clone(&progress));
         cx.notify();
 
         cx.spawn(async move |this, cx| {
@@ -118,7 +118,7 @@ impl SettingsWindow {
         let selected_model = self.settings.ocr_model();
         let upright = self.settings.ocr_assume_upright();
         let custom_raw = self.settings.ocr_custom_config().map(str::to_string);
-        let custom = services::ocr::custom_config_status(custom_raw.as_deref(), upright);
+        let custom = ocr_service::custom_config_status(custom_raw.as_deref(), upright);
         let custom_active = custom.is_some();
 
         let upright_switch = self.upright_switch(window, cx);
@@ -162,12 +162,12 @@ impl SettingsWindow {
                 ))
         });
 
-        let (cache_files, cache_bytes) = services::ocr::cache_stats();
+        let (cache_files, cache_bytes) = ocr_service::cache_stats();
         let cache_stats_str = if cache_files == 0 {
             format!(
                 "{} · {}",
                 i18n::t!("settings.advanced.cache_empty"),
-                services::ocr::model_dir_display()
+                ocr_service::model_dir_display()
             )
         } else {
             format!(
@@ -177,7 +177,7 @@ impl SettingsWindow {
                     size = super::layout::format_bytes(cache_bytes),
                     count = cache_files
                 ),
-                services::ocr::model_dir_display()
+                ocr_service::model_dir_display()
             )
         };
 
@@ -276,7 +276,7 @@ impl SettingsWindow {
         let mut grid = div().grid().grid_cols(columns).gap_3().w_full();
         for model in OcrModel::ALL {
             let selected = !disabled && model == selected_model;
-            let ready = services::ocr::set_ready(model, upright);
+            let ready = ocr_service::set_ready(model, upright);
             let active_dl = self
                 .ocr_page
                 .downloading
@@ -512,7 +512,7 @@ impl SettingsWindow {
                             .on_click(move |_, _, cx| {
                                 entity_confirm.update(cx, |this, cx| {
                                     this.ocr_page.confirm_clear_cache = false;
-                                    if let Err(e) = services::ocr::clear_model_cache() {
+                                    if let Err(e) = ocr_service::clear_model_cache() {
                                         this.error = Some(format!("{e:#}"));
                                     }
                                     cx.notify();
@@ -671,7 +671,7 @@ fn custom_actions(
                 "ocr-custom-new",
                 t("settings.ocr_page.custom.new"),
                 {
-                    move |_, _, cx| match services::ocr::template_config_toml(model) {
+                    move |_, _, cx| match ocr_service::template_config_toml(model) {
                         Ok(text) => run_file_dialog(entity.clone(), Some(text), cx),
                         Err(e) => notify_template_failed(e),
                     }
@@ -682,7 +682,7 @@ fn custom_actions(
 }
 
 fn notify_template_failed(e: anyhow::Error) {
-    services::notify::send(
+    notification::send(
         i18n::t!("settings.ocr_page.custom.template_failed_title").as_ref(),
         i18n::t!(
             "settings.ocr_page.custom.template_failed_body",
@@ -696,7 +696,7 @@ fn run_file_dialog(entity: Entity<SettingsWindow>, template: Option<String>, cx:
     let dir = dialog_start_dir();
     let (tx, rx) = async_channel::bounded(1);
     std::thread::spawn(move || {
-        use services::save_dialog::Picker;
+        use save_dialog::Picker;
         let outcome = match template {
             Some(text) => Picker::SaveTemplate
                 .choose(dir.as_deref(), CUSTOM_CONFIG_FILE_NAME)
@@ -729,9 +729,9 @@ fn open_dir_button(cx: &App) -> Button {
         cx,
         "ocr-cache-open",
         i18n::t!("settings.general.file.open").to_string(),
-        |_, _, _| match services::ocr::open_model_dir() {
+        |_, _, _| match ocr_service::open_model_dir() {
             Ok(dir) => open_external(dir.display().to_string()),
-            Err(e) => services::notify::send(
+            Err(e) => notification::send(
                 i18n::t!("settings.general.open_failed.title").as_ref(),
                 i18n::t!(
                     "settings.general.open_failed.body",
@@ -758,7 +758,7 @@ fn custom_config_path(
 ) -> Option<PathBuf> {
     match custom {
         Some(Ok(path)) => Some(path.clone()),
-        Some(Err(_)) => services::ocr::custom_config_from(raw),
+        Some(Err(_)) => ocr_service::custom_config_from(raw),
         None => None,
     }
 }

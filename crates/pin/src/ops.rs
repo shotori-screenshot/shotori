@@ -446,21 +446,21 @@ impl PinSurface {
                 .spawn(async move {
                     let (w, h, ref rgba) = *crop;
                     let png = model::export::encode_clipboard_png(w, h, rgba)?;
-                    services::clipboard::copy_image(w, h, rgba, &png)?;
+                    clipboard::copy_image(w, h, rgba, &png)?;
                     Ok::<(u32, u32, Vec<u8>), anyhow::Error>((w, h, png))
                 })
                 .await;
             match result {
                 Ok((w, h, png)) => {
                     println!("[shotori] copied pinned {w}x{h} to clipboard");
-                    services::notify::copied(&png);
+                    notification::copied(&png);
                     board.update(cx, |b, cx| {
                         b.show_hud(id, i18n::t!("pin.hud.copied").into_owned(), cx);
                     });
                 }
                 Err(e) => {
                     eprintln!("[shotori] pin copy failed: {e:#}");
-                    services::notify::send(
+                    notification::send(
                         i18n::t!("pin.notify.copy_failed.title").as_ref(),
                         i18n::t!("pin.notify.copy_failed.body").as_ref(),
                     );
@@ -491,7 +491,7 @@ impl PinSurface {
             return;
         };
         let board = self.board.clone();
-        let interactive = services::save_dialog::needs_picker();
+        let interactive = save_dialog::needs_picker();
         if interactive {
             // Suppress duplicate dialogs even where the board can stay visible.
             board.update(cx, |b, cx| {
@@ -504,10 +504,7 @@ impl PinSurface {
             .name("shotori-pin-save".into())
             .spawn(move || {
                 let (w, h, ref rgba) = *crop;
-                if tx
-                    .send_blocking(services::save_dialog::save_pin(w, h, rgba))
-                    .is_err()
-                {
+                if tx.send_blocking(save_dialog::save_pin(w, h, rgba)).is_err() {
                     eprintln!("[shotori] pin closed during save");
                 }
             })
@@ -545,12 +542,12 @@ impl PinSurface {
         let Some((id, crop)) = target else {
             return;
         };
-        if services::ocr::models_missing() {
-            services::notify::send(
+        if ocr_service::models_missing() {
+            notification::send(
                 i18n::t!("notify.ocr.failed.title").as_ref(),
                 i18n::t!("pin.notify.ocr_missing_models").as_ref(),
             );
-            services::launch_detached_args(&["settings", "ocr"]);
+            launcher::launch_detached_args(&["settings", "ocr"]);
             return;
         }
         self.board.update(cx, |b, cx| {
@@ -561,8 +558,8 @@ impl PinSurface {
             cx.background_executor()
                 .spawn(async move {
                     let (w, h, ref rgba) = *crop;
-                    let res = services::ocr::run_ocr(rgba, w, h);
-                    services::ocr::deliver_text(w, h, res);
+                    let res = ocr_service::run_ocr(rgba, w, h);
+                    ocr_service::deliver_text(w, h, res);
                 })
                 .await;
             board.update(cx, |b, cx| {
@@ -594,16 +591,16 @@ impl PinSurface {
                     let (w, h, ref rgba) = *crop;
                     let payloads = qr::scan_qr(rgba, w, h)?;
                     if payloads.is_empty() {
-                        services::notify::send(
+                        notification::send(
                             i18n::t!("notify.qr.empty.title").as_ref(),
                             i18n::t!("notify.qr.empty.body").as_ref(),
                         );
                         return Ok::<bool, anyhow::Error>(false);
                     }
                     let text = qr::join_payloads(&payloads);
-                    services::clipboard::copy_text(text.clone())?;
-                    let preview = services::notify::preview_snippet(&text);
-                    services::notify::qr_copied(&text, &preview);
+                    clipboard::copy_text(text.clone())?;
+                    let preview = notification::preview_snippet(&text);
+                    notification::qr_copied(&text, &preview);
                     Ok(true)
                 })
                 .await;
@@ -635,14 +632,14 @@ impl PinSurface {
             let payload = cx
                 .background_executor()
                 .spawn(async move {
-                    let clip = services::clipboard::read_clipboard()?;
+                    let clip = clipboard::read_clipboard()?;
                     match clip {
-                        services::clipboard::ClipboardData::Image { w, h, rgba } => {
+                        clipboard::ClipboardData::Image { w, h, rgba } => {
                             Ok::<(u32, u32, Vec<u8>, Option<String>), anyhow::Error>((
                                 w, h, rgba, None,
                             ))
                         }
-                        services::clipboard::ClipboardData::Text(text) => {
+                        clipboard::ClipboardData::Text(text) => {
                             let label = Some(text.lines().next().unwrap_or("").to_owned());
                             let (w, h, rgba) = annotation::text::render_text_card(
                                 &text,
@@ -679,7 +676,7 @@ impl PinSurface {
                 }
                 Err(e) => {
                     eprintln!("[shotori] paste pin failed: {e:#}");
-                    services::notify::send(
+                    notification::send(
                         i18n::t!("pin.notify.paste_failed.title").as_ref(),
                         i18n::t!("pin.notify.paste_failed.body").as_ref(),
                     );

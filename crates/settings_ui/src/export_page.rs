@@ -195,7 +195,7 @@ impl ExportPageState {
 fn pick_save_folder(entity: Entity<SettingsWindow>, start_dir: Option<PathBuf>, cx: &mut App) {
     let (tx, rx) = async_channel::bounded::<Option<PathBuf>>(1);
     std::thread::spawn(move || {
-        let chosen = services::save_dialog::Picker::Folder.choose(start_dir.as_deref(), "");
+        let chosen = save_dialog::Picker::Folder.choose(start_dir.as_deref(), "");
         drop(tx.send_blocking(chosen));
     });
     cx.spawn(async move |cx| {
@@ -307,7 +307,7 @@ impl SettingsWindow {
                 move |_, _, _| match (&resolved_open_str, &resolved_open_err) {
                     (Some(dir_str), _) => {
                         if let Err(err) = std::fs::create_dir_all(dir_str) {
-                            services::notify::send(
+                            notification::send(
                                 i18n::t!("settings.general.open_failed.title").as_ref(),
                                 i18n::t!(
                                     "settings.general.open_failed.body",
@@ -319,7 +319,7 @@ impl SettingsWindow {
                             open_external(dir_str.clone());
                         }
                     }
-                    (_, Some(err)) => services::notify::send(
+                    (_, Some(err)) => notification::send(
                         i18n::t!("settings.general.open_failed.title").as_ref(),
                         i18n::t!("settings.general.open_failed.body", error = err.as_str())
                             .as_ref(),

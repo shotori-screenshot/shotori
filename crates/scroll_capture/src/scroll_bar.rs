@@ -89,20 +89,13 @@ const PREVIEW_GUTTER: f32 = 4.;
 /// Width reserved inside the preview well for the global scrollbar rail.
 const RAIL_SLOT_W: f32 = 10.;
 
-/// Everything `launch` needs about the target output, in logical px
-/// plus its physical-to-logical ratio and global logical origin.
-pub struct ScrollChrome {
-    pub display_id: Option<DisplayId>,
-    pub output_origin: Point<Pixels>,
-    pub output_width: f32,
-    pub output_height: f32,
-    pub output_scale: f32,
-}
-
 /// Launch the scroll-capture chrome and start the engine. Must be called
 /// BEFORE the overlays unmap — closing every window would end the app
 /// loop with the capture half-started.
-pub fn launch(spec: ScrollSpec, chrome: ScrollChrome, cx: &mut App) -> anyhow::Result<()> {
+pub fn launch(spec: ScrollSpec, cx: &mut App) -> anyhow::Result<()> {
+    let (output, other_output) = desktop::display::scroll_outputs(cx, &spec.output)?;
+    let width = f32::from(output.bounds.size.width);
+    let height = f32::from(output.bounds.size.height);
     let options = SheetLimits {
         max_height: model::settings::current().scroll().max_length,
         ..SheetLimits::default()
@@ -115,8 +108,8 @@ pub fn launch(spec: ScrollSpec, chrome: ScrollChrome, cx: &mut App) -> anyhow::R
     // Where may chrome live? Nothing painted over the capture rect can
     // be excluded from wlr-screencopy's composite — plan first, open
     // windows second.
-    let other_output = desktop::display::other_output_than(cx, chrome.display_id);
-    let dock = plan_scroll_panel(rect_now, chrome.output_width, other_output.is_some());
+
+    let dock = plan_scroll_panel(rect_now, width, other_output.is_some());
     let chrome_free = dock == ScrollPanelDock::Hidden;
 
     // Opening the two surfaces can itself outlast the compositor grace
@@ -129,13 +122,11 @@ pub fn launch(spec: ScrollSpec, chrome: ScrollChrome, cx: &mut App) -> anyhow::R
     // being captured, not even for the frames before the panel maps.
     // Chrome-free sessions take the keyboard here (Exclusive + focus):
     // real wheel follows the pointer, so scrolling survives.
-    let frame_options = SurfaceRole::ScrollFrame { chrome_free }.window_options(
-        chrome.display_id,
-        size(px(chrome.output_width), px(chrome.output_height)),
-    );
+    let frame_options = SurfaceRole::ScrollFrame { chrome_free }
+        .window_options(output.display_id, size(px(width), px(height)))?;
     let pin_ctx = PinContext {
-        output_origin: chrome.output_origin,
-        output_scale: chrome.output_scale,
+        output_origin: output.bounds.origin,
+        output_scale: output.scale,
         rect: shared_rect.clone(),
     };
 
@@ -145,8 +136,8 @@ pub fn launch(spec: ScrollSpec, chrome: ScrollChrome, cx: &mut App) -> anyhow::R
             FrameView::new(
                 shared_rect.clone(),
                 rect_now,
-                chrome.output_width,
-                chrome.output_height,
+                width,
+                height,
                 dock,
                 frame_pin_ctx,
                 cx.focus_handle(),
@@ -161,6 +152,17 @@ pub fn launch(spec: ScrollSpec, chrome: ScrollChrome, cx: &mut App) -> anyhow::R
         view
     })?;
 
+    // Check pass-through while the editor still owns the selection.
+    if let Err(error) = frame
+        .update(cx, |_, window, _| {
+            desktop::surface::restrict_input(window, &[])
+        })
+        .and_then(|r| r)
+    {
+        exits::close_surface(frame.into(), cx);
+        return Err(error);
+    }
+
     // Chrome-free: no second window — the frame hosts the engine
     // lifecycle and the keyboard alone (strokes outside the region are
     // the only pixels; the notification carries the shortcuts).
@@ -172,7 +174,7 @@ pub fn launch(spec: ScrollSpec, chrome: ScrollChrome, cx: &mut App) -> anyhow::R
             return Err(error);
         }
         cx.defer(move |_| start());
-        services::notify::send(
+        notification::send(
             i18n::t!("scroll.notify.running.title").as_ref(),
             i18n::t!("scroll.notify.running.body").as_ref(),
         );
@@ -183,44 +185,41 @@ pub fn launch(spec: ScrollSpec, chrome: ScrollChrome, cx: &mut App) -> anyhow::R
     // when no side fits, on the OTHER output (display, logical height
     // and physical scale come from the desktop layout; the preview column
     // math needs that output's height and scale, not the capture one's).
-    let (panel_display, panel_out_h, panel_scale) = match dock {
-        ScrollPanelDock::OtherOutput => other_output
-            .map(|(id, bounds, scale)| (Some(id), f32::from(bounds.size.height), scale))
-            .unwrap_or((chrome.display_id, chrome.output_height, chrome.output_scale)),
-        _ => (chrome.display_id, chrome.output_height, chrome.output_scale),
+    let panel_output = match (dock, other_output) {
+        (ScrollPanelDock::OtherOutput, Some(other)) => other,
+        _ => output,
     };
-    let panel_w = scroll_panel_width(rect_now, chrome.output_width, dock);
+    let panel_display = panel_output.display_id;
+    let panel_out_h = f32::from(panel_output.bounds.size.height);
+    let panel_scale = panel_output.scale;
+    let panel_w = scroll_panel_width(rect_now, width, dock);
     // Tall enough to inspect a substantial window of captured content on
     // 1080p/1440p screens (~68% of output height), capped at 720px so 4K
     // users still get a cohesive floating HUD rather than a screen-tall slab.
     let panel_h = (panel_out_h * 0.68)
         .clamp(340., 720.)
         .min((panel_out_h - 2. * SCROLL_PANEL_MARGIN).max(160.));
-    let (panel_top, panel_left) = scroll_panel_margins(
-        rect_now,
-        chrome.output_width,
-        chrome.output_height,
-        panel_w,
-        panel_h,
-        dock,
-    );
+    let (panel_top, panel_left) =
+        scroll_panel_margins(rect_now, width, height, panel_w, panel_h, dock);
     let panel_options = SurfaceRole::ScrollPreview {
         origin: point(px(panel_left), px(panel_top)),
     }
     .window_options(panel_display, size(px(panel_w), px(panel_h)));
-    let panel = cx.open_window(panel_options, |window, cx| {
-        cx.new(|cx| {
-            PreviewPanel::new(
-                controls,
-                events,
-                panel_w,
-                panel_h,
-                panel_scale,
-                preview_geom,
-                pin_ctx,
-                window,
-                cx,
-            )
+    let panel = panel_options.and_then(|options| {
+        cx.open_window(options, |window, cx| {
+            cx.new(|cx| {
+                PreviewPanel::new(
+                    controls,
+                    events,
+                    panel_w,
+                    panel_h,
+                    panel_scale,
+                    preview_geom,
+                    pin_ctx,
+                    window,
+                    cx,
+                )
+            })
         })
     });
     // Keep the editor alive until every control is usable. A partially
@@ -255,3 +254,26 @@ pub fn launch(spec: ScrollSpec, chrome: ScrollChrome, cx: &mut App) -> anyhow::R
 mod exits;
 mod frame;
 mod panel;
+
+#[cfg(test)]
+mod tests {
+    #[gpui_kit::test]
+    fn unresolved_scroll_output_never_opens_a_window(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            let spec = crate::ScrollSpec {
+                output: "gone".into(),
+                rect: std::sync::Arc::new(std::sync::Mutex::new(crate::ScrollRect {
+                    x: 0,
+                    y: 0,
+                    width: 300,
+                    height: 200,
+                })),
+                axis: crate::ScrollAxis::Vertical,
+                preview: crate::PreviewGeometry::new(),
+                effects: Default::default(),
+            };
+            assert!(super::launch(spec, cx).is_err());
+            assert!(cx.windows().is_empty());
+        })
+    }
+}

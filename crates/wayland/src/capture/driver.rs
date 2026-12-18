@@ -21,6 +21,7 @@
 
 use super::{BackendError, Capture, DesktopBackend, EffectsConfig, OutputInfo, wayland};
 use crate::wayland_wait;
+use platform::capture::OutputIdentity;
 use uuid::Uuid;
 
 pub struct Wayland;
@@ -66,8 +67,10 @@ fn capture_all_outputs() -> anyhow::Result<Vec<Capture>> {
         };
         let rgba = pixels::rotate_rgba(rgba, w, h, o.transform);
         let (rw, rh) = pixels::rotated_size(w, h, o.transform);
+        let (output_name, identity) = output_name(o.name, idx);
         caps.push(Capture {
-            output_name: output_name(o.name, idx),
+            output_name,
+            identity,
             logical_pos: o.logical_pos,
             logical_size: o.logical_size,
             scale: o.scale,
@@ -168,8 +171,9 @@ fn probe_outputs() -> anyhow::Result<Vec<OutputInfo>> {
                     (physical_size.1 as f32 / s).round() as i32,
                 )
             });
-            let name = output_name(o.name, idx);
+            let (name, identity) = output_name(o.name, idx);
             OutputInfo {
+                identity,
                 name,
                 description: o.description,
                 make: o.make,
@@ -187,17 +191,24 @@ fn probe_outputs() -> anyhow::Result<Vec<OutputInfo>> {
 
 // Legacy compositors may omit connector names. Use the same temporary
 // identity in both paths without assuming it survives a hotplug.
-fn output_name(name: String, idx: usize) -> String {
+fn output_name(name: String, idx: usize) -> (String, OutputIdentity) {
     if name.is_empty() {
-        format!("output-{idx}")
+        (format!("output-{idx}"), OutputIdentity::SessionOnly)
     } else {
-        name
+        (name, OutputIdentity::Native)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_labels_do_not_impersonate_native_connectors() {
+        let (alias, identity) = output_name(String::new(), 0);
+        assert_eq!(identity, OutputIdentity::SessionOnly);
+        assert_eq!(output_name(alias, 1).1, OutputIdentity::Native);
+    }
 
     #[test]
     fn connector_identity_matches_gpui_dns_namespace() {

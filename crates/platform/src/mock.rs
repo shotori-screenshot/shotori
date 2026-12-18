@@ -19,6 +19,7 @@ impl DesktopBackend for MockPlatform {
     fn freeze(&self, _: &EffectsConfig) -> anyhow::Result<Vec<Capture>> {
         Ok(vec![Capture {
             output_name: "synthetic".into(),
+            identity: crate::capture::OutputIdentity::Native,
             width: 160,
             height: 120,
             rgba: vec![255; 160 * 120 * 4],
@@ -74,11 +75,17 @@ impl SurfaceBackend for MockPlatform {
     type Window = std::cell::RefCell<Vec<ScrollRect>>;
     type Options = Keyboard;
     type Key = String;
-    fn configure(&self, role: SurfaceRole<Self::Point>, options: &mut Keyboard) {
+    fn configure(
+        &self,
+        role: SurfaceRole<Self::Point>,
+        options: &mut Keyboard,
+    ) -> anyhow::Result<()> {
         *options = role.keyboard();
+        Ok(())
     }
-    fn restrict_input(&self, window: &Self::Window, regions: &[ScrollRect]) {
+    fn restrict_input(&self, window: &Self::Window, regions: &[ScrollRect]) -> anyhow::Result<()> {
         *window.borrow_mut() = regions.to_vec();
+        Ok(())
     }
 }
 impl PinBackend for MockPlatform {}
@@ -133,10 +140,12 @@ mod tests {
             height: 1,
         };
         let window = std::cell::RefCell::new(vec![rect]);
-        driver.restrict_input(&window, &[]);
+        driver.restrict_input(&window, &[]).unwrap();
         assert!(window.borrow().is_empty());
         let mut keyboard = Keyboard::None;
-        driver.configure(SurfaceRole::Overlay, &mut keyboard);
+        driver
+            .configure(SurfaceRole::Overlay, &mut keyboard)
+            .unwrap();
         assert_eq!(keyboard, Keyboard::Capture);
         assert!(matches!(
             driver

@@ -20,7 +20,7 @@ the clipboard for a pin goes the other way and can yield text or an image.
 
 ### When can the caller exit?
 
-`crates/services/src/clipboard.rs` selects a `ClipboardBackend` independently of the
+`crates/clipboard/src/lib.rs` selects a `ClipboardBackend` independently of the
 capture driver. A port may implement image writes, text writes and reads
 separately. Omitted operations return `BackendError::Unsupported`.
 Both image representations are borrowed for the call. A native owner
@@ -61,12 +61,12 @@ clipboard. Run `cargo test --workspace clipboard` for status, timeout and format
 
 `crates/model/src/export.rs` owns filename construction and hands pixels to `image_codec` for encoding. A direct save
 already has a destination. A portal save needs a normal interactive
-window, so `save_dialog.rs` removes exclusive layer surfaces first.
+window, so `desktop::lifecycle` removes exclusive layer surfaces first.
 Quitting the event loop alone can strand unflushed close requests.
 Leave time for the compositor to process the teardown. Cancellation has
 no output file to advertise.
 
-`notify.rs` delegates thumbnail generation and delivery to a child.
+`crates/notification/src/lib.rs` delegates thumbnail generation and delivery to a child.
 The child asks `NotificationBackend` to show the message. On Linux,
 `crates/wayland/src/notification.rs` returns whether the user activated
 the default action. Only then does the child open the target.
@@ -83,7 +83,7 @@ Separate configuration and image budgets prevent treating small text
 files like large pixel buffers. A packed image also needs a valid decoded
 size before allocation.
 
-`custom_action.rs` selects a file, stdin, OCR text or metadata as input
+`crates/custom_action/src/lib.rs` selects a file, stdin, OCR text or metadata as input
 to a configured shell command. Output policy determines whether the result
 becomes text, an image, a pin, a notification or structured instructions.
 Bound the captured pipes. A shell can fork a child that keeps the pipe

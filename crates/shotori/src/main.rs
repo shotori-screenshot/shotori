@@ -12,7 +12,7 @@ use cli::{Command, GuiArgs, ToolArg};
 use desktop::capture;
 use desktop::display;
 use editor::overlay::Overlay;
-use services::clipboard;
+
 use shotori::commands::TargetError;
 
 fn shape_kind_for_arg(tool: ToolArg) -> ShapeKind {
@@ -72,8 +72,8 @@ fn main() {
     }
 
     // Notification child: `shotori --notify <summary> <body>` (see notify.rs)
-    if first_arg().as_deref() == Some(std::ffi::OsStr::new(services::notify::NOTIFY_ARG)) {
-        std::process::exit(services::notify::notify_main());
+    if first_arg().as_deref() == Some(std::ffi::OsStr::new(notification::NOTIFY_ARG)) {
+        std::process::exit(notification::notify_main());
     }
 
     // Microbenchmarks: `shotori --bench [name]` (see bench.rs) — must run
@@ -230,7 +230,7 @@ fn main() {
     // Warm the shared OCR engine once per screenshot session.
     if let Err(err) = std::thread::Builder::new()
         .name("shotori-ocr-warmup".into())
-        .spawn(services::ocr::warmup)
+        .spawn(ocr_service::warmup)
     {
         eprintln!("[shotori] OCR warmup unavailable: {err}");
     }
@@ -286,6 +286,8 @@ fn main() {
     }
 
     // ② Overlays (one per screen)
+    let startup_failed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let failed = startup_failed.clone();
     gpui_kit::application()
         .with_assets(ui::toolbar::ToolbarSource)
         .run(move |cx| {
@@ -333,9 +335,9 @@ fn main() {
                 #[cfg(feature = "perf")]
                 let mut warm_reopen = None;
                 cx.update(|cx| {
-                    let layout = targets.iter().map(|(cap, id)| {
-                        (capture::DisplayGeometry::from(cap.as_ref()), *id)
-                    });
+                    let layout = targets
+                        .iter()
+                        .map(|(cap, id)| (capture::DisplayGeometry::from(cap.as_ref()), *id));
                     display::install_layout(cx, layout);
                     let session = cx.new(|_| {
                         model::session::ScreenshotSession::new(
@@ -362,15 +364,15 @@ fn main() {
                                 .spawn(async move {
                                     caps.iter()
                                         .filter(|cap| {
-                                            cap.width >= 3 && cap.height >= 3 && !cap.rgba.is_empty()
+                                            cap.width >= 3
+                                                && cap.height >= 3
+                                                && !cap.rgba.is_empty()
                                         })
                                         .map(|cap| {
                                             (
                                                 cap.output_name.clone(),
                                                 model::regiondetect::RegionDetector::analyze(
-                                                    &cap.rgba,
-                                                    cap.width,
-                                                    cap.height,
+                                                    &cap.rgba, cap.width, cap.height,
                                                 ),
                                             )
                                         })
@@ -393,13 +395,8 @@ fn main() {
                         .detach();
                         ::platform::boot_mark("region detection dispatched");
                     }
+                    let mut opened_any = false;
                     for (cap, did) in targets {
-                        if did.is_none() {
-                            eprintln!(
-                                "[shotori] warning: {} matched no display, placement left to the compositor",
-                                cap.output_name
-                            );
-                        }
                         // True logical size (fractional scale + transform)
                         // for the layer surface request; see window_options
                         let (lw, lh) = cap.logical_size_f32();
@@ -410,9 +407,8 @@ fn main() {
                         if perf_warm && warm_reopen.is_none() {
                             warm_reopen = Some((cap.clone(), did, session.clone(), logical));
                         }
-                        let opened = cx.open_window(
-                            Overlay::window_options(did, logical),
-                            |window, cx| {
+                        let opened = Overlay::window_options(did, logical).and_then(|options| {
+                            cx.open_window(options, |window, cx| {
                                 let overlay = cx.new(|cx| {
                                     Overlay::new(cap.clone(), session.clone(), window, cx)
                                 });
@@ -420,8 +416,8 @@ fn main() {
                                     preview.handoff(session.clone(), window, cx);
                                 }
                                 overlay
-                            },
-                        );
+                            })
+                        });
                         // One output's surface failing (compositor
                         // without layer-shell, geometry race) must not
                         // kill the whole screenshot: skip it and let
@@ -430,14 +426,21 @@ fn main() {
                             Ok(handle) => handle,
                             Err(error) => {
                                 eprintln!(
-                                    "[shotori] overlay window failed to open: {error:?}"
+                                    "[shotori] overlay window failed to open on {}: {error:?}",
+                                    cap.output_name
                                 );
                                 continue;
                             }
                         };
                         // Needed by the save flow to unmap every overlay
                         // before the file dialog takes over the screen
-                        services::save_dialog::register_overlay(handle.into());
+                        desktop::lifecycle::register_overlay(handle.into(), cx);
+                        opened_any = true;
+                    }
+                    if !opened_any {
+                        failed.set(true);
+                        cx.quit();
+                        return;
                     }
 
                     // Apply CLI pre-selection (`--full`, `--screen`, `--output`,
@@ -455,7 +458,7 @@ fn main() {
                         });
                     }
 
-                    ::platform::boot_mark("windows opened (layer-shell requested)");
+                    ::platform::boot_mark("overlay windows opened");
                 });
 
                 // perf warm-window suite: open a second overlay once the
@@ -468,12 +471,13 @@ fn main() {
                         .await;
                     cx.update(|cx| {
                         ::platform::boot_mark("warm reopen requested");
-                        match cx.open_window(
-                            Overlay::window_options(did, logical),
-                            |window, cx| cx.new(|cx| Overlay::new(cap, session, window, cx)),
-                        ) {
+                        match Overlay::window_options(did, logical).and_then(|options| {
+                            cx.open_window(options, |window, cx| {
+                                cx.new(|cx| Overlay::new(cap, session, window, cx))
+                            })
+                        }) {
                             Ok(handle) => {
-                                services::save_dialog::register_overlay(handle.into());
+                                desktop::lifecycle::register_overlay(handle.into(), cx);
                             }
                             Err(error) => {
                                 // perf-only path: a failed warm window is
@@ -487,11 +491,15 @@ fn main() {
             .detach();
         });
 
+    if startup_failed.get() {
+        std::process::exit(1);
+    }
+
     // ③ Save flow: Ctrl+S stashed a selection and quit the overlay — now
     // that the app loop (and the covering layer-shell surface) is gone, the
     // native save dialog can take over the screen. No-op on every other
     // exit path.
-    services::save_dialog::complete_pending();
+    save_dialog::complete_pending();
 
     // Startup-suite children report their peak RSS on the way out
     #[cfg(feature = "perf")]

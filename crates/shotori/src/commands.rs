@@ -198,7 +198,7 @@ pub fn run_full(args: &FullArgs) -> i32 {
         Err(e) => {
             eprintln!("[shotori] capture failed: {e:#}");
             if !args.no_notify {
-                services::notify::send(
+                notification::send(
                     i18n::t!("notify.capture_failed.title").as_ref(),
                     i18n::t!("notify.capture_failed.body").as_ref(),
                 );
@@ -242,11 +242,11 @@ pub fn run_full(args: &FullArgs) -> i32 {
     };
 
     if to_clipboard && let Some(png) = fast_png.as_deref() {
-        if let Err(e) = services::clipboard::copy_image(w, h, &rgba, png) {
+        if let Err(e) = clipboard::copy_image(w, h, &rgba, png) {
             eprintln!("[shotori] clipboard: {e:#}");
             ok = false;
         } else if !args.no_notify {
-            services::notify::copied(png);
+            notification::copied(png);
         }
     }
 
@@ -260,14 +260,14 @@ pub fn run_full(args: &FullArgs) -> i32 {
 
     if let Some(p) = file_dest {
         let file = if p.is_dir() {
-            p.join(services::save_dialog::suggested_name_for(w, h))
+            p.join(save_dialog::suggested_name_for(w, h))
         } else {
             p.to_path_buf()
         };
         match model::export::save_image(&file, w, h, &rgba) {
             Ok(()) => {
                 if !args.no_notify {
-                    services::notify::saved(&file);
+                    notification::saved(&file);
                 }
             }
             Err(e) => {
@@ -303,11 +303,11 @@ impl CliTextKind {
 
     fn notify_empty(self) {
         match self {
-            Self::Ocr => services::notify::send(
+            Self::Ocr => notification::send(
                 i18n::t!("notify.ocr.empty.title").as_ref(),
                 i18n::t!("notify.ocr.empty.body").as_ref(),
             ),
-            Self::Qr => services::notify::send(
+            Self::Qr => notification::send(
                 i18n::t!("notify.qr.empty.title").as_ref(),
                 i18n::t!("notify.qr.empty.body").as_ref(),
             ),
@@ -316,8 +316,8 @@ impl CliTextKind {
 
     fn notify_copied(self, text: &str, preview: &str) {
         match self {
-            Self::Ocr => services::notify::ocr_copied(text, preview),
-            Self::Qr => services::notify::qr_copied(text, preview),
+            Self::Ocr => notification::ocr_copied(text, preview),
+            Self::Qr => notification::qr_copied(text, preview),
         }
     }
 }
@@ -395,11 +395,11 @@ fn deliver_cli_text(
             if !no_notify {
                 kind.notify_empty();
             }
-        } else if let Err(e) = services::clipboard::copy_text(text.to_owned()) {
+        } else if let Err(e) = clipboard::copy_text(text.to_owned()) {
             eprintln!("[shotori] {} clipboard copy failed: {e:#}", kind.label());
             ok = false;
         } else if !no_notify {
-            let preview = services::notify::preview_snippet(text);
+            let preview = notification::preview_snippet(text);
             kind.notify_copied(text, &preview);
         }
     }
@@ -431,12 +431,12 @@ pub fn run_ocr(args: &OcrArgs) -> i32 {
         Err(code) => return code,
     };
 
-    if services::ocr::models_missing() {
+    if ocr_service::models_missing() {
         if !args.download {
             eprintln!(
                 "[shotori] OCR models are not downloaded yet (stored in {}).\n\
                  Pass `--download` to download them now, or open `shotori settings ocr`.",
-                services::ocr::model_dir_display()
+                ocr_service::model_dir_display()
             );
             return 1;
         }
@@ -446,9 +446,9 @@ pub fn run_ocr(args: &OcrArgs) -> i32 {
         }
     }
 
-    let text = match services::ocr::run_ocr(&rgba, w, h) {
+    let text = match ocr_service::run_ocr(&rgba, w, h) {
         Ok(t) => {
-            services::ocr::normalize_recognized_text(t, model::settings::current().ocr_join_lines())
+            ocr_service::normalize_recognized_text(t, model::settings::current().ocr_join_lines())
         }
         Err(e) => {
             eprintln!("[shotori] OCR failed: {e:#}");
@@ -497,8 +497,8 @@ pub fn run_qr(args: &QrArgs) -> i32 {
 }
 
 fn download_ocr_models_cli() -> anyhow::Result<()> {
-    let progress = Arc::new(services::ocr::download_progress());
-    services::ocr::spawn_download(progress.clone());
+    let progress = Arc::new(ocr_service::download_progress());
+    ocr_service::spawn_download(progress.clone());
     let mut last_idx = 0u8;
     while progress.is_running() {
         let idx = progress.file_idx.load(Ordering::Relaxed);
@@ -508,7 +508,7 @@ fn download_ocr_models_cli() -> anyhow::Result<()> {
                 "[shotori] downloading OCR model {}/{}: {}…",
                 idx,
                 progress.file_count,
-                services::ocr::asset_name(idx)
+                ocr_service::asset_name(idx)
             );
         }
         std::thread::sleep(Duration::from_millis(80));
@@ -676,9 +676,9 @@ fn build_pin_payload(args: &PinArgs) -> anyhow::Result<(pin::PinSpec, Vec<Displa
         let target_info = select_target_output_info(&infos, args.output.as_ref())?;
         let scale = target_info.effective_scale().max(1.0);
         let c = ui::theme::c();
-        let (w, h, rgba, label) = match services::clipboard::read_clipboard()? {
-            services::clipboard::ClipboardData::Image { w, h, rgba } => (w, h, rgba, None),
-            services::clipboard::ClipboardData::Text(text) => {
+        let (w, h, rgba, label) = match clipboard::read_clipboard()? {
+            clipboard::ClipboardData::Image { w, h, rgba } => (w, h, rgba, None),
+            clipboard::ClipboardData::Text(text) => {
                 let first_line = Some(text.lines().next().unwrap_or("").to_owned());
                 let (w, h, rgba) =
                     annotation::text::render_text_card(&text, scale, c.toolbar_bg, c.toolbar_text)?;
@@ -1019,6 +1019,7 @@ mod tests {
     #[test]
     fn image_pin_bounds_centers_at_native_dpi_and_caps_oversized_images() {
         let info = OutputInfo {
+            identity: ::platform::capture::OutputIdentity::Native,
             name: "DP-1".into(),
             description: "Dell U2723QE".into(),
             make: "Dell".into(),
@@ -1054,6 +1055,7 @@ mod tests {
     fn format_outputs_renders_table_and_json() {
         let outs = [
             OutputInfo {
+                identity: ::platform::capture::OutputIdentity::Native,
                 name: "DP-1".into(),
                 description: "Primary".into(),
                 make: "Dell".into(),
@@ -1066,6 +1068,7 @@ mod tests {
                 refresh_mhz: Some(144_000),
             },
             OutputInfo {
+                identity: ::platform::capture::OutputIdentity::Native,
                 name: "DP-2".into(),
                 description: String::new(),
                 make: String::new(),

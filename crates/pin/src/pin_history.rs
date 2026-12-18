@@ -152,7 +152,7 @@ impl PinHistoryWindow {
     }
 
     fn repin_entry(&self, id: &str) {
-        services::launch_detached_args(&["pin", "--restore-id", id]);
+        launcher::launch_detached_args(&["pin", "--restore-id", id]);
     }
 
     fn copy_entry(&self, id: String, cx: &mut Context<Self>) {
@@ -163,15 +163,15 @@ impl PinHistoryWindow {
                 .spawn(async move {
                     let (entry, rgba) = store.load_entry(&id)?;
                     let png = std::fs::read(store.png_path(&entry))?;
-                    services::clipboard::copy_image(entry.width, entry.height, &rgba, &png)?;
+                    clipboard::copy_image(entry.width, entry.height, &rgba, &png)?;
                     Ok::<Vec<u8>, anyhow::Error>(png)
                 })
                 .await;
             match res {
-                Ok(png) => services::notify::copied(&png),
+                Ok(png) => notification::copied(&png),
                 Err(e) => {
                     eprintln!("[shotori] history copy failed: {e:#}");
-                    services::notify::send(
+                    notification::send(
                         i18n::t!("pin.notify.copy_failed.title").as_ref(),
                         i18n::t!("pin.notify.copy_failed.body").as_ref(),
                     );
@@ -187,7 +187,7 @@ impl PinHistoryWindow {
             .name("shotori-hist-save".into())
             .spawn(move || match store.load_entry(&id) {
                 Ok((entry, rgba)) => {
-                    services::save_dialog::save_pin(entry.width, entry.height, &rgba);
+                    save_dialog::save_pin(entry.width, entry.height, &rgba);
                 }
                 Err(error) => eprintln!("[shotori] loading history entry failed: {error}"),
             })
@@ -370,7 +370,7 @@ impl Render for PinHistoryWindow {
                         i18n::t!("pin.history.pin_clipboard").to_string(),
                         false,
                         Box::new(|_, _, _| {
-                            services::launch_detached_args(&["pin", "--clipboard"]);
+                            launcher::launch_detached_args(&["pin", "--clipboard"]);
                         }),
                     ))
                     .child(top_btn(
@@ -389,7 +389,7 @@ impl Render for PinHistoryWindow {
                         false,
                         Box::new(|_, _, _| {
                             if let Ok(dir) = ensure_history_dir() {
-                                services::open_external(dir);
+                                launcher::open_external(dir);
                             }
                         }),
                     ))

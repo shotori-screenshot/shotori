@@ -461,7 +461,7 @@ impl PreviewPanel {
                 cx.notify();
                 let sibling = self.sibling.take();
                 if let Some((w, h, rgba)) = partial {
-                    services::notify::send(
+                    notification::send(
                         i18n::t!("scroll.notify.stopped_early.title").as_ref(),
                         i18n::t!(
                             "scroll.notify.stopped_early.partial",
@@ -472,10 +472,7 @@ impl PreviewPanel {
                     dispatch_exit(self.exit, (w, h, rgba), &self.pin_ctx, *window, sibling, cx);
                 } else {
                     eprintln!("[shotori] scroll failed: {reason}");
-                    services::notify::send(
-                        i18n::t!("scroll.notify.failed.title").as_ref(),
-                        &reason,
-                    );
+                    notification::send(i18n::t!("scroll.notify.failed.title").as_ref(), &reason);
                     self.close(window, cx);
                 }
             }

@@ -25,6 +25,7 @@
 //! the desktop's default text editor through `xdg-open`.
 
 use ::system::{DirectoryBackend, ProcessBackend, System};
+use i18n::_rust_i18n_try_translate;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -48,7 +49,7 @@ const TIMEOUT_ENV: &str = "SHOTORI_NOTIFY_TIMEOUT_SECS";
 
 /// Queue a plain notification and return immediately.
 pub fn send(summary: &str, body: &str) {
-    if !model::settings::current().notify().enabled {
+    if !settings::current().notify().enabled {
         return;
     }
     spawn_child(summary, body, None, None);
@@ -66,7 +67,7 @@ pub fn send_test(summary: &str, body: &str, timeout_secs: u8) {
 /// detached child from the same file (see `STDIN_IMAGE`). Cache failures
 /// must not turn a successful clipboard copy into an error.
 pub fn copied(png: &[u8]) {
-    let settings = model::settings::current();
+    let settings = settings::current();
     let cfg = settings.notify();
     if !cfg.enabled || !cfg.on_copy {
         return;
@@ -109,7 +110,7 @@ fn write_clipboard_image(dir: &std::path::Path, png: &[u8]) -> std::io::Result<P
 /// already on the clipboard — a cache failure only loses the click target,
 /// never the primary result.
 pub fn ocr_copied(text: &str, preview: &str) {
-    let settings = model::settings::current();
+    let settings = settings::current();
     let cfg = settings.notify();
     text_copied(
         cfg.enabled && cfg.on_ocr,
@@ -144,7 +145,7 @@ pub fn short_error_reason(error: &anyhow::Error) -> String {
 /// Decoded QR code text → clipboard notification: same click-to-open `.txt`
 /// contract as [`ocr_copied`], gated by `[notify].on_qr`.
 pub fn qr_copied(text: &str, preview: &str) {
-    let settings = model::settings::current();
+    let settings = settings::current();
     let cfg = settings.notify();
     text_copied(
         cfg.enabled && cfg.on_qr,
@@ -159,7 +160,7 @@ pub fn qr_copied(text: &str, preview: &str) {
 /// clicking the notification opens that URL via `xdg-open`; otherwise it
 /// caches the text as a `.txt` file just like OCR/QR notifications.
 pub fn custom_text_copied(action_name: &str, text: &str, open_url: Option<&str>) {
-    let settings = model::settings::current();
+    let settings = settings::current();
     let cfg = settings.notify();
     if !cfg.enabled {
         return;
@@ -180,7 +181,7 @@ pub fn custom_text_copied(action_name: &str, text: &str, open_url: Option<&str>)
 
 /// Custom action status/message notification with an optional clickable URL.
 pub fn custom_message(title: &str, body: &str, open_url: Option<&str>) {
-    if !model::settings::current().notify().enabled {
+    if !settings::current().notify().enabled {
         return;
     }
     spawn_child(title, body, None, open_url.map(std::path::Path::new));
@@ -220,7 +221,7 @@ fn write_text_cache(dir: &std::path::Path, prefix: &str, text: &str) -> std::io:
 /// The thumbnail renders in the child from the file the user just saved —
 /// the parent has nothing left to do (no pixels, no copy).
 pub fn saved(path: &std::path::Path) {
-    let settings = model::settings::current();
+    let settings = settings::current();
     let cfg = settings.notify();
     if !cfg.enabled || !cfg.on_save {
         return;
@@ -249,7 +250,7 @@ fn spawn_child(
         body,
         image,
         open_path,
-        model::settings::current().notify().timeout_secs,
+        settings::current().notify().timeout_secs,
     );
 }
 
@@ -279,7 +280,7 @@ fn spawn_child_with_timeout(
         // stderr inherited: real failures stay visible in the terminal
         .spawn()
     {
-        Ok(child) => crate::reap_child(child),
+        Ok(child) => platform::reap_child(child),
         Err(e) => eprintln!("[shotori] notify: spawn failed: {e:#}"),
     }
 }
@@ -454,7 +455,7 @@ pub fn cache_dir_display() -> Option<PathBuf> {
 pub fn open_cache_dir() -> anyhow::Result<PathBuf> {
     use anyhow::Context as _;
     let dir = cache_dir_raw().context("HOME environment variable is not set")?;
-    model::input::private_dir(&dir).with_context(|| format!("securing {}", dir.display()))?;
+    ::fs::private_dir(&dir).with_context(|| format!("securing {}", dir.display()))?;
     Ok(dir)
 }
 
@@ -514,8 +515,8 @@ pub fn clear_cache() -> usize {
 /// so the parent never pays for the decode + downscale + re-encode.
 fn render_preview(png_path: &std::path::Path) -> Option<PathBuf> {
     let source = std::fs::File::open(png_path).ok()?;
-    let bytes = model::input::read_limited(source, model::input::MAX_IMAGE_BYTES).ok()?;
-    let img = model::input::decode(&bytes).ok()?.into_rgba8();
+    let bytes = ::fs::read_limited(source, image_codec::MAX_IMAGE_BYTES).ok()?;
+    let img = image_codec::decode(&bytes).ok()?.into_rgba8();
     let thumb = image::imageops::thumbnail(&img, PREVIEW_MAX, PREVIEW_MAX);
     let dir = cache_dir()?;
     cleanup_old_previews(&dir);
@@ -614,7 +615,7 @@ mod tests {
     fn clipboard_cache_retains_full_png_and_uses_unique_paths() {
         let dir = tempfile::tempdir().unwrap();
         let rgba = [30, 90, 180, 255].repeat(640 * 360);
-        let png = model::export::encode_png(640, 360, &rgba).unwrap();
+        let png = image_codec::encode_png(640, 360, &rgba).unwrap();
         let first = super::write_clipboard_image(dir.path(), &png).unwrap();
         let second = super::write_clipboard_image(dir.path(), &png).unwrap();
         assert_ne!(first, second);

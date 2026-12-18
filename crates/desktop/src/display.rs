@@ -34,6 +34,7 @@ pub struct Output {
 
 // Replace the entire snapshot at startup. A second app in the same process
 // must never inherit stale IDs from a previous GPUI connection.
+#[derive(Clone, Default)]
 struct Layout(Vec<(String, Output)>);
 impl Global for Layout {}
 
@@ -59,37 +60,63 @@ pub fn install_layout(
     cx.set_global(Layout(outputs));
 }
 
+impl Layout {
+    // Revalidate the startup IDs before opening another window. An output
+    // may have disappeared or its ID may now belong to another monitor.
+    fn current(cx: &App) -> Self {
+        let mut layout = cx.try_global::<Self>().cloned().unwrap_or_default();
+        let displays = display_ids(cx);
+        for (name, output) in &mut layout.0 {
+            output.display_id = output.display_id.filter(|id| {
+                backend()
+                    .display_uuid(name)
+                    .and_then(|uuid| unique_display(&displays, uuid))
+                    == Some(*id)
+            });
+        }
+        layout
+    }
+
+    fn scroll_outputs(&self, name: &str) -> anyhow::Result<(Output, Option<Output>)> {
+        let mut targets = self.0.iter().filter(|(key, _)| key == name);
+        let Some((_, current)) = targets.next() else {
+            anyhow::bail!("unknown scroll output {name}")
+        };
+        anyhow::ensure!(
+            targets.next().is_none() && current.display_id.is_some(),
+            "no unique display for scroll output {name}"
+        );
+        let other = self
+            .0
+            .iter()
+            .map(|(_, output)| output)
+            .find(|o| o.display_id.is_some() && o.display_id != current.display_id);
+        Ok((current.clone(), other.cloned()))
+    }
+}
+
 pub fn outputs(cx: &App) -> Vec<Output> {
-    cx.try_global::<Layout>()
+    Layout::current(cx)
+        .0
         .into_iter()
-        .flat_map(|layout| layout.0.iter().map(|(_, o)| o.clone()))
+        .map(|(_, output)| output)
         .collect()
 }
 
-/// Mirrored outputs can share the same center. Always use capture identity.
-pub fn output_id(cx: &App, name: &str) -> Option<DisplayId> {
-    cx.try_global::<Layout>()?
-        .0
-        .iter()
-        .find(|(key, _)| key == name)?
-        .1
-        .display_id
+/// Resolve the frame and optional preview from one display snapshot.
+pub fn scroll_outputs(cx: &App, name: &str) -> anyhow::Result<(Output, Option<Output>)> {
+    Layout::current(cx).scroll_outputs(name)
 }
 
-pub fn other_output_than(
-    cx: &App,
-    display: Option<DisplayId>,
-) -> Option<(DisplayId, Bounds<Pixels>, f32)> {
-    let current = display?;
-    cx.try_global::<Layout>()?.0.iter().find_map(|(_, o)| {
-        let id = o.display_id?;
-        (id != current).then_some((id, o.bounds, o.scale))
-    })
+fn display_ids(cx: &App) -> Vec<(DisplayId, Option<Uuid>)> {
+    cx.displays()
+        .iter()
+        .map(|d| (d.id(), d.uuid().ok()))
+        .collect()
 }
 
 /// Wait until `cx.displays()` is usable and match each capture to its GPUI
-/// [`DisplayId`]. Outputs that time out (~1 s) get `None` — falling back to
-/// compositor placement so at least a window opens.
+/// [`DisplayId`]. An unresolved ID cannot host an interactive surface.
 pub async fn await_display_ids<C: DisplayTarget>(
     caps: Vec<C>,
     cx: &AsyncApp,
@@ -116,13 +143,8 @@ fn match_all<C: DisplayTarget>(
     targets: &mut [(C, Option<DisplayId>)],
     final_round: bool,
 ) -> bool {
-    let displays = cx.displays();
-    if displays.is_empty() {
-        return false;
-    }
-    let display_uuids: Vec<(DisplayId, Option<Uuid>)> =
-        displays.iter().map(|d| (d.id(), d.uuid().ok())).collect();
-    let diag = match_targets(backend(), &display_uuids, targets);
+    let displays = display_ids(cx);
+    let diag = match_targets(backend(), &displays, targets);
     if final_round {
         for d in &diag {
             eprintln!("[shotori] unmatched: {d}");
@@ -131,7 +153,13 @@ fn match_all<C: DisplayTarget>(
     targets.iter().all(|(_, d)| d.is_some())
 }
 
-/// Pure matching pass: pair each unmatched capture with an unclaimed display
+fn unique_display(displays: &[(DisplayId, Option<Uuid>)], expected: Uuid) -> Option<DisplayId> {
+    let mut matches = displays.iter().filter(|(_, uuid)| *uuid == Some(expected));
+    let first = matches.next()?.0;
+    matches.next().is_none().then_some(first)
+}
+
+/// Pure matching pass: pair each capture with an unclaimed display
 /// whose UUID matches [`DesktopBackend::display_uuid`]. Returns diagnostic messages for any
 /// captures still unmatched after this pass.
 fn match_targets<C: DisplayTarget>(
@@ -139,21 +167,23 @@ fn match_targets<C: DisplayTarget>(
     displays: &[(DisplayId, Option<Uuid>)],
     targets: &mut [(C, Option<DisplayId>)],
 ) -> Vec<String> {
-    let mut claimed: Vec<DisplayId> = targets.iter().filter_map(|(_, did)| *did).collect();
+    // A hotplug between polling rounds can invalidate an earlier match.
+    // Recompute from one snapshot so an ID cannot outlive its connector.
+    let mut claimed = Vec::new();
     let mut diag = Vec::new();
     for (cap, did) in targets.iter_mut() {
-        if did.is_some() {
+        *did = None;
+        let Some(name) = cap.native_name() else {
+            diag.push("session-only output has no native identity".into());
             continue;
-        }
-        let name = cap.output_name();
+        };
         let expected = backend.display_uuid(name);
         if let Some(expected) = expected
-            && let Some((id, _)) = displays
-                .iter()
-                .find(|(id, uuid)| *uuid == Some(expected) && !claimed.contains(id))
+            && let Some(id) = unique_display(displays, expected)
+            && !claimed.contains(&id)
         {
-            *did = Some(*id);
-            claimed.push(*id);
+            *did = Some(id);
+            claimed.push(id);
             continue;
         }
         diag.push(format!(
@@ -170,11 +200,9 @@ fn match_targets<C: DisplayTarget>(
 /// it returned `None` mid-session), so anything that must land on the
 /// triggering output resolves its display through this instead.
 pub fn display_for_capture(cap: &Capture, cx: &App) -> Option<DisplayId> {
-    let expected = backend().display_uuid(&cap.output_name)?;
-    cx.displays()
-        .into_iter()
-        .find(|d| d.uuid().ok() == Some(expected))
-        .map(|d| d.id())
+    let expected = backend().display_uuid(cap.native_name()?)?;
+    let displays = display_ids(cx);
+    unique_display(&displays, expected)
 }
 
 // tests deliberately avoids `use super::*`: the parent module's
@@ -210,10 +238,13 @@ mod tests {
                 )
             });
             super::install_layout(cx, targets);
-            assert_eq!(super::output_id(cx, "b"), Some(DisplayId::new(2)));
-            assert!(super::other_output_than(cx, None).is_none());
+            let layout = cx.global::<super::Layout>();
+            let (current, other) = layout.scroll_outputs("b").unwrap();
+            assert_eq!(current.display_id, Some(DisplayId::new(2)));
+            assert_eq!(other.unwrap().display_id, Some(DisplayId::new(1)));
+            assert!(layout.scroll_outputs("missing").is_err());
             super::install_layout(cx, []);
-            assert!(super::output_id(cx, "b").is_none());
+            assert!(super::scroll_outputs(cx, "b").is_err());
         })
     }
 
@@ -273,6 +304,15 @@ mod tests {
     }
 
     #[test]
+    fn session_label_never_matches_even_if_a_display_has_the_same_name() {
+        let mut cap = named_cap(PRIMARY, (0, 0), 1.);
+        cap.identity = platform::capture::OutputIdentity::SessionOnly;
+        let mut targets = [(crate::capture::DisplayGeometry::from(&cap), None)];
+        match_targets(&DRIVER, &[display(10, PRIMARY)], &mut targets);
+        assert!(targets[0].1.is_none());
+    }
+
+    #[test]
     fn missing_display_uuid_stays_unmatched_without_guessing() {
         // Compositor without wl_output v4 leaves display.uuid() = Err -> None.
         // We must not guess or randomly assign another monitor's DisplayId.
@@ -286,6 +326,19 @@ mod tests {
         assert_eq!(targets[0].1, None);
         assert_eq!(targets[1].1, None);
         assert_eq!(diag.len(), 2);
+    }
+
+    #[test]
+    fn hotplug_and_duplicate_ids_cannot_leave_a_stale_match() {
+        let mut targets = [(named_cap(PRIMARY, (0, 0), 1.), Some(DisplayId::new(10)))];
+        match_targets(&DRIVER, &[display(10, RIGHT)], &mut targets);
+        assert!(targets[0].1.is_none());
+        match_targets(
+            &DRIVER,
+            &[display(11, PRIMARY), display(12, PRIMARY)],
+            &mut targets,
+        );
+        assert!(targets[0].1.is_none());
     }
 
     #[test]

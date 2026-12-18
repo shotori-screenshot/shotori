@@ -49,10 +49,10 @@ pub fn run() {
     application().with_quit_mode(QuitMode::Explicit).run(|cx| {
         if let Err(e) = setup(cx) {
             eprintln!("[shotori] tray unavailable: {e:#}");
-            eprintln!(
-                "[shotori] hint: Linux needs a StatusNotifierItem host \
-                     (waybar, KDE plasma, a GNOME appindicator extension)"
-            );
+            use ::platform::driver::SurfaceBackend;
+            if let Some(hint) = desktop::backend().tray_hint() {
+                eprintln!("[shotori] hint: {hint}");
+            }
             cx.quit();
         }
     });
@@ -96,9 +96,9 @@ fn setup(cx: &mut App) -> gpui_tray::Result<()> {
 }
 
 /// Re-exec ourselves with a subcommand, detached — shared with the
-/// overlay's settings handoff (see [`services::launch_detached`]).
+/// overlay's settings handoff (see [`launcher::launch_detached`]).
 fn launch(subcommand: &str) {
-    services::launch_detached(subcommand);
+    launcher::launch_detached(subcommand);
 }
 
 fn take_screenshot(_: &TakeScreenshot, _: &mut App) {
@@ -106,19 +106,19 @@ fn take_screenshot(_: &TakeScreenshot, _: &mut App) {
 }
 
 fn pin_from_clipboard(_: &PinFromClipboard, _: &mut App) {
-    services::launch_detached_args(&["pin", "--clipboard"]);
+    launcher::launch_detached_args(&["pin", "--clipboard"]);
 }
 
 fn restore_last_pin(_: &RestoreLastPin, _: &mut App) {
-    services::launch_detached_args(&["pin", "--restore"]);
+    launcher::launch_detached_args(&["pin", "--restore"]);
 }
 
 fn open_pin_history(_: &OpenPinHistoryTray, _: &mut App) {
-    services::launch_detached_args(&["pin", "--history"]);
+    launcher::launch_detached_args(&["pin", "--history"]);
 }
 
 fn unlock_pins(_: &UnlockClickThroughPins, _: &mut App) {
-    services::launch_detached_args(&["pin", "--unlock"]);
+    launcher::launch_detached_args(&["pin", "--unlock"]);
 }
 
 fn open_settings(_: &OpenSettings, _: &mut App) {
@@ -130,7 +130,7 @@ fn quit_tray(_: &QuitTray, cx: &mut App) {
     if let Err(e) = tray.close(cx) {
         eprintln!("[shotori] tray: close failed: {e}");
     }
-    services::save_dialog::quit_after_flush(cx);
+    desktop::lifecycle::quit_after_flush(cx);
 }
 
 /// Decode the checked-in raster asset; tray hosts scale its RGBA pixels to

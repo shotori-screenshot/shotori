@@ -1,7 +1,7 @@
 # Platform Capture, Window Snapping & Desktop Exits
 
-Read before modifying `crates/platform/`, `crates/wayland/`, `crates/desktop/src/`, `crates/services/src/clipboard.rs`,
-`crates/services/src/save_dialog.rs`, `crates/ocr/src/lib.rs`, `crates/qr/src/lib.rs`, `crates/services/src/notify.rs`, or
+Read before modifying `crates/platform/`, `crates/wayland/`, `crates/desktop/src/`, `crates/clipboard/src/lib.rs`,
+`crates/save_dialog/src/lib.rs`, `crates/ocr/src/lib.rs`, `crates/qr/src/lib.rs`, `crates/notification/src/lib.rs`, or
 `crates/tray/src/lib.rs`.
 
 ## 1. Screen Capture & Pixel Normalization (`crates/wayland/src/capture/`)
@@ -13,7 +13,9 @@ The reference binding is `crates/wayland/src/driver.rs`. Native paths
 below are relative to `crates/wayland/src/` unless qualified.
 
 - `SurfaceBackend::configure` receives the role and mutable GPUI options.
-  Keep the display ID, focus policy and logical bounds coherent.
+  Keep the display ID, focus policy and logical bounds coherent. Return
+  setup errors before opening the window. Validate empty input regions
+  during pin and scroll startup so failed handoffs keep the editor alive.
   `restrict_input` uses window-local logical rectangles. Empty means
   click-through. The driver also owns pin occlusion during file picking,
   custom window controls and teardown delay.
@@ -33,8 +35,10 @@ below are relative to `crates/wayland/src/` unless qualified.
   name for discovery and capture of a connected display. `display_uuid`
   maps it into GPUI's identity space or returns `None` when unknown.
   Wayland hashes the connector name with UUID v5 DNS. Fallback names
-  for unnamed outputs are temporary. Unmatched displays remain unassigned
-  by the matcher, and the GUI warns before compositor placement.
+  for unnamed outputs carry `OutputIdentity::SessionOnly`. They can label
+  a one-shot frame but cannot match an independent display connection.
+  Never place an interactive surface without a matched display. Verify
+  the ID again before opening a pin board or scroll frame.
 - Use signed global logical origins, positive logical sizes in displayed
   orientation, and physical dimensions after applying rotation/reflection.
   Supply tightly packed top-down RGBA8, with no native stride or pending
@@ -156,7 +160,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
 
 ## 4. Selection Exits & Resident Helpers
 
-### Clipboard (`crates/services/src/clipboard.rs`)
+### Clipboard (`crates/clipboard/src/lib.rs`)
 
 - Select a `ClipboardBackend` independently from screenshot capture.
   Implement only supported operations. Never retain borrowed image data
@@ -189,11 +193,11 @@ startup budget starts at dispatch, including time spent freezing outputs.
 - Error reporting distinguishes missing `WAYLAND_DISPLAY` from a
   compositor lacking `zwlr_data_control_manager_v1`.
 
-### Save Flow (`crates/services/src/save_dialog.rs` & `crates/model/src/export.rs`)
+### Save Flow (`crates/save_dialog/src/lib.rs` & `crates/model/src/export.rs`)
 
 - **Portal dialog path** (`auto_save = false`):
   1. Overlay crops RGBA8 pixels into `save_dialog::stash` (`PENDING`).
-  2. `close_overlays(window, cx)` removes the active window via
+  2. `desktop::lifecycle::close_overlays(window, cx)` removes the active window via
      `window.remove_window()` (because `handle.update()` on the active
      window is a GPUI no-op) and removes sibling overlays via handles.
      Failed updates retry after dispatch if the registered window still exists.
@@ -202,7 +206,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
      after the loop returns. The child runs rfd (portal or zenity) and
      returns only a path. The parent encodes PNG/JPEG/WebP, notifies
      and optionally copies the result.
-- Screenshots, pins, history and settings share `crates/services/src/save_dialog/picker.rs`.
+- Screenshots, pins, history and settings share `crates/save_dialog/src/picker.rs`.
   The parent stops the picker process group after 120 s and discards
   any late reply. Pin boards restore visibility on every completion,
   including cancellation and worker startup failure. Path bytes travel
@@ -257,7 +261,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
   3. Retries on **inverted luma** (`255 - y`) when the normal pass finds
      nothing, because `rqrr` only binarizes dark-on-light modules.
 
-### Desktop Notifications (`crates/services/src/notify.rs`)
+### Desktop Notifications (`crates/notification/src/lib.rs`)
 
 The service selects localized labels and opens the target on activation.
 `crates/wayland/src/notification.rs` implements `NotificationBackend`

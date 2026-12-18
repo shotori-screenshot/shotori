@@ -49,10 +49,13 @@ display IDs because it knows when the event loop is running.
 | Empty batch or duplicate keys | Reject before constructing a session | `backend_checks_layout_and_frame_storage_before_editing` |
 | Two monitors at 1× and 2× | Preserve one global logical selection | Decode the [80 by 40 PNG](export.md) |
 
-A missing display ID and a missing frame are different failures. The
-existing GUI can delegate placement for an unmatched ID. A future port
-must decide whether showing a captured frame on a different monitor is
-acceptable before adopting that fallback.
+An interactive surface requires a unique display ID. Revalidate the
+startup layout before opening pins or scroll controls. A session-only
+label cannot address a native output on another connection. Only the
+non-interactive progress indicator permits automatic placement.
+
+Run `cargo test -p scroll_capture unresolved_scroll_output` to check
+that a missing target stops startup before any control window opens.
 
 ## Trade-offs and migration
 

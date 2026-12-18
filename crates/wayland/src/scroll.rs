@@ -49,11 +49,17 @@ pub fn open(spec: &RegionRequest) -> Result<impl FrameSource + use<>, StartupErr
         .ok_or(BackendError::Unsupported("zwlr_screencopy_manager_v1"))
         .context("starting region capture")?;
 
-    let idx = state
+    let mut matches = state
         .outputs
         .iter()
-        .position(|o| o.name == spec.output)
+        .enumerate()
+        .filter(|(_, o)| !o.name.is_empty() && o.name == spec.output);
+    let (idx, _) = matches
+        .next()
         .ok_or_else(|| anyhow!("output {} not found", spec.output))?;
+    if matches.next().is_some() {
+        return Err(anyhow!("ambiguous output {}", spec.output).into());
+    }
     let target = state.outputs[idx].clone();
     // 90°-family rotations swap the output's axes — the logical region
     // math and the row-based sheet both break there. Flips are fine:

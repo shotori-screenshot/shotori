@@ -17,7 +17,9 @@ suite with `cargo test --workspace`.
 | `system`, `linux`, `fs` | OS selection, Linux services, bounded file I/O and private storage |
 | `pixels`, `image_codec`, `region_detect`, `stitch`, `qr`, `ocr` | Independently testable image and recognition engines without GPUI |
 | `actions`, `annotation`, `settings`, `i18n`, `theme` | Shortcuts, canvas tools and rasterization, settings codec, translated labels and palettes |
-| `model`, `services` | Session and placement logic, export, process handoffs, clipboard, notifications and OCR delivery |
+| `model` | Session, placement, export and pin history |
+| `clipboard`, `notification`, `launcher` | Clipboard policy, notification delivery, child launches and external links |
+| `save_dialog`, `ocr_service`, `custom_action` | Save handoff, configured OCR and command execution |
 | `ui` | Shared widgets, HUD, text editing, toolbar assets and component palette |
 | `editor`, `pin`, `scroll_capture`, `settings_ui`, `tray` | Overlay and specialized windows, each owning its lifecycle |
 | `vptr`, `scrollprobe` | Developer-only input and capture probes |
@@ -26,11 +28,12 @@ Selected dependency paths follow. Arrows point to imported packages.
 
 ```text
 shotori → editor → scroll_capture → pin → ui → model → platform → pixels
-                 → services → desktop → wayland → platform
-                            → ocr → image_codec
+                 → custom_action → ocr_service → ocr → fs
+                 → save_dialog → clipboard → desktop → wayland → platform
+                               → notification → desktop
 shotori → settings_ui → ui → theme → settings → actions, annotation, i18n
 settings → fs → system → linux → platform
-shotori → tray → services
+shotori → tray → launcher → notification
 model → region_detect, stitch, image_codec
 scrollprobe → wayland, platform
 ```
@@ -40,6 +43,10 @@ The model takes normalized frames and snap rectangles from `platform`.
 `scroll_capture` prepares its UI channels before opening controls, defers
 the worker until overlay teardown and feeds the sampled regions to `stitch`.
 The shared UI never imports the editor or the settings window.
+Import each exit directly. Keep window registration and deferred quit in
+`desktop::lifecycle`, shared by the tray, scroll controls and editor.
+`save_dialog` owns pending pixels and picker policy. `ocr_service`
+combines settings and delivery with the standalone `ocr` engine.
 Keep clap types in `cli` and `shotori`. Translate tool and settings page
 arguments to `ShapeKind` and `Section` at startup. Only the executable
 handles theme printing and process exit.
@@ -99,7 +106,7 @@ the remaining native integrations and regression tests. Use the
 - Keep native discovery in the driver. A session can be tested with
   `platform` test fixtures without selecting a desktop backend.
 - The OCR engine takes a model id, orientation policy and optional
-  config path. Settings lookup and result delivery belong in `services::ocr`.
+  config path. Settings lookup and result delivery belong in `ocr_service`.
 
 ## 2. Multi-Process Execution Model
 

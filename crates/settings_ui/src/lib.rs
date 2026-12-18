@@ -187,7 +187,7 @@ pub fn run(initial_page: Option<Section>) {
                     // from a detached task — the process has nothing left
                     // to show.
                     eprintln!("shotori settings: failed to open the settings window: {err}");
-                    services::notify::send("Shotori", i18n::t!("settings.open_failed").as_ref());
+                    notification::send("Shotori", i18n::t!("settings.open_failed").as_ref());
                 }
             })
             .detach();
@@ -753,7 +753,7 @@ fn help_tooltip(key: &'static str, cx: &App) -> Stateful<Div> {
         .child(Icon::new(IconName::CircleQuestionMark).size_3p5())
 }
 
-use services::open_external;
+use launcher::open_external;
 
 /// Decode an embedded PNG into a RenderImage via the img() BGRA path.
 fn png_render_image(bytes: &'static [u8]) -> std::sync::Arc<RenderImage> {

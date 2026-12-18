@@ -1,29 +1,12 @@
-//! # Save flow: system "Save as" dialog (xdg-desktop-portal)
-//!
-//! Ctrl+S hands the selection to the desktop's native file picker instead of
-//! writing to a fixed path. Order matters: the overlay is a layer-shell
-//! surface on the Overlay layer with exclusive keyboard — a portal dialog is
-//! a regular window and would be covered by it. So the overlay quits first,
-//! then the main thread (after the app loop exits — we deliberately do not
-//! rely on gpui keeping the process alive with zero windows) launches
-//! a path-only picker child, writes the image and fires the notification.
-//!
-//! Handoff overlay → main thread: a static `Mutex<Option<PendingSave>>`. The
-//! overlay action crops, stashes RGBA pixels and calls `cx.quit()`;
-//! `complete_pending()` (invoked from `main` after the run loop returns)
-//! takes them.
-//!
-//! Backends: rfd's `xdg-portal` feature talks to
-//! `org.freedesktop.portal.FileChooser` over D-Bus (no GTK link
-//! time); if the portal is unreachable it falls back to zenity. Cancel (or
-//! every backend failing) yields `None` → the save is abandoned silently.
+//! Stash cropped pixels until the editor exits, then ask the selected
+//! system backend for a path on the main thread. Only the parent encodes
+//! and writes the image. A late reply cannot commit an abandoned save.
 
+use i18n::_rust_i18n_try_translate;
 mod picker;
 pub use picker::Picker;
 
 use std::path::PathBuf;
-
-use gpui_kit::{AnyWindowHandle, App, Window};
 
 use model::export;
 
@@ -52,83 +35,6 @@ fn take_pending() -> Option<PendingSave> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .take()
-}
-
-// ── Overlay teardown ─────────────────────────────────────────────────
-// The save dialog is a regular window; the overlays are layer-shell
-// surfaces on the Overlay layer with exclusive keyboard — until unmapped
-// they would sit on top of the dialog and starve it of input. Gotchas
-// (both measured):
-// 1. `handle.update()` on the window whose action handler is currently
-//    running is a no-op — the current window removes itself through its
-//    own `window` reference.
-// 2. The compositor only learns of the destructions when the run loop
-//    flushes the connection, so the caller delays `cx.quit()` by ~150ms
-//    (see save_selection) instead of quitting the moment the last window
-//    closes.
-
-static OVERLAYS: std::sync::OnceLock<std::sync::Mutex<Vec<AnyWindowHandle>>> =
-    std::sync::OnceLock::new();
-
-/// Remember an overlay window (main registers one per screen).
-pub fn register_overlay(handle: AnyWindowHandle) {
-    OVERLAYS
-        .get_or_init(|| std::sync::Mutex::new(Vec::new()))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .push(handle);
-}
-
-/// Unmap every overlay window (idempotent). The caller passes its own
-/// `window` — the current window removes itself directly.
-pub fn close_overlays(window: &mut Window, cx: &mut App) {
-    let current = window.window_handle();
-    window.remove_window();
-    let handles = OVERLAYS
-        .get()
-        .map(|h| std::mem::take(&mut *h.lock().unwrap_or_else(|poisoned| poisoned.into_inner())))
-        .unwrap_or_default();
-    for handle in handles {
-        if handle == current {
-            continue;
-        }
-        if let Err(error) = handle.update(cx, |_, w, _| w.remove_window()) {
-            // A nested action can temporarily take another window out of
-            // GPUI's map. Retry after dispatch, only for registered overlays.
-            eprintln!("[shotori] overlay close deferred: {error}");
-            cx.defer(move |cx| {
-                if cx.windows().contains(&handle)
-                    && let Err(error) = handle.update(cx, |_, w, _| w.remove_window())
-                {
-                    eprintln!("[shotori] overlay close retry failed: {error}");
-                    register_overlay(handle);
-                }
-            });
-        }
-    }
-}
-
-/// Unmap every overlay and quit once the destroys are flushed — the
-/// shared teardown of every flow that hands off to something outside the
-/// app loop (the portal save dialog, background OCR). Quitting the moment
-/// the last window closes leaves frozen frames mapped on screen: the
-/// compositor only learns of the surface destructions when the run loop
-/// flushes the connection (measured), so quit waits ~150ms.
-pub fn quit_after_close(window: &mut Window, cx: &mut App) {
-    cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
-    close_overlays(window, cx);
-    quit_after_flush(cx);
-}
-
-pub fn quit_after_flush(cx: &mut App) {
-    use platform::driver::SurfaceBackend;
-    cx.spawn(async move |cx| {
-        cx.background_executor()
-            .timer(desktop::backend().close_delay())
-            .await;
-        cx.update(|cx| cx.quit());
-    })
-    .detach();
 }
 
 /// Where the dialog starts: last chosen folder when `remember_last_dir` is
@@ -226,7 +132,7 @@ pub fn save_direct_and_notify(w: u32, h: u32, rgba: &[u8]) -> bool {
         Ok(p) => p,
         Err(e) => {
             eprintln!("[shotori] direct save failed: {e:#}");
-            crate::notify::send(
+            notification::send(
                 i18n::t!("save.failed.title").as_ref(),
                 i18n::t!("save.failed.body").as_ref(),
             );
@@ -235,7 +141,7 @@ pub fn save_direct_and_notify(w: u32, h: u32, rgba: &[u8]) -> bool {
     };
     println!("[shotori] saved {w}x{h} → {}", path.display());
     maybe_copy_on_save(w, h, rgba);
-    crate::notify::saved(&path);
+    notification::saved(&path);
     true
 }
 
@@ -244,7 +150,7 @@ fn maybe_copy_on_save(w: u32, h: u32, rgba: &[u8]) {
         return;
     }
     match export::encode_clipboard_png(w, h, rgba)
-        .and_then(|png| crate::clipboard::copy_image(w, h, rgba, &png))
+        .and_then(|png| clipboard::copy_image(w, h, rgba, &png))
     {
         Ok(()) => println!("[shotori] also copied {w}x{h} to clipboard (copy_on_save)"),
         Err(e) => eprintln!("[shotori] copy_on_save failed: {e:#}"),
@@ -254,7 +160,7 @@ fn maybe_copy_on_save(w: u32, h: u32, rgba: &[u8]) {
 fn write_and_notify(path: &std::path::Path, w: u32, h: u32, rgba: &[u8], copy: bool) -> bool {
     if let Err(e) = export::save_image(path, w, h, rgba) {
         eprintln!("[shotori] save failed: {e:#}");
-        crate::notify::send(
+        notification::send(
             i18n::t!("save.failed.title").as_ref(),
             i18n::t!("save.failed.body").as_ref(),
         );
@@ -267,6 +173,6 @@ fn write_and_notify(path: &std::path::Path, w: u32, h: u32, rgba: &[u8], copy: b
     // The path is the thing users actually need — stdout is lost when
     // launched from a keybinding, so the notification is the feedback.
     // The thumbnail renders inside the notify child from this very file
-    crate::notify::saved(path);
+    notification::saved(path);
     true
 }

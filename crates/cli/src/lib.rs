@@ -9,7 +9,7 @@
 //!   focused screen / output / window / region; clipboard, file, or stdout)
 //! - `ocr`: on-device text recognition from a screen capture or image file
 //! - `pin`: float an image file or screen capture as an always-on-top pin
-//! - `outputs`: inspect connected Wayland outputs and their geometry
+//! - `outputs`: inspect connected displays and their geometry
 //! - `tray`: resident StatusNotifierItem tray launcher
 //! - `settings`: regular toplevel settings window (optionally on a page)
 //!
@@ -28,7 +28,7 @@ use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 #[command(
     name = "shotori",
     version,
-    about = "Screenshot tool — Wayland-first",
+    about = "Screenshot and annotation tool",
     disable_help_subcommand = true
 )]
 pub struct Cli {
@@ -67,7 +67,7 @@ pub enum Command {
     /// Float an image file or screen capture as an always-on-top desktop pin
     Pin(PinArgs),
 
-    /// List connected Wayland outputs and their geometry
+    /// List connected displays and their geometry
     Outputs(OutputsArgs),
 
     /// Stay resident as a tray icon; activating it starts a screenshot
@@ -429,7 +429,7 @@ pub struct PinArgs {
     #[arg(value_name = "IMAGE")]
     pub image: Option<PathBuf>,
 
-    /// Pin image or plain text currently in the Wayland clipboard
+    /// Pin image or plain text currently in the system clipboard
     #[arg(short, long, conflicts_with_all = ["image", "full", "screen", "region", "window"])]
     pub clipboard: bool,
 

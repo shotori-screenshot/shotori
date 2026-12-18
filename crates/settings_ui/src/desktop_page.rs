@@ -504,7 +504,7 @@ impl SettingsWindow {
                 "notify-send-test",
                 i18n::t!("settings.notify.test_btn").to_string(),
                 move |_, _, _| {
-                    services::notify::send_test(
+                    notification::send_test(
                         i18n::t!("settings.notify.test_title").as_ref(),
                         i18n::t!("settings.notify.test_body", secs = secs).as_ref(),
                         secs,
@@ -552,7 +552,7 @@ impl SettingsWindow {
             "pin-open-history",
             i18n::t!("settings.pin.open_history_btn").to_string(),
             |_, _, _| {
-                services::launch_detached_args(&["pin", "--history"]);
+                launcher::launch_detached_args(&["pin", "--history"]);
             },
         )
         .into_any_element();

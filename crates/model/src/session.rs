@@ -334,6 +334,7 @@ impl ScreenshotSession {
     ) -> Self {
         let capture = Arc::new(Capture {
             output_name: "pin".into(),
+            identity: ::platform::capture::OutputIdentity::SessionOnly,
             logical_pos: (0, 0),
             logical_size: Some((
                 f32::from(logical_size.width).round().max(1.) as i32,

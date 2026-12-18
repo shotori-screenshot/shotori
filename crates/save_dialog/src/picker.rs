@@ -86,7 +86,7 @@ impl Picker {
                 } else {
                     i18n::t!("save.picker_failed")
                 };
-                crate::notify::send(i18n::t!("save.picker_title").as_ref(), body.as_ref());
+                notification::send(i18n::t!("save.picker_title").as_ref(), body.as_ref());
                 None
             }
         }

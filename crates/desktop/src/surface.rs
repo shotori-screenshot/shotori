@@ -12,7 +12,7 @@ pub trait DesktopWindow {
         self,
         display_id: Option<DisplayId>,
         logical_size: Size<Pixels>,
-    ) -> WindowOptions;
+    ) -> anyhow::Result<WindowOptions>;
 }
 
 impl DesktopWindow for SurfaceRole {
@@ -20,8 +20,14 @@ impl DesktopWindow for SurfaceRole {
         self,
         display_id: Option<DisplayId>,
         logical_size: Size<Pixels>,
-    ) -> WindowOptions {
+    ) -> anyhow::Result<WindowOptions> {
         use gpui_kit::{WindowBackgroundAppearance, WindowBounds, point, px};
+        // Progress chips are advisory. Every interactive surface must
+        // target the same display as its frozen pixels.
+        anyhow::ensure!(
+            display_id.is_some() || matches!(self, Self::Progress),
+            "no matched display for desktop surface"
+        );
         let keyboard = self.keyboard();
         // niri ignores size on four-edge surfaces, Hyprland honors it.
         // Integer-scale defaults requested 960×540 for a rotated 720×1280
@@ -38,15 +44,15 @@ impl DesktopWindow for SurfaceRole {
             ))),
             ..Default::default()
         };
-        crate::backend().configure(self, &mut options);
-        options
+        crate::backend().configure(self, &mut options)?;
+        Ok(options)
     }
 }
 
 /// Replace the interactive area with the union of these window-local
 /// logical rectangles. An empty list passes every pointer event through.
-pub fn restrict_input(window: &Window, regions: &[Bounds<Pixels>]) {
-    crate::backend().restrict_input(window, regions);
+pub fn restrict_input(window: &Window, regions: &[Bounds<Pixels>]) -> anyhow::Result<()> {
+    crate::backend().restrict_input(window, regions)
 }
 
 #[cfg(test)]
@@ -71,7 +77,11 @@ mod tests {
         ] {
             let display = Some(DisplayId::new(7));
             let logical = size(px(720.), px(1280.));
-            let options = role.window_options(display, logical);
+            assert_eq!(
+                role.window_options(None, logical).is_ok(),
+                matches!(role, SurfaceRole::Progress)
+            );
+            let options = role.window_options(display, logical).unwrap();
             assert_eq!(options.display_id, display);
             assert_eq!(
                 options.window_bounds,

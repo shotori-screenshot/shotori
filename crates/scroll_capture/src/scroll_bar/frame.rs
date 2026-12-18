@@ -164,7 +164,7 @@ impl FrameView {
                 self.controls = None;
                 cx.notify();
                 if let Some((w, h, rgba)) = partial {
-                    services::notify::send(
+                    notification::send(
                         i18n::t!("scroll.notify.stopped_early.title").as_ref(),
                         i18n::t!(
                             "scroll.notify.stopped_early.partial",
@@ -175,10 +175,7 @@ impl FrameView {
                     dispatch_exit(exit, (w, h, rgba), &self.pin_ctx, *window, None, cx);
                 } else {
                     eprintln!("[shotori] scroll failed: {reason}");
-                    services::notify::send(
-                        i18n::t!("scroll.notify.failed.title").as_ref(),
-                        &reason,
-                    );
+                    notification::send(i18n::t!("scroll.notify.failed.title").as_ref(), &reason);
                     drop(window.update(cx, |_, window, _| window.remove_window()));
                 }
             }
@@ -612,7 +609,13 @@ impl Render for FrameView {
                 self.dock,
             ));
         }
-        desktop::surface::restrict_input(window, &hit);
+        if let Err(error) = desktop::surface::restrict_input(window, &hit) {
+            eprintln!("[shotori] scroll input region failed: {error:#}");
+            if let Some(controls) = self.controls.take() {
+                controls.cancel();
+            }
+            window.remove_window();
+        }
         FrameView::render(self, cx)
     }
 }

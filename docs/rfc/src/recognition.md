@@ -47,7 +47,7 @@ payloads for the clipboard. The overlay exits on scan failure too, so
 a failed decode cannot leave a frozen desktop obscuring the result.
 
 `crates/ocr/src/lib.rs` owns model downloads and the lazy inference engine.
-`crates/services/src/ocr.rs` supplies the startup settings, handles text
+`crates/ocr_service/src/lib.rs` supplies the startup settings, handles text
 delivery and lets the settings window inspect a different model without
 reconfiguring that engine. The QR scanner needs neither OCR nor the UI.
 

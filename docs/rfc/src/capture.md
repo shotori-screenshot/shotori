@@ -98,6 +98,8 @@ the normal editor path available.
 After the first event-loop pass, `crates/desktop/src/display.rs::await_display_ids`
 polls GPUI. The Wayland driver computes UUID v5 in the DNS namespace over
 the exact connector name. The matcher claims each ID at most once. Missing identities remain
-unmatched. On timeout the GUI warns and leaves placement to the compositor.
+unmatched. Rebuild the matches on each poll and reject ambiguous UUIDs.
+Skip unresolved overlays and report failure when none can open. One-shot
+CLI captures can still use session-only labels on unnamed outputs.
 The session never substitutes a different output for a missing crop.
 Run `cargo test -p desktop display` to exercise reordered, late and absent IDs.

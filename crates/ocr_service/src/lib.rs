@@ -3,6 +3,7 @@ pub use ::ocr::{
     DownloadProgress, cache_stats, clear_model_cache, custom_config_from, custom_config_status,
     model_dir_display, normalize_recognized_text, open_model_dir,
 };
+use i18n::_rust_i18n_try_translate;
 use settings::OcrModel;
 use std::sync::{Arc, LazyLock};
 
@@ -57,30 +58,30 @@ pub fn template_config_toml(model: OcrModel) -> anyhow::Result<String> {
 pub fn deliver_text(w: u32, h: u32, result: anyhow::Result<String>) {
     match result {
         Ok(t) if t.trim().is_empty() => {
-            crate::notify::send(
+            notification::send(
                 i18n::t!("notify.ocr.empty.title").as_ref(),
                 i18n::t!("notify.ocr.empty.body").as_ref(),
             );
         }
         Ok(t) => {
             let t = normalize_recognized_text(t, settings::current().ocr_join_lines());
-            if let Err(e) = crate::clipboard::copy_text(t.clone()) {
+            if let Err(e) = clipboard::copy_text(t.clone()) {
                 eprintln!("[shotori] OCR copy failed: {e:#}");
-                crate::notify::send(
+                notification::send(
                     i18n::t!("notify.ocr.copy_failed.title").as_ref(),
                     i18n::t!("notify.ocr.copy_failed.body").as_ref(),
                 );
                 return;
             }
             let lines = t.lines().count();
-            let preview = crate::notify::preview_snippet(&t);
+            let preview = notification::preview_snippet(&t);
             println!(
                 "[shotori] OCR done {w}x{h} → {lines} line(s) → clipboard (preview: {preview})"
             );
             // The full text is cached as a `.txt` so clicking the
             // notification reopens it in the default editor — the body
             // only carries a one-line preview.
-            crate::notify::ocr_copied(&t, &preview);
+            notification::ocr_copied(&t, &preview);
         }
         Err(e) => {
             eprintln!("[shotori] OCR failed: {e:#}");
@@ -88,8 +89,8 @@ pub fn deliver_text(w: u32, h: u32, result: anyhow::Result<String>) {
             // path, and the generic “try again” hid model problems
             // (corrupt cache, broken custom config) it can't fix —
             // lead with the first line of the error chain instead.
-            let reason = crate::notify::short_error_reason(&e);
-            crate::notify::send(
+            let reason = notification::short_error_reason(&e);
+            notification::send(
                 i18n::t!("notify.ocr.failed.title").as_ref(),
                 i18n::t!("notify.ocr.failed.body", reason = reason).as_ref(),
             );

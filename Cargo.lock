@@ -1070,6 +1070,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "clipboard"
+version = "0.20.1"
+dependencies = [
+ "anyhow",
+ "desktop",
+ "image_codec",
+ "platform",
+ "settings",
+]
+
+[[package]]
 name = "cocoa"
 version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1455,6 +1466,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "custom_action"
+version = "0.20.1"
+dependencies = [
+ "anyhow",
+ "clipboard",
+ "gpui-kit",
+ "i18n",
+ "model",
+ "notification",
+ "ocr_service",
+ "rust-i18n",
+ "serde",
+ "serde_json",
+ "system",
+ "tempfile",
+]
+
+[[package]]
 name = "data-url"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1649,18 +1678,23 @@ dependencies = [
  "actions",
  "annotation",
  "anyhow",
+ "clipboard",
+ "custom_action",
  "desktop",
  "gpui-kit",
  "i18n",
  "image",
+ "launcher",
  "model",
+ "notification",
+ "ocr_service",
  "pin",
  "platform",
  "qr",
  "region_detect",
  "rust-i18n",
+ "save_dialog",
  "scroll_capture",
- "services",
  "tempfile",
  "ui",
 ]
@@ -4175,6 +4209,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "launcher"
+version = "0.20.1"
+dependencies = [
+ "i18n",
+ "notification",
+ "platform",
+ "rust-i18n",
+ "system",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4753,6 +4798,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "notification"
+version = "0.20.1"
+dependencies = [
+ "anyhow",
+ "desktop",
+ "fs",
+ "i18n",
+ "image",
+ "image_codec",
+ "platform",
+ "rust-i18n",
+ "settings",
+ "system",
+ "tempfile",
+]
+
+[[package]]
 name = "notify"
 version = "8.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5305,6 +5367,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ocr_service"
+version = "0.20.1"
+dependencies = [
+ "anyhow",
+ "clipboard",
+ "i18n",
+ "notification",
+ "ocr",
+ "rust-i18n",
+ "settings",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5648,15 +5723,19 @@ dependencies = [
  "annotation",
  "anyhow",
  "async-channel",
+ "clipboard",
  "desktop",
  "gpui-kit",
  "i18n",
  "image",
+ "launcher",
  "model",
+ "notification",
+ "ocr_service",
  "platform",
  "qr",
  "rust-i18n",
- "services",
+ "save_dialog",
  "tempfile",
  "ui",
 ]
@@ -6819,6 +6898,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "save_dialog"
+version = "0.20.1"
+dependencies = [
+ "clipboard",
+ "i18n",
+ "model",
+ "notification",
+ "rust-i18n",
+ "system",
+]
+
+[[package]]
 name = "schannel"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6895,14 +6986,16 @@ dependencies = [
  "actions",
  "anyhow",
  "async-channel",
+ "clipboard",
  "desktop",
  "gpui-kit",
  "i18n",
  "model",
+ "notification",
  "pin",
  "platform",
  "rust-i18n",
- "services",
+ "save_dialog",
  "tempfile",
  "ui",
 ]
@@ -7091,26 +7184,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "services"
-version = "0.20.1"
-dependencies = [
- "anyhow",
- "desktop",
- "gpui-kit",
- "i18n",
- "image",
- "model",
- "ocr",
- "platform",
- "rust-i18n",
- "serde",
- "serde_json",
- "settings",
- "system",
- "tempfile",
-]
-
-[[package]]
 name = "settings"
 version = "0.20.1"
 dependencies = [
@@ -7143,10 +7216,13 @@ dependencies = [
  "gpui-kit",
  "i18n",
  "image",
+ "launcher",
  "model",
+ "notification",
+ "ocr_service",
  "platform",
  "rust-i18n",
- "services",
+ "save_dialog",
  "system",
  "tempfile",
  "theme",
@@ -7206,19 +7282,22 @@ dependencies = [
  "anyhow",
  "clap",
  "cli",
+ "clipboard",
  "desktop",
  "editor",
  "gpui-kit",
  "i18n",
  "image",
  "model",
+ "notification",
  "ocr",
+ "ocr_service",
  "pin",
  "platform",
  "qr",
  "rust-i18n",
+ "save_dialog",
  "serde_json",
- "services",
  "settings_ui",
  "system",
  "tempfile",
@@ -8068,13 +8147,14 @@ dependencies = [
 name = "tray"
 version = "0.20.1"
 dependencies = [
+ "desktop",
  "gpui-kit",
  "gpui-tray",
  "i18n",
  "image",
+ "launcher",
  "platform",
  "rust-i18n",
- "services",
  "system",
 ]
 

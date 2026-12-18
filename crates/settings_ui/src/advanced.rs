@@ -88,7 +88,7 @@ impl SettingsWindow {
             ConfigFile::Settings => self.path.clone(),
             ConfigFile::Theme => self.appearance.path.clone(),
         }) else {
-            services::notify::send(
+            notification::send(
                 i18n::t!("settings.general.open_failed.title").as_ref(),
                 i18n::t!("settings.no_config_dir").as_ref(),
             );
@@ -136,8 +136,8 @@ impl SettingsWindow {
         };
 
         // Storage & caches
-        let (notify_files, _) = services::notify::cache_stats();
-        let notify_cache_dir = services::notify::cache_dir_display()
+        let (notify_files, _) = notification::cache_stats();
+        let notify_cache_dir = notification::cache_dir_display()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| "?".into());
         let notify_cache_desc = notify_cache_dir;
@@ -151,9 +151,9 @@ impl SettingsWindow {
                     cx,
                     "advanced-notify-cache-open",
                     i18n::t!("settings.general.file.open").to_string(),
-                    |_, _, _| match services::notify::open_cache_dir() {
+                    |_, _, _| match notification::open_cache_dir() {
                         Ok(dir) => open_external(dir.display().to_string()),
-                        Err(e) => services::notify::send(
+                        Err(e) => notification::send(
                             i18n::t!("settings.general.open_failed.title").as_ref(),
                             i18n::t!(
                                 "settings.general.open_failed.body",
@@ -170,7 +170,7 @@ impl SettingsWindow {
                         i18n::t!("settings.advanced.clear_cache").to_string(),
                         move |_, _, cx| {
                             entity.update(cx, |_, cx| {
-                                services::notify::clear_cache();
+                                notification::clear_cache();
                                 cx.notify();
                             });
                         },
@@ -201,14 +201,14 @@ impl SettingsWindow {
             .disabled(!has_last)
         };
 
-        let ocr_cache_desc = services::ocr::model_dir_display();
+        let ocr_cache_desc = ocr_service::model_dir_display();
         let ocr_cache_open = super::layout::action_button(
             cx,
             "advanced-ocr-cache-open",
             i18n::t!("settings.general.file.open").to_string(),
-            |_, _, _| match services::ocr::open_model_dir() {
+            |_, _, _| match ocr_service::open_model_dir() {
                 Ok(dir) => open_external(dir.display().to_string()),
-                Err(e) => services::notify::send(
+                Err(e) => notification::send(
                     i18n::t!("settings.general.open_failed.title").as_ref(),
                     i18n::t!(
                         "settings.general.open_failed.body",

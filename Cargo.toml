@@ -4,22 +4,27 @@ members = [
     "crates/actions",
     "crates/annotation",
     "crates/cli",
+    "crates/clipboard",
+    "crates/custom_action",
     "crates/desktop",
     "crates/editor",
     "crates/fs",
     "crates/i18n",
     "crates/image_codec",
+    "crates/launcher",
     "crates/linux",
     "crates/model",
+    "crates/notification",
     "crates/ocr",
+    "crates/ocr_service",
     "crates/pin",
     "crates/pixels",
     "crates/platform",
     "crates/qr",
     "crates/region_detect",
+    "crates/save_dialog",
     "crates/scroll_capture",
     "crates/scrollprobe",
-    "crates/services",
     "crates/settings",
     "crates/settings_ui",
     "crates/shotori",
@@ -45,21 +50,26 @@ publish = false
 actions = { path = "crates/actions" }
 annotation = { path = "crates/annotation" }
 cli = { path = "crates/cli" }
+clipboard = { path = "crates/clipboard" }
+custom_action = { path = "crates/custom_action" }
 desktop = { path = "crates/desktop" }
 editor = { path = "crates/editor" }
 fs = { path = "crates/fs" }
 i18n = { path = "crates/i18n" }
 image_codec = { path = "crates/image_codec" }
+launcher = { path = "crates/launcher" }
 linux = { path = "crates/linux" }
 model = { path = "crates/model" }
+notification = { path = "crates/notification" }
 ocr = { path = "crates/ocr" }
+ocr_service = { path = "crates/ocr_service" }
 pin = { path = "crates/pin" }
 pixels = { path = "crates/pixels" }
 platform = { path = "crates/platform" }
 qr = { path = "crates/qr" }
 region_detect = { path = "crates/region_detect" }
+save_dialog = { path = "crates/save_dialog" }
 scroll_capture = { path = "crates/scroll_capture" }
-services = { path = "crates/services" }
 settings = { path = "crates/settings" }
 settings_ui = { path = "crates/settings_ui" }
 stitch = { path = "crates/stitch" }
