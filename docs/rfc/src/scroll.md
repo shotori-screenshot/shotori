@@ -37,6 +37,73 @@ that column and report a zero-row shift. A verified subpixel match that
 rounds to zero can also sharpen the existing viewport if it brings the
 sampling phase closer to an integer. Neither case extends the sheet.
 
+## From an output-local rectangle to a seed
+
+`src/platform/scroll_capture/wayland.rs` resolves the connector and
+requires its logical size. A negative origin, nonpositive extent or edge
+outside that output fails before sampling. Quarter turns, including
+reflected quarter turns, swap the axes and are rejected here even though
+[one-shot capture](capture.md) can normalize them.
+
+The effects guard spans the session, including early returns. Allow the
+remaining portion of a 400 ms overlay teardown interval or the active
+effects settling delay, whichever is longer. The per-frame deadline is
+two seconds. The connection, queue, reusable mapping and guard stay
+on the worker. A permission error before a usable seed ends the session
+with a single failure and no partial image.
+
+In `session.rs::run`, use the first actual buffer width to scale the logical
+length limit, with the scale clamped to 1 through 4. For a 700-unit rectangle
+returning 875 pixels, a 20,000-unit limit becomes 25,000 pixels before
+memory constraints. A seed rejected for excessive size never emits a
+successful start. On success publish physical dimensions and the
+unlocked axis, then pass the sheet to `session.rs::run_session`.
+
+The production engine observes manual scrolling. The development
+injector in `tools/vptr` drives tests. A new backend needs repeated
+region capture and input pass-through. Check
+`cargo test moving_or_resizing_a_locked_region` and
+`cargo test height_cap_delivers_partial` for partial results.
+### How to supply a native region source
+
+Pass an opener to `scroll_capture.rs::start_with`. The opener runs on the
+new worker so even a thread-affine native source can live there. It must
+resolve the target and validate the starting rectangle against that
+output. The returned `FrameSource` performs one request per call.
+
+```d2
+# A native source supplies a coherent sample. Only the shared worker builds a sheet or publishes a partial canvas.
+native: Native region source
+sample: Logical request and physical RGBA8
+seed: Scale and seed
+loop: Fold or reseed
+fail: Failure without an image
+partial: Failure with the last canvas
+native -> sample: capture_once
+sample -> seed: First frame
+seed -> fail: Rejected
+seed -> loop: Started and Axis
+sample -> loop: Later frames
+loop -> partial: Capture lost
+```
+
+Snapshot the output-local rectangle before the native request and release
+the UI lock before waiting. Return it with displayed physical dimensions
+and tightly packed RGBA8 in `RegionFrame::new`. This constructor checks
+nonnegative local origins, positive extents and checked byte counts.
+A 160 by 120 frame and a 320 by 60 frame have the same byte count.
+Comparing the full geometry prevents one from being interpreted with the
+other's row stride. A position-only change can reseed an unlocked sheet.
+
+Suppose a buffer is 160 pixels wide and its request was 128 units wide.
+The current UI rectangle might already have changed. Use 160 / 128,
+so a horizontal limit of 128 logical units accommodates the 160-pixel
+seed. Release the temporary buffer once the sheet owns its copy. A
+disconnect on the next request delivers the original 160 by 120 image
+in display orientation, even though the internal sheet was transposed.
+Run `cargo test native_source_scales`, `cargo test region_frame_rejects`
+and `cargo test startup_failure_never_announces`.
+
 ## Estimating displacement
 
 1. `profile.rs` retains grayscale rows in the interior [w/8,7w/8).
@@ -163,27 +230,3 @@ idle clock. Resume still requires overlap.
 Run `cargo test model::scroll_sheet` and `cargo test platform::scroll_capture`.
 The scene tests cover stationary panes, sticky edges and recovery. See
 `docs/long-capture.md` for remaining trade-offs and measurement recipes.
-
-## From an output-local rectangle to a seed
-
-`src/platform/scroll_capture/wayland.rs` resolves the connector and
-requires its logical size. A negative origin, nonpositive extent or edge
-outside that output fails before sampling. Quarter turns, including
-reflected quarter turns, swap the axes and are rejected here even though
-[one-shot capture](capture.md) can normalize them.
-
-The effects guard spans the session, including early returns. Allow the
-remaining portion of a 400 ms overlay teardown interval or the active
-effects settling delay, whichever is longer. The per-frame deadline is
-two seconds. Use the first actual buffer width to scale the logical
-length limit, with the scale clamped to 1 through 4. For a 700-unit rectangle
-returning 875 pixels, a 20,000-unit limit becomes 25,000 pixels before
-memory constraints. A seed rejected for excessive size never emits a
-successful start. On success publish physical dimensions and the
-unlocked axis, then pass the sheet to `session.rs::run_session`.
-
-The production engine observes manual scrolling. The development
-injector in `tools/vptr` drives tests. A new backend needs repeated
-region capture and input pass-through. Check
-`cargo test moving_or_resizing_a_locked_region` and
-`cargo test height_cap_delivers_partial` for partial results.

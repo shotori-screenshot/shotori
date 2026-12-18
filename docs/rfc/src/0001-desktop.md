@@ -1,6 +1,6 @@
 # RFC 0001 · Desktop backends
 
-**Implemented on Linux for capture, display identity, GPUI desktop roles, clipboard and window discovery.** Tracked in [#95](https://github.com/shotori-screenshot/shotori/issues/95).
+**Implemented on Linux for capture, display identity, GPUI desktop roles, clipboard, window discovery and repeated region capture.** Tracked in [#95](https://github.com/shotori-screenshot/shotori/issues/95).
 The [capture chapter](capture.md) describes the current implementation.
 
 ## Decision
@@ -77,6 +77,12 @@ caller. Window discovery is one bounded query that the editor can abandon.
 Both share the typed failures in `src/platform/mod.rs`. The original
 `capture::BackendError` path remains available.
 
+The fourth migration gives [manual scrolling](scroll.md) a separate
+`FrameSource`. The opener owns display and protocol setup. Each sample
+pairs an output-local request with physical pixels. A shared coordinator
+seeds the sheet and handles partial delivery. A desktop that supports
+one-shot capture need not implement repeated acquisition.
+
 Run `cargo test platform::capture` for capability and storage errors,
 `cargo test platform::display` for a disconnected display, and
 `cargo test rectangle_crosses_mixed_dpi_outputs` for the synthetic desktop.
@@ -104,7 +110,7 @@ helpers before lifting those guards.
 | Windows | Implement `SurfaceRole::window_options` for the target in `src/platform/surface.rs`. Verify per-display placement, focus and click-through. The static preview needs a separate input handoff. |
 | Exits | Select a `ClipboardBackend` in `src/clipboard.rs`. Verify paste after exit and replacement. Portal dialogs still require overlay teardown. |
 | Snapping and effects | Select a worker-safe snapshot function in `SnapshotQuery::start`. Linux environment detection and IPC stay in `windowsnap`. Effects still need separate platform support. |
-| Scrolling | Repeated region capture and input injection need their own capabilities. |
+| Scrolling | Supply an opener for `start_with` and keep the native source on its worker. Pass wheel input through to the underlying application. |
 
 Before a native port, verify on hardware how display identity survives
 reconfiguration, when permission prompts may run, and whether captured

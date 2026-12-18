@@ -1,6 +1,6 @@
-//! # Scroll capture engine: the Wayland half of long screenshots
+//! # Scroll capture engine: native frames and shared long screenshots
 //!
-//! One dedicated thread owns ONE wayland connection that re-captures
+//! On Linux one dedicated thread owns a Wayland connection that re-captures
 //! the selection (`zwlr_screencopy_manager_v1.capture_output_region`, in
 //! LOGICAL px per the protocol) and folds the frames through
 //! [`crate::model::scroll_sheet`] (the pure decision core). The user
@@ -30,6 +30,7 @@ use crate::model::session::ScrollRect;
 use crate::model::settings::{ScrollSettings, ScrollTransparencyMode};
 
 mod session;
+#[cfg(target_os = "linux")]
 mod wayland;
 
 pub use crate::platform::effects::detected_builtin_compositor;
@@ -241,12 +242,56 @@ impl ScrollControls {
     }
 }
 
+/// Pre-canvas startup errors mapped onto localized `scroll.fail.*` keys
+/// so user notifications never expose untranslated internal prose.
+#[derive(Debug)]
+enum StartupError {
+    RotatedOutput,
+    OutsideOutput,
+    SelectionTooSmall,
+    SelectionTooLarge,
+    Other(anyhow::Error),
+}
+
+impl StartupError {
+    fn user_message(&self) -> String {
+        match self {
+            Self::RotatedOutput => crate::i18n::t!("scroll.fail.rotated_output").into_owned(),
+            Self::OutsideOutput => crate::i18n::t!("scroll.fail.outside_output").into_owned(),
+            Self::SelectionTooLarge => crate::i18n::t!("scroll.fail.max_length").into_owned(),
+            Self::SelectionTooSmall => {
+                crate::i18n::t!("scroll.fail.selection_too_small").into_owned()
+            }
+            Self::Other(err) => {
+                crate::i18n::t!("scroll.fail.start_error", error = format!("{err:#}")).into_owned()
+            }
+        }
+    }
+}
+
+impl From<anyhow::Error> for StartupError {
+    fn from(err: anyhow::Error) -> Self {
+        Self::Other(err)
+    }
+}
+
 /// Spawn the scroll engine. Returns the control handle and the event
 /// stream; the caller owns the receiving end (typically a gpui spawn
 /// pumping events into the control-bar window).
+#[cfg(target_os = "linux")]
 pub fn start(
     spec: ScrollSpec,
     options: SheetLimits,
+) -> anyhow::Result<(ScrollControls, Receiver<ScrollEvent>)> {
+    start_with(spec, options, wayland::open)
+}
+
+// Open and drop the source on the worker. Native connections and guards
+// never cross threads, even when the first frame cannot seed a sheet.
+fn start_with<S: session::FrameSource>(
+    spec: ScrollSpec,
+    options: SheetLimits,
+    open: impl FnOnce(&ScrollSpec) -> Result<S, StartupError> + Send + 'static,
 ) -> anyhow::Result<(ScrollControls, Receiver<ScrollEvent>)> {
     let (cmd_tx, cmd_rx) = async_channel::bounded(16);
     // Unbounded so lightweight state transitions (`Phase`, `Axis`) and
@@ -257,7 +302,9 @@ pub fn start(
     std::thread::Builder::new()
         .name("shotori-scroll".into())
         .spawn(move || {
-            if let Err(err) = wayland::run(&spec, &options, &ev_tx, &cmd_rx) {
+            let result = open(&spec)
+                .and_then(|source| session::run(source, &spec, options, &ev_tx, &cmd_rx));
+            if let Err(err) = result {
                 // Pre-canvas failures only — once a sheet exists,
                 // `session::run_session` reports via `fail_with_partial`
                 // so the captured rows survive.

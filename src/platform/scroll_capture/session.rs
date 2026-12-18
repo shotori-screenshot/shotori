@@ -10,10 +10,10 @@ use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
 
-use super::{Cmd, ScrollEvent, ScrollRect};
+use super::{Cmd, ScrollEvent, ScrollRect, ScrollSpec, StartupError};
 use crate::model::scroll_sheet::{
-    Axis, Fold, Phase, PreviewGeometry, Refusal, ScrollSheet, phase_of, preview_scale_for,
-    preview_window,
+    Axis, Fold, Phase, PreviewGeometry, Refusal, ScrollSheet, SheetLimits, phase_of,
+    preview_scale_for, preview_window,
 };
 
 /// Polling cadence. One capture interval is the largest scroll step the
@@ -41,7 +41,7 @@ const MAX_QUEUED_EVENTS: usize = 3;
 
 /// Timing parameters for [`run_session`], injectable by unit tests.
 #[derive(Clone, Copy)]
-pub(super) struct SessionTimings {
+struct SessionTimings {
     pub poll: Duration,
     pub idle_deadline: Duration,
     pub wait_hint: Duration,
@@ -57,11 +57,98 @@ impl Default for SessionTimings {
     }
 }
 
-/// Source of physical-pixel RGBA frames for [`run_session`].
+/// Each buffer carries the exact request that produced it. Looking up a
+/// mutable rectangle after a copy can pair old pixels with a newer drag.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Geometry {
+    rect: ScrollRect,
+    width: u32,
+    height: u32,
+}
+
+pub(super) struct RegionFrame {
+    geometry: Geometry,
+    rgba: Vec<u8>,
+}
+
+impl RegionFrame {
+    pub(super) fn new(
+        rect: ScrollRect,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            rect.x >= 0 && rect.y >= 0 && rect.width > 0 && rect.height > 0,
+            "invalid logical region"
+        );
+        anyhow::ensure!(
+            !rgba.is_empty() && crate::model::scroll_sheet::frame_matches(&rgba, (width, height)),
+            "invalid RGBA region"
+        );
+        Ok(Self {
+            geometry: Geometry {
+                rect,
+                width,
+                height,
+            },
+            rgba,
+        })
+    }
+}
+
 pub(super) trait FrameSource {
-    fn capture_once(&mut self) -> anyhow::Result<Vec<u8>>;
-    /// Logical rectangle and physical dimensions of the last completed frame.
-    fn geometry(&self) -> (ScrollRect, (u32, u32));
+    fn capture_once(&mut self) -> anyhow::Result<RegionFrame>;
+}
+
+/// All drivers use the same first-frame scale, memory budget and event order.
+pub(super) fn run(
+    mut source: impl FrameSource,
+    spec: &ScrollSpec,
+    limits: SheetLimits,
+    events: &Sender<ScrollEvent>,
+    cmds: &Receiver<Cmd>,
+) -> Result<(), StartupError> {
+    let RegionFrame { geometry, rgba } = source.capture_once()?;
+    let Geometry {
+        rect,
+        width,
+        height,
+    } = geometry;
+    let scale = (width as f32 / rect.width as f32).max(1.);
+    let axis = spec.axis;
+    let sheet =
+        ScrollSheet::new_with_axis(width, height, &rgba, limits.scaled_for_display(scale), axis)
+            .map_err(|reason| {
+                eprintln!("[shotori] scroll: cannot seed selection ({reason:?})");
+                if reason == Refusal::TooTall {
+                    StartupError::SelectionTooLarge
+                } else {
+                    StartupError::SelectionTooSmall
+                }
+            })?;
+    // The sheet owns the seed now. Do not keep another viewport until exit.
+    drop(rgba);
+    println!(
+        "[shotori] scroll: started {width}x{height} (scale {scale:.2}x, cap {}) on {}",
+        sheet.height_limit(),
+        spec.output
+    );
+    drop(events.try_send(ScrollEvent::Started { width, height }));
+    drop(events.try_send(ScrollEvent::Axis {
+        axis,
+        locked: false,
+    }));
+    run_session(
+        sheet,
+        geometry,
+        &mut source,
+        events,
+        cmds,
+        &mut Preview::new(spec.preview.clone()),
+        SessionTimings::default(),
+    );
+    Ok(())
 }
 
 /// Terminal failure that PRESERVES the capture so far: send one
@@ -96,7 +183,7 @@ fn deliver(events: &Sender<ScrollEvent>, sheet: ScrollSheet) {
 /// at a fixed downscale derived from the panel's published physical
 /// sample width, keeping the viewport's bottom edge on the window's
 /// bottom edge.
-pub(super) struct Preview {
+struct Preview {
     geom: PreviewGeometry,
     /// Identity of the bitmap the panel currently holds: `(window top,
     /// rows, sample_w, sheet top-shift revision, peeking, horizontal)`.
@@ -111,7 +198,7 @@ pub(super) struct Preview {
 }
 
 impl Preview {
-    pub(super) fn new(geom: PreviewGeometry) -> Self {
+    fn new(geom: PreviewGeometry) -> Self {
         Self {
             geom,
             shown: None,
@@ -303,8 +390,9 @@ impl Preview {
 
 /// Pure capture-and-fold loop: watches `capturer`, folds into `sheet`,
 /// drives `preview`, and honours commands until a terminal condition.
-pub(super) fn run_session(
+fn run_session(
     mut sheet: ScrollSheet,
+    mut geometry: Geometry,
     capturer: &mut impl FrameSource,
     events: &Sender<ScrollEvent>,
     cmds: &Receiver<Cmd>,
@@ -315,7 +403,6 @@ pub(super) fn run_session(
     preview.push(&sheet, events, true);
     let mut streak: Option<(u32, Refusal)> = None;
     let mut last_accept = Instant::now();
-    let mut geometry = capturer.geometry();
     let mut paused = false;
     loop {
         let tick = Instant::now();
@@ -381,7 +468,10 @@ pub(super) fn run_session(
             std::thread::sleep(timings.poll);
             continue;
         }
-        let frame = match capturer.capture_once() {
+        let RegionFrame {
+            geometry: sampled,
+            rgba: frame,
+        } = match capturer.capture_once() {
             Ok(frame) => frame,
             Err(e) => {
                 fail_with_partial(
@@ -393,12 +483,12 @@ pub(super) fn run_session(
                 return;
             }
         };
-        let sampled = capturer.geometry();
         let outcome = if sampled == geometry {
             sheet.push(&frame)
-        } else if sampled.1 != geometry.1
-            || sampled.0.width != geometry.0.width
-            || sampled.0.height != geometry.0.height
+        } else if sampled.width != geometry.width
+            || sampled.height != geometry.height
+            || sampled.rect.width != geometry.rect.width
+            || sampled.rect.height != geometry.rect.height
         {
             Fold::Refused(Refusal::TooSmall)
         } else if sheet.reseed(&frame).is_ok() {
@@ -494,7 +584,6 @@ mod tests {
     use std::collections::VecDeque;
 
     use super::*;
-    use crate::model::scroll_sheet::SheetLimits;
 
     const W: u32 = 160;
     const H: u32 = 160;
@@ -535,21 +624,148 @@ mod tests {
         }
     }
 
+    const GEOMETRY: Geometry = Geometry {
+        rect: ScrollRect {
+            x: 0,
+            y: 0,
+            width: W as i32,
+            height: H as i32,
+        },
+        width: W,
+        height: H,
+    };
+
     impl FrameSource for ScriptedFrames {
-        fn geometry(&self) -> (ScrollRect, (u32, u32)) {
-            (
-                ScrollRect {
-                    x: 0,
-                    y: 0,
-                    width: W as i32,
-                    height: H as i32,
-                },
-                (W, H),
+        fn capture_once(&mut self) -> anyhow::Result<RegionFrame> {
+            RegionFrame::new(
+                GEOMETRY.rect,
+                W,
+                H,
+                self.frames.pop_front().unwrap_or_else(|| self.last.clone()),
             )
         }
+    }
 
-        fn capture_once(&mut self) -> anyhow::Result<Vec<u8>> {
-            Ok(self.frames.pop_front().unwrap_or_else(|| self.last.clone()))
+    // A finite native stream makes both startup and disconnect deterministic.
+    struct OneFrame(Option<RegionFrame>);
+
+    impl FrameSource for OneFrame {
+        fn capture_once(&mut self) -> anyhow::Result<RegionFrame> {
+            self.0.take().ok_or_else(|| anyhow::anyhow!("disconnected"))
+        }
+    }
+
+    fn spec(axis: Axis) -> ScrollSpec {
+        ScrollSpec {
+            output: "synthetic".into(),
+            rect: Arc::new(std::sync::Mutex::new(GEOMETRY.rect)),
+            axis,
+            preview: PreviewGeometry::new(),
+            effects: Default::default(),
+        }
+    }
+
+    #[test]
+    fn region_frame_rejects_invalid_geometry_and_byte_counts() {
+        let rect = GEOMETRY.rect;
+        for invalid in [
+            ScrollRect { x: -1, ..rect },
+            ScrollRect { height: 0, ..rect },
+        ] {
+            assert!(RegionFrame::new(invalid, W, H, frame_at(0)).is_err());
+        }
+        assert!(RegionFrame::new(rect, u32::MAX, u32::MAX, vec![0; 4]).is_err());
+        assert!(RegionFrame::new(rect, W, H, vec![0; 4]).is_err());
+        assert!(RegionFrame::new(rect, 0, H, Vec::new()).is_err());
+    }
+
+    #[test]
+    fn native_source_scales_from_sampled_rect_and_preserves_horizontal_seed() {
+        // The current UI width is 160, but this request sampled 128 logical
+        // units. Only 1.25x scaling makes the 160-pixel horizontal seed fit.
+        let rect = ScrollRect {
+            x: 10,
+            y: 20,
+            width: 128,
+            height: 96,
+        };
+        let pixels = frame_at(0)[..160 * 120 * 4].to_vec();
+        let seed = RegionFrame::new(rect, 160, 120, pixels.clone()).unwrap();
+        let limits = SheetLimits {
+            max_height: 128,
+            ..SheetLimits::default()
+        };
+        let (_controls, events) =
+            super::super::start_with(spec(Axis::Horizontal), limits, move |_| {
+                Ok(OneFrame(Some(seed)))
+            })
+            .unwrap();
+        assert!(matches!(
+            events.recv_blocking().unwrap(),
+            ScrollEvent::Started {
+                width: 160,
+                height: 120
+            }
+        ));
+        assert!(matches!(
+            events.recv_blocking().unwrap(),
+            ScrollEvent::Axis {
+                axis: Axis::Horizontal,
+                locked: false
+            }
+        ));
+        let mut failures = 0;
+        while let Ok(event) = events.recv_blocking() {
+            match event {
+                ScrollEvent::Failed {
+                    partial: Some((w, h, bytes)),
+                    ..
+                } => {
+                    assert_eq!((w, h), (160, 120));
+                    assert_eq!(bytes.as_ref(), &pixels);
+                    failures += 1;
+                }
+                ScrollEvent::Failed { .. }
+                | ScrollEvent::Finished { .. }
+                | ScrollEvent::Cancelled => panic!("unexpected terminal event"),
+                _ => {}
+            }
+        }
+        assert_eq!(failures, 1);
+    }
+
+    #[test]
+    fn startup_failure_never_announces_a_sheet_or_partial_image() {
+        for denied in [true, false] {
+            let (_controls, events) =
+                super::super::start_with(spec(Axis::Vertical), SheetLimits::default(), move |_| {
+                    if denied {
+                        return Err(super::super::StartupError::Other(
+                            crate::platform::BackendError::PermissionDenied("region capture")
+                                .into(),
+                        ));
+                    }
+                    Ok(OneFrame(Some(RegionFrame::new(
+                        GEOMETRY.rect,
+                        1,
+                        1,
+                        vec![0; 4],
+                    )?)))
+                })
+                .unwrap();
+            let ScrollEvent::Failed {
+                reason,
+                partial: None,
+            } = events.recv_blocking().unwrap()
+            else {
+                panic!("startup must fail without a partial image");
+            };
+            if denied {
+                assert!(reason.contains("region capture"));
+            } else {
+                assert_eq!(reason, crate::i18n::t!("scroll.fail.selection_too_small"));
+            }
+            assert!(events.recv_blocking().is_err());
         }
     }
 
@@ -580,26 +796,18 @@ mod tests {
             captured: bool,
         }
         impl FrameSource for ChangedRegion {
-            fn geometry(&self) -> (ScrollRect, (u32, u32)) {
-                let moved = self.captured && !self.resized;
-                let rect = ScrollRect {
-                    x: 0,
-                    y: i32::from(moved),
-                    width: W as i32,
-                    height: H as i32,
-                };
-                // Even identical byte lengths can describe different rows.
-                let size = if self.captured && self.resized {
-                    (W * 2, H / 2)
-                } else {
-                    (W, H)
-                };
-                (rect, size)
-            }
-            fn capture_once(&mut self) -> anyhow::Result<Vec<u8>> {
+            fn capture_once(&mut self) -> anyhow::Result<RegionFrame> {
                 anyhow::ensure!(!self.captured);
                 self.captured = true;
-                Ok(frame_at(48))
+                let mut rect = GEOMETRY.rect;
+                // Even identical byte lengths can describe different rows.
+                let (width, height) = if self.resized {
+                    (W * 2, H / 2)
+                } else {
+                    rect.y += 1;
+                    (W, H)
+                };
+                RegionFrame::new(rect, width, height, frame_at(48))
             }
         }
         for resized in [false, true] {
@@ -610,6 +818,7 @@ mod tests {
             let (_commands, cmds) = async_channel::bounded(2);
             run_session(
                 sheet,
+                GEOMETRY,
                 &mut ChangedRegion {
                     resized,
                     captured: false,
@@ -658,6 +867,7 @@ mod tests {
         let mut preview = Preview::new(PreviewGeometry::new());
         run_session(
             sheet,
+            GEOMETRY,
             &mut src,
             &ev_tx,
             &cmd_rx,
@@ -704,6 +914,7 @@ mod tests {
             let mut preview = Preview::new(PreviewGeometry::new());
             run_session(
                 sheet,
+                GEOMETRY,
                 &mut src,
                 &ev_tx,
                 &cmd_rx,
@@ -752,6 +963,7 @@ mod tests {
             let mut preview = Preview::new(geom);
             run_session(
                 sheet,
+                GEOMETRY,
                 &mut src,
                 &ev_tx,
                 &cmd_rx,
@@ -827,6 +1039,7 @@ mod tests {
         let mut preview = Preview::new(PreviewGeometry::new());
         run_session(
             sheet,
+            GEOMETRY,
             &mut src,
             &ev_tx,
             &cmd_rx,
@@ -864,6 +1077,7 @@ mod tests {
         let mut preview = Preview::new(PreviewGeometry::new());
         run_session(
             sheet,
+            GEOMETRY,
             &mut src,
             &ev_tx,
             &cmd_rx,
@@ -939,6 +1153,7 @@ mod tests {
         let handle = std::thread::spawn(move || {
             run_session(
                 sheet,
+                GEOMETRY,
                 &mut src,
                 &ev_tx,
                 &cmd_rx,

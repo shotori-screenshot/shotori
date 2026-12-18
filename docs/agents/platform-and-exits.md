@@ -116,12 +116,24 @@ All backends return `SnapRect` in **desktop-global logical coordinates**.
 The overlay starts `SnapshotQuery` alongside screencopy. Its one-second
 startup budget starts at dispatch, including time spent freezing outputs.
 
+### Repeated region sampling
+
+- Register the native opener at `scroll_capture::start_with`. Open and
+  release the source on the scroll worker. Keep native protocol objects
+  and any temporary effects guard alive together.
+- Snapshot the logical request before copying. Return its exact geometry
+  and displayed RGBA bytes together via `session::RegionFrame::new`.
+  Never query the UI's current rectangle to interpret a completed copy.
+- `session::run` owns the initial scale and sheet limits. Keep manual
+  input pass-through in the window integration. See the
+  [worked example](../rfc/src/scroll.md).
+
 ### Compositor Transparency & Blur Guard (`src/platform/effects.rs`)
 
 - Shared by both regular screen capture (`[capture] disable_transparency = true`, scoped to `AllOutputs`) and scroll capture (`[scroll] transparency_mode` = `auto` | `custom` | `off`, default `auto`, scoped to `ScrollRegion`).
 - Held as an RAII `EffectsGuard`:
   - For regular screen capture (`capture_all_outputs_with_effects`), dropped immediately once `capture_all_outputs()` returns (before overlays open, pins stay alive, or long capture starts — preventing niri double-toggles or leaked opaque state).
-  - For scroll capture (`platform::scroll_capture::wayland::run`), kept alive until the scroll session ends (Copy, Save, Pin, Cancel, idle timeout, or failure — before a pinned result keeps the process alive or a portal dialog opens).
+  - For scroll capture (`platform::scroll_capture::wayland::open`), kept alive until the scroll session ends (Copy, Save, Pin, Cancel, idle timeout, or failure — before a pinned result keeps the process alive or a portal dialog opens).
 - When `capture.disable_transparency = true`, `Settings::capture_effects_config()` reuses `[scroll]`'s `enter_command` / `exit_command` when `scroll.transparency_mode = "custom"`, and otherwise uses built-in `auto` detection.
 - Built-in `auto` mode only touches compositors whose prior state can be restored cleanly: **Hyprland** (`j/getoption` + `keyword` over the shared `windowsnap::hyprland::ipc_request` socket), **niri** (`ToggleWindowRuleOpacity` on visible active-workspace windows — intersecting the selection for scroll capture or across all outputs for full-screen capture — toggled back symmetrically), and **KDE KWin** (session D-Bus `org.kde.KWin /Effects` `isEffectLoaded`/`unloadEffect`/`loadEffect("blur")`).
 - `custom` mode runs user hooks via `/bin/sh -c` with a 3 s timeout; scroll-capture hooks also receive `SHOTORI_SCROLL_OUTPUT` / `SHOTORI_SCROLL_{X,Y,W,H}` env vars.

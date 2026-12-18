@@ -166,7 +166,7 @@ fn resize_bounded<T: Clone>(data: &mut Vec<T>, len: usize, limit: usize, fill: T
     data.resize(len, fill);
 }
 
-fn frame_matches(frame: &[u8], (width, height): (u32, u32)) -> bool {
+pub(crate) fn frame_matches(frame: &[u8], (width, height): (u32, u32)) -> bool {
     (width as usize)
         .checked_mul(height as usize)
         .and_then(|n| n.checked_mul(4))
@@ -449,6 +449,7 @@ pub(crate) struct ScrollSheet {
 }
 
 impl ScrollSheet {
+    #[cfg(test)]
     /// Start a sheet from the viewport's current content. Fails with
     /// [`Refusal::TooSmall`] when the selection is too small to
     /// ever match (the height must clear the overlap budget with room

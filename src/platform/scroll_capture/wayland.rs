@@ -1,15 +1,13 @@
 //! Wayland `zwlr-screencopy` plumbing for long-screenshot region capture.
 //!
 //! Connects a dedicated Wayland queue for the scroll thread, validates
-//! output orientation and bounds, seeds [`ScrollSheet`] with display-scale-
-//! adjusted [`SheetLimits`], and feeds physical RGBA frames into
-//! [`super::session::run_session`].
+//! output orientation and bounds, and keeps the effects guard alive until
+//! the shared session releases its frame source.
 
 use std::os::fd::AsFd;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, anyhow, bail};
-use async_channel::{Receiver, Sender};
 use wayland_client::protocol::{wl_buffer, wl_output, wl_registry, wl_shm, wl_shm_pool};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1, zxdg_output_v1};
@@ -19,53 +17,16 @@ use wayland_protocols_wlr::screencopy::v1::client::{
 use wl_shm::Format;
 
 use super::super::capture::{convert_to_rgba, shm_bytes_per_pixel};
-use super::session::{FrameSource, Preview, SessionTimings, run_session};
-use super::{Cmd, ScrollEvent, ScrollSpec};
-use crate::model::scroll_sheet::{Axis as ScrollAxis, Refusal, ScrollSheet, SheetLimits};
+use super::session::{FrameSource, RegionFrame};
+use super::{ScrollSpec, StartupError};
 use crate::model::session::ScrollRect;
+use crate::platform::BackendError;
 use crate::platform::effects::{CaptureRegion, EFFECTS_SETTLE_DELAY, EffectsGuard, EffectsScope};
 
 /// One screencopy frame must arrive within this.
 const FRAME_DEADLINE: Duration = Duration::from_millis(2000);
 
-/// Pre-canvas startup errors mapped onto localized `scroll.fail.*` keys
-/// so user notifications never expose untranslated internal prose.
-pub(super) enum StartupError {
-    RotatedOutput,
-    OutsideOutput,
-    SelectionTooSmall,
-    SelectionTooLarge,
-    Other(anyhow::Error),
-}
-
-impl StartupError {
-    pub(super) fn user_message(&self) -> String {
-        match self {
-            Self::RotatedOutput => crate::i18n::t!("scroll.fail.rotated_output").into_owned(),
-            Self::OutsideOutput => crate::i18n::t!("scroll.fail.outside_output").into_owned(),
-            Self::SelectionTooLarge => crate::i18n::t!("scroll.fail.max_length").into_owned(),
-            Self::SelectionTooSmall => {
-                crate::i18n::t!("scroll.fail.selection_too_small").into_owned()
-            }
-            Self::Other(err) => {
-                crate::i18n::t!("scroll.fail.start_error", error = format!("{err:#}")).into_owned()
-            }
-        }
-    }
-}
-
-impl From<anyhow::Error> for StartupError {
-    fn from(err: anyhow::Error) -> Self {
-        Self::Other(err)
-    }
-}
-
-pub(super) fn run(
-    spec: &ScrollSpec,
-    options: &SheetLimits,
-    events: &Sender<ScrollEvent>,
-    cmds: &Receiver<Cmd>,
-) -> Result<(), StartupError> {
+pub(super) fn open(spec: &ScrollSpec) -> Result<impl FrameSource + use<>, StartupError> {
     let conn = Connection::connect_to_env().context("connecting to the compositor")?;
     // registry_queue_init performs its own blocking sync. Bind globals
     // during dispatch so the same deadline covers startup and geometry.
@@ -86,7 +47,8 @@ pub(super) fn run(
     let screencopy = state
         .screencopy
         .clone()
-        .ok_or_else(|| anyhow!("compositor does not support zwlr_screencopy_manager_v1"))?;
+        .ok_or(BackendError::Unsupported("zwlr_screencopy_manager_v1"))
+        .context("starting region capture")?;
 
     let idx = state
         .outputs
@@ -125,8 +87,14 @@ pub(super) fn run(
         || initial_rect.y < 0
         || initial_rect.width <= 0
         || initial_rect.height <= 0
-        || initial_rect.x + initial_rect.width > logical_w
-        || initial_rect.y + initial_rect.height > logical_h
+        || initial_rect
+            .x
+            .checked_add(initial_rect.width)
+            .is_none_or(|x| x > logical_w)
+        || initial_rect
+            .y
+            .checked_add(initial_rect.height)
+            .is_none_or(|y| y > logical_h)
     {
         eprintln!("[shotori] scroll: selection {initial_rect:?} outside {logical_w}x{logical_h}");
         return Err(StartupError::OutsideOutput);
@@ -134,7 +102,7 @@ pub(super) fn run(
 
     // Temporarily disable compositor transparency/blur BEFORE the seed frame
     // so stationary wallpaper/backdrop pixels never confuse the stitcher.
-    // The RAII guard restores immediately when `run` returns on ANY path
+    // The RAII guard restores immediately when the source drops on ANY path
     // (Copy, Save, Pin, Cancel, failure, or early startup error).
     let settle_start = Instant::now();
     let effects_scope = EffectsScope::ScrollRegion {
@@ -146,7 +114,7 @@ pub(super) fn run(
             height: initial_rect.height,
         },
     };
-    let _effects_guard = EffectsGuard::enter(&effects_scope, &spec.effects.to_effects_config());
+    let effects_guard = EffectsGuard::enter(&effects_scope, &spec.effects.to_effects_config());
 
     // Grace before the first capture: the overlays unmapped when this
     // engine started, and their destroy requests need a few loop passes
@@ -155,7 +123,7 @@ pub(super) fn run(
     // into the seed frame. When the effects guard ran, also leave at least
     // 120 ms AFTER it finished so the compositor repaints opaque first.
     let overlay_wait = Duration::from_millis(400).saturating_sub(settle_start.elapsed());
-    let effects_wait = if _effects_guard.is_active() {
+    let effects_wait = if effects_guard.is_active() {
         EFFECTS_SETTLE_DELAY
     } else {
         Duration::ZERO
@@ -164,112 +132,48 @@ pub(super) fn run(
     if !grace.is_zero() {
         std::thread::sleep(grace);
     }
-    let mut capturer = WaylandCapturer {
-        conn: &conn,
-        queue: &mut queue,
-        state: &mut state,
-        screencopy: &screencopy,
-        output: target.output.clone(),
-        rect: &spec.rect,
-        sampled_rect: initial_rect,
-        frame_size: (0, 0),
-    };
-    let first = capturer.capture_once()?;
-    let (fw, fh) = capturer.frame_size;
-
-    // Derive the output's true physical-to-logical ratio straight from
-    // captured physical width ÷ logical region width (immune to
-    // `wl_output`'s integer-ceil scale on fractional HiDPI setups), then
-    // express `SheetLimits::max_height` in logical px with a 512 MiB
-    // physical ceiling.
-    let display_scale = (fw as f32 / initial_rect.width.max(1) as f32).max(1.0);
-    let scaled_options = options.scaled_for_display(display_scale);
-
-    let sheet = match spec.axis {
-        ScrollAxis::Vertical => ScrollSheet::new(fw, fh, &first, scaled_options),
-        ScrollAxis::Horizontal => {
-            ScrollSheet::new_with_axis(fw, fh, &first, scaled_options, ScrollAxis::Horizontal)
-        }
-    }
-    .map_err(|r| {
-        eprintln!("[shotori] scroll: cannot seed selection ({r:?})");
-        if r == Refusal::TooTall {
-            StartupError::SelectionTooLarge
-        } else {
-            StartupError::SelectionTooSmall
-        }
-    })?;
-
-    let axis = spec.axis;
-    println!(
-        "[shotori] scroll: started {fw}x{fh} (scale {display_scale:.2}x, cap {}) on {}",
-        sheet.height_limit(),
-        spec.output
-    );
-    drop(events.try_send(ScrollEvent::Started {
-        width: fw,
-        height: fh,
-    }));
-    drop(events.try_send(ScrollEvent::Axis {
-        axis,
-        locked: false,
-    }));
-
-    let mut preview = Preview::new(spec.preview.clone());
-    run_session(
-        sheet,
-        &mut capturer,
-        events,
-        cmds,
-        &mut preview,
-        SessionTimings::default(),
-    );
-    Ok(())
+    Ok(WaylandCapturer {
+        conn,
+        queue,
+        state,
+        screencopy,
+        output: target.output,
+        rect: spec.rect.clone(),
+        _effects_guard: effects_guard,
+    })
 }
 
-/// One region capture session: the connection pieces + the persistent
-/// shm buffer the compositor copies every frame into.
-struct WaylandCapturer<'a> {
-    conn: &'a Connection,
-    queue: &'a mut wayland_client::EventQueue<EngineState>,
-    state: &'a mut EngineState,
-    screencopy: &'a zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
+/// The connection and reusable shared memory belong to the same worker.
+struct WaylandCapturer {
+    conn: Connection,
+    queue: wayland_client::EventQueue<EngineState>,
+    state: EngineState,
+    screencopy: zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
     output: wl_output::WlOutput,
-    rect: &'a std::sync::Arc<std::sync::Mutex<ScrollRect>>,
-    sampled_rect: ScrollRect,
-    /// The physical (buffer-space) frame size, filled by the first
-    /// capture — the sheet's viewport geometry.
-    frame_size: (u32, u32),
+    rect: std::sync::Arc<std::sync::Mutex<ScrollRect>>,
+    _effects_guard: EffectsGuard,
 }
 
-impl FrameSource for WaylandCapturer<'_> {
-    fn geometry(&self) -> (ScrollRect, (u32, u32)) {
-        (self.sampled_rect, self.frame_size)
-    }
-
+impl FrameSource for WaylandCapturer {
     /// Snapshot the region at request time. A drag can update the shared
     /// coordinates while the compositor is still copying the previous frame.
-    fn capture_once(&mut self) -> anyhow::Result<Vec<u8>> {
+    fn capture_once(&mut self) -> anyhow::Result<RegionFrame> {
         self.state.cur = Some(FrameCapture::default());
-        let (x, y, w, h) = {
-            let rect = self
-                .rect
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            self.sampled_rect = *rect;
-            (rect.x, rect.y, rect.width, rect.height)
-        };
+        let rect = *self
+            .rect
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let frame = self.screencopy.capture_output_region(
             0,
             &self.output,
-            x,
-            y,
-            w,
-            h,
+            rect.x,
+            rect.y,
+            rect.width,
+            rect.height,
             &self.queue.handle(),
             (),
         );
-        let result = wait_frame(self.conn, self.queue, self.state);
+        let result = wait_frame(&self.conn, &mut self.queue, &mut self.state);
         frame.destroy();
         result?;
         let cur = self
@@ -283,7 +187,6 @@ impl FrameSource for WaylandCapturer<'_> {
         let (fmt, w, h, stride) = cur
             .geometry
             .ok_or_else(|| anyhow!("frame ready without buffer info"))?;
-        self.frame_size = (w as u32, h as u32);
         let bcx = self
             .state
             .buffer
@@ -293,10 +196,8 @@ impl FrameSource for WaylandCapturer<'_> {
             bail!("region buffer geometry changed mid-session ({fmt:?} {w}x{h} s{stride})");
         }
         let rgba = convert_to_rgba(&bcx.mmap[..], fmt, w, h, stride, cur.y_invert);
-        if rgba.len() != (w as usize) * (h as usize) * 4 {
-            bail!("region capture produced malformed pixels ({fmt:?} {w}x{h} s{stride})");
-        }
-        Ok(rgba)
+        RegionFrame::new(rect, w as u32, h as u32, rgba)
+            .with_context(|| format!("invalid region pixels ({fmt:?} {w}x{h} s{stride})"))
     }
 }
 
