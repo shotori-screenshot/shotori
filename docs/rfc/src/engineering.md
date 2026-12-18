@@ -1,10 +1,10 @@
 # Building and verifying Shotori
 
-The root package builds a binary and library. `src/lib.rs` maps the
-dependency direction from UI to model to platform. Capture and display
-provide the platform data the model consumes. Live scroll coordination
-is an explicit exception because it drives the pure sheet. Shared action
-types and image conversion keep these layers from importing the overlay.
+The virtual workspace defaults to the binary and library in `crates/shotori`.
+The application owns UI, model and live scroll coordination. It uses the
+`platform` contracts to sample regions with the `wayland` driver and feeds
+them to `stitch`. Both portable crates share `pixels`. Run `cargo test --workspace`
+to include driver, contract and stitching tests.
 
 ## Choose a test that can see the failure
 
@@ -16,18 +16,18 @@ types and image conversion keep these layers from importing the overlay.
 | Did faster encoding improve startup? | Separate microbenchmarks and process-level timing |
 
 `cargo build --workspace` includes two developer tools.
-`tools/vptr` injects real virtual keyboard and pointer events. Its keep
+`crates/vptr` injects real virtual keyboard and pointer events. Its keep
 mode supplies persistent devices for an otherwise empty seat.
-`tools/scrollprobe` compares full and regional protocol traces with the
+`crates/scrollprobe` compares full and regional protocol traces with the
 library path. A missing copy after buffer negotiation can be distinguished
 from a bad pointer transform before investigating sheet math.
 
 Follow `docs/headless-e2e.md` for a private compositor with isolated
 HOME and XDG directories. Never target the user's active display.
-`src/ui/e2e.rs` can seed selections and actions for reproducible scenes.
+`crates/shotori/src/ui/e2e.rs` can seed selections and actions for reproducible scenes.
 These scenes can bypass the static preview, so use a normal GUI launch
 when measuring preview timing. The bench module measures components.
-The perf feature adds `src/perf.rs` for startup, capture, export, warm
+The perf feature adds `crates/shotori/src/perf.rs` for startup, capture, export, warm
 windows and resident memory. Compare like build profiles and screen sizes.
 
 ## From source to packages
@@ -60,7 +60,7 @@ should lead to a real regression case. After renaming a test, run the
 following from the repository root.
 
 ```sh
-cargo test -- --list > target/rfc-tests.txt
+cargo test --workspace -- --list > target/rfc-tests.txt
 python3 scripts/check-rfc.py --test-list target/rfc-tests.txt
 ```
 

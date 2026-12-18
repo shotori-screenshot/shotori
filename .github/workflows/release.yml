@@ -20,11 +20,6 @@ on:
         required: false
         type: boolean
         default: true
-      publish_crates_io:
-        description: "Publish crate to crates.io (requires tag; keep false when backfilling an existing version)"
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -40,7 +35,6 @@ jobs:
       is_release: ${{ steps.meta.outputs.is_release }}
       do_github_release: ${{ steps.meta.outputs.do_github_release }}
       do_aur: ${{ steps.meta.outputs.do_aur }}
-      do_crates_io: ${{ steps.meta.outputs.do_crates_io }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,7 +47,6 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
           INPUT_GH: ${{ inputs.publish_github_release }}
           INPUT_AUR: ${{ inputs.publish_aur }}
-          INPUT_CRATES: ${{ inputs.publish_crates_io }}
         run: |
           set -euo pipefail
 
@@ -62,16 +55,14 @@ jobs:
             IS_RELEASE=true
             DO_GH=true
             DO_AUR=true
-            DO_CRATES=true
           elif [ -n "$INPUT_TAG" ]; then
             TAG="$INPUT_TAG"
             IS_RELEASE=true
             DO_GH="$INPUT_GH"
             DO_AUR="$INPUT_AUR"
-            DO_CRATES="$INPUT_CRATES"
           else
             SHORT_SHA=$(git rev-parse --short=7 HEAD)
-            CARGO_VER=$(sed -n '/^\[package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+            CARGO_VER=$(sed -n '/^\[\(workspace\.\)\?package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
             TAG="v${CARGO_VER}-dev.${SHORT_SHA}"
             VERSION="${CARGO_VER}~dev.${SHORT_SHA}"
             CHECKOUT_REF="${GITHUB_SHA}"
@@ -79,7 +70,6 @@ jobs:
             IS_RELEASE=false
             DO_GH=false
             DO_AUR=false
-            DO_CRATES=false
           fi
 
           if [ "$IS_RELEASE" = "true" ]; then
@@ -94,7 +84,7 @@ jobs:
               echo "::error::Tag '${TAG}' does not exist in this repository"
               exit 1
             fi
-            CARGO_VER=$(git show "refs/tags/${TAG}:Cargo.toml" | sed -n '/^\[package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' | head -n1)
+            CARGO_VER=$(git show "refs/tags/${TAG}:Cargo.toml" | sed -n '/^\[\(workspace\.\)\?package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' | head -n1)
             if [ "$CARGO_VER" != "$VERSION" ]; then
               echo "::error::Tag '${TAG}' does not match Cargo.toml version ('${CARGO_VER}')"
               exit 1
@@ -111,7 +101,6 @@ jobs:
             echo "is_release=${IS_RELEASE}"
             echo "do_github_release=${DO_GH}"
             echo "do_aur=${DO_AUR}"
-            echo "do_crates_io=${DO_CRATES}"
           } >> "$GITHUB_OUTPUT"
 
   build:
@@ -264,37 +253,3 @@ jobs:
           # when the archlinux:base-devel image lags behind the repos.
           pacman -Syu --noconfirm git openssh curl
           bash packaging/aur/publish.sh
-
-  crates-io:
-    # Publishes to crates.io. Requires CARGO_REGISTRY_TOKEN (crates.io/settings/tokens,
-    # publish-new + publish-update scopes) — a missing token FAILS the job:
-    # a silent skip once shipped a "released" version that never reached
-    # the registry.
-    if: needs.resolve.outputs.do_crates_io == 'true'
-    needs: [resolve, build]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.resolve.outputs.checkout_ref }}
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      # `cargo publish` verifies the tarball by building it — the same
-      # native deps the build job needs (gpui → fontconfig/xkbcommon)
-      - name: Install native build deps
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libfontconfig1-dev libfreetype-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
-
-      - name: Publish
-        env:
-          TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: |
-          if [ -z "$TOKEN" ]; then
-            echo "::error::CARGO_REGISTRY_TOKEN is not set — add it in repo Settings → Secrets and variables → Actions"
-            exit 1
-          fi
-          cargo publish --locked --token "$TOKEN"

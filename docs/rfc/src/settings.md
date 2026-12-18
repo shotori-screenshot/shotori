@@ -6,7 +6,7 @@ next capture reads the new value. No running gesture changes meaning.
 
 ## What survives a save?
 
-`src/model/settings/file.rs` deserializes known sections with defaults.
+`crates/shotori/src/model/settings/file.rs` deserializes known sections with defaults.
 The settings editor preserves unknown keys and sections when writing the
 merged TOML. Comments do not survive that round trip. This lets an older
 binary edit a known value without deleting a newer section. Test malformed
@@ -47,11 +47,11 @@ Run `cargo test model::settings`, `cargo test actions::` and
 
 ## From each control to disk
 
-Start at `src/ui/settings/shell.rs` for the page routing. The files in
-the table are relative to `src/ui/settings/`. Keys without a section
+Start at `crates/shotori/src/ui/settings/shell.rs` for the page routing. The files in
+the table are relative to `crates/shotori/src/ui/settings/`. Keys without a section
 belong at the top of `settings.toml`. A row with a section lists its
 members. See `docs/settings.example.toml` for serialized values and
-`src/model/settings/file.rs` for validation on load.
+`crates/shotori/src/model/settings/file.rs` for validation on load.
 
 | Page and source | Controls | Stored keys |
 | --- | --- | --- |

@@ -7,18 +7,18 @@ visibility, focus and stacking information before applying a size tie-break.
 
 ## One deadline for discovery
 
-`platform/diagnostics.rs` reports the first advertised provider from the
+`crates/wayland/src/diagnostics.rs` reports the first advertised provider from the
 same ordered list that drives discovery. Reading settings never initiates
 an IPC request. The actual query can fall through to another provider.
 
-`src/platform/windowsnap/mod.rs::SnapshotQuery::start` sets a deadline
+`crates/shotori/src/platform/windowsnap.rs::SnapshotQuery::start` sets a deadline
 one second ahead through `SnapshotQuery::start_with`. Its worker takes
 a single function from deadline to `Result<CompositorSnapshot>`. Return
 visible `SnapRect` values in signed global logical coordinates. Use the
 same output keys as [capture](capture.md) for the optional focus hint.
 The query runs independently of the capture backend.
 
-On Linux, `src/platform/windowsnap/linux.rs` tries niri, Sway and
+On Linux, `crates/wayland/src/windowsnap/linux.rs` tries niri, Sway and
 Hyprland in order when their socket environment variables exist. A
 successful snapshot ends the search. The deadline is checked before
 starting each backend. Individual socket timeouts bound the helper's
@@ -57,7 +57,7 @@ still carry the name of the focused output.
 The existing `finish` call collapses failures to `None` for optional
 snapping. An explicit noninteractive `full --window` still requires a
 focused rectangle. A failed query cannot silently widen it to the desktop.
-Run `cargo test platform::windowsnap` to exercise the shared deadline,
+Run `cargo test --workspace windowsnap` to exercise the shared deadline,
 fallback order, negative origins and focus selection.
 
 ## Three ways to recover visibility
@@ -112,6 +112,6 @@ its area never enters the decision. Only equal focus and recency let the
 smaller panel win. The focused-window CLI target uses a different query.
 It considers only focused rectangles, without a pointer containment test.
 
-Run `cargo test platform::windowsnap` for clipping, inactive workspaces,
+Run `cargo test --workspace windowsnap` for clipping, inactive workspaces,
 floating focus order and hidden tabs. Fixtures exercise the conversion
 rules. They cannot verify the geometry reported by every compositor build.

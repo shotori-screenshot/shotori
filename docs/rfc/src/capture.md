@@ -27,7 +27,7 @@ works even when the panels have the same resolution and scale.
 
 ## What a backend supplies
 
-`src/platform/capture/mod.rs` selects `BACKEND` at compile time. The
+`crates/shotori/src/platform/capture.rs` selects `BACKEND` at compile time. The
 three operations on `DesktopBackend` have independent callers.
 
 | Operation | Result | Consumer |
@@ -52,9 +52,9 @@ alone cannot tell us whether the user refused permission.
 
 ## Wayland discovery and acquisition
 
-In `src/platform/capture/mod.rs`, `probe_outputs` asks for metadata only.
+In `crates/shotori/src/platform/capture.rs`, `probe_outputs` asks for metadata only.
 The CLI can list outputs or place a file pin even if the compositor lacks
-screencopy. The Wayland driver in `capture/driver.rs` holds an effects guard from `effects/linux.rs` across
+screencopy. The Wayland driver in `crates/wayland/src/capture/driver.rs` holds an effects guard from `crates/wayland/src/effects.rs` across
 the capture, waiting for repaint only when active. Returning releases it
 even if discovery fails. Capturing does its own discovery, so a previous
 list cannot silently decide which frames belong to this session.
@@ -65,7 +65,7 @@ list cannot silently decide which frames belong to this session.
    dimensions by the integer scale. A 1920-pixel frame at 1.5× is 1280
    logical pixels wide. An integer hint of 2 predicts only 960, so prefer
    the actual logical geometry and refine it from the window.
-2. Queue every output before waiting. In `capture/wayland.rs`, v3 can
+2. Queue every output before waiting. In `crates/wayland/src/capture/wayland.rs`, v3 can
    advertise multiple buffers. Wait for `buffer_done`, then copy once.
    Dispatch must flush again because a received event can enqueue the
    request that completes the frame. The ten-second deadline expires
@@ -76,8 +76,8 @@ list cannot silently decide which frames belong to this session.
 
 ## From native words to rows
 
-`capture/shm.rs` checks format and stride. The shared orientation functions
-in `capture/pixels.rs` consume packed RGBA. Take a little-endian XRGB8888
+`crates/wayland/src/capture/shm.rs` checks format and stride. The shared orientation functions
+in `crates/pixels/src/lib.rs` consume packed RGBA. Take a little-endian XRGB8888
 word 0x00112233. Its bytes are 33 22 11 00 in hex. The normalized RGBA
 pixel is 11 22 33 FF. Respect row padding and inversion before correcting
 orientation. A 3 by 2 image becomes 2 by 3 on a quarter turn. Pure rotations
@@ -85,12 +85,12 @@ use the inverse transform and each reflection is its own inverse. Applying
 the transform again at export would rotate an already upright image.
 
 The returned `Capture` holds displayed dimensions and RGBA8. Only
-`src/render_image.rs` converts that data for a BGRA GPUI image.
-Run `cargo test platform::capture` for asymmetric rotation and format cases.
+`crates/shotori/src/render_image.rs` converts that data for a BGRA GPUI image.
+Run `cargo test -p pixels` and `cargo test -p wayland capture` for asymmetric rotation and format cases.
 
 ## Matching and startup
 
-`src/main.rs` overlaps window discovery with capture. A single untargeted
+`crates/shotori/src/main.rs` overlaps window discovery with capture. A single untargeted
 frame can start `ui/fast_select.rs` while GPUI initializes. The static
 preview and editor share the frame through an Arc. A preview failure leaves
 the normal editor path available.

@@ -1,6 +1,6 @@
 # UI Surfaces, Wayland Layer-Shell, Theme & i18n
 
-Read before modifying anything under `src/ui/`, `src/model/placement.rs`,
+Read before modifying anything under `crates/shotori/src/ui/`, `crates/shotori/src/model/placement.rs`,
 or `locales/ui.yml`.
 
 ## 1. Window Surface Taxonomy
@@ -19,7 +19,7 @@ and focus:
 
 Use `platform::surface::SurfaceRole` for these desktop surfaces and the
 OCR/custom-action progress chip. Keep native GPUI layer-shell options
-in `src/platform/surface/wayland.rs`. Compute dynamic input regions in the
+in `crates/wayland/src/surface.rs`. Compute dynamic input regions in the
 view that owns the hit geometry and pass window-local logical rectangles
 to `surface::restrict_input`. An empty list must pass all input through. The raw Wayland startup preview keeps its own
 connection to finish early pointer grabs. See the [role table](../rfc/src/startup.md).
@@ -65,7 +65,7 @@ Overlay chrome uses a strict **two-zone non-intersecting contract**:
 
 Shotori separates **chrome appearance** from **brush configuration**:
 
-1. **Overlay & Chrome Palette (`src/ui/theme/`, `theme.toml`)**:
+1. **Overlay & Chrome Palette (`crates/shotori/src/ui/theme/`, `theme.toml`)**:
    - Frosted capsule chrome (floating bars, concentric rounded controls,
      rounded-rect SDF-masked loupe, elevated jewel handles) derives all colors
      from `Theme` (`Copy` struct of `0xRRGGBBAA` `u32` colors +
@@ -88,7 +88,7 @@ Shotori separates **chrome appearance** from **brush configuration**:
      `save` writes `follow_system = true` only while following is on, while
      preserving `base` and any explicitly chosen `light` / `dark` halves so
      toggling off and back on across restarts restores both modes.
-   - Any change to `ColorKey` or `ThemeFile` in `src/ui/theme/load.rs`
+   - Any change to `ColorKey` or `ThemeFile` in `crates/shotori/src/ui/theme/load.rs`
      **must** update [`docs/theme.example.toml`](../theme.example.toml).
 2. **`gpui-component` Shell Sync (`ui::settings::sync_theme_for(appearance, cx)`)**:
    - `SettingsWindow`, `Overlay`, `PinSurface`, and `PinHistoryWindow` call
@@ -98,7 +98,7 @@ Shotori separates **chrome appearance** from **brush configuration**:
      Shotori palette instead of `gpui-component`'s stock theme. Always
      read the appearance through `e2e::window_appearance` so the
      `SHOTORI_DEBUG_APPEARANCE` backdoor works for headless reviews.
-3. **Annotation Swatch Board (`src/annotation/defaults.rs`, re-exported by `model/settings.rs`)**:
+3. **Annotation Swatch Board (`crates/shotori/src/annotation/defaults.rs`, re-exported by `model/settings.rs`)**:
    - The 7 brush colors (`PALETTE = 7`, `DEFAULT_ANNOTATION_COLORS`,
      `[toolbar] colors` in `settings.toml`) are user tool configuration,
      **not** theme fields. Palette slots are opaque (`0xRRGGBBFF`) so
@@ -111,13 +111,13 @@ manager delegates row controls, editing and SVG imports to
 `ui/settings/custom_actions/{row,editor,icons}.rs`. The SVG picker is tied
 to the originating window and draft input identity.
 
-## 4. Internationalization (`src/i18n.rs` & `locales/ui.yml`)
+## 4. Internationalization (`crates/shotori/src/i18n.rs` & `locales/ui.yml`)
 
-- Settings labels live in `src/i18n/settings.rs`. Search checks all shipped locales in `settings.search_terms` without changing the process locale.
+- Settings labels live in `crates/shotori/src/i18n/settings.rs`. Search checks all shipped locales in `settings.search_terms` without changing the process locale.
 - **Zero inline UI copy**: every user-visible label, tooltip, placeholder,
   notification body, and status string belongs in `locales/ui.yml` with
   both `en` and `zh-CN` entries, resolved through `crate::i18n::t!("key")`.
-- **Crate-root wiring (`src/lib.rs`)**:
+- **Crate-root wiring (`crates/shotori/src/lib.rs`)**:
   - `rust_i18n::i18n!("locales", fallback = "en")` must remain at crate
     root so `t!` macro expansions resolve `crate::_rust_i18n_translate`.
   - `const _LOCALES_UI_YML: &str = include_str!("../locales/ui.yml");`
@@ -138,7 +138,7 @@ to the originating window and draft input identity.
 ### Static startup preview on Linux
 
 For a plain single-output capture, `ui/fast_select.rs` starts a Wayland
-worker in `platform/preview/wayland.rs` immediately after screencopy. The worker shares the frozen capture
+worker in `crates/wayland/src/preview.rs` immediately after screencopy. The worker shares the frozen capture
 with the editor and commits one opaque SHM frame with the theme's dim
 color already blended in byte space. It verifies the output name and
 configured logical size. Missing protocols or unsuitable geometry leave

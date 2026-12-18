@@ -8,9 +8,9 @@ The copy must represent the final 540 by 540 blur inside the selection.
 
 The worker, display and export decisions are separate. Follow
 `ScreenshotSession::request_filtered_preview` and `crop_job` in
-`src/model/session/export.rs`. The dimensions above come from
+`crates/shotori/src/model/session/export.rs`. The dimensions above come from
 `background_preview_coalesces_updates_and_rejects_cancelled_geometry`
-in `src/model/session.rs`.
+in `crates/shotori/src/model/session.rs`.
 
 ## Deciding where to render
 

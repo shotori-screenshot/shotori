@@ -1,8 +1,8 @@
 # From command to window
 
 A clipboard offer has to survive the process that took the screenshot.
-That constraint explains why `src/main.rs` examines private child-process
-arguments before clap parses the public commands in `src/args.rs`.
+That constraint explains why `crates/shotori/src/main.rs` examines private child-process
+arguments before clap parses the public commands in `crates/shotori/src/args.rs`.
 Re-execution gives clipboard and notification work their own lifetimes.
 The tray can launch short-lived captures without taking over their editor state.
 
@@ -20,7 +20,7 @@ main
 
 ## Choosing a target
 
-`src/commands.rs::apply_target` lets the GUI check explicit targets before
+`crates/shotori/src/commands.rs::apply_target` lets the GUI check explicit targets before
 creating windows. The temporary session clones the existing `Arc<Capture>` handles,
 so validation uses the same layout without copying pixels. An unknown output or entirely off-screen region fails early.
 A missing focused window warns and falls back to interactive selection.
@@ -32,10 +32,10 @@ and command arguments. A missing snapshot should leave manual selection usable.
 
 ## Who owns an early drag?
 
-The optional worker in `src/platform/preview/wayland.rs` paints a static
+The optional worker in `crates/wayland/src/preview.rs` paints a static
 frame while GPUI starts. The UI supplies the dim color. The worker keeps
 XKB and the native connection local and forwards logical pointer events
-and decoded shortcuts to `src/ui/fast_select.rs` through a bounded channel. If the user presses
+and decoded shortcuts to `crates/shotori/src/ui/fast_select.rs` through a bounded channel. If the user presses
 before the editor appears, Wayland keeps the grab on that surface. Keep
 the connection alive until release or the editor could receive a press
 without its matching release. No selection is drawn by that preview.
@@ -50,8 +50,8 @@ dispatch can lose the update.
 ## Which window gets the keyboard?
 
 After [display matching](capture.md), each GPUI desktop view chooses a
-`SurfaceRole` from `src/platform/surface.rs`. The role determines keyboard
-ownership and initial focus together. In `platform/surface/wayland.rs`,
+`SurfaceRole` from `crates/platform/src/surface.rs`. The role determines keyboard
+ownership and initial focus together. In `crates/wayland/src/surface.rs`,
 `native_kind` maps it to layer-shell. The shared options retain the display
 ID and logical size. The caller opens a bare view and owns
 its lifetime. Settings and pin history still use regular decorated windows.
@@ -72,7 +72,7 @@ Hyprland honors client sizes and a zero-sized request can prevent the
 first configure. The static preview above uses a separate Wayland
 connection and retains its own input grab.
 
-Run `cargo test platform::surface` to check the role mapping without
+Run `cargo test --workspace surface` to check the role mapping without
 opening a compositor window.
 
 Trace startup with `SHOTORI_BOOT=1` inside the private compositor described
@@ -82,7 +82,7 @@ overlay render and preview retirement separately.
 ## Native handoffs from capture to exit
 
 Use this trace to locate the last owner of a frame, a pointer grab or
-a clipboard offer. The paths below are relative to `src/`. For the
+a clipboard offer. The paths below are relative to `crates/shotori/src/`. For the
 compositor-free parts see [selection](selection.md) and [export](export.md).
 
 ### Acquiring a usable desktop
@@ -92,8 +92,8 @@ compositor-free parts see [selection](selection.md) and [export](export.md).
    permits a manual crop. A failed batch with no usable pixels does not.
    For example, if the left frame is ready when the right times out,
    retain the left mapping. Never assign its pixels to the right output.
-   Check `cargo test timeout_preserves_completed_outputs_only`.
-2. `platform/wayland_wait.rs` limits a synchronization round trip to
+   Check `cargo test --workspace timeout_preserves_completed_outputs_only`.
+2. `crates/wayland/src/wayland_wait.rs` limits a synchronization round trip to
    three seconds. This is separate from the frame deadline. Dispatch
    pending events and flush outgoing requests before waiting again.
    Otherwise an announcement can enqueue a copy that never reaches the
@@ -114,7 +114,7 @@ A missing logical size or unexpected configure prevents the preview from
 committing. The full editor can still open. The Wayland worker precomputes
 three 256-entry tint tables for the frozen frame. Each lookup reproduces
 the rounded byte blend before packing the opaque XRGB pixel. Check
-`cargo test tint_matches_rounded_byte_blend`.
+`cargo test --workspace tint_matches_rounded_byte_blend`.
 
 `Preview::handoff` drains the queued prefix before layout. A press and
 release already in that prefix can make the toolbar visible on frame one.
@@ -129,10 +129,10 @@ Test both event orders with `cargo test early_reverse_drag` and
 
 | Exit | Handoff and failure behavior |
 | --- | --- |
-| Copy | `clipboard/wayland.rs` pipes PNG or UTF-8 to a re-executed owner. Wait for its one-byte acknowledgement after selection registration. EOF before that byte is a failed copy. A new selection ends the old owner. See [clipboard transfers](exits.md). |
+| Copy | `crates/wayland/src/clipboard.rs` pipes PNG or UTF-8 to a re-executed owner. Wait for its one-byte acknowledgement after selection registration. EOF before that byte is a failed copy. A new selection ends the old owner. See [clipboard transfers](exits.md). |
 | Save | `ui/overlay/exits.rs::save_crop` can keep the editor open during automatic saving. For a picker it stashes the crop and calls `save_dialog.rs::quit_after_close`. Remove surfaces and allow 150 ms for pending teardown before quitting. `complete_pending` uses a fixed path when supplied or asks for a destination. Cancelling writes nothing. |
 | OCR and QR | Both take the original crop. OCR setup can keep the overlay for confirmation. Background work can show a progress chip without taking keyboard focus. QR tries several passes on the same crop. See [recognition](recognition.md). |
-| Pin | `platform/pin/linux.rs` forwards to an existing owner or opens a scene on registered outputs. The owning scene acknowledges acceptance. A ghost exposes its chip while the rest of its body passes clicks through. See [pin ownership](pins.md). |
+| Pin | `crates/wayland/src/pin.rs` forwards to an existing owner or opens a scene on registered outputs. The owning scene acknowledges acceptance. A ghost exposes its chip while the rest of its body passes clicks through. See [pin ownership](pins.md). |
 | Scroll | Open the frame before closing overlays so the application keeps a window. User wheel input passes through the capture area to the underlying application. The preview takes the keyboard if present, otherwise the frame does. See [live acquisition](scroll.md). |
 
 ### Reproducing the native checks

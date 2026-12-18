@@ -8,7 +8,7 @@ the left edge of the seam would throw away half the selection.
 
 ## One rectangle, several views
 
-`ScreenshotSession` in `src/model/session.rs` holds a global pointer and
+`ScreenshotSession` in `crates/shotori/src/model/session.rs` holds a global pointer and
 selection. Translate using the receiving window's origin. A newly visible
 toolbar can now inspect the same pointer even if its own window has seen
 no motion. On each display, translate back for local drawing. Use window

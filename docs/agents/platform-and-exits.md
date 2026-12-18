@@ -1,12 +1,15 @@
 # Platform Capture, Window Snapping & Desktop Exits
 
-Read before modifying `src/platform/`, `src/clipboard.rs`,
-`src/save_dialog.rs`, `src/ocr.rs`, `src/qr.rs`, `src/notify.rs`, or
-`src/tray.rs`.
+Read before modifying `crates/platform/`, `crates/wayland/`, `crates/shotori/src/platform/`, `crates/shotori/src/clipboard.rs`,
+`crates/shotori/src/save_dialog.rs`, `crates/shotori/src/ocr.rs`, `crates/shotori/src/qr.rs`, `crates/shotori/src/notify.rs`, or
+`crates/shotori/src/tray.rs`.
 
-## 1. Screen Capture & Pixel Normalization (`src/platform/capture/`)
+## 1. Screen Capture & Pixel Normalization (`crates/wayland/src/capture/`)
 
 ### Desktop backend contract
+
+Contracts live in `crates/platform/src/capture.rs`. Native paths in this
+section are relative to `crates/wayland/src/` unless qualified.
 
 - `capture::DesktopBackend::outputs` reports lightweight `OutputInfo`.
   `freeze` returns its own layout and pixels in one operation. Never
@@ -44,7 +47,7 @@ Read before modifying `src/platform/`, `src/clipboard.rs`,
     `buffer_done`. Never issue `copy` before `buffer_done` on v3+, and
     guard with `copied: bool` so duplicate buffer batches never copy
     twice.
-  - Dedicated capture and clipboard queues share `platform/wayland_wait.rs`.
+  - Dedicated capture and clipboard queues share `crates/wayland/src/wayland_wait.rs`.
     Each setup sync has a 3 s deadline. Flush requests again after
     dispatch because a buffer event can enqueue the copy that unblocks
     the compositor. A 10 s one-shot deadline drops unfinished frames
@@ -59,7 +62,7 @@ Read before modifying `src/platform/`, `src/clipboard.rs`,
     true logical position and logical size (with fractional scale and
     transform applied); `wl_output` only reports integer `ceil` scale and
     unrotated mode size.
-- **Format swizzling & rotation (`capture/shm.rs` and `capture/pixels.rs`)**:
+- **Format swizzling & rotation (`capture/shm.rs` and `crates/pixels/src/lib.rs`)**:
   - Shotori targets little-endian Linux. The crate rejects other targets
     explicitly because of Wayland dependencies and native pixel swizzles.
   - Asymmetric matrix tests cover all eight output orientations. A headless
@@ -74,7 +77,7 @@ Read before modifying `src/platform/`, `src/clipboard.rs`,
     for `Argb8888`/`Xrgb8888` and DRM fourccs for everything else).
   - **Fail soft on unsupported formats / bad strides**: `shm_bytes_per_pixel`
     is the single allow-list shared by `capture/shm.rs`,
-    `capture/wayland.rs`, and `scroll_capture/wayland.rs` — supporting
+    `capture/wayland.rs`, and `crates/wayland/src/scroll.rs` — supporting
     32-bit (`Xrgb8888`, `Argb8888`, `Xbgr8888`, `Abgr8888`) and 24-bit
     (`Bgr888`, `Rgb888`). Unsupported 10-bit/HDR shm formats (e.g. KWin
     HDR) or malformed compositor strides are skipped during v3 buffer
@@ -82,7 +85,7 @@ Read before modifying `src/platform/`, `src/clipboard.rs`,
     skip the frame/output cleanly instead of scrambling channels or
     panicking inside the Wayland event loop.
 
-## 2. Display Matching (`src/platform/display.rs`)
+## 2. Display Matching (`crates/shotori/src/platform/display.rs`)
 
 - GPUI's Wayland connection and Shotori's capture connection do not share
   `wl_output` object IDs; both bind `wl_output` up to v4 and receive the
@@ -97,7 +100,7 @@ Read before modifying `src/platform/`, `src/clipboard.rs`,
   rounds, then 50 ms up to ~1 s) because `cx.displays()` is empty before
   the first event-loop turn.
 
-## 3. Compositor Window Snapping (`src/platform/windowsnap/`)
+## 3. Compositor Window Snapping (`crates/wayland/src/windowsnap/`)
 
 Wayland exposes no cross-client window tree protocol, so Shotori queries
 per-compositor IPC sockets. `windowsnap/linux.rs` tries advertised providers
@@ -118,33 +121,33 @@ startup budget starts at dispatch, including time spent freezing outputs.
 
 ### Repeated region sampling
 
-- Register the native opener at `scroll_capture::start_with`. Open and
+- Register the native opener at `scroll_capture::prepare_with`. Open and
   release the source on the scroll worker. Keep native protocol objects
   and any temporary effects guard alive together.
 - Snapshot the logical request before copying. Return its exact geometry
-  and displayed RGBA bytes together via `session::RegionFrame::new`.
+  and displayed RGBA bytes together via `platform::scroll::RegionFrame::new`.
   Never query the UI's current rectangle to interpret a completed copy.
 - `session::run` owns the initial scale and sheet limits. Keep manual
   input pass-through in the window integration. See the
   [worked example](../rfc/src/scroll.md).
 
-### Compositor Transparency & Blur Guard (`src/platform/effects/linux.rs`)
+### Compositor Transparency & Blur Guard (`crates/wayland/src/effects.rs`)
 
 - Shared by both regular screen capture (`[capture] disable_transparency = true`, scoped to `AllOutputs`) and scroll capture (`[scroll] transparency_mode` = `auto` | `custom` | `off`, default `auto`, scoped to `ScrollRegion`).
 - Held as an RAII `EffectsGuard`:
   - For regular screen capture (`capture_all_outputs_with_effects`), dropped immediately once `capture_all_outputs()` returns (before overlays open, pins stay alive, or long capture starts — preventing niri double-toggles or leaked opaque state).
-  - For scroll capture (`platform::scroll_capture::wayland::open`), kept alive until the scroll session ends (Copy, Save, Pin, Cancel, idle timeout, or failure — before a pinned result keeps the process alive or a portal dialog opens).
+  - For scroll capture (`wayland::scroll::open`), kept alive until the scroll session ends (Copy, Save, Pin, Cancel, idle timeout, or failure — before a pinned result keeps the process alive or a portal dialog opens).
 - When `capture.disable_transparency = true`, `Settings::capture_effects_config()` reuses `[scroll]`'s `enter_command` / `exit_command` when `scroll.transparency_mode = "custom"`, and otherwise uses built-in `auto` detection.
 - Built-in `auto` mode only touches compositors whose prior state can be restored cleanly: **Hyprland** (`j/getoption` + `keyword` over the shared `windowsnap::hyprland::ipc_request` socket), **niri** (`ToggleWindowRuleOpacity` on visible active-workspace windows — intersecting the selection for scroll capture or across all outputs for full-screen capture — toggled back symmetrically), and **KDE KWin** (session D-Bus `org.kde.KWin /Effects` `isEffectLoaded`/`unloadEffect`/`loadEffect("blur")`).
 - `custom` mode runs user hooks via `/bin/sh -c` with a 3 s timeout; scroll-capture hooks also receive `SHOTORI_SCROLL_OUTPUT` / `SHOTORI_SCROLL_{X,Y,W,H}` env vars.
 
 ## 4. Selection Exits & Resident Helpers
 
-### Clipboard (`src/clipboard.rs`)
+### Clipboard (`crates/shotori/src/clipboard.rs`)
 
 - Select a `ClipboardBackend` independently from screenshot capture.
   Implement only supported operations. Never retain borrowed image data
-  beyond the call. Dispatch optional child entry points via `clipboard::run_helper`. Keep Linux child and protocol code in `clipboard/wayland.rs`.
+  beyond the call. Dispatch optional child entry points via `clipboard::run_helper`. Keep Linux child and protocol code in `crates/wayland/src/clipboard.rs`.
 - Wayland requires a live `zwlr_data_control_source_v1` owner to serve
   paste requests. `copy_image` (`image/png`) and `copy_text`
   (`text/plain;charset=utf-8`) spawn `shotori --clipboard-daemon <mime> [--file-uri]`
@@ -173,7 +176,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
 - Error reporting distinguishes missing `WAYLAND_DISPLAY` from a
   compositor lacking `zwlr_data_control_manager_v1`.
 
-### Save Flow (`src/save_dialog.rs` & `src/model/export.rs`)
+### Save Flow (`crates/shotori/src/save_dialog.rs` & `crates/shotori/src/model/export.rs`)
 
 - **Portal dialog path** (`auto_save = false`):
   1. Overlay crops RGBA8 pixels into `save_dialog::stash` (`PENDING`).
@@ -191,14 +194,14 @@ startup budget starts at dispatch, including time spent freezing outputs.
   any late reply. Pin boards restore visibility on every completion,
   including cancellation and worker startup failure. Path bytes travel
   through an anonymous file so neither UTF-8 nor pipe capacity is assumed.
-- `platform/process.rs` also owns process-group cleanup for custom actions
+- `crates/platform/src/process.rs` also owns process-group cleanup for custom actions
   and compositor hooks. Desktop openers may exec a user's viewer directly.
   Wait up to 5 s for launch errors and hand longer lifetimes to a reaper.
 - **Direct save** (`[export] auto_save = true`) or
   `SHOTORI_DEBUG_SAVE_PATH`: writes directly without opening the portal
   and supports `keep_open_after_save`.
 
-### External input limits (`src/model/input.rs`)
+### External input limits (`crates/shotori/src/model/input.rs`)
 
 - CLI images, clipboard images and custom action results share a 128 MiB
   encoded ceiling and a 256 MiB decoded pixel budget. The decoder checks
@@ -211,7 +214,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
 - Custom commands are trusted local scripts. JSON image fields accept
   regular files, including symlink targets. See `docs/settings.example.toml`.
 
-### On-Device OCR (`src/ocr.rs` & `src/ui/ocr_setup.rs`)
+### On-Device OCR (`crates/shotori/src/ocr.rs` & `crates/shotori/src/ui/ocr_setup.rs`)
 
 - Runs `rapidocr-core` (`PP-OCRv5` / `PP-OCRv6` presets or user
   `[ocr] custom_config`, documented in
@@ -228,7 +231,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
     errors surface to the user and leave `OnceLock` unset so retries
     succeed after fixing files or finishing downloads.
 
-### QR Code Scanner (`src/qr.rs`)
+### QR Code Scanner (`crates/shotori/src/qr.rs`)
 
 - Uses `rqrr` on cropped RGBA8 buffers:
   1. Alpha-composites transparent pixels over white before luma
@@ -238,7 +241,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
   3. Retries on **inverted luma** (`255 - y`) when the normal pass finds
      nothing, because `rqrr` only binarizes dark-on-light modules.
 
-### Desktop Notifications (`src/notify.rs`)
+### Desktop Notifications (`crates/shotori/src/notify.rs`)
 
 - Spawns detached `shotori --notify <summary> <body> [image] [open_path]`
   (`org.freedesktop.Notifications` over D-Bus) so `cx.quit()` never
@@ -252,7 +255,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
 - Missing/failing notification daemons log/ignore silently — notifications
   must never fail a capture exit.
 
-### System Tray (`src/tray.rs`)
+### System Tray (`crates/shotori/src/tray.rs`)
 
 - `shotori tray` acquires an OS single-instance lock, runs under
   `QuitMode::Explicit` (zero windows), and hosts a `StatusNotifierItem`

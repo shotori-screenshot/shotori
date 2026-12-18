@@ -6,7 +6,7 @@ separator. Keep the provenance of each rectangle until the final choice.
 
 ## From pixels to rectangles
 
-1. `src/model/regiondetect.rs::detect_regions` limits analysis to a
+1. `crates/shotori/src/model/regiondetect.rs::detect_regions` limits analysis to a
    1280-pixel long edge. A 2560 by 1440 image therefore begins at 1280
    by 720. Rectangles use half-open edges so adjacent cells share a
    boundary without sharing a pixel.

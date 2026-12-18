@@ -1,19 +1,19 @@
 # Annotation Engine & Canvas Interaction Spec
 
 Read alongside [`docs/annotation-parity.md`](../annotation-parity.md)
-before editing `src/annotation*`, `src/model/session/annotations.rs`,
-`src/ui/toolbar/*`, or `src/ui/overlay/text_edit.rs`.
+before editing `crates/shotori/src/annotation*`, `crates/shotori/src/model/session/annotations.rs`,
+`crates/shotori/src/ui/toolbar/*`, or `crates/shotori/src/ui/overlay/text_edit.rs`.
 
 ## 1. Module Map & Responsibilities
 
-`src/annotation.rs` is a private crate module tree coordinated through
-`ScreenshotSession` (`src/model/session/annotations.rs`) and rendered by
+`crates/shotori/src/annotation.rs` is a private crate module tree coordinated through
+`ScreenshotSession` (`crates/shotori/src/model/session/annotations.rs`) and rendered by
 `Overlay` + `model/export.rs`:
 
 | Module | Owns |
 | --- | --- |
 | `annotation/defaults.rs` | Tool defaults and factory swatches. `Settings::new_annotations` seeds each session. A pin refreshes its palette on entry to annotation mode. |
-| `src/annotation.rs` | `ShapeKind`, `Shape`, `SizeSpec` / `size_spec`, `Annotations` container, active tool state |
+| `crates/shotori/src/annotation.rs` | `ShapeKind`, `Shape`, `SizeSpec` / `size_spec`, `Annotations` container, active tool state |
 | `annotation/parameters.rs` | `ShapeParameters`, `ArrowStyle`, `LineStyle`, `LineEnds`, `EndMarker`, `FilterArea`, `NumberFormat` |
 | `annotation/geometry.rs` | Bounds math, rotation (`ROTATION_HANDLE`), corner/sector/arc handles, square/circle & angle constraints |
 | `annotation/gesture.rs` | Pointer press/drag/release state machine, move/handle drags, uncommitted-gesture cancellation |

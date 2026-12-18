@@ -16,9 +16,9 @@ and routes a selection to six exits: **clipboard**, **save** (portal
 dialog or direct save), **OCR**, **QR scan**, **pin** (floating
 always-on-top crop), and **long-capture** (`scroll`).
 
-Cargo workspace: root `shotori` binary/lib crate plus dev-only Wayland
-tools `tools/vptr` (virtual pointer/keyboard injector) and
-`tools/scrollprobe` (screencopy/pointer repro harness).
+The virtual workspace defaults to `crates/shotori`. Sibling crates hold
+desktop contracts (`platform`), the Linux driver (`wayland`), shared pixels
+(`pixels`), stitching (`stitch`) and developer tools (`vptr`, `scrollprobe`).
 
 ## Read Before Editing (Progressive Disclosure)
 
@@ -26,7 +26,7 @@ Load **only** the docs relevant to your task:
 
 | Task / Area | Read First |
 | --- | --- |
-| Any task / orientation | `src/lib.rs` header · [`docs/agents/README.md`](docs/agents/README.md) |
+| Any task / orientation | `crates/shotori/src/lib.rs` header · [`docs/agents/README.md`](docs/agents/README.md) |
 | Module boundaries, CLI, actions, coordinates, adding settings/shortcuts | [`docs/agents/architecture.md`](docs/agents/architecture.md) |
 | Wayland screencopy, pixel formats, window snap IPC, exits & daemons | [`docs/agents/platform-and-exits.md`](docs/agents/platform-and-exits.md) |
 | Overlays, pins, settings window, Wayland layer-shell, themes, i18n | [`docs/agents/ui-and-wayland.md`](docs/agents/ui-and-wayland.md) · [`docs/theme.example.toml`](docs/theme.example.toml) |
@@ -43,26 +43,27 @@ before grepping or reading broad file trees.
 ## Commands & CI Gate
 
 ```bash
-cargo build                                                # root package only (NOT --workspace)
-cargo build --workspace                                    # includes tools/vptr + tools/scrollprobe
+cargo build                                                # default package only (NOT --workspace)
+cargo build --workspace                                    # includes crates/vptr + crates/scrollprobe
+cargo check --locked -p wayland --no-default-features
 cargo fmt --all --check                                    # CI gate 1
-cargo clippy --all-targets -- -D warnings                  # CI gate 2
-cargo clippy --all-targets --features perf -- -D warnings  # CI gate 3 (perf feature)
-cargo test                                                 # CI gate 4 (unit + headless widget tests)
+cargo clippy --workspace --all-targets -- -D warnings                  # CI gate 2
+cargo clippy --workspace --all-targets --features perf -- -D warnings  # CI gate 3 (perf feature)
+cargo test --workspace                                                 # CI gate 4 (unit + headless widget tests)
 cargo run --release -- --bench                             # deterministic pixel/encode microbenchmarks
 cargo run --release --features perf -- --perf              # E2E latency & RSS harness
 ```
 
-CI (`.github/workflows/ci.yml`) runs the exact `fmt` + both `clippy` +
-`test` commands above — run all four locally before finishing a task.
+CI (`.github/workflows/ci.yml`) runs the standalone backend check, `fmt` + both `clippy` +
+`test` commands above — run these checks locally before finishing a task.
 Fresh Linux machines need `pkg-config libfontconfig1-dev libfreetype-dev
 libxkbcommon-dev libwayland-dev`.
 
 ## Architecture Invariants
 
-- **Strict dependency DAG** (`src/lib.rs`): `ui → model → platform`,
-  never back up (save for `platform::scroll_capture` driving
-  `model::scroll_sheet`). `actions.rs` and `render_image.rs` are leaf
+- **Strict dependency DAG** (`crates/shotori/src/lib.rs`): `ui → model → platform`,
+  never back up. The app owns live scroll coordination and drives
+  `stitch` through the portable frame source. `actions.rs` and `render_image.rs` are leaf
   modules referenced across layers; never introduce upward imports.
 - **Pure logic in `model/`**: state machines, placement math, smart
   regions, scroll stitching, and settings persistence stay compositor-free
@@ -116,7 +117,7 @@ libxkbcommon-dev libwayland-dev`.
 - **Round each edge independently** (`round_px`); never compute opposite
   edges as `round(l) + round(w)` ("the 1px white-line bleed bug").
 - **`RenderImage` expects BGRA** (Vulkan); PNG/annotation buffers use
-  RGBA. Route every `RenderImage` conversion through `src/render_image.rs`
+  RGBA. Route every `RenderImage` conversion through `crates/shotori/src/render_image.rs`
   (re-exported at `ui/image_util.rs`) — never hand-swap channels elsewhere.
 - **Single geometry source per concept.** Visual layout, cursor regions,
   and hit-test rects must read the same constants (e.g.

@@ -5,11 +5,11 @@ The mosaic must sample the stroke at its new position. A screenshot
 of the old mosaic would preserve the wrong colors even if the stroke
 itself moved perfectly.
 
-`src/ui/overlay/render.rs` first tries independent image layers for a
+`crates/shotori/src/ui/overlay/render.rs` first tries independent image layers for a
 body drag on a participating output. If that fails, it asks the session
 for a filtered preview. A valid set of layers may stay on screen after
 release while a worker finishes. The logic lives in
-`src/model/session/export.rs`.
+`crates/shotori/src/model/session/export.rs`.
 
 ## When three images suffice
 

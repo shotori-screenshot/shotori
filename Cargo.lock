@@ -5537,10 +5537,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "pixels"
+version = "0.20.1"
+
+[[package]]
 name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+
+[[package]]
+name = "platform"
+version = "0.20.1"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "pixels",
+ "rustix",
+ "uuid",
+]
 
 [[package]]
 name = "plotters"
@@ -6703,9 +6718,10 @@ name = "scrollprobe"
 version = "0.1.0"
 dependencies = [
  "memmap2",
+ "platform",
  "rustix",
- "shotori",
  "tempfile",
+ "wayland",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
@@ -6937,10 +6953,10 @@ dependencies = [
  "gpui-tray",
  "image",
  "lyon_tessellation",
- "memmap2",
- "niri-ipc",
  "notify-rust",
  "ort",
+ "pixels",
+ "platform",
  "png 0.18.1",
  "qrcode",
  "rapidocr-core",
@@ -6954,16 +6970,13 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "smallvec",
+ "stitch",
  "sys-locale",
  "tempfile",
  "toml 1.2.1+spec-1.1.0",
  "unicode-segmentation",
  "uuid",
- "wayland-client",
- "wayland-protocols",
- "wayland-protocols-wlr",
- "xkbcommon",
- "zbus 5.19.0",
+ "wayland",
 ]
 
 [[package]]
@@ -7150,6 +7163,15 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
+
+[[package]]
+name = "stitch"
+version = "0.20.1"
+dependencies = [
+ "ab_glyph",
+ "image",
+ "pixels",
+]
 
 [[package]]
 name = "str_indices"
@@ -8216,6 +8238,28 @@ dependencies = [
  "js-sys",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "wayland"
+version = "0.20.1"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "gpui-kit",
+ "memmap2",
+ "niri-ipc",
+ "pixels",
+ "platform",
+ "rustix",
+ "serde_json",
+ "tempfile",
+ "uuid",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
+ "xkbcommon",
+ "zbus 5.19.0",
 ]
 
 [[package]]

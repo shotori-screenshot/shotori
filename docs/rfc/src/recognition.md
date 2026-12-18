@@ -2,10 +2,10 @@
 
 A rectangle drawn through a QR finder pattern would make the code harder
 to read. Both `ocr_selection` and `qr_selection` in
-`src/ui/overlay/exits.rs` request an unmarked crop. Keep that snapshot
+`crates/shotori/src/ui/overlay/exits.rs` request an unmarked crop. Keep that snapshot
 while handing control to the setup dialog or background worker.
 
-`src/ui/ocr_osd.rs` shares the [Progress role](startup.md) with background
+`crates/shotori/src/ui/ocr_osd.rs` shares the [Progress role](startup.md) with background
 custom actions. The chip uses the triggering display and leaves keyboard
 focus with the user's application. Its top margin is 14 logical pixels
 below any reserved panel space. A failure to open this window is logged
@@ -13,7 +13,7 @@ and leaves the background task running.
 
 ## OCR is a pipeline with a cache
 
-`src/ocr.rs` resolves a model set or a custom rapidocr-core configuration.
+`crates/shotori/src/ocr.rs` resolves a model set or a custom rapidocr-core configuration.
 Detection locates text, optional classification handles orientation, and
 recognition produces text using the configured dictionary. Model and
 dictionary paths must belong to the same pipeline. See the repository's
@@ -28,7 +28,7 @@ without restarting just to clear a cached failure.
 
 ## QR needs more than one grayscale pass
 
-`src/qr.rs` records transparency and chroma while converting to grayscale.
+`crates/shotori/src/qr.rs` records transparency and chroma while converting to grayscale.
 Run both normal and inverted polarities at native resolution. A screenshot
 can contain dark and light themes side by side, so one successful pass
 does not mean all codes have been found.

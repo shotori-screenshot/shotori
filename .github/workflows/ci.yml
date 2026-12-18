@@ -59,18 +59,21 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
 
+      - name: Check the standalone backend without GPUI
+        run: cargo check --locked -p wayland --no-default-features
+
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       # The perf harness is feature-gated; lint it too or it never gets
       # checked (it's still fmt/test-visible, but clippy needs the cfg)
       - name: Clippy (perf feature)
-        run: cargo clippy --all-targets --features perf -- -D warnings
+        run: cargo clippy --workspace --all-targets --features perf -- -D warnings
 
       - name: Test
-        run: cargo test
+        run: cargo test --workspace
 
       - name: Verify test references in RFC chapters
         run: |
-          cargo test -- --list > "$RUNNER_TEMP/shotori-tests.txt"
+          cargo test --workspace -- --list > "$RUNNER_TEMP/shotori-tests.txt"
           python3 scripts/check-rfc.py --test-list "$RUNNER_TEMP/shotori-tests.txt"

@@ -7,12 +7,12 @@ Writing the lowest-cost guess could permanently duplicate a paragraph.
 
 ## Acquisition and the comparison base
 
-`src/platform/scroll_capture/session.rs` consumes a FrameSource. The
+`crates/shotori/src/scroll_capture/session.rs` consumes a FrameSource. The
 Wayland source repeatedly captures one output-local rectangle. The
 manual loop spends the remainder of a 28 ms budget sleeping after capture
 and matching. A 40 ms iteration therefore adds no further scheduled wait.
 
-`src/model/scroll_sheet.rs` compares against the last accepted position.
+`crates/stitch/src/lib.rs` compares against the last accepted position.
 An unusable frame writes nothing and cannot become the next anchor.
 If the user jumps a full page, scrolling back into overlap can recover.
 Before the first motion, moving the frame can replace the seed. After
@@ -39,12 +39,15 @@ sampling phase closer to an integer. Neither case extends the sheet.
 
 ## From an output-local rectangle to a seed
 
-`src/platform/scroll_capture/wayland.rs` resolves the connector and
+`crates/wayland/src/scroll.rs` resolves the connector and
 requires its logical size. A negative origin, nonpositive extent or edge
 outside that output fails before sampling. Quarter turns, including
 reflected quarter turns, swap the axes and are rejected here even though
 [one-shot capture](capture.md) can normalize them.
 
+The UI prepares channels before opening the controls. GPUI defers the worker
+until the editor requests overlay teardown, so opening the controls cannot
+consume the grace period and leave a selection border in the seed.
 The effects guard spans the session, including early returns. Allow the
 remaining portion of a 400 ms overlay teardown interval or the active
 effects settling delay, whichever is longer. The per-frame deadline is
@@ -60,13 +63,14 @@ successful start. On success publish physical dimensions and the
 unlocked axis, then pass the sheet to `session.rs::run_session`.
 
 The production engine observes manual scrolling. The development
-injector in `tools/vptr` drives tests. A new backend needs repeated
+injector in `crates/vptr` drives tests. A new backend needs repeated
 region capture and input pass-through. Check
 `cargo test moving_or_resizing_a_locked_region` and
 `cargo test height_cap_delivers_partial` for partial results.
+
 ### How to supply a native region source
 
-Pass an opener to `scroll_capture.rs::start_with`. The opener runs on the
+Pass an opener to `scroll_capture::prepare_with`. The opener runs on the
 new worker so even a thread-affine native source can live there. It must
 resolve the target and validate the starting rectangle against that
 output. The returned `FrameSource` performs one request per call.
@@ -200,7 +204,7 @@ The viewport moves in both directions while the sheet extent only grows.
 
 ## Window placement and keyboard ownership
 
-`src/ui/scroll_bar.rs` decides where the preview can fit before opening
+`crates/shotori/src/ui/scroll_bar.rs` decides where the preview can fit before opening
 the [desktop surfaces](startup.md). A panel over the selected rectangle
 would appear in later captures. Try a side strip, then another display.
 When neither fits, the frame alone takes keyboard focus and exposes its
@@ -229,6 +233,6 @@ together. Backpressure can skip preview images while control and terminal
 events still need delivery. Accepted folds and resume reset the ten-minute
 idle clock. Resume still requires overlap.
 
-Run `cargo test model::scroll_sheet` and `cargo test platform::scroll_capture`.
+Run `cargo test -p stitch` and `cargo test scroll_capture`.
 The scene tests cover stationary panes, sticky edges and recovery. See
 `docs/long-capture.md` for remaining trade-offs and measurement recipes.

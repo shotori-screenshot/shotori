@@ -8,7 +8,7 @@ bug where a click unexpectedly changes the exported image.
 
 ## Who receives the press?
 
-In `src/model/session/annotations.rs`, `ScreenshotSession::pointer_down`
+In `crates/shotori/src/model/session/annotations.rs`, `ScreenshotSession::pointer_down`
 ignores input while blocked. Otherwise it closes a keyboard nudge and
 records the global pointer. With a crop in place, the first applicable
 route wins.

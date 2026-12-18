@@ -24,7 +24,7 @@ a -> image: x = 0
 | Destination columns | [0,40) | [40,80) |
 | Sampling | triangle resize | direct placement |
 
-`src/model/session/export.rs` intersects the selection with the screens.
+`crates/shotori/src/model/session/export.rs` intersects the selection with the screens.
 Take the union of participating intersections and the maximum participating
 pixel ratio. The ratio comes from captured width divided by actual logical
 width. A higher density screen outside the crop has no vote. Allocate an

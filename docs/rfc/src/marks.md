@@ -7,7 +7,7 @@ the gesture state, layer order and preview cache.
 
 ## From a gesture to one history entry
 
-The toolbar edits parameters. `src/annotation.rs` holds the ordered shapes
+The toolbar edits parameters. `crates/shotori/src/annotation.rs` holds the ordered shapes
 and active tool. `annotation/gesture.rs` tracks a draft or an edit against
 its starting geometry. `geometry.rs` supplies handles and constraints and
 `select.rs` resolves hit tests and group moves. The visible selection
@@ -157,7 +157,7 @@ especially at arrowheads. Use the painted outline when constraining a drag.
 
 ### Rectangle corners, ellipse sectors and holes
 
-In `src/annotation/geometry.rs::polygons_with_mode`, limit the stroke to
+In `crates/shotori/src/annotation/geometry.rs::polygons_with_mode`, limit the stroke to
 the shorter side. For an outline, inset the centerline by half the stroke.
 A 40 by 20 rectangle with stroke 4 leaves a 36 by 16 centerline box.
 A requested radius of 15 becomes 13 after the inset, then clamps to 8

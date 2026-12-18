@@ -1,6 +1,6 @@
 # Clipboard, files and helpers
 
-`src/ui/overlay/exits.rs::with_crop` blocks competing actions while a crop
+`crates/shotori/src/ui/overlay/exits.rs::with_crop` blocks competing actions while a crop
 job runs. The session is shared by all overlays. Closing the triggering
 output during the job must not leave another overlay permanently blocked.
 [Recognition](recognition.md) requests the original pixels. Copy and save
@@ -10,7 +10,7 @@ normally include the user's marks.
 
 A Wayland clipboard is an offer served on demand. If a short-lived editor
 wrote PNG bytes into memory and quit, a paste five seconds later would have
-no source. The Linux implementation in `src/clipboard/wayland.rs`
+no source. The Linux implementation in `crates/wayland/src/clipboard.rs`
 re-executes the binary as a daemon. The entry point calls
 `clipboard::run_helper` before CLI parsing. Backends without a resident
 helper return `None`. It serves
@@ -20,7 +20,7 @@ the clipboard for a pin goes the other way and can yield text or an image.
 
 ### When can the caller exit?
 
-`src/clipboard.rs` selects a `ClipboardBackend` independently of the
+`crates/shotori/src/clipboard.rs` selects a `ClipboardBackend` independently of the
 capture driver. A port may implement image writes, text writes and reads
 separately. Omitted operations return `BackendError::Unsupported`.
 Both image representations are borrowed for the call. A native owner
@@ -55,7 +55,7 @@ For a paste, prefer supported image formats to text, compare MIME names
 case-insensitively and request the exact advertised spelling. Bound the
 transfer to ten seconds and 128 MiB, reject empty data and decode images
 through `model::input`. A missing protocol is distinct from an empty
-clipboard. Run `cargo test clipboard` for status, timeout and format cases.
+clipboard. Run `cargo test --workspace clipboard` for status, timeout and format cases.
 
 ## File and notification lifetimes
 
@@ -84,9 +84,9 @@ size before allocation.
 to a configured shell command. Output policy determines whether the result
 becomes text, an image, a pin, a notification or structured instructions.
 Bound the captured pipes. A shell can fork a child that keeps the pipe
-open after the shell exits, so `platform/process.rs` provides process
+open after the shell exits, so `crates/platform/src/process.rs` provides process
 group handling for timeouts.
 
-Run `cargo test clipboard`, `cargo test model::input` and
+Run `cargo test --workspace clipboard`, `cargo test model::input` and
 `cargo test custom_action`. A clipboard unit test alone cannot establish
 that an external client can paste after the editor has quit.

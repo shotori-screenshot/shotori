@@ -32,19 +32,24 @@ sudo dnf install pkgconf fontconfig-devel freetype-devel \
 ```sh
 git clone https://github.com/shotori-screenshot/shotori
 cd shotori
-cargo build            # the app (root package only)
-cargo test             # unit tests — no compositor needed
+cargo build              # the app (default package only)
+cargo test --workspace   # unit tests — no compositor needed
 ```
+
+Install from the repository with `cargo install --locked --path crates/shotori`.
+All workspace packages are private. Release builds still produce Linux
+archives and Debian packages.
 
 ## Before you open a PR
 
 CI runs exactly these — match it locally:
 
 ```sh
+cargo check --locked -p wayland --no-default-features
 cargo fmt --all --check
-cargo clippy --all-targets -- -D warnings
-cargo clippy --all-targets --features perf -- -D warnings
-cargo test
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --features perf -- -D warnings
+cargo test --workspace
 ```
 
 Keep commits to concise English imperative messages, one logical
@@ -55,7 +60,7 @@ change per commit.
 - [`AGENTS.md`](AGENTS.md) and [`docs/agents/README.md`](docs/agents/README.md)
   — engineering invariants, Wayland/gpui traps, and subsystem specs for
   contributors and coding agents alike.
-- [`src/lib.rs`](src/lib.rs) header — the module map and the
+- [`crates/shotori/src/lib.rs`](crates/shotori/src/lib.rs) header — the module map and the
   dependency contract: `ui → model → platform`, never back up.
   `actions.rs` is the shared vocabulary between keybindings, toolbar
   buttons and overlay handlers.
