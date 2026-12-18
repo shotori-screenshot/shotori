@@ -23,7 +23,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Build with MSVC and the Windows SDK
-        run: cargo build --locked -p shotori
+        run: cargo build --locked -p shotori -p shotori-nsh
       - name: Check native helpers
         run: cargo test --locked -p system --features dialogs win32
       - name: Verify executable startup
@@ -88,7 +88,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config libfontconfig1-dev libfreetype-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgtk-4-dev meson ninja-build wayland-protocols
+
+      - name: Build GTK 4 layer shell for the NSH host
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o layer.tar.gz https://codeload.github.com/wmww/gtk4-layer-shell/tar.gz/refs/tags/v1.3.0
+          echo "1ebb01ab14e98afd1727f68f64981c37bd23305b1f131f5667c02b94cf593192  layer.tar.gz" | sha256sum -c
+          tar -xzf layer.tar.gz
+          meson setup build-layer gtk4-layer-shell-1.3.0 --prefix="$RUNNER_TEMP/layer" --libdir=lib -Dintrospection=false -Dvapi=false
+          meson install -C build-layer
+          echo "PKG_CONFIG_PATH=$RUNNER_TEMP/layer/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/layer/lib" >> "$GITHUB_ENV"
 
       - name: Format
         run: cargo fmt --all --check

@@ -8,6 +8,12 @@ driver. The image engines can run without GPUI. For example, run
 `cargo test -p ocr` or `cargo test -p region_detect`. Use `cargo test --workspace`
 to cover all members.
 
+The separate [Native Shell capture binary](startup.md#native-shell-capture)
+builds with `cargo build --locked -p shotori-nsh`. On Linux this adds GTK
+4.14+ and gtk4-layer-shell 1.x development files to the workspace checks.
+CI builds the latter from a pinned source archive. The default package
+continues to build without either library.
+
 ## Choose a test that can see the failure
 
 | Question | Evidence |

@@ -144,6 +144,10 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/settings_ui/src/theme_cards.rs` | [Settings, themes and input](settings.md) |
 | `crates/settings_ui/src/toolbar_editor/rail.rs` | [Settings, themes and input](settings.md) |
 | `crates/settings_ui/src/toolbar_editor.rs` | [Settings, themes and input](settings.md) |
+| `crates/shotori-nsh/src/canvas.rs` | [From command to window](startup.md) |
+| `crates/shotori-nsh/src/linux.rs` | [From command to window](startup.md) |
+| `crates/shotori-nsh/src/main.rs` | [From command to window](startup.md) |
+| `crates/shotori-nsh/src/windows.rs` | [From command to window](startup.md) |
 | `crates/shotori/src/bench/stitch.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/shotori/src/bench.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/shotori/src/commands.rs` | [From command to window](startup.md) |

@@ -6,7 +6,11 @@ mod windowsnap;
 
 use anyhow::{Result, ensure};
 use platform::{clipboard::*, diagnostics::Session, driver::*, windowsnap::CompositorSnapshot};
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::UI::HiDpi::*;
 
 pub struct Windows;
@@ -103,4 +107,13 @@ impl ClipboardBackend for Windows {
         }
         anyhow::bail!("no compatible clipboard format")
     }
+}
+
+/// Resolve captured names against one fresh monitor snapshot. Dividing an
+/// absolute desktop origin by the local DPI loses mixed-scale seams.
+pub fn monitor_rects() -> Result<HashMap<String, RECT>> {
+    Ok(capture::monitors()?
+        .into_iter()
+        .map(|m| (m.info.name, m.bounds))
+        .collect())
 }

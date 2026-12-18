@@ -18,6 +18,47 @@ main
                      → check explicit target → GPUI → one overlay per output
 ```
 
+## Native Shell capture
+
+`cargo run --locked -p shotori-nsh` launches a separate capture-only binary.
+Drag to copy on release or press Escape to cancel. The default `shotori`
+executable still owns the full editor and CLI. The two binaries share
+`desktop`, `ScreenshotSession`, image encoding and clipboard ownership.
+The model still uses GPUI geometry. Only NSH creates views in this binary.
+
+```text
+desktop capture → validate names and pixels → one shared ScreenshotSession
+                 ├─ GTK layer surface per connector → NSH AppView
+                 └─ Win32 popup per device name     → NSH AppView
+native press → drag → output-local mask updates → release → crop → clipboard
+```
+
+Each NSH engine receives the frozen RGBA buffer by shared ownership. A
+single-slot channel per view replaces stale drag positions. Four dimming
+rectangles surround the intersection of the selection and that screen.
+An empty intersection dims the whole screen. Motion outside the press
+window stays valid until release. A click below the selection threshold
+keeps the session open. Failed copies return an error to the caller.
+The Wayland clipboard helper runs before capture to avoid recursive startup.
+
+On Linux the host matches GDK connectors before presenting any window.
+GTK 4.14+ and gtk4-layer-shell 1.x supply the four-edge overlay with
+exclusive keyboard input and an exclusive zone of −1. A missing connector
+or unavailable protocol fails startup. On Windows the host resolves the
+captured device name to a fresh physical monitor rectangle, creates a
+borderless topmost window and checks the client corners in screen space.
+A DPI transition can move the window during placement, so the host retries
+once before failing. During pointer capture it converts each physical
+position using the monitor under the pointer and the shared logical layout.
+Client geometry alone cannot verify taskbar stacking.
+
+Run `cargo test -p shotori-nsh` for negative origins, fractional edges,
+invalid frames and release routing. For a private two-output Sway check,
+use distinct solid backgrounds, drag across the seam and compare the
+clipboard PNG with a crop of the pre-launch desktop. Repeat with Escape
+during the drag. On Windows check all four edges and the taskbar on a
+physical desktop with mixed DPI.
+
 ## Choosing a target
 
 `crates/shotori/src/commands.rs::apply_target` lets the GUI check explicit targets before

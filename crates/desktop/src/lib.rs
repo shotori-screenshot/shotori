@@ -6,6 +6,8 @@ use platform::driver::Platform;
 
 #[cfg(windows)]
 mod win32;
+#[cfg(windows)]
+pub use win32::monitor_rects;
 #[cfg(any(windows, test))]
 mod windows_geometry;
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]

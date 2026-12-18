@@ -29,6 +29,7 @@ members = [
     "crates/settings",
     "crates/settings_ui",
     "crates/shotori",
+    "crates/shotori-nsh",
     "crates/stitch",
     "crates/system",
     "crates/theme",

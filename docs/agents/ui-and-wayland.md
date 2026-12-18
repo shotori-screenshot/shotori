@@ -3,6 +3,12 @@
 Read before modifying anything under `crates/ui/src/`, `crates/model/src/placement.rs`,
 or `locales/ui.yml`.
 
+The separate `shotori-nsh` binary embeds Rust NSH views in native hosts.
+See [Native Shell capture](../rfc/src/startup.md#native-shell-capture).
+Linux workspace builds require GTK 4.14+ and gtk4-layer-shell 1.x development
+files. Keep the native input adapters in `crates/shotori-nsh/src/{linux,windows}.rs`
+and the shared view in `canvas.rs`. The GPUI rules below apply to `shotori`.
+
 ## 1. Window Surface Taxonomy
 
 Not every Shotori window is the same kind of Wayland surface. Applying

@@ -243,7 +243,7 @@ fn read(x: i32, y: i32, w: i32, h: i32) -> Result<Vec<u8>> {
             "incomplete screen bitmap"
         );
     }
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
         pixel[3] = 255;
     }

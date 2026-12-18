@@ -12,6 +12,7 @@ suite with `cargo test --workspace`.
 
 | Packages | Responsibilities |
 | --- | --- |
+| `shotori-nsh` | Native Shell capture-only executable, sharing the session and clipboard with the editor |
 | `shotori`, `cli` | Process dispatch, command execution, benchmarks and argument vocabulary |
 | `platform`, `desktop`, `wayland`, `macos` | Portable contracts, selected GPUI adapters, Win32, Wayland and macOS drivers |
 | `system`, `unix_system`, `fs` | OS selection, Windows and shared Unix services, bounded file I/O and private storage |
