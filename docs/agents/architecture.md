@@ -13,8 +13,8 @@ suite with `cargo test --workspace`.
 | Packages | Responsibilities |
 | --- | --- |
 | `shotori`, `cli` | Process dispatch, command execution, benchmarks and argument vocabulary |
-| `platform`, `desktop`, `wayland` | Portable contracts, selected GPUI adapters, Win32 and Wayland drivers |
-| `system`, `linux`, `fs` | OS selection, Windows and Linux services, bounded file I/O and private storage |
+| `platform`, `desktop`, `wayland`, `macos` | Portable contracts, selected GPUI adapters, Win32, Wayland and macOS drivers |
+| `system`, `unix_system`, `fs` | OS selection, Windows and shared Unix services, bounded file I/O and private storage |
 | `pixels`, `image_codec`, `region_detect`, `stitch`, `qr`, `ocr` | Independently testable image and recognition engines without GPUI |
 | `actions`, `annotation`, `settings`, `i18n`, `theme` | Shortcuts, canvas tools and rasterization, settings codec, translated labels and palettes |
 | `model` | Session, placement, export and pin history |
@@ -37,10 +37,10 @@ Selected dependency paths follow. Arrows point to imported packages.
 ```text
 shotori → editor → scroll_capture → pin → ui → model → platform → pixels
                  → custom_action → ocr_service → ocr → fs
-                 → save_dialog → clipboard → desktop → wayland → platform
+                 → save_dialog → clipboard → desktop → {wayland, macos} → platform
                                → notification → desktop
 shotori → settings_ui → ui → theme → settings → actions, annotation, i18n
-settings → fs → system → linux → platform
+settings → fs → system → unix_system → platform
 shotori → tray → launcher → notification
 model → region_detect, stitch, image_codec
 scrollprobe → wayland, platform
@@ -81,7 +81,7 @@ must also work in CLI processes with no display connection.
   `crates/desktop/Cargo.toml`.
 - Implement `DirectoryBackend`, `ProcessBackend` and `DialogBackend` for
   a native type in an OS module or sibling OS crate. Re-export it as `System` in
-  `crates/system/src/lib.rs`. The Linux crate serves any desktop driver on the same OS. Keep platform-specific
+  `crates/system/src/lib.rs`. Linux and macOS share `unix_system`. Keep platform-specific
   dependencies and conditional compilation out of feature crates.
 
 Explicit CLI exports with `--screen` or `--window` require a resolved

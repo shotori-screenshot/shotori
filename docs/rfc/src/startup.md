@@ -183,3 +183,16 @@ socket, runtime directory and clipboard isolated from the live desktop.
 These checks exercise Sway. Portal behavior, compositor-specific effects
 and recognition accuracy need their own environments. A source review
 or a passing Sway test cannot certify them.
+
+## AppKit surfaces
+
+GPUI selects the NSScreen by display ID. The macOS driver removes window
+chrome and shadows and translates the top-left placement into AppKit's
+bottom-left coordinates. Full-display surfaces use the entire screen,
+while progress uses the visible area. AppKit switches mouse input for a
+whole window. A 60 Hz main-loop timer checks the pointer against the
+published rectangles even while clicks pass through. It holds the current
+decision during a drag. Empty regions immediately disable input and stop
+the timer. Check rapid pointer entry and release over a different monitor
+on hardware. Pins are process-local. Window snapping and early preview
+are unavailable on this driver.

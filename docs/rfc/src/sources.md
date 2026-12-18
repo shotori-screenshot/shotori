@@ -61,10 +61,8 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/i18n/src/lib.rs` | [Settings, themes and input](settings.md) |
 | `crates/image_codec/src/lib.rs` | [Composing the final pixels](export.md) |
 | `crates/launcher/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
-| `crates/linux/src/dialog.rs` | [Clipboard, files and helpers](exits.md) |
-| `crates/linux/src/directory.rs` | [Clipboard, files and helpers](exits.md) |
-| `crates/linux/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
-| `crates/linux/src/process.rs` | [Clipboard, files and helpers](exits.md) |
+| `crates/macos/build.rs` | [Freezing the desktop](capture.md) |
+| `crates/macos/src/lib.rs` | [Freezing the desktop](capture.md) |
 | `crates/model/src/export.rs` | [Composing the final pixels](export.md) |
 | `crates/model/src/geometry.rs` | [Selection across displays](selection.md) |
 | `crates/model/src/lib.rs` | [Building and verifying Shotori](engineering.md) |
@@ -192,6 +190,10 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/ui/src/toolbar/text_options.rs` | [Painting and editing marks](marks.md) |
 | `crates/ui/src/toolbar.rs` | [Selection across displays](selection.md) |
 | `crates/vptr/src/main.rs` | [Building and verifying Shotori](engineering.md) |
+| `crates/unix_system/src/dialog.rs` | [Clipboard, files and helpers](exits.md) |
+| `crates/unix_system/src/directory.rs` | [Clipboard, files and helpers](exits.md) |
+| `crates/unix_system/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
+| `crates/unix_system/src/process.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/wayland/src/capture/driver.rs` | [Freezing the desktop](capture.md) |
 | `crates/wayland/src/capture/mod.rs` | [Freezing the desktop](capture.md) |
 | `crates/wayland/src/capture/shm.rs` | [Freezing the desktop](capture.md) |

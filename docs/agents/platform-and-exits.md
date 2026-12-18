@@ -20,6 +20,12 @@ frame. Pins are process-local. The clipboard transfers PNG/DIB or text
 to Windows and needs no resident child. Native notification actions
 and file URI clipboard offers are unavailable.
 
+## macOS
+
+See [capture on macOS](../rfc/src/capture.md#macos-14-and-later).
+Keep AppKit window operations on the GPUI main thread and keep borrowed
+Rust buffers out of asynchronous ScreenCaptureKit callbacks.
+
 ## 1. Screen Capture & Pixel Normalization (`crates/wayland/src/capture/`)
 
 ### Desktop backend contract
@@ -237,8 +243,8 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
   including cancellation and worker startup failure. Path bytes travel
   through an anonymous file so neither UTF-8 nor pipe capacity is assumed.
   The UI supplies a localized `DialogRequest` with the preferred filter first.
-  Only `crates/linux/src/dialog.rs` handles rfd and child transport.
-- `crates/linux/src/process.rs` also owns process-group cleanup for custom actions
+  Only `crates/unix_system/src/dialog.rs` handles rfd and child transport.
+- `crates/unix_system/src/process.rs` also owns process-group cleanup for custom actions
   and compositor hooks. Desktop openers may exec a user's viewer directly.
   Wait up to 5 s for launch errors and hand longer lifetimes to a reaper.
 - **Direct save** (`[export] auto_save = true`) or

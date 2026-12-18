@@ -1,5 +1,5 @@
 //! Lifetimes of external programs launched by Shotori.
-use crate::Linux;
+use crate::UnixSystem;
 use platform::system::{Memory, ProcessBackend};
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -26,7 +26,7 @@ fn poll_exit(
     }
 }
 
-impl ProcessBackend for Linux {
+impl ProcessBackend for UnixSystem {
     /// A shell can fork instead of exec (dash running sleep, for example).
     /// Only children started in their own group may use wait_group.
     fn spawn_group(cmd: &mut Command) -> io::Result<Child> {
@@ -68,7 +68,15 @@ impl ProcessBackend for Linux {
     /// Some desktop handlers exec the viewer in place. Bound the launch
     /// wait without killing a user's editor or an unsaved document.
     fn open_target(target: impl AsRef<std::ffi::OsStr>) -> anyhow::Result<()> {
-        let mut child = Command::new("xdg-open")
+        #[cfg(target_os = "linux")]
+        let mut opener = Command::new("xdg-open");
+        #[cfg(target_os = "macos")]
+        let mut opener = {
+            let mut cmd = Command::new("/usr/bin/open");
+            cmd.arg("--");
+            cmd
+        };
+        let mut child = opener
             .arg(target)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -89,6 +97,15 @@ impl ProcessBackend for Linux {
         cmd
     }
 
+    #[cfg(target_os = "macos")]
+    fn memory(_pid: u32) -> io::Result<Memory> {
+        Ok(Memory {
+            resident_kb: None,
+            peak_kb: None,
+        })
+    }
+
+    #[cfg(target_os = "linux")]
     fn memory(pid: u32) -> io::Result<Memory> {
         let status = std::fs::read_to_string(format!("/proc/{pid}/status"))?;
         let get = |field: &str| {
@@ -105,7 +122,7 @@ impl ProcessBackend for Linux {
     }
 }
 #[cfg(feature = "test-support")]
-impl Linux {
+impl UnixSystem {
     pub fn process_exists(raw: i32) -> bool {
         rustix::process::Pid::from_raw(raw)
             .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
@@ -118,14 +135,14 @@ mod tests {
     #[test]
     fn group_timeout_closes_descendant_pipe() -> io::Result<()> {
         use std::io::Read;
-        let mut child = Linux::spawn_group(
+        let mut child = UnixSystem::spawn_group(
             Command::new("/bin/sh")
                 .args(["-c", "sleep 10 & wait"])
                 .stdout(Stdio::piped()),
         )?;
         let mut pipe = child.stdout.take().unwrap();
         assert_eq!(
-            Linux::wait_group(child, Duration::from_millis(50))
+            UnixSystem::wait_group(child, Duration::from_millis(50))
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::TimedOut

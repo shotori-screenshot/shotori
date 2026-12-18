@@ -1,6 +1,6 @@
 //! Picker child transport. Preserve arbitrary filesystem bytes in the reply file.
 
-use crate::Linux;
+use crate::UnixSystem;
 use anyhow::{Context, ensure};
 use platform::system::{DialogBackend, DialogKind, DialogRequest, ProcessBackend};
 
@@ -15,7 +15,7 @@ use std::{
 
 const PICKER_ARG: &str = "--file-dialog";
 
-impl DialogBackend for Linux {
+impl DialogBackend for UnixSystem {
     fn pick(request: DialogRequest<'_>, timeout: Duration) -> anyhow::Result<Option<PathBuf>> {
         let mode = match request.kind {
             DialogKind::Open => "open",
@@ -70,19 +70,19 @@ fn picker_main() -> anyhow::Result<()> {
         _ => anyhow::bail!("invalid dialog mode"),
     };
     if let Some(path) = path {
-        Linux::reply(&path)?;
+        UnixSystem::reply(&path)?;
     }
     Ok(())
 }
 
-impl Linux {
+impl UnixSystem {
     fn request(cmd: &mut Command, timeout: Duration) -> anyhow::Result<Option<PathBuf>> {
         // An anonymous file avoids pipe capacity and EOF dependencies on
         // descendants of a portal fallback such as zenity.
         let mut reply = tempfile::tempfile()?;
         cmd.stdin(Stdio::null()).stdout(reply.try_clone()?);
-        let child = Linux::spawn_group(cmd)?;
-        let status = Linux::wait_group(child, timeout)?;
+        let child = UnixSystem::spawn_group(cmd)?;
+        let status = UnixSystem::wait_group(child, timeout)?;
         ensure!(status.success(), "file picker exited with {status}");
         reply.rewind()?;
         let mut bytes = Vec::new();
@@ -115,7 +115,7 @@ mod tests {
     #[test]
     fn picker_handles_cancel_non_utf8_failure_and_timeout() -> anyhow::Result<()> {
         let run = |script: &str| {
-            Linux::request(
+            UnixSystem::request(
                 Command::new("/bin/sh").args(["-c", script]),
                 Duration::from_secs(1),
             )
@@ -130,7 +130,7 @@ mod tests {
         );
         assert!(run("printf relative").is_err());
         assert!(run("printf /tmp/fail; exit 1").is_err());
-        let error = Linux::request(
+        let error = UnixSystem::request(
             Command::new("/bin/sh").args(["-c", "printf /tmp/late; sleep 10"]),
             Duration::from_millis(50),
         )

@@ -1,0 +1,17 @@
+[package]
+name = "macos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+gpui-kit.workspace = true
+platform.workspace = true
+raw-window-handle = "0.6"
+system.workspace = true
+uuid.workspace = true
+
+[build-dependencies]
+cc = "1"

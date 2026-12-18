@@ -108,7 +108,7 @@ size before allocation.
 to a configured shell command. Output policy determines whether the result
 becomes text, an image, a pin, a notification or structured instructions.
 Bound the captured pipes. A shell can fork a child that keeps the pipe
-open after the shell exits, so `crates/linux/src/process.rs` provides process
+open after the shell exits, so `crates/unix_system/src/process.rs` provides process
 group handling for timeouts. The deadline includes pipe I/O even when
 the direct child exits successfully.
 
@@ -119,3 +119,13 @@ is full. The timeout covers the process group and its pipes.
 Run `cargo test -p fs`, `cargo test --workspace clipboard`, `cargo test -p image_codec` and
 `cargo test --workspace custom_action`. A clipboard unit test alone cannot establish
 that an external client can paste after the editor has quit.
+
+## macOS services
+
+The general pasteboard owns PNG or UTF-8 text after the sender exits.
+Reads follow the caller's format order and retain NSData through decoding.
+The driver offers no file URI. The picker child runs the native rfd dialog
+on its main thread. Linux and macOS share private directory checks, XDG
+paths and process-group timeouts. macOS opens targets with /usr/bin/open
+and sends text notifications through osascript with message arguments
+separate from the script. Notifications have no activation callback.

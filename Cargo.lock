@@ -1586,6 +1586,7 @@ dependencies = [
  "arboard",
  "async-channel",
  "gpui-kit",
+ "macos",
  "notify-rust",
  "pixels",
  "platform",
@@ -4484,17 +4485,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e57c38c1e860fd37c604281cdfb1dd2216977fd76a50f85ba2f388ef3219616"
 
 [[package]]
-name = "linux"
-version = "0.20.1"
-dependencies = [
- "anyhow",
- "platform",
- "rfd",
- "rustix",
- "tempfile",
-]
-
-[[package]]
 name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4636,6 +4626,19 @@ name = "mach2"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "173eb56ebc9c6be115dcacdefc557bd5f7d3692ea44e98dcfc0bd257c6292ab9"
+
+[[package]]
+name = "macos"
+version = "0.20.1"
+dependencies = [
+ "anyhow",
+ "cc",
+ "gpui-kit",
+ "platform",
+ "raw-window-handle",
+ "system",
+ "uuid",
+]
 
 [[package]]
 name = "macro_rules_attribute"
@@ -7810,10 +7813,10 @@ version = "0.20.1"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
- "linux",
  "platform",
  "rfd",
  "tempfile",
+ "unix_system",
  "windows-sys 0.61.2",
 ]
 
@@ -8412,6 +8415,17 @@ name = "unicode-width"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
+name = "unix_system"
+version = "0.20.1"
+dependencies = [
+ "anyhow",
+ "platform",
+ "rfd",
+ "rustix",
+ "tempfile",
+]
 
 [[package]]
 name = "untrusted"
