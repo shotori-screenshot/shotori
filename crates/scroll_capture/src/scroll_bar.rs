@@ -115,7 +115,7 @@ pub fn launch(spec: ScrollSpec, chrome: ScrollChrome, cx: &mut App) -> anyhow::R
     // Where may chrome live? Nothing painted over the capture rect can
     // be excluded from wlr-screencopy's composite — plan first, open
     // windows second.
-    let other_output = pin::other_output_than(chrome.display_id);
+    let other_output = desktop::display::other_output_than(cx, chrome.display_id);
     let dock = plan_scroll_panel(rect_now, chrome.output_width, other_output.is_some());
     let chrome_free = dock == ScrollPanelDock::Hidden;
 
@@ -124,7 +124,6 @@ pub fn launch(spec: ScrollSpec, chrome: ScrollChrome, cx: &mut App) -> anyhow::R
     // the overlays, or the first sample may include the selection border.
     let preview_geom = spec.preview.clone();
     let (controls, events, start) = crate::prepare(spec, options);
-    cx.defer(move |_| start());
 
     // Region frame first: the user must never lose sight of WHAT is
     // being captured, not even for the frames before the panel maps.
@@ -140,13 +139,10 @@ pub fn launch(spec: ScrollSpec, chrome: ScrollChrome, cx: &mut App) -> anyhow::R
         rect: shared_rect.clone(),
     };
 
-    let frame_cell: std::rc::Rc<std::cell::RefCell<Option<gpui_kit::WeakEntity<FrameView>>>> =
-        std::rc::Rc::new(std::cell::RefCell::new(None));
-    let cell = frame_cell.clone();
     let frame_pin_ctx = pin_ctx.clone();
     let frame = cx.open_window(frame_options, |window, cx| {
         let view = cx.new(|cx| {
-            let view = FrameView::new(
+            FrameView::new(
                 shared_rect.clone(),
                 rect_now,
                 chrome.output_width,
@@ -154,28 +150,28 @@ pub fn launch(spec: ScrollSpec, chrome: ScrollChrome, cx: &mut App) -> anyhow::R
                 dock,
                 frame_pin_ctx,
                 cx.focus_handle(),
-            );
-            *cell.borrow_mut() = Some(cx.entity().downgrade());
-            view
+            )
         });
         // Chrome-free: this window IS the keyboard — focus its handle
         // (WindowOptions::focus only activates the window).
-        if chrome_free && let Some(entity) = cell.borrow().as_ref().and_then(|w| w.upgrade()) {
-            let handle = entity.read(cx).focus.clone();
+        if chrome_free {
+            let handle = view.read(cx).focus.clone();
             window.focus(&handle, cx);
         }
         view
-    });
+    })?;
 
     // Chrome-free: no second window — the frame hosts the engine
     // lifecycle and the keyboard alone (strokes outside the region are
     // the only pixels; the notification carries the shortcuts).
     if chrome_free {
-        let host_window = frame.as_ref().ok().map(|f| (*f).into());
-        let host_entity = frame_cell.borrow().as_ref().and_then(|w| w.upgrade());
-        if let (Some(entity), Some(host_window)) = (host_entity, host_window) {
-            entity.update(cx, |f, cx| f.host_engine(controls, events, host_window, cx));
+        if let Err(error) = frame.update(cx, |f, _, cx| {
+            f.host_engine(controls, events, frame.into(), cx)
+        }) {
+            exits::close_surface(frame.into(), cx);
+            return Err(error);
         }
+        cx.defer(move |_| start());
         services::notify::send(
             i18n::t!("scroll.notify.running.title").as_ref(),
             i18n::t!("scroll.notify.running.body").as_ref(),
@@ -185,7 +181,7 @@ pub fn launch(spec: ScrollSpec, chrome: ScrollChrome, cx: &mut App) -> anyhow::R
 
     // The panel docks on its planned side of the capture output — or,
     // when no side fits, on the OTHER output (display, logical height
-    // and physical scale come from the pin registry; the preview column
+    // and physical scale come from the desktop layout; the preview column
     // math needs that output's height and scale, not the capture one's).
     let (panel_display, panel_out_h, panel_scale) = match dock {
         ScrollPanelDock::OtherOutput => other_output
@@ -212,12 +208,9 @@ pub fn launch(spec: ScrollSpec, chrome: ScrollChrome, cx: &mut App) -> anyhow::R
         origin: point(px(panel_left), px(panel_top)),
     }
     .window_options(panel_display, size(px(panel_w), px(panel_h)));
-    let panel_cell: std::rc::Rc<std::cell::RefCell<Option<gpui_kit::WeakEntity<PreviewPanel>>>> =
-        std::rc::Rc::new(std::cell::RefCell::new(None));
-    let pcell = panel_cell.clone();
     let panel = cx.open_window(panel_options, |window, cx| {
         cx.new(|cx| {
-            let panel = PreviewPanel::new(
+            PreviewPanel::new(
                 controls,
                 events,
                 panel_w,
@@ -227,31 +220,33 @@ pub fn launch(spec: ScrollSpec, chrome: ScrollChrome, cx: &mut App) -> anyhow::R
                 pin_ctx,
                 window,
                 cx,
-            );
-            *pcell.borrow_mut() = Some(cx.entity().downgrade());
-            panel
+            )
         })
     });
-
-    // The panel closes the frame on its terminal paths and mirrors live
-    // phase / pause state onto the frame's peripheral strokes …
-    if let Ok(panel) = &panel {
-        let sibling = frame.as_ref().ok().map(|f| (*f).into());
-        let weak_frame = frame_cell.borrow().clone();
-        drop(panel.update(cx, |p, _, _| {
-            p.sibling = sibling;
-            p.frame_view = weak_frame;
-        }));
+    // Keep the editor alive until every control is usable. A partially
+    // opened frame must never consume input after a failed handoff.
+    let panel = match panel {
+        Ok(panel) => panel,
+        Err(error) => {
+            exits::close_surface(frame.into(), cx);
+            return Err(error);
+        }
+    };
+    let mut bind = || -> anyhow::Result<()> {
+        let weak_frame = frame.entity(cx)?.downgrade();
+        let (controls, weak_panel) = panel.update(cx, |p, _, cx| {
+            p.sibling = Some(frame.into());
+            p.frame_view = Some(weak_frame);
+            (p.controls(), cx.entity().downgrade())
+        })?;
+        frame.update(cx, |f, _, _| f.bind(controls, weak_panel))
+    };
+    if let Err(error) = bind() {
+        exits::close_surface(panel.into(), cx);
+        exits::close_surface(frame.into(), cx);
+        return Err(error);
     }
-    // … and the frame toolbar gets the engine + panel handles so its
-    // buttons work without cross-window action dispatch.
-    if let Some(frame) = frame_cell.borrow().as_ref().and_then(|w| w.upgrade())
-        && let Some(panel) = panel_cell.borrow().as_ref().and_then(|w| w.upgrade())
-    {
-        let controls = panel.read(cx).controls();
-        let weak_panel = panel.downgrade();
-        frame.update(cx, |f, _| f.bind(controls, weak_panel));
-    }
+    cx.defer(move |_| start());
     Ok(())
 }
 

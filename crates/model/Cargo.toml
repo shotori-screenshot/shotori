@@ -6,10 +6,11 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+system.workspace = true
+fs.workspace = true
 annotation.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
-cli.workspace = true
 gpui-kit.workspace = true
 image.workspace = true
 image_codec.workspace = true

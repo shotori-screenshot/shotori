@@ -157,7 +157,7 @@ mod instance_lock {
     /// Lock file lives in XDG_RUNTIME_DIR — user-private tmpfs, cleared
     /// on logout — with the portable temp dir as a fallback.
     fn default_path() -> PathBuf {
-        use ::platform::system::{DirectoryBackend, System};
+        use ::system::{DirectoryBackend, System};
         System::runtime().join("shotori-tray.lock")
     }
 

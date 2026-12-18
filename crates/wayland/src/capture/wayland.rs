@@ -306,7 +306,7 @@ impl Dispatch<wl_output::WlOutput, usize> for App {
             return;
         };
         match event {
-            wl_output::Event::Name { name } => o.name = name,
+            wl_output::Event::Name { name } => super::record_name(&mut o.name, name, true),
             wl_output::Event::Description { description } => o.description = description,
             wl_output::Event::Geometry {
                 x,
@@ -367,7 +367,7 @@ impl Dispatch<ZxdgOutputV1, usize> for App {
             return;
         };
         match event {
-            zxdg_output_v1::Event::Name { name } if o.name.is_empty() => o.name = name,
+            zxdg_output_v1::Event::Name { name } => super::record_name(&mut o.name, name, false),
             zxdg_output_v1::Event::Description { description } if o.description.is_empty() => {
                 o.description = description;
             }

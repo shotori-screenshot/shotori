@@ -14,9 +14,9 @@ use gpui_kit::*;
 
 use annotation::text::TextWrap;
 use annotation::{ArrowStyle, HighlightBlend, NumberFormat};
-use i18n::settings::{arrow_style_label, highlight_blend_label, number_format_label};
 use model::settings::{ARROW_STYLES, HIGHLIGHT_BLENDS, NUMBER_FORMATS, PALETTE, Settings};
 use ui::color_picker::ColorPicker;
+use ui::labels::{arrow_style_label, highlight_blend_label, number_format_label};
 use ui::toolbar::{hsla_to_u32, u32_to_hsla};
 
 use super::{SettingsWindow, card_group, card_row, page_body, page_header};

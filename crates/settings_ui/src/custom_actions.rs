@@ -3,8 +3,8 @@
 //! actions, toggle toolbar placement, import custom SVG icons, and create/edit
 //! inline actions with live validation.
 
-use i18n::settings::Label;
 use std::path::{Path, PathBuf};
+use ui::labels::Label;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::slider::{SliderEvent, SliderState, SliderValue};

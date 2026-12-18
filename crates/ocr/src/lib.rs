@@ -10,7 +10,7 @@
 //! installed atomically, and initialization failures are never cached.
 //!
 
-use ::platform::system::{DirectoryBackend, System};
+use ::system::{DirectoryBackend, System};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -136,7 +136,7 @@ fn load_custom_config(
     path: &Path,
     assume_upright: bool,
 ) -> anyhow::Result<rapidocr_core::config::RapidOcrConfig> {
-    let text = image_codec::config_text(path)
+    let text = ::fs::config_text(path)
         .with_context(|| format!("reading custom OCR config {}", path.display()))?;
     let mut cfg = rapidocr_core::config::RapidOcrConfig::from_toml_str(&text)
         .with_context(|| format!("parsing custom OCR config {}", path.display()))?;
@@ -477,7 +477,7 @@ fn cache_lock(
     progress: &DownloadProgress,
     wait: Option<Duration>,
 ) -> anyhow::Result<std::fs::File> {
-    image_codec::private_dir(dir).with_context(|| format!("securing {}", dir.display()))?;
+    ::fs::private_dir(dir).with_context(|| format!("securing {}", dir.display()))?;
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)

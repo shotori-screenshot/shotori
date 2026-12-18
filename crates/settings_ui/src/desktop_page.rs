@@ -11,7 +11,7 @@ use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::*;
-use i18n::settings::Label;
+use ui::labels::Label;
 
 use model::settings::{
     NotifySettings, PinDoubleClick, PinOpacityModifier, PinSettings, PinZoomModifier, Settings,

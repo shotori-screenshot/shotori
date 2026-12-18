@@ -1,50 +1,10 @@
 //! Bounded image decoding and PNG, JPEG and WebP encoding.
-use ::platform::system::{DirectoryBackend, System};
-use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
-use std::io::{self, Cursor, Read};
-use std::path::Path;
+
+pub use image::DynamicImage;
+use image::{ImageDecoder, ImageReader, Limits};
+use std::io::Cursor;
 
 pub use ::platform::MAX_IMAGE_BYTES;
-pub const MAX_CONFIG_BYTES: u64 = 2 * 1024 * 1024;
-
-pub fn private_dir(path: &Path) -> io::Result<()> {
-    System::private_dir(path)
-}
-
-pub fn read_limited(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    reader
-        .take(limit.saturating_add(1))
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > limit {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("input exceeds {limit} bytes"),
-        ));
-    }
-    Ok(bytes)
-}
-
-pub fn config_text(path: &Path) -> io::Result<String> {
-    let file = System::open_input(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "expected a regular file",
-        ));
-    }
-    String::from_utf8(read_limited(file, MAX_CONFIG_BYTES)?)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
-}
-
-// Action scripts already run as the user. Keep ordinary paths and symlinks
-// working, but never block the editor opening a FIFO returned by a script.
-pub fn regular_image(path: &Path) -> anyhow::Result<Vec<u8>> {
-    let file = System::open_input(path)?;
-    anyhow::ensure!(file.metadata()?.is_file(), "expected a regular image file");
-    Ok(read_limited(file, MAX_IMAGE_BYTES)?)
-}
-
 pub fn decode(bytes: &[u8]) -> anyhow::Result<DynamicImage> {
     anyhow::ensure!(
         bytes.len() as u64 <= MAX_IMAGE_BYTES,
@@ -53,18 +13,10 @@ pub fn decode(bytes: &[u8]) -> anyhow::Result<DynamicImage> {
     decode_with_budget(bytes, 256 * 1024 * 1024, false)
 }
 
-pub fn history_png(path: &Path) -> anyhow::Result<DynamicImage> {
-    // History must round-trip the largest long capture. Allow a little
-    // overhead for incompressible PNG rows and chunk headers.
-    let file = System::open_history(path)?;
-    anyhow::ensure!(
-        file.metadata()?.is_file(),
-        "expected a regular history image"
-    );
-    let bytes = read_limited(file, 520 * 1024 * 1024)?;
-    decode_with_budget(&bytes, 512 * 1024 * 1024, true)
+/// History can contain a full long capture, but only PNG is accepted.
+pub fn decode_history(bytes: &[u8]) -> anyhow::Result<DynamicImage> {
+    decode_with_budget(bytes, 512 * 1024 * 1024, true)
 }
-
 fn decode_with_budget(bytes: &[u8], budget: u64, png: bool) -> anyhow::Result<DynamicImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     anyhow::ensure!(
@@ -206,22 +158,6 @@ fn encode_png_with(
     Ok(out)
 }
 
-/// Encode RGBA8 pixels as PNG and write to `path` — the user-chosen save
-/// location from the file dialog. Overwrites plainly: the dialog has
-/// already asked for confirmation. (The pre-dialog fixed-path writer used
-/// atomic `create_new` + suffixes against concurrent instances; with a
-/// picker in front, collisions are the dialog's business.)
-pub fn save_png(path: &Path, w: u32, h: u32, rgba: &[u8]) -> anyhow::Result<()> {
-    // Balanced tier on purpose: saved files are kept and shared, so size
-    // beats encode time (sub-second anyway, ~0.2 s on a 1440p screen).
-    // Fast tier measured +14% on real desktop content, up to multi-MB on
-    // gradients/photos.
-    let bytes = encode_png(w, h, rgba)?;
-    std::fs::write(path, &bytes)
-        .with_context(|| format!("writing {} ({} KB)", path.display(), bytes.len() / 1024))?;
-    Ok(())
-}
-
 /// Encode RGBA8 pixels into PNG, JPEG (composited over white), or lossless WebP.
 pub fn encode_image(
     w: u32,
@@ -278,9 +214,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bounded_reads_and_pixel_expansion() {
-        assert_eq!(read_limited(&b"abc"[..], 3).unwrap(), b"abc");
-        assert!(read_limited(&b"abcd"[..], 3).is_err());
+    fn bounded_pixel_expansion() {
         let mut png = Cursor::new(Vec::new());
         DynamicImage::new_luma8(12, 12)
             .write_to(&mut png, image::ImageFormat::Png)
@@ -288,17 +222,5 @@ mod tests {
         assert!(decode_with_budget(png.get_ref(), 512, false).is_err());
         assert_eq!(decode(png.get_ref()).unwrap().width(), 12);
         assert!(decode(b"invalid").is_err());
-    }
-    #[test]
-    fn action_images_accept_regular_symlinks_but_reject_special_files() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("image");
-        let alias = dir.path().join("alias");
-        std::fs::write(&path, b"image").unwrap();
-        System::symlink(&path, &alias).unwrap();
-        assert_eq!(regular_image(&alias).unwrap(), b"image");
-        assert!(regular_image(Path::new("/dev/null")).is_err());
-        assert!(regular_image(dir.path()).is_err());
-        assert!(history_png(&alias).is_err());
     }
 }

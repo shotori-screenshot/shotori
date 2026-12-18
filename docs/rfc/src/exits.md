@@ -77,7 +77,7 @@ GUI process it starts.
 
 ## External input and commands
 
-`crates/image_codec/src/lib.rs::read_limited` reads at most limit + 1 bytes. With a
+`crates/fs/src/lib.rs::read_limited` reads at most limit + 1 bytes. With a
 four-byte limit a fifth byte distinguishes an exact fit from truncation.
 Separate configuration and image budgets prevent treating small text
 files like large pixel buffers. A packed image also needs a valid decoded
@@ -87,9 +87,10 @@ size before allocation.
 to a configured shell command. Output policy determines whether the result
 becomes text, an image, a pin, a notification or structured instructions.
 Bound the captured pipes. A shell can fork a child that keeps the pipe
-open after the shell exits, so `crates/platform/src/linux/process.rs` provides process
-group handling for timeouts.
+open after the shell exits, so `crates/linux/src/process.rs` provides process
+group handling for timeouts. The deadline includes pipe I/O even when
+the direct child exits successfully.
 
-Run `cargo test --workspace clipboard`, `cargo test -p image_codec` and
+Run `cargo test -p fs`, `cargo test --workspace clipboard`, `cargo test -p image_codec` and
 `cargo test --workspace custom_action`. A clipboard unit test alone cannot establish
 that an external client can paste after the editor has quit.

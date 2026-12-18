@@ -1,28 +1,54 @@
 //! # Shotori entry point: assembly, keybindings, window creation
 //!
-//! Module layout (avoiding a god file):
-//! - `cli` / `commands`: clap CLI surface and non-overlay subcommand runners
-//! - `capture`: screen freeze (wlr-screencopy; multi-output, dedicated
-//!   wayland connection)
-//! - `display`: capture ↔ gpui display matching and waiting
-//! - `clipboard`: clipboard copy (zwlr_data_control + resident daemon)
-//! - `overlay`: overlay assembly (one window per screen)
-//! - `hud` / `toolbar`: the overlay's visual pieces
-//! - `selection` / `export` / `image_util`: pure logic
-//! - `ocr`: selection OCR (rapidocr-core; model set configurable in
-//!   settings.toml)
-//! - `theme`: visual constants
+//! Convert command-line arguments to domain types here. The editor and
+//! standalone windows share the desktop adapter and selected OS services.
 
 use gpui_kit::*;
 
 use actions::QuitOverlay;
+use annotation::ShapeKind;
 use clap::Parser as _;
-use cli::{Command, GuiArgs};
+use cli::{Command, GuiArgs, ToolArg};
 use desktop::capture;
 use desktop::display;
 use editor::overlay::Overlay;
 use services::clipboard;
 use shotori::commands::TargetError;
+
+fn shape_kind_for_arg(tool: ToolArg) -> ShapeKind {
+    match tool {
+        ToolArg::Select => ShapeKind::Select,
+        ToolArg::Rectangle => ShapeKind::Rectangle,
+        ToolArg::Ellipse => ShapeKind::Ellipse,
+        ToolArg::Line => ShapeKind::Line,
+        ToolArg::Polyline => ShapeKind::Polyline,
+        ToolArg::Arrow => ShapeKind::Arrow,
+        ToolArg::Number => ShapeKind::Number,
+        ToolArg::Text => ShapeKind::Text,
+        ToolArg::Pencil => ShapeKind::Pencil,
+        ToolArg::Highlighter => ShapeKind::Highlighter,
+        ToolArg::Mosaic => ShapeKind::Mosaic,
+        ToolArg::Blur => ShapeKind::Blur,
+        ToolArg::Magnifier => ShapeKind::Magnifier,
+        ToolArg::Spotlight => ShapeKind::Spotlight,
+        ToolArg::Eraser => ShapeKind::Eraser,
+    }
+}
+
+fn settings_section(page: cli::SettingsPage) -> settings_ui::Section {
+    use cli::SettingsPage as P;
+    match page {
+        P::Appearance => settings_ui::Section::Appearance,
+        P::Capture => settings_ui::Section::Capture,
+        P::Annotation => settings_ui::Section::Annotation,
+        P::Export => settings_ui::Section::Export,
+        P::Desktop => settings_ui::Section::Desktop,
+        P::Keys => settings_ui::Section::Keys,
+        P::Ocr => settings_ui::Section::Ocr,
+        P::Advanced => settings_ui::Section::Advanced,
+        P::About => settings_ui::Section::About,
+    }
+}
 
 fn main() {
     let boot = std::time::Instant::now();
@@ -36,8 +62,9 @@ fn main() {
         std::env::args_os().nth(1)
     }
 
-    if first_arg().as_deref() == Some(std::ffi::OsStr::new(services::save_dialog::PICKER_ARG)) {
-        if let Err(error) = services::save_dialog::picker_main() {
+    use ::system::{DialogBackend, System};
+    if let Some(result) = System::dialog_helper(first_arg().as_deref()) {
+        if let Err(error) = result {
             eprintln!("[shotori] dialog: {error:#}");
             std::process::exit(1);
         }
@@ -84,7 +111,7 @@ fn main() {
             Some(Command::Tray | Command::Settings(_) | Command::Outputs(_))
         )
     {
-        i18n::init(args.no_config);
+        i18n::set(model::settings::load_language(args.no_config));
     } else {
         model::settings::init(args.no_config);
         i18n::set(model::settings::current().language());
@@ -99,14 +126,30 @@ fn main() {
 
     // ⓪ Theme resolution (--theme / --print-theme / XDG config file);
     // must run before any window opens. --print-theme exits inside.
-    ui::theme::load::init(&args);
+    {
+        let (file, source, errors) = ui::theme::load::init(args.theme.as_deref(), args.no_config);
+        for error in &errors {
+            eprintln!("[shotori] theme: {error}");
+        }
+        if args.print_theme {
+            // A reader such as head may legitimately close the pipe early.
+            if let Err(error) =
+                ui::theme::load::print_theme(&file, &source, &mut std::io::stdout().lock())
+                && error.kind() != std::io::ErrorKind::BrokenPipe
+            {
+                eprintln!("[shotori] could not print theme: {error}");
+                std::process::exit(1);
+            }
+            std::process::exit(i32::from(!errors.is_empty()));
+        }
+    }
     ::platform::boot_mark("settings and theme ready");
 
     // ⓪" The settings window: a regular toplevel, not a capture
     // session — nothing below (settings pickup, capture, overlays)
     // applies. The window loads and reports the file itself.
     if let Some(Command::Settings(settings_args)) = &args.command {
-        settings_ui::run(settings_args.page);
+        settings_ui::run(settings_args.page.map(settings_section));
         return;
     }
 
@@ -193,7 +236,15 @@ fn main() {
     }
 
     ::platform::boot_mark("windowsnap wait");
-    let snapshot = pending_snapshot.and_then(|query| query.finish());
+    let snapshot = pending_snapshot.and_then(|query| match query.finish_result() {
+        Ok(snapshot) => Some(snapshot),
+        Err(error) => {
+            if target_needs_ipc {
+                eprintln!("[shotori] window discovery failed: {error:#}");
+            }
+            None
+        }
+    });
     ::platform::boot_mark("windowsnap received");
     println!(
         "[shotori] window snap: {}",
@@ -218,17 +269,14 @@ fn main() {
     // Pre-flight check for explicit CLI targets (`--output`, `--region`,
     // `--window`) before initializing Vulkan/GPUI windows: invalid output
     // names or completely off-screen regions exit 1 immediately; a missing
-    // focused window warns and degrades to normal interactive selection.
+    // focused window or screen warns and degrades to normal interactive selection.
     if let Some(target) = gui_args.target() {
         // The preflight session borrows the same frozen images through Arc.
         let mut dry = model::session::ScreenshotSession::new(caps.clone(), snapshot.rects.clone());
         match shotori::commands::apply_target(&mut dry, &target, &snapshot) {
             Ok(()) => {}
-            Err(TargetError::NoFocusedWindow) => {
-                eprintln!(
-                    "[shotori] warning: {e}; opening interactive selection",
-                    e = TargetError::NoFocusedWindow
-                );
+            Err(e @ (TargetError::NoFocusedWindow | TargetError::NoFocusedScreen)) => {
+                eprintln!("[shotori] warning: {e}; opening interactive selection",);
             }
             Err(err) => {
                 eprintln!("[shotori] {err}");
@@ -285,6 +333,10 @@ fn main() {
                 #[cfg(feature = "perf")]
                 let mut warm_reopen = None;
                 cx.update(|cx| {
+                    let layout = targets.iter().map(|(cap, id)| {
+                        (capture::DisplayGeometry::from(cap.as_ref()), *id)
+                    });
+                    display::install_layout(cx, layout);
                     let session = cx.new(|_| {
                         model::session::ScreenshotSession::new(
                             targets.iter().map(|(cap, _)| cap.clone()).collect(),
@@ -352,17 +404,6 @@ fn main() {
                         // for the layer surface request; see window_options
                         let (lw, lh) = cap.logical_size_f32();
                         let logical = size(px(lw), px(lh));
-                        let physical_scale = cap.display_scale(lw);
-                        // The GLOBAL logical rect (the session's space):
-                        // pins span outputs through it (see ui::pin)
-                        pin::register_output(
-                            Bounds::new(
-                                point(px(cap.logical_pos.0 as f32), px(cap.logical_pos.1 as f32)),
-                                logical,
-                            ),
-                            did,
-                            physical_scale,
-                        );
                         // perf warm-window suite: remember the first
                         // target so a second overlay can be opened later
                         #[cfg(feature = "perf")]
@@ -408,7 +449,7 @@ fn main() {
                                 drop(shotori::commands::apply_target(s, &target, &snapshot));
                             }
                             if let Some(tool) = gui_args.tool {
-                                s.arm_initial_tool(tool);
+                                s.arm_initial_tool(shape_kind_for_arg(tool));
                             }
                             cx.notify();
                         });

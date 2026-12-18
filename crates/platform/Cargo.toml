@@ -13,7 +13,3 @@ uuid.workspace = true
 
 [features]
 test-support = []
-
-[target.'cfg(target_os = "linux")'.dependencies]
-rustix = { workspace = true, features = ["process", "fs", "event"] }
-tempfile.workspace = true

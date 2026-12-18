@@ -11,7 +11,7 @@
 //!   `ignore`, with bounded pipe capture and timeout termination so a
 //!   runaway script can never wedge or OOM Shotori.
 
-use ::platform::system::{ProcessBackend, System};
+use ::system::{ProcessBackend, System};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -266,7 +266,11 @@ fn run_process(action: &CustomAction, payload: &ActionPayload) -> anyhow::Result
     let timeout = Duration::from_secs(u64::from(action.timeout_secs.max(1)));
     // On timeout the group is stopped and the drain threads detach.
     // Joining them there could block on an escaped descendant's pipe.
-    let status = System::wait_group(child, timeout)?;
+    let status = System::wait_group_with_io(child, timeout, || {
+        stdin_handle.as_ref().is_none_or(|h| h.is_finished())
+            && stdout_handle.as_ref().is_none_or(|h| h.is_finished())
+            && stderr_handle.as_ref().is_none_or(|h| h.is_finished())
+    })?;
 
     // Prefer the command's diagnostic if it rejected the input and exited.
     let input = stdin_handle.map(join_pipe).transpose();
@@ -607,6 +611,20 @@ mod tests {
             }
             other => panic!("expected Failed, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn timeout_includes_pipes_held_by_a_background_descendant() {
+        let mut action = test_action(
+            "sleep 10 & exit 0",
+            CustomActionInput::None,
+            CustomActionOutput::Ignore,
+        );
+        action.timeout_secs = 1;
+        let start = std::time::Instant::now();
+        let outcome = execute(&action, synthetic_payload());
+        assert!(matches!(outcome,ActionOutcome::Failed{reason,..} if reason.contains("timed out")));
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]

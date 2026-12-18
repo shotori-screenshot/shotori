@@ -2,8 +2,8 @@
 //! one-click save without a dialog, dialog folder memory, filename pattern
 //! with quick-insert tokens, and contextual image format / compression options.
 
-use i18n::settings::Label;
 use std::path::PathBuf;
+use ui::labels::Label;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Button;

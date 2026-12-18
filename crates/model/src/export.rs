@@ -51,7 +51,8 @@ pub fn crop(
     Some((w, h, out))
 }
 
-pub use image_codec::{encode_clipboard_png, encode_image, encode_png, encode_png_fast, save_png};
+pub use ::fs::save_png;
+pub use image_codec::{encode_clipboard_png, encode_image, encode_png, encode_png_fast};
 
 /// Infer the image format from `path`'s extension, falling back to `fallback`
 /// when unknown or missing.

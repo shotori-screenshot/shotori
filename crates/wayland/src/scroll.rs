@@ -453,7 +453,7 @@ impl Dispatch<wl_output::WlOutput, usize> for EngineState {
             return;
         };
         match event {
-            wl_output::Event::Name { name } => o.name = name,
+            wl_output::Event::Name { name } => crate::capture::record_name(&mut o.name, name, true),
             wl_output::Event::Geometry {
                 x, y, transform, ..
             } => {
@@ -480,6 +480,9 @@ impl Dispatch<zxdg_output_v1::ZxdgOutputV1, usize> for EngineState {
             return;
         };
         match event {
+            zxdg_output_v1::Event::Name { name } => {
+                crate::capture::record_name(&mut o.name, name, false)
+            }
             zxdg_output_v1::Event::LogicalPosition { x, y } => o.logical_pos = (x, y),
             zxdg_output_v1::Event::LogicalSize { width, height } => {
                 o.logical_size = Some((width, height));

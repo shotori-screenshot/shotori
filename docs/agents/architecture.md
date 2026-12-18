@@ -14,6 +14,7 @@ suite with `cargo test --workspace`.
 | --- | --- |
 | `shotori`, `cli` | Process dispatch, command execution, benchmarks and argument vocabulary |
 | `platform`, `desktop`, `wayland` | Portable contracts, selected GPUI adapters and the Linux driver |
+| `system`, `linux`, `fs` | OS selection, Linux services, bounded file I/O and private storage |
 | `pixels`, `image_codec`, `region_detect`, `stitch`, `qr`, `ocr` | Independently testable image and recognition engines without GPUI |
 | `actions`, `annotation`, `settings`, `i18n`, `theme` | Shortcuts, canvas tools and rasterization, settings codec, translated labels and palettes |
 | `model`, `services` | Session and placement logic, export, process handoffs, clipboard, notifications and OCR delivery |
@@ -27,7 +28,8 @@ Selected dependency paths follow. Arrows point to imported packages.
 shotori → editor → scroll_capture → pin → ui → model → platform → pixels
                  → services → desktop → wayland → platform
                             → ocr → image_codec
-shotori → settings_ui → ui → theme → i18n → settings → actions, annotation
+shotori → settings_ui → ui → theme → settings → actions, annotation, i18n
+settings → fs → system → linux → platform
 shotori → tray → services
 model → region_detect, stitch, image_codec
 scrollprobe → wayland, platform
@@ -38,10 +40,13 @@ The model takes normalized frames and snap rectangles from `platform`.
 `scroll_capture` prepares its UI channels before opening controls, defers
 the worker until overlay teardown and feeds the sampled regions to `stitch`.
 The shared UI never imports the editor or the settings window.
+Keep clap types in `cli` and `shotori`. Translate tool and settings page
+arguments to `ShapeKind` and `Section` at startup. Only the executable
+handles theme printing and process exit.
 
 `settings::current()` returns an owned `Arc<Settings>` snapshot. Keep it
 alive while borrowing fields. The settings editor uses its own working copy.
-`i18n::settings` supplies the `Label` and `OcrLabels` presentation traits.
+`ui::labels` supplies the `Label` and `OcrLabels` presentation traits.
 
 ### Adding a desktop backend
 
@@ -54,9 +59,13 @@ must also work in CLI processes with no display connection.
   and binds the frontend types to GPUI. Keep the target dependency in
   `crates/desktop/Cargo.toml`.
 - Implement `DirectoryBackend`, `ProcessBackend` and `DialogBackend` for
-  `platform::system::System` in a target module of `platform`. The Linux
-  module serves any desktop driver on the same OS. Keep platform-specific
+  a native type in a sibling OS crate. Re-export it as `System` in
+  `crates/system/src/lib.rs`. The Linux crate serves any desktop driver on the same OS. Keep platform-specific
   dependencies and conditional compilation out of feature crates.
+
+Explicit CLI exports with `--screen` or `--window` require a resolved
+target. Propagate discovery errors instead of substituting the first
+display. Interactive startup can still leave selection to the user.
 
 The editor follows this sequence.
 
@@ -66,7 +75,8 @@ The editor follows this sequence.
 2. A single untargeted capture can start `crates/desktop/src/preview.rs` via `crates/editor/src/fast_select.rs`
    while GPUI initializes. Both share an `Arc<Capture>`. After the first
    event-loop pass, `crates/desktop/src/display.rs` pairs frames with GPUI displays.
-   The overlay and pin registry consume the same geometry.
+   Install the matched layout once per GPUI app. Pins consume its geometry.
+   Scroll controls look up the capture output by name even on mirrored displays.
 3. `ScreenshotSession` owns global logical selection and annotations.
    `crates/model/src/session/export.rs` crops and composites the frozen frames.
    `crates/model/src/export.rs` encodes the result for the chosen exit.
@@ -103,7 +113,7 @@ entry points rather than one monolithic background daemon:
 | `shotori pin` (or Pin exit) | `clap` / in-process transition | Keeps layer-shell pin surfaces alive across outputs (`crates/pin/src/`) until the last pin closes; also dispatches `--clipboard`, `--restore`, `--unlock`, `--toggle-hide`, `--close-all`, and the regular-toplevel `shotori pin --history` manager (`crates/pin/src/pin_history.rs`). |
 | `shotori settings` | `clap` or `launch_detached("settings")` | **Regular Wayland toplevel** (`crates/settings_ui/src/`). Writes every toggle/edit straight through to `settings.toml` / `theme.toml`; the next capture session picks changes up. |
 | `shotori tray` | `clap` → `tray.rs` | Resident `StatusNotifierItem` process (`gpui-tray`). Spawns fresh `shotori` child sessions via `launch_detached` and reaps them on a helper thread to prevent zombies. |
-| `shotori --notify ...` | `argv[1]` pre-`clap` in `main.rs` | Re-exec'd child owning D-Bus notification lifetime + action callbacks ("View image", "Open text") after the parent overlay exits. Calls `i18n::init_child()`. |
+| `shotori --notify ...` | `argv[1]` pre-`clap` in `main.rs` | Re-exec'd child owning D-Bus notification lifetime + action callbacks ("View image", "Open text") after the parent overlay exits. Calls `i18n::set(settings::load_language(false))`. |
 | `shotori --file-dialog ...` | `argv[1]` pre-`clap` in `main.rs` | Path-only picker with the parent locale and a two-minute deadline. Only the parent writes user files. |
 | `shotori --clipboard-daemon ...` | `argv[1]` pre-`clap` in `main.rs` (Linux) | Re-exec'd Wayland clipboard seat owner (`wlr-data-control`) that serves paste requests until another client replaces the selection. |
 | `shotori --bench` / `--perf` | `argv[1]` pre-`clap` in `main.rs` | Release-build microbenchmarks (`bench.rs`) and feature-gated E2E latency/RSS suites (`perf.rs`). Matched before `clap` because trailing arguments are suite-specific. |
@@ -115,7 +125,7 @@ function boundary must know which of the three spaces its numbers inhabit:
 
 1. **Desktop-global logical `Pixels`** (`Point<Pixels>`, `Bounds<Pixels>`):
    - Used by `ScreenshotSession`, `Selection`, `Shape` (`annotation.rs`),
-     `PinOutput`, and cross-monitor window snap rects.
+     `desktop::display::Output`, and cross-monitor window snap rects.
    - Pointer state (`session.pointer_global`) lives here.
    - Convert output-local coordinates via `session.to_global(output, p)`
      and back by subtracting the output's global origin.

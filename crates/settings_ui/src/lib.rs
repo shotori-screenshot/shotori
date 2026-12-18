@@ -37,8 +37,8 @@
 //! About remains a reference destination outside the working categories.
 
 use i18n::_rust_i18n_try_translate;
-use i18n::settings::Label;
 use std::path::PathBuf;
+use ui::labels::Label;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::AutoScroll;
@@ -89,7 +89,7 @@ const SIDEBAR_W: f32 = 14.5;
 /// One page of the settings window. The sidebar switches `section`;
 /// each page owns the state it needs on [`SettingsWindow`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Section {
+pub enum Section {
     Appearance,
     Capture,
     Annotation,
@@ -106,21 +106,6 @@ enum Section {
 }
 
 impl Section {
-    fn from_page(page: cli::SettingsPage) -> Self {
-        use cli::SettingsPage as P;
-        match page {
-            P::Appearance => Self::Appearance,
-            P::Capture => Self::Capture,
-            P::Annotation => Self::Annotation,
-            P::Export => Self::Export,
-            P::Desktop => Self::Desktop,
-            P::Keys => Self::Keys,
-            P::Ocr => Self::Ocr,
-            P::Advanced => Self::Advanced,
-            P::About => Self::About,
-        }
-    }
-
     /// Sidebar name → section, for the `SHOTORI_DEBUG_SETTINGS_PAGE`
     /// backdoor (docs/headless-e2e.md). Unknown names are ignored so a
     /// stale env var cannot break a normal launch.
@@ -159,7 +144,7 @@ impl SearchableListItem for LanguageItem {
 }
 
 /// Run the settings window; returns when the window closes.
-pub fn run(initial_page: Option<cli::SettingsPage>) {
+pub fn run(initial_page: Option<Section>) {
     application()
         .with_assets(ui::toolbar::ToolbarSource)
         .run(move |cx| {
@@ -359,11 +344,7 @@ impl SettingsWindow {
         Self::new_on(None, window, cx)
     }
 
-    fn new_on(
-        initial_page: Option<cli::SettingsPage>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    fn new_on(initial_page: Option<Section>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         sync_theme_for(e2e::window_appearance(window), cx);
         if let Some(font) = e2e::SETTINGS.font {
             gpui_kit::component::Theme::global_mut(cx).font_size = px(font);
@@ -449,7 +430,6 @@ impl SettingsWindow {
         focus.focus(window, cx);
         let mut view = Self {
             section: initial_page
-                .map(Section::from_page)
                 .or_else(|| {
                     e2e::SETTINGS
                         .page

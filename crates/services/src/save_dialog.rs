@@ -20,7 +20,7 @@
 
 mod picker;
 pub use picker::Picker;
-pub use picker::{PICKER_ARG, picker_main};
+
 use std::path::PathBuf;
 
 use gpui_kit::{AnyWindowHandle, App, Window};

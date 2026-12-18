@@ -4,8 +4,6 @@ pub mod clipboard;
 pub mod diagnostics;
 pub mod driver;
 pub mod effects;
-#[cfg(target_os = "linux")]
-mod linux;
 #[cfg(any(test, feature = "test-support"))]
 pub mod mock;
 pub mod pin;

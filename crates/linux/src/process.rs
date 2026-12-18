@@ -1,14 +1,21 @@
 //! Lifetimes of external programs launched by Shotori.
-use crate::system::{Memory, ProcessBackend, System};
+use crate::Linux;
+use platform::system::{Memory, ProcessBackend};
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-fn poll_exit(child: &mut Child, timeout: Duration) -> io::Result<Option<ExitStatus>> {
+fn poll_exit(
+    child: &mut Child,
+    timeout: Duration,
+    io_finished: impl Fn() -> bool,
+) -> io::Result<Option<ExitStatus>> {
     let deadline = Instant::now() + timeout;
     loop {
-        if let Some(status) = child.try_wait()? {
+        if io_finished()
+            && let Some(status) = child.try_wait()?
+        {
             return Ok(Some(status));
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -19,7 +26,7 @@ fn poll_exit(child: &mut Child, timeout: Duration) -> io::Result<Option<ExitStat
     }
 }
 
-impl ProcessBackend for System {
+impl ProcessBackend for Linux {
     /// A shell can fork instead of exec (dash running sleep, for example).
     /// Only children started in their own group may use wait_group.
     fn spawn_group(cmd: &mut Command) -> io::Result<Child> {
@@ -27,8 +34,12 @@ impl ProcessBackend for System {
     }
 
     /// On failure stop helpers too, including any fallback dialog process.
-    fn wait_group(mut child: Child, timeout: Duration) -> io::Result<ExitStatus> {
-        let error = match poll_exit(&mut child, timeout) {
+    fn wait_group_with_io(
+        mut child: Child,
+        timeout: Duration,
+        io_finished: impl Fn() -> bool,
+    ) -> io::Result<ExitStatus> {
+        let error = match poll_exit(&mut child, timeout, io_finished) {
             Ok(Some(status)) => return Ok(status),
             Ok(None) => io::Error::new(
                 io::ErrorKind::TimedOut,
@@ -62,10 +73,10 @@ impl ProcessBackend for System {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .spawn()?;
-        match poll_exit(&mut child, Duration::from_secs(5)) {
+        match poll_exit(&mut child, Duration::from_secs(5), || true) {
             Ok(Some(status)) => anyhow::ensure!(status.success(), "opener exited with {status}"),
             result => {
-                crate::reap_child(child);
+                platform::reap_child(child);
                 result?;
             }
         }
@@ -92,9 +103,10 @@ impl ProcessBackend for System {
             peak_kb: get("VmHWM:"),
         })
     }
-
-    #[cfg(feature = "test-support")]
-    fn process_exists(raw: i32) -> bool {
+}
+#[cfg(feature = "test-support")]
+impl Linux {
+    pub fn process_exists(raw: i32) -> bool {
         rustix::process::Pid::from_raw(raw)
             .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
     }
@@ -106,14 +118,14 @@ mod tests {
     #[test]
     fn group_timeout_closes_descendant_pipe() -> io::Result<()> {
         use std::io::Read;
-        let mut child = System::spawn_group(
+        let mut child = Linux::spawn_group(
             Command::new("/bin/sh")
                 .args(["-c", "sleep 10 & wait"])
                 .stdout(Stdio::piped()),
         )?;
         let mut pipe = child.stdout.take().unwrap();
         assert_eq!(
-            System::wait_group(child, Duration::from_millis(50))
+            Linux::wait_group(child, Duration::from_millis(50))
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::TimedOut

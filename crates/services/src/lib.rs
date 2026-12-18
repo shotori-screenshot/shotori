@@ -1,5 +1,5 @@
 //! Desktop exits and process handoffs shared by application windows.
-use ::platform::system::{ProcessBackend, System};
+use ::system::{ProcessBackend, System};
 use i18n::_rust_i18n_try_translate;
 pub mod clipboard;
 pub mod custom_action;

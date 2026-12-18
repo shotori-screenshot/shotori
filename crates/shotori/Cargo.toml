@@ -32,6 +32,7 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
+system = { workspace = true, features = ["dialogs"] }
 actions.workspace = true
 annotation.workspace = true
 anyhow.workspace = true

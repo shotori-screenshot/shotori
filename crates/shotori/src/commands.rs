@@ -45,11 +45,16 @@ pub enum TargetError {
         desktop: Option<Bounds<Pixels>>,
     },
     NoFocusedWindow,
+    NoFocusedScreen,
 }
 
 impl fmt::Display for TargetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NoFocusedScreen => write!(
+                f,
+                "cannot determine the focused screen; specify --output NAME"
+            ),
             Self::NoOutputs => write!(f, "no outputs available"),
             Self::UnknownOutput {
                 requested,
@@ -101,10 +106,14 @@ pub fn apply_target(
                 .ok_or(TargetError::NoOutputs)
         }
         SelectionTarget::FocusedScreen => {
-            if let Some(focused) = snapshot.focused_output.as_deref()
-                && session.select_output(focused)
-            {
-                return Ok(());
+            if session.desktop_logical_bounds().is_none() {
+                return Err(TargetError::NoOutputs);
+            }
+            if let Some(focused) = snapshot.focused_output.as_deref() {
+                return session
+                    .select_output(focused)
+                    .then_some(())
+                    .ok_or(TargetError::NoFocusedScreen);
             }
             if let Some(win) = snapshot.focused_window().map(model::windowsnap::bounds)
                 && let Some(dom) = session.dominant_output_for(win).map(str::to_owned)
@@ -112,13 +121,7 @@ pub fn apply_target(
             {
                 return Ok(());
             }
-            let first = session.output_names().first().copied().map(str::to_owned);
-            if let Some(first) = first
-                && session.select_output(&first)
-            {
-                return Ok(());
-            }
-            Err(TargetError::NoOutputs)
+            Err(TargetError::NoFocusedScreen)
         }
         SelectionTarget::Output(name) => {
             if session.select_output(name) {
@@ -161,16 +164,32 @@ pub fn apply_target(
     }
 }
 
+// Focus is optional for all-screen placement. Explicit targets must
+// preserve discovery errors instead of silently exporting another display.
+fn target_snapshot(target: &SelectionTarget) -> anyhow::Result<CompositorSnapshot> {
+    match target {
+        SelectionTarget::FocusedScreen | SelectionTarget::FocusedWindow => {
+            windowsnap::SnapshotQuery::try_start()?
+                .finish_result()
+                .context("discovering the focused capture target")
+        }
+        SelectionTarget::AllScreens => Ok(windowsnap::query_snapshot().unwrap_or_default()),
+        _ => Ok(CompositorSnapshot::default()),
+    }
+}
+
 /// `shotori full`: non-interactive screen capture (all screens, focused screen,
 /// named output, region, or focused window) to clipboard, file, and/or stdout.
 pub fn run_full(args: &FullArgs) -> i32 {
     sleep_delay(args.delay);
 
     let target = args.target();
-    let snapshot = if target.uses_compositor_ipc() {
-        windowsnap::query_snapshot().unwrap_or_default()
-    } else {
-        CompositorSnapshot::default()
+    let snapshot = match target_snapshot(&target) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            eprintln!("[shotori] {error:#}");
+            return 1;
+        }
     };
 
     let effects = model::settings::current().capture_effects_config();
@@ -316,11 +335,10 @@ fn load_or_capture_rgba(
         });
     }
     sleep_delay(delay);
-    let snapshot = if target.uses_compositor_ipc() {
-        windowsnap::query_snapshot().unwrap_or_default()
-    } else {
-        CompositorSnapshot::default()
-    };
+    let snapshot = target_snapshot(&target).map_err(|error| {
+        eprintln!("[shotori] {error:#}");
+        1
+    })?;
     let effects = model::settings::current().capture_effects_config();
     let caps = capture::capture_all_outputs_with_effects(&effects).map_err(|e| {
         eprintln!("[shotori] capture failed: {e:#}");
@@ -596,21 +614,7 @@ pub fn run_pin(args: &PinArgs) -> i32 {
             cx.spawn(async move |cx| {
                 let targets = desktop::display::await_display_ids(layout, cx).await;
                 cx.update(|cx| {
-                    for (output, did) in targets {
-                        let (lw, lh) = output.logical_size;
-                        let logical = size(px(lw), px(lh));
-                        pin::register_output(
-                            Bounds::new(
-                                point(
-                                    px(output.logical_pos.0 as f32),
-                                    px(output.logical_pos.1 as f32),
-                                ),
-                                logical,
-                            ),
-                            did,
-                            output.display_scale,
-                        );
-                    }
+                    desktop::display::install_layout(cx, targets);
                     if let Err(e) = pin::open(prepared, cx) {
                         eprintln!("[shotori] pin failed: {e:#}");
                         exit_code.store(1, Ordering::Relaxed);
@@ -701,11 +705,7 @@ fn build_pin_payload(args: &PinArgs) -> anyhow::Result<(pin::PinSpec, Vec<Displa
         "missing pin source (expected an image path, --clipboard, or a capture target flag)",
     )?;
     sleep_delay(args.delay);
-    let snapshot = if target.uses_compositor_ipc() {
-        windowsnap::query_snapshot().unwrap_or_default()
-    } else {
-        CompositorSnapshot::default()
-    };
+    let snapshot = target_snapshot(&target)?;
     let effects = model::settings::current().capture_effects_config();
     let caps = capture::capture_all_outputs_with_effects(&effects)?;
     let arc_caps: Vec<Arc<Capture>> = caps.into_iter().map(Arc::new).collect();
@@ -869,9 +869,7 @@ fn load_rgba_path(path: &Path) -> anyhow::Result<(u32, u32, Vec<u8>)> {
         read_limited(std::io::stdin().lock(), MAX_IMAGE_BYTES)
             .context("reading image from stdin")?
     } else {
-        std::fs::File::open(path)
-            .and_then(|file| read_limited(file, MAX_IMAGE_BYTES))
-            .with_context(|| format!("reading {}", path.display()))?
+        model::input::regular_image(path).with_context(|| format!("reading {}", path.display()))?
     };
     decode_rgba_bytes(&bytes).with_context(|| format!("decoding image {}", path.display()))
 }
@@ -921,6 +919,29 @@ mod tests {
             );
         }
         assert!(super::select_target_output_info(&[], None).is_err());
+    }
+
+    #[test]
+    fn image_path_rejects_non_regular_inputs_before_decoding() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = super::load_rgba_path(dir.path()).unwrap_err();
+        assert!(format!("{error:#}").contains("regular"));
+    }
+
+    #[test]
+    fn explicit_screen_never_substitutes_an_unfocused_display() {
+        for name in [None, Some("missing".to_owned())] {
+            let mut session = dual_session();
+            let snap = CompositorSnapshot {
+                focused_output: name,
+                ..Default::default()
+            };
+            assert_eq!(
+                apply_target(&mut session, &SelectionTarget::FocusedScreen, &snap),
+                Err(TargetError::NoFocusedScreen)
+            );
+            assert!(!session.selection().is_selected());
+        }
     }
 
     #[test]

@@ -17,7 +17,12 @@
 
 pub mod export;
 pub mod geometry;
-pub use image_codec as input;
+pub mod input {
+    pub use ::fs::{
+        MAX_CONFIG_BYTES, config_text, history_png, private_dir, read_limited, regular_image,
+    };
+    pub use image_codec::{MAX_IMAGE_BYTES, decode};
+}
 pub mod pin;
 pub mod pin_history;
 pub mod placement;

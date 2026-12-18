@@ -71,7 +71,7 @@ impl Settings {
         let Some(path) = path else {
             return (Self::default(), Vec::new());
         };
-        let text = match image_codec::config_text(path) {
+        let text = match ::fs::config_text(path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 // Even without settings.toml, discover drop-in actions from
@@ -253,7 +253,7 @@ impl Settings {
         // toml::from_str, not str::parse: Value's FromStr accepts a
         // single VALUE expression ("[a]\nx=1" parses as an array then
         // chokes on the rest) — a document needs the serde path.
-        let mut doc: toml::Value = match image_codec::config_text(path) {
+        let mut doc: toml::Value = match ::fs::config_text(path) {
             Ok(text) => Some(text),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(format!("{}: {e}", path.display())),
@@ -361,7 +361,7 @@ impl Settings {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        if text.len() as u64 > image_codec::MAX_CONFIG_BYTES {
+        if text.len() as u64 > ::fs::MAX_CONFIG_BYTES {
             return Err(format!("{}: settings exceed 2 MiB", path.display()));
         }
         std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))

@@ -12,7 +12,7 @@ and focus:
 | Surface | Module | Wayland Role | `Root` Wrapper? | `display_id` Pinning? | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Capture `Overlay` | `crates/editor/src/overlay.rs` | `wlr-layer-shell` (`Layer::Overlay`, exclusive keyboard) | **NEVER** (bare `cx.open_window`) | **REQUIRED** (one window per output) | Unmap before launching any `xdg-desktop-portal` file dialog |
-| Floating `Pin` | `crates/pin/src/lib.rs` | `wlr-layer-shell` (`Layer::Top`, on-demand keyboard) | **NEVER** | **REQUIRED** (shared scene across registered `PinOutput`s) | Neon focus halo renders **only** on the focused pin while its surface holds focus; ghost pins exclude their body from `set_input_region` |
+| Floating `Pin` | `crates/pin/src/lib.rs` | `wlr-layer-shell` (`Layer::Top`, on-demand keyboard) | **NEVER** | **REQUIRED** (shared scene across outputs in `desktop::display`) | Neon focus halo renders **only** on the focused pin while its surface holds focus; ghost pins exclude their body from `set_input_region` |
 | `PinHistoryWindow` | `crates/pin/src/pin_history.rs` | Regular XDG toplevel (`940×640` default, client `TitleBar`) | **YES** (`gpui_kit::component::Root`) | Compositor-placed | Launched via `shotori pin --history` / detached child so `Root` never touches layer-shell pin surfaces |
 | Long-capture `ScrollBar` | `crates/scroll_capture/src/scroll_bar.rs` | `wlr-layer-shell` (region frame + preview deck) | **NEVER** | **REQUIRED** | If no side strip fits on the capture output, docks preview on `other_output_than(display)` so `wlr-screencopy` never captures its own HUD |
 | `SettingsWindow` | `crates/settings_ui/src/lib.rs` | Regular XDG toplevel (`1120×780` default, floating-island sidebar + client drag headers) | **YES** (`gpui_kit::component::Root`) | Compositor-placed | `Root` provides `WindowState` for managed tooltips on the collapsed sidebar; harmless on a regular toplevel |
@@ -115,7 +115,7 @@ to the originating window and draft input identity.
 
 ## 4. Internationalization (`crates/i18n/src/lib.rs` & `locales/ui.yml`)
 
-- Settings labels live in `crates/i18n/src/settings.rs`. Search checks all shipped locales in `settings.search_terms` without changing the process locale.
+- Settings labels live in `crates/ui/src/labels.rs`. Search checks all shipped locales in `settings.search_terms` without changing the process locale.
 - **Zero inline UI copy**: every user-visible label, tooltip, placeholder,
   notification body, and status string belongs in `locales/ui.yml` with
   both `en` and `zh-CN` entries, resolved through `i18n::t!("key")`.

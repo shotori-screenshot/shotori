@@ -217,7 +217,7 @@ pub(super) fn scroll_pin_exit(
     .detach();
 }
 
-fn close_surface(handle: AnyWindowHandle, cx: &mut App) {
+pub(super) fn close_surface(handle: AnyWindowHandle, cx: &mut App) {
     if let Err(error) = handle.update(cx, |_, window, _| window.remove_window()) {
         eprintln!("[shotori] closing scroll window failed: {error}");
     }

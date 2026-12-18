@@ -1,5 +1,6 @@
 //! Owner-checked Unix directories for clipboard and application caches.
-use crate::system::{DirectoryBackend, System};
+use crate::Linux;
+use platform::system::DirectoryBackend;
 use rustix::fs::{Mode, OFlags, open};
 use std::fs::{DirBuilder, File, Permissions};
 use std::io;
@@ -24,10 +25,10 @@ fn app_dir(var: &str, fallback: &str) -> Option<PathBuf> {
     std::env::var_os(var)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .or_else(|| System::home().map(|h| PathBuf::from(h).join(fallback)))
-        .map(|base| base.join(crate::APP_ID))
+        .or_else(|| Linux::home().map(|h| PathBuf::from(h).join(fallback)))
+        .map(|base| base.join(platform::APP_ID))
 }
-impl DirectoryBackend for System {
+impl DirectoryBackend for Linux {
     fn private_dir(path: &Path) -> io::Result<()> {
         if !path.is_absolute() {
             return Err(io::Error::new(
@@ -86,9 +87,10 @@ impl DirectoryBackend for System {
             Mode::empty(),
         )?))
     }
-
-    #[cfg(feature = "test-support")]
-    fn symlink(target: &Path, link: &Path) -> io::Result<()> {
+}
+#[cfg(feature = "test-support")]
+impl Linux {
+    pub fn symlink(target: &Path, link: &Path) -> io::Result<()> {
         std::os::unix::fs::symlink(target, link)
     }
 }
@@ -104,9 +106,9 @@ mod tests {
         std::fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
         let link = root.path().join("link");
         std::os::unix::fs::symlink(&path, &link).unwrap();
-        assert!(System::private_dir(&link).is_err());
+        assert!(Linux::private_dir(&link).is_err());
         assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o755);
-        System::private_dir(&path).unwrap();
+        Linux::private_dir(&path).unwrap();
         assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o700);
     }
 }

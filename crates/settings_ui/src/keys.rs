@@ -82,7 +82,7 @@ impl SettingsWindow {
         let mut query = self.search.read(cx).value().trim().to_lowercase();
         // Generic searches should keep every row, including custom actions.
         if !query.is_empty()
-            && i18n::settings::search_matches(
+            && i18n::search_matches(
                 &[
                     "settings.keys_page.title",
                     "settings.search_terms.shortcut_group",

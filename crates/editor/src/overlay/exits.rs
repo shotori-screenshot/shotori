@@ -132,11 +132,7 @@ impl Overlay {
         // placement is a lottery otherwise — AGENTS "the 240Hz case").
         let (lw, lh) = self.capture.logical_size_f32();
         let output_scale = self.capture.display_scale(lw);
-        let center = point(
-            px(self.capture.logical_pos.0 as f32 + lw / 2.),
-            px(self.capture.logical_pos.1 as f32 + lh / 2.),
-        );
-        let display_id = pin::display_containing(center);
+        let display_id = desktop::display::output_id(cx, &self.capture.output_name);
         let shared_rect = std::sync::Arc::new(std::sync::Mutex::new(rect));
         // Filled in by the preview panel once it knows its own well
         // height and output scale (unset = chrome-free: no panel, no

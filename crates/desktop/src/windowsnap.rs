@@ -41,9 +41,13 @@ pub struct SnapshotQuery {
 }
 
 impl SnapshotQuery {
-    pub fn start() -> Option<Self> {
+    pub fn try_start() -> std::io::Result<Self> {
         use platform::driver::Platform;
-        match Self::start_with(|deadline| crate::backend().snapshot(deadline)) {
+        Self::start_with(|deadline| crate::backend().snapshot(deadline))
+    }
+
+    pub fn start() -> Option<Self> {
+        match Self::try_start() {
             Ok(query) => Some(query),
             Err(error) => {
                 eprintln!("[shotori] window snapshot unavailable: {error}");

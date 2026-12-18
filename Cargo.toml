@@ -6,8 +6,10 @@ members = [
     "crates/cli",
     "crates/desktop",
     "crates/editor",
+    "crates/fs",
     "crates/i18n",
     "crates/image_codec",
+    "crates/linux",
     "crates/model",
     "crates/ocr",
     "crates/pin",
@@ -22,6 +24,7 @@ members = [
     "crates/settings_ui",
     "crates/shotori",
     "crates/stitch",
+    "crates/system",
     "crates/theme",
     "crates/tray",
     "crates/ui",
@@ -39,28 +42,31 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
-tray = { path = "crates/tray" }
-editor = { path = "crates/editor" }
-scroll_capture = { path = "crates/scroll_capture" }
-pin = { path = "crates/pin" }
-settings_ui = { path = "crates/settings_ui" }
-ui = { path = "crates/ui" }
-services = { path = "crates/services" }
-model = { path = "crates/model" }
-desktop = { path = "crates/desktop" }
-ocr = { path = "crates/ocr" }
-theme = { path = "crates/theme" }
-i18n = { path = "crates/i18n" }
-settings = { path = "crates/settings" }
-cli = { path = "crates/cli" }
-annotation = { path = "crates/annotation" }
 actions = { path = "crates/actions" }
+annotation = { path = "crates/annotation" }
+cli = { path = "crates/cli" }
+desktop = { path = "crates/desktop" }
+editor = { path = "crates/editor" }
+fs = { path = "crates/fs" }
+i18n = { path = "crates/i18n" }
 image_codec = { path = "crates/image_codec" }
-region_detect = { path = "crates/region_detect" }
-qr = { path = "crates/qr" }
+linux = { path = "crates/linux" }
+model = { path = "crates/model" }
+ocr = { path = "crates/ocr" }
+pin = { path = "crates/pin" }
 pixels = { path = "crates/pixels" }
 platform = { path = "crates/platform" }
+qr = { path = "crates/qr" }
+region_detect = { path = "crates/region_detect" }
+scroll_capture = { path = "crates/scroll_capture" }
+services = { path = "crates/services" }
+settings = { path = "crates/settings" }
+settings_ui = { path = "crates/settings_ui" }
 stitch = { path = "crates/stitch" }
+system = { path = "crates/system" }
+theme = { path = "crates/theme" }
+tray = { path = "crates/tray" }
+ui = { path = "crates/ui" }
 wayland = { path = "crates/wayland" }
 
 smallvec = "1"

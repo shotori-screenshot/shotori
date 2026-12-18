@@ -540,7 +540,7 @@ pub(super) fn discover_drop_in(
     let mut seen = existing_ids.clone();
     let mut actions = Vec::new();
     for (manifest_path, fallback_id) in manifests {
-        let text = match image_codec::config_text(&manifest_path) {
+        let text = match ::fs::config_text(&manifest_path) {
             Ok(t) => t,
             Err(e) => {
                 errors.push(format!("{}: {e}", manifest_path.display()));

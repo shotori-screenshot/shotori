@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+system = { workspace = true, features = ["dialogs"] }
 anyhow.workspace = true
 desktop.workspace = true
 gpui-kit.workspace = true
@@ -14,7 +15,6 @@ image.workspace = true
 model.workspace = true
 ocr.workspace = true
 platform.workspace = true
-rfd.workspace = true
 rust-i18n.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -22,4 +22,4 @@ settings.workspace = true
 tempfile.workspace = true
 
 [dev-dependencies]
-platform = { workspace = true, features = ["test-support"] }
+system = { workspace = true, features = ["test-support"] }

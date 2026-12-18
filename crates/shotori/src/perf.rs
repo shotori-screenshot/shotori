@@ -22,7 +22,7 @@
 //! Children coordinate over env only (SHOTORI_BOOT marks + the e2e
 //! backdoors), so the measured path is byte-for-byte the user's path.
 
-use ::platform::system::{ProcessBackend, System};
+use ::system::{ProcessBackend, System};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -125,7 +125,7 @@ fn rows_to_json(rows: &[Row]) -> serde_json::Value {
     )
 }
 
-fn memory() -> Option<::platform::system::Memory> {
+fn memory() -> Option<::system::Memory> {
     System::memory(std::process::id()).ok()
 }
 /// Child-side hook, called on the normal GUI exit path: with SHOTORI_BOOT

@@ -27,7 +27,7 @@
 //! transparency (e.g. terminal self-rendered alpha) are handled via `Custom`
 //! enter/exit shell commands.
 
-use ::platform::system::{ProcessBackend, System};
+use ::system::{ProcessBackend, System};
 use platform::effects::{CaptureRegion, EffectsConfig, EffectsMode, EffectsScope};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};

@@ -9,8 +9,6 @@ use std::{
     time::Duration,
 };
 
-pub struct System;
-
 pub trait DirectoryBackend {
     fn home() -> Option<OsString>;
     fn pictures() -> Option<PathBuf>;
@@ -25,8 +23,6 @@ pub trait DirectoryBackend {
     fn open_input(path: &Path) -> io::Result<File>;
     /// Refuse links when restoring private history.
     fn open_history(path: &Path) -> io::Result<File>;
-    #[cfg(feature = "test-support")]
-    fn symlink(target: &Path, link: &Path) -> io::Result<()>;
 }
 
 pub struct Memory {
@@ -37,16 +33,40 @@ pub struct Memory {
 pub trait ProcessBackend {
     fn spawn_group(cmd: &mut Command) -> io::Result<Child>;
     /// A timeout terminates descendants as well as the direct child.
-    fn wait_group(child: Child, timeout: Duration) -> io::Result<ExitStatus>;
+    fn wait_group(child: Child, timeout: Duration) -> io::Result<ExitStatus> {
+        Self::wait_group_with_io(child, timeout, || true)
+    }
+    /// Keep the group leader unreaped until the pipes close, so a descendant
+    /// cannot extend the deadline or leave us signalling a recycled group ID.
+    fn wait_group_with_io(
+        child: Child,
+        timeout: Duration,
+        io_finished: impl Fn() -> bool,
+    ) -> io::Result<ExitStatus>;
     fn open_target(target: impl AsRef<OsStr>) -> anyhow::Result<()>;
     fn shell(script: &str) -> Command;
     fn memory(pid: u32) -> io::Result<Memory>;
-    #[cfg(feature = "test-support")]
-    fn process_exists(raw: i32) -> bool;
+}
+
+pub enum DialogKind {
+    Open,
+    Save,
+    Folder,
+}
+
+/// Localized by the caller. The first filter is the preferred format.
+pub struct DialogRequest<'a> {
+    pub kind: DialogKind,
+    pub title: String,
+    pub directory: Option<&'a Path>,
+    pub name: &'a str,
+    pub filters: Vec<(String, &'static [&'static str])>,
 }
 
 /// A cancelled picker returns None. A late reply cannot write the image.
 pub trait DialogBackend {
-    fn request(cmd: &mut Command, timeout: Duration) -> anyhow::Result<Option<PathBuf>>;
-    fn reply(path: &Path) -> io::Result<()>;
+    fn pick(request: DialogRequest<'_>, timeout: Duration) -> anyhow::Result<Option<PathBuf>>;
+    fn dialog_helper(_arg: Option<&OsStr>) -> Option<anyhow::Result<()>> {
+        None
+    }
 }

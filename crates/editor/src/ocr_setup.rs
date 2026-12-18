@@ -5,9 +5,9 @@
 //! only owns UI state and rendering. The overlay polls the shared progress
 //! at ~80ms and transitions on completion.
 
-use i18n::settings::Label;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use ui::labels::Label;
 
 use gpui_kit::base::Button;
 use gpui_kit::*;

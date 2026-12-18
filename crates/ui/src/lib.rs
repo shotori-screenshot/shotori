@@ -4,6 +4,7 @@ pub mod color_picker;
 pub mod e2e;
 pub mod hud;
 pub mod image_util;
+pub mod labels;
 pub mod palette;
 pub mod text_editor;
 pub mod text_input;

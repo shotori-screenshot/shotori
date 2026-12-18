@@ -6,11 +6,11 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+system.workspace = true
+fs.workspace = true
 anyhow.workspace = true
 image.workspace = true
-image_codec.workspace = true
 pixels.workspace = true
-platform.workspace = true
 tempfile.workspace = true
 
 [features]
@@ -41,4 +41,4 @@ default-features = false
 version = "0.11"
 
 [dev-dependencies]
-platform = { workspace = true, features = ["test-support"] }
+system = { workspace = true, features = ["test-support"] }

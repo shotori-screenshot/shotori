@@ -1,13 +1,11 @@
 //! The child only chooses a path. Encoding and all file writes stay in
 //! the parent, so a late portal reply cannot commit an abandoned save.
-use ::platform::system::{DialogBackend, System};
-use anyhow::Context;
+use ::system::{DialogBackend, DialogKind, DialogRequest, System};
 use model::settings::ExportFormat;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
 use std::time::Duration;
 
-pub const PICKER_ARG: &str = "--file-dialog";
 const TIMEOUT: Duration = Duration::from_secs(120);
 
 pub enum Picker {
@@ -19,30 +17,63 @@ pub enum Picker {
 }
 
 impl Picker {
-    fn id(&self) -> &'static str {
-        match self {
-            Self::Image(fmt) => fmt.id(),
-            Self::SaveTemplate => "save-template",
-            Self::OpenSvg => "open-svg",
-            Self::OpenTemplate => "open-template",
-            Self::Folder => "folder",
+    fn request<'a>(&self, directory: Option<&'a Path>, name: &'a str) -> DialogRequest<'a> {
+        let mut filters: Vec<(String, &'static [&'static str])> = Vec::new();
+        let (kind, title) = match *self {
+            Self::Image(preferred) => {
+                for fmt in std::iter::once(preferred)
+                    .chain(ExportFormat::ALL.into_iter().filter(|&f| f != preferred))
+                {
+                    filters.push((
+                        super::filter_label(fmt).to_string(),
+                        fmt.filter_extensions(),
+                    ));
+                }
+                (DialogKind::Save, i18n::t!("save.dialog_title"))
+            }
+            Self::OpenSvg => {
+                filters.push((
+                    i18n::t!("settings.custom_actions.form.svg_filter").to_string(),
+                    &["svg"],
+                ));
+                (
+                    DialogKind::Open,
+                    i18n::t!("settings.custom_actions.form.import_svg_title"),
+                )
+            }
+            Self::Folder => (
+                DialogKind::Folder,
+                i18n::t!("settings.export.save_dir.pick_title"),
+            ),
+            Self::SaveTemplate | Self::OpenTemplate => {
+                filters.push((
+                    i18n::t!("settings.ocr_page.custom.toml_filter").to_string(),
+                    &["toml"],
+                ));
+                if matches!(self, Self::SaveTemplate) {
+                    (
+                        DialogKind::Save,
+                        i18n::t!("settings.ocr_page.custom.new_title"),
+                    )
+                } else {
+                    (
+                        DialogKind::Open,
+                        i18n::t!("settings.ocr_page.custom.pick_title"),
+                    )
+                }
+            }
+        };
+        DialogRequest {
+            kind,
+            title: title.into_owned(),
+            directory,
+            name,
+            filters,
         }
     }
 
-    /// Called outside GPUI dispatch. Only the directory and suggested
-    /// name cross the process boundary, never the captured image.
     pub fn choose(&self, dir: Option<&Path>, name: &str) -> Option<PathBuf> {
-        let result = std::env::current_exe()
-            .map_err(anyhow::Error::from)
-            .and_then(|exe| {
-                let mut cmd = Command::new(exe);
-                cmd.arg(PICKER_ARG)
-                    .arg(self.id())
-                    .arg(&*rust_i18n::locale())
-                    .arg(dir.unwrap_or_else(|| Path::new("")))
-                    .arg(name);
-                System::request(&mut cmd, TIMEOUT)
-            });
+        let result = System::pick(self.request(dir, name), TIMEOUT);
         match result {
             Ok(path) => path,
             Err(error) => {
@@ -62,63 +93,27 @@ impl Picker {
     }
 }
 
-pub fn picker_main() -> anyhow::Result<()> {
-    let mut args = std::env::args_os().skip(2);
-    let mode = args.next().context("missing dialog mode")?;
-    let locale = args.next().context("missing dialog locale")?;
-    let directory = args.next().context("missing dialog directory")?;
-    let name = args.next().context("missing dialog filename")?;
-    rust_i18n::set_locale(locale.to_str().context("invalid locale")?);
-    let mut dialog = rfd::FileDialog::new().set_can_create_directories(true);
-    if !directory.is_empty() {
-        dialog = dialog.set_directory(directory);
-    }
-    if !name.is_empty() {
-        dialog = dialog.set_file_name(name.to_string_lossy());
-    }
-    let mode = mode.to_str().context("invalid dialog mode")?;
-    let path = match mode {
-        "open-svg" => dialog
-            .set_title(i18n::t!("settings.custom_actions.form.import_svg_title").as_ref())
-            .add_filter(
-                i18n::t!("settings.custom_actions.form.svg_filter").as_ref(),
-                &["svg"],
-            )
-            .pick_file(),
-        "folder" => dialog
-            .set_title(i18n::t!("settings.export.save_dir.pick_title").as_ref())
-            .pick_folder(),
-        "save-template" | "open-template" => {
-            let save = mode == "save-template";
-            let title = if save {
-                "settings.ocr_page.custom.new_title"
-            } else {
-                "settings.ocr_page.custom.pick_title"
-            };
-            dialog = dialog.set_title(i18n::t!(title).as_ref()).add_filter(
-                i18n::t!("settings.ocr_page.custom.toml_filter").as_ref(),
-                &["toml"],
-            );
-            if save {
-                dialog.save_file()
-            } else {
-                dialog.pick_file()
-            }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picker_requests_preserve_intent_and_filter_order() {
+        let dir = Path::new("screens");
+        for fmt in ExportFormat::ALL {
+            let request = Picker::Image(fmt).request(Some(dir), "screen");
+            assert!(matches!(request.kind, DialogKind::Save));
+            assert_eq!(request.directory, Some(dir));
+            assert_eq!(request.filters[0].1, fmt.filter_extensions());
+            assert_eq!(request.filters.len(), ExportFormat::ALL.len());
         }
-        id => {
-            let preferred = ExportFormat::from_id(id).context("invalid export format")?;
-            dialog = dialog.set_title(i18n::t!("save.dialog_title").as_ref());
-            for fmt in std::iter::once(preferred)
-                .chain(ExportFormat::ALL.into_iter().filter(|&f| f != preferred))
-            {
-                dialog =
-                    dialog.add_filter(super::filter_label(fmt).as_ref(), fmt.filter_extensions());
-            }
-            dialog.save_file()
-        }
-    };
-    if let Some(path) = path {
-        System::reply(&path)?;
+        assert!(matches!(
+            Picker::OpenTemplate.request(None, "").kind,
+            DialogKind::Open
+        ));
+        assert!(matches!(
+            Picker::Folder.request(None, "").kind,
+            DialogKind::Folder
+        ));
     }
-    Ok(())
 }

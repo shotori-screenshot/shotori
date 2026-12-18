@@ -39,7 +39,7 @@ schema aligned with `docs/theme.example.toml`.
 The settings toplevel wraps its view in Root for regular window services
 such as managed tooltips. Capture and pin layers use bare windows.
 `locales/ui.yml` supplies English and Simplified Chinese text with English
-fallback. `crates/i18n/src/settings.rs` keeps translation on the presentation side of
+fallback. `crates/ui/src/labels.rs` keeps translation on the presentation side of
 the model boundary.
 
 Run `cargo test -p settings`, `cargo test -p actions` and

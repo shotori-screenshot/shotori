@@ -108,7 +108,7 @@ pub(super) fn section_matches_query(
     if q.is_empty() {
         return true;
     }
-    if i18n::settings::search_matches(&[key, keywords], q) {
+    if i18n::search_matches(&[key, keywords], q) {
         return true;
     }
     // Let typing a concrete keystroke or shortcut action name match Keys too.

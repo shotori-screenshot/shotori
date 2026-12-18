@@ -1,7 +1,7 @@
 //! `[export]` settings: default save directory, direct-save mode (issue #42),
 //! dialog folder memory, filename template, image format, and compression.
 
-use ::platform::system::{DirectoryBackend, System};
+use ::system::{DirectoryBackend, System};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;

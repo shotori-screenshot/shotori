@@ -8,7 +8,7 @@
 //! clipboard. N screenshots in a row are fine: each new daemon replaces
 //! the previous one automatically.
 
-use ::platform::system::{DirectoryBackend, System};
+use ::system::{DirectoryBackend, System};
 use platform::BackendError;
 use platform::clipboard::{ClipboardBackend, ClipboardData};
 

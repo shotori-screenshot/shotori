@@ -2,12 +2,12 @@
 //! pre-download, recognition & formatting switches, custom rapidocr TOML
 //! override, and model cache management.
 
-use ::platform::system::{DirectoryBackend, System};
-use i18n::settings::Label;
-use i18n::settings::OcrLabels;
+use ::system::{DirectoryBackend, System};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use ui::labels::Label;
+use ui::labels::OcrLabels;
 
 use anyhow::Context as _;
 use gpui_kit::assets::IconName;

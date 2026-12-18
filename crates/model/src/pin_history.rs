@@ -13,7 +13,7 @@
 //! - Every write uses a temporary sibling file + `fs::rename` so concurrent
 //!   readers never observe a half-written manifest or truncated PNG.
 
-use ::platform::system::{DirectoryBackend, System};
+use ::system::{DirectoryBackend, System};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};

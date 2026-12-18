@@ -24,6 +24,69 @@ use crate::capture::{Capture, DesktopBackend};
 
 pub use ::platform::capture::DisplayTarget;
 
+/// Global logical geometry and measured scale for auxiliary surfaces.
+#[derive(Clone)]
+pub struct Output {
+    pub bounds: Bounds<Pixels>,
+    pub display_id: Option<DisplayId>,
+    pub scale: f32,
+}
+
+// Replace the entire snapshot at startup. A second app in the same process
+// must never inherit stale IDs from a previous GPUI connection.
+struct Layout(Vec<(String, Output)>);
+impl Global for Layout {}
+
+pub fn install_layout(
+    cx: &mut App,
+    targets: impl IntoIterator<Item = (crate::capture::DisplayGeometry, Option<DisplayId>)>,
+) {
+    let outputs = targets
+        .into_iter()
+        .map(|(info, display_id)| {
+            let (w, h) = info.logical_size;
+            let (x, y) = info.logical_pos;
+            (
+                info.output_name,
+                Output {
+                    bounds: Bounds::new(point(px(x as f32), px(y as f32)), size(px(w), px(h))),
+                    display_id,
+                    scale: info.display_scale.max(1.),
+                },
+            )
+        })
+        .collect();
+    cx.set_global(Layout(outputs));
+}
+
+pub fn outputs(cx: &App) -> Vec<Output> {
+    cx.try_global::<Layout>()
+        .into_iter()
+        .flat_map(|layout| layout.0.iter().map(|(_, o)| o.clone()))
+        .collect()
+}
+
+/// Mirrored outputs can share the same center. Always use capture identity.
+pub fn output_id(cx: &App, name: &str) -> Option<DisplayId> {
+    cx.try_global::<Layout>()?
+        .0
+        .iter()
+        .find(|(key, _)| key == name)?
+        .1
+        .display_id
+}
+
+pub fn other_output_than(
+    cx: &App,
+    display: Option<DisplayId>,
+) -> Option<(DisplayId, Bounds<Pixels>, f32)> {
+    let current = display?;
+    cx.try_global::<Layout>()?.0.iter().find_map(|(_, o)| {
+        let id = o.display_id?;
+        (id != current).then_some((id, o.bounds, o.scale))
+    })
+}
+
 /// Wait until `cx.displays()` is usable and match each capture to its GPUI
 /// [`DisplayId`]. Outputs that time out (~1 s) get `None` — falling back to
 /// compositor placement so at least a window opens.
@@ -134,6 +197,24 @@ mod tests {
         let mut cap = Capture::for_test(pos, scale);
         cap.output_name = name.into();
         cap
+    }
+
+    #[gpui_kit::test]
+    fn mirrored_outputs_keep_distinct_ids(cx: &mut gpui_kit::TestAppContext) {
+        use crate::capture::DisplayGeometry;
+        cx.update(|cx| {
+            let targets = [("a", 1), ("b", 2)].map(|(name, id)| {
+                (
+                    DisplayGeometry::from(&named_cap(name, (0, 0), 1.)),
+                    Some(DisplayId::new(id)),
+                )
+            });
+            super::install_layout(cx, targets);
+            assert_eq!(super::output_id(cx, "b"), Some(DisplayId::new(2)));
+            assert!(super::other_output_than(cx, None).is_none());
+            super::install_layout(cx, []);
+            assert!(super::output_id(cx, "b").is_none());
+        })
     }
 
     fn display(id: u64, name: &str) -> (DisplayId, Option<Uuid>) {

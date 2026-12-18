@@ -9,7 +9,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::*;
-use i18n::settings::Label;
+use ui::labels::Label;
 
 use model::settings::{
     LoupeSize, ScrollAxisSetting, ScrollTransparencyMode, Settings, SizeLabelMode,

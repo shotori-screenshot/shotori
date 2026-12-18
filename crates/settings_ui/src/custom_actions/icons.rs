@@ -1,7 +1,7 @@
 //! SVG selection, validation and import into the user icon directory.
 
 use super::*;
-use ::platform::system::{DirectoryBackend, System};
+use ::system::{DirectoryBackend, System};
 
 impl SettingsWindow {
     fn imported_svg_picked(&mut self, src: PathBuf, window: &mut Window, cx: &mut Context<Self>) {

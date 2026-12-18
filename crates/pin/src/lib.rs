@@ -11,7 +11,7 @@
 
 use i18n::_rust_i18n_try_translate;
 pub mod pin_history;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use desktop::surface::{DesktopWindow, SurfaceRole};
 use gpui_kit::*;
@@ -48,64 +48,7 @@ fn ghost_chip_bounds(pin_rect: Bounds<Pixels>) -> Bounds<Pixels> {
     )
 }
 
-/// One output the pin can live on: global logical bounds + the
-/// display the layer surface binds to + true physical-to-logical scale
-/// (`captured_width / logical_width`, immune to `window.scale_factor()`
-/// cross-monitor misreports).
-#[derive(Clone)]
-struct PinOutput {
-    bounds: Bounds<Pixels>,
-    display_id: Option<DisplayId>,
-    scale: f32,
-}
-
-/// The desktop's outputs, registered by `main` once displays resolve.
-static OUTPUTS: OnceLock<std::sync::Mutex<Vec<PinOutput>>> = OnceLock::new();
-
-/// Remember one output (bounds in GLOBAL logical px — the session's
-/// coordinate space) so pins can span outputs and auxiliary windows
-/// know each output's true physical scale.
-pub fn register_output(bounds: Bounds<Pixels>, display_id: Option<DisplayId>, scale: f32) {
-    OUTPUTS
-        .get_or_init(|| std::sync::Mutex::new(Vec::new()))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .push(PinOutput {
-            bounds,
-            display_id,
-            scale: scale.max(1.0),
-        });
-}
-
-fn outputs() -> Vec<PinOutput> {
-    OUTPUTS
-        .get()
-        .map(|o| {
-            o.lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone()
-        })
-        .unwrap_or_default()
-}
-
-/// The display whose output rect contains `p` (global logical coords) —
-/// how the scroll bar finds the right screen to live on without
-/// reaching into the overlay's window internals.
-pub fn display_containing(p: Point<Pixels>) -> Option<DisplayId> {
-    outputs()
-        .into_iter()
-        .find(|o| o.bounds.contains(&p))
-        .and_then(|o| o.display_id)
-}
-
-/// The first output that is NOT `display`: chrome that must leave its
-/// capture output entirely docks there instead.
-pub fn other_output_than(display: Option<DisplayId>) -> Option<(DisplayId, Bounds<Pixels>, f32)> {
-    outputs().into_iter().find_map(|o| match o.display_id {
-        Some(id) if Some(id) != display => Some((id, o.bounds, o.scale)),
-        _ => None,
-    })
-}
+use desktop::display::Output as PinOutput;
 
 /// Scroll lines → next zoom factor, clamped to `[ZOOM_MIN, ZOOM_MAX]`.
 fn next_zoom_with(zoom: f32, lines: f32, step_pct: u8) -> f32 {
@@ -625,7 +568,7 @@ impl PinSurface {
 /// Build the scene once. Later requests add to this same scene rather than
 /// opening more layer surfaces whose stacking would be compositor-dependent.
 fn open_board(spec: PinSpec, cx: &mut App) -> anyhow::Result<Entity<PinBoard>> {
-    let outputs = outputs();
+    let outputs = desktop::display::outputs(cx);
     anyhow::ensure!(!outputs.is_empty(), "no outputs registered");
     let board = cx.new(|_| {
         PinBoard::new(outputs.iter().map(|output| output.bounds).collect()).with_default_history()

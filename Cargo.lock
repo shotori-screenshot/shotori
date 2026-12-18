@@ -2051,6 +2051,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fs"
+version = "0.20.1"
+dependencies = [
+ "anyhow",
+ "image_codec",
+ "system",
+ "tempfile",
+]
+
+[[package]]
 name = "fs2"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3634,11 +3644,8 @@ dependencies = [
 name = "i18n"
 version = "0.20.1"
 dependencies = [
- "annotation",
  "rust-i18n",
- "settings",
  "sys-locale",
- "tempfile",
 ]
 
 [[package]]
@@ -3873,7 +3880,6 @@ dependencies = [
  "image",
  "platform",
  "png 0.18.1",
- "tempfile",
 ]
 
 [[package]]
@@ -4240,6 +4246,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e57c38c1e860fd37c604281cdfb1dd2216977fd76a50f85ba2f388ef3219616"
 
 [[package]]
+name = "linux"
+version = "0.20.1"
+dependencies = [
+ "anyhow",
+ "platform",
+ "rfd",
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4550,7 +4567,7 @@ dependencies = [
  "annotation",
  "anyhow",
  "chrono",
- "cli",
+ "fs",
  "gpui-kit",
  "image",
  "image_codec",
@@ -4560,6 +4577,7 @@ dependencies = [
  "serde_json",
  "settings",
  "stitch",
+ "system",
  "tempfile",
  "toml 1.2.1+spec-1.1.0",
 ]
@@ -5275,14 +5293,14 @@ name = "ocr"
 version = "0.20.1"
 dependencies = [
  "anyhow",
+ "fs",
  "image",
- "image_codec",
  "ort",
  "pixels",
- "platform",
  "rapidocr-core",
  "reqwest",
  "sha2 0.11.1",
+ "system",
  "tempfile",
 ]
 
@@ -5697,8 +5715,6 @@ dependencies = [
  "anyhow",
  "async-channel",
  "pixels",
- "rustix",
- "tempfile",
  "uuid",
 ]
 
@@ -7086,11 +7102,11 @@ dependencies = [
  "model",
  "ocr",
  "platform",
- "rfd",
  "rust-i18n",
  "serde",
  "serde_json",
  "settings",
+ "system",
  "tempfile",
 ]
 
@@ -7102,11 +7118,14 @@ dependencies = [
  "annotation",
  "anyhow",
  "chrono",
+ "fs",
  "gpui-kit",
+ "i18n",
  "image_codec",
  "platform",
  "serde",
  "stitch",
+ "system",
  "tempfile",
  "toml 1.2.1+spec-1.1.0",
 ]
@@ -7120,7 +7139,6 @@ dependencies = [
  "anyhow",
  "async-channel",
  "chrono",
- "cli",
  "desktop",
  "gpui-kit",
  "i18n",
@@ -7129,6 +7147,7 @@ dependencies = [
  "platform",
  "rust-i18n",
  "services",
+ "system",
  "tempfile",
  "theme",
  "toml 1.2.1+spec-1.1.0",
@@ -7201,6 +7220,7 @@ dependencies = [
  "serde_json",
  "services",
  "settings_ui",
+ "system",
  "tempfile",
  "tray",
  "ui",
@@ -7576,6 +7596,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "system"
+version = "0.20.1"
+dependencies = [
+ "linux",
+ "platform",
+]
+
+[[package]]
 name = "system-configuration"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7673,7 +7701,6 @@ dependencies = [
 name = "theme"
 version = "0.20.1"
 dependencies = [
- "cli",
  "gpui-kit",
  "i18n",
  "rust-i18n",
@@ -8048,6 +8075,7 @@ dependencies = [
  "platform",
  "rust-i18n",
  "services",
+ "system",
 ]
 
 [[package]]
@@ -8528,6 +8556,7 @@ dependencies = [
  "platform",
  "rustix",
  "serde_json",
+ "system",
  "tempfile",
  "uuid",
  "wayland-client",

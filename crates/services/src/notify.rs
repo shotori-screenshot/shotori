@@ -24,7 +24,7 @@
 //! passes it as the open target — clicking the notification hands it to
 //! the desktop's default text editor through `xdg-open`.
 
-use ::platform::system::{DirectoryBackend, ProcessBackend, System};
+use ::system::{DirectoryBackend, ProcessBackend, System};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -293,7 +293,7 @@ pub fn notify_main() -> i32 {
     // The child produces strings of its own ("View image" / "Open text",
     // the open-failure fallbacks) — resolve the locale the same way the
     // parent did, from the shared settings file.
-    i18n::init_child();
+    i18n::set(settings::load_language(false));
     let mut args = std::env::args_os().skip(2);
     let (Some(summary), Some(body)) = (args.next(), args.next()) else {
         eprintln!("[shotori] notify child: usage: --notify <summary> <body> [image] [open path]");

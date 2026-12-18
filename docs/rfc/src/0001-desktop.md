@@ -91,7 +91,7 @@ application while the grip and preview still receive their own events.
 
 The workspace enforces the dependency direction. The desktop adapter selects
 the native driver. The editor coordinates the session. The driver depends on
-`platform` and `pixels`. It cannot import the application. The independent
+`platform`, `system` and `pixels`. It cannot import the application. The independent
 `stitch` crate takes pixels and limits without a desktop connection.
 Build the backend alone with `cargo check -p wayland --no-default-features`
 to check the acquisition path without GPUI.
@@ -124,8 +124,8 @@ without a registered driver.
 
 File access, process management and picker transport are also needed
 before a display is available. For a new OS, implement the three traits
-in `crates/platform/src/system.rs` for `System` in a target module.
-Linux uses `crates/platform/src/linux/`. A second display driver on
+in `crates/platform/src/system.rs` and select the implementation as
+`System` in `crates/system/src/lib.rs`. Linux uses `crates/linux/src/`. A second display driver on
 Linux can reuse those implementations.
 
 | Area | Porting checklist |
@@ -136,6 +136,10 @@ Linux can reuse those implementations.
 | Exits | Supply a `ClipboardBackend` and a notification handler. Verify paste after exit, replacement, notification activation and cancellation of a late dialog. |
 | Snapping and effects | Return session metadata and optional window snapshots within the deadline. Keep reversible effects inside the driver. |
 | Scrolling | Implement `ScrollBackend::open_region` on the sampling worker. Pass wheel input through to the underlying application and keep the controls outside the sampled image. |
+
+CI cross-checks `platform`, `pixels`, `image_codec`, `stitch`, `region_detect`,
+`qr`, `cli` and `i18n` for macOS and Windows without a native driver. File
+access stays in `fs` so a codec check needs no OS selection.
 
 Run `cargo test -p platform mock_desktop` to exercise capability defaults.
 Run `cargo test -p scroll_capture mock_driver` for the real coordinator

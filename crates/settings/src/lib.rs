@@ -25,7 +25,7 @@
 //! path keeps working: [`toolbar`] (row items + the factory row) and
 //! [`ocr`] (the model-set table).
 
-use ::platform::system::{DirectoryBackend, System};
+use ::system::{DirectoryBackend, System};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, RwLock};
 
@@ -67,34 +67,17 @@ pub const FILE_NAME: &str = "settings.toml";
 pub use ::annotation::defaults::AnnotationSettings;
 pub use ::annotation::defaults::{DEFAULT_ANNOTATION_COLORS, PALETTE, PALETTE_NAMES};
 
-/// The UI language (settings.toml top-level `language` key). `Auto`
-/// follows the system locale; the rest name a `locales/ui.yml` column.
-/// Unknown values degrade to Auto with a load warning (same contract
-/// as every other key).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Language {
-    Auto,
-    English,
-    ChineseSimplified,
-}
+pub use i18n::Language;
 
-impl Language {
-    pub const ALL: [Self; 3] = [Self::Auto, Self::English, Self::ChineseSimplified];
-
-    /// Stable id for the settings file (= the rust-i18n locale name,
-    /// except Auto which defers to the system).
-    pub const fn id(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::English => "en",
-            Self::ChineseSimplified => "zh-CN",
-        }
-    }
-
-    pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|l| l.id() == id)
+/// Helper processes need the configured locale without installing global settings.
+pub fn load_language(no_config: bool) -> Language {
+    if no_config {
+        Language::Auto
+    } else {
+        Settings::load(config_path().as_deref()).0.language()
     }
 }
+
 /// User settings. Default = the factory row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -749,7 +732,7 @@ mod tests {
     fn oversized_settings_are_never_overwritten_with_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE_NAME);
-        let size = image_codec::MAX_CONFIG_BYTES + 1;
+        let size = ::fs::MAX_CONFIG_BYTES + 1;
         std::fs::File::create(&path).unwrap().set_len(size).unwrap();
         let (settings, errors) = Settings::load(Some(&path));
         assert!(!errors.is_empty());

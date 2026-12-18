@@ -207,16 +207,18 @@ startup budget starts at dispatch, including time spent freezing outputs.
   any late reply. Pin boards restore visibility on every completion,
   including cancellation and worker startup failure. Path bytes travel
   through an anonymous file so neither UTF-8 nor pipe capacity is assumed.
-  The Linux transport lives in `crates/platform/src/linux/dialog.rs`.
-- `crates/platform/src/linux/process.rs` also owns process-group cleanup for custom actions
+  The UI supplies a localized `DialogRequest` with the preferred filter first.
+  Only `crates/linux/src/dialog.rs` handles rfd and child transport.
+- `crates/linux/src/process.rs` also owns process-group cleanup for custom actions
   and compositor hooks. Desktop openers may exec a user's viewer directly.
   Wait up to 5 s for launch errors and hand longer lifetimes to a reaper.
 - **Direct save** (`[export] auto_save = true`) or
   `SHOTORI_DEBUG_SAVE_PATH`: writes directly without opening the portal
   and supports `keep_open_after_save`.
 
-### External input limits (`crates/image_codec/src/lib.rs`)
+### External input limits (`fs` and `image_codec`)
 
+- CLI image paths must resolve to regular files. Use `-` for stdin.
 - CLI images, clipboard images and custom action results share a 128 MiB
   encoded ceiling and a 256 MiB decoded pixel budget. The decoder checks
   both native bytes and RGBA expansion before allocating the output.

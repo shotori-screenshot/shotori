@@ -554,13 +554,13 @@ fn resolve(value: Option<&str>, config: Option<PathBuf>) -> (ThemeFile, Source, 
     }
 }
 
-pub fn init(args: &cli::Cli) {
-    let config = if args.no_config {
+pub fn init(value: Option<&str>, no_config: bool) -> (ThemeFile, Source, Vec<String>) {
+    let config = if no_config {
         None
     } else {
         config_path().filter(|p| p.exists())
     };
-    let (file, source, mut errors) = resolve(args.theme.as_deref(), config);
+    let (file, source, mut errors) = resolve(value, config);
     // Migration note (2026-10): annotation_colors now lives in
     // settings.toml ([toolbar] colors). Old theme files that still
     // carry the key load fine — it is silently ignored so a theme file
@@ -574,25 +574,13 @@ pub fn init(args: &cli::Cli) {
     }
     let palette_errors = super::install(&file, WindowAppearance::default());
     errors.extend(palette_errors);
-    for error in &errors {
-        eprintln!("[shotori] theme: {error}");
-    }
-    if args.print_theme {
-        // A reader such as head may legitimately close the pipe early.
-        if let Err(error) = print_theme(&file, &source, &mut std::io::stdout().lock())
-            && error.kind() != std::io::ErrorKind::BrokenPipe
-        {
-            eprintln!("[shotori] could not print theme: {error}");
-            std::process::exit(1);
-        }
-        std::process::exit(i32::from(!errors.is_empty()));
-    }
+    (file, source, errors)
 }
 
 /// `--print-theme` output: source line, then one block per palette —
 /// the fixed palette, or both halves of the follow pair under their
 /// `[light appearance]` / `[dark appearance]` headings.
-fn print_theme(
+pub fn print_theme(
     file: &ThemeFile,
     source: &Source,
     out: &mut impl std::io::Write,

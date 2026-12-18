@@ -10,7 +10,3 @@ anyhow.workspace = true
 image = { workspace = true, default-features = true }
 platform.workspace = true
 png.workspace = true
-
-[dev-dependencies]
-platform = { workspace = true, features = ["test-support"] }
-tempfile.workspace = true

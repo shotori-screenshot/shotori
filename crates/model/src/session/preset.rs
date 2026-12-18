@@ -6,7 +6,6 @@ use gpui_kit::*;
 use super::ScreenshotSession;
 use crate::selection::Selection;
 use annotation::ShapeKind;
-use cli::ToolArg;
 
 impl ScreenshotSession {
     /// Connected output names in session registration order.
@@ -114,8 +113,7 @@ impl ScreenshotSession {
     /// already finalized, activates the tool immediately; otherwise queues it
     /// so the user's first selection drag activates it on release (surviving
     /// the `annotations.reset()` in `begin`).
-    pub fn arm_initial_tool(&mut self, tool: ToolArg) {
-        let kind = shape_kind_for_arg(tool);
+    pub fn arm_initial_tool(&mut self, kind: ShapeKind) {
         if self.selection.is_selected() {
             self.pending_tool = None;
             self.activate_tool_kind(kind);
@@ -139,32 +137,12 @@ impl ScreenshotSession {
     }
 }
 
-fn shape_kind_for_arg(tool: ToolArg) -> ShapeKind {
-    match tool {
-        ToolArg::Select => ShapeKind::Select,
-        ToolArg::Rectangle => ShapeKind::Rectangle,
-        ToolArg::Ellipse => ShapeKind::Ellipse,
-        ToolArg::Line => ShapeKind::Line,
-        ToolArg::Polyline => ShapeKind::Polyline,
-        ToolArg::Arrow => ShapeKind::Arrow,
-        ToolArg::Number => ShapeKind::Number,
-        ToolArg::Text => ShapeKind::Text,
-        ToolArg::Pencil => ShapeKind::Pencil,
-        ToolArg::Highlighter => ShapeKind::Highlighter,
-        ToolArg::Mosaic => ShapeKind::Mosaic,
-        ToolArg::Blur => ShapeKind::Blur,
-        ToolArg::Magnifier => ShapeKind::Magnifier,
-        ToolArg::Spotlight => ShapeKind::Spotlight,
-        ToolArg::Eraser => ShapeKind::Eraser,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::ScreenshotSession;
     use ::platform::capture::Capture;
     use annotation::ShapeKind;
-    use cli::ToolArg;
+
     use gpui_kit::{Bounds, point, px, size};
     use std::sync::Arc;
 
@@ -238,12 +216,12 @@ mod tests {
         // Pre-selected session activates immediately
         let mut pre = dual_session();
         pre.select_all();
-        pre.arm_initial_tool(ToolArg::Arrow);
+        pre.arm_initial_tool(ShapeKind::Arrow);
         assert_eq!(pre.annotations().tool(), Some(ShapeKind::Arrow));
 
         // Idle session survives begin()'s reset and activates on end()
         let mut idle = dual_session();
-        idle.arm_initial_tool(ToolArg::Blur);
+        idle.arm_initial_tool(ShapeKind::Blur);
         assert_eq!(idle.annotations().tool(), None);
         idle.begin("left", point(px(10.), px(10.)));
         idle.end("left", point(px(60.), px(50.)));

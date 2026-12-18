@@ -6,6 +6,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+i18n.workspace = true
+system.workspace = true
+fs.workspace = true
 actions.workspace = true
 annotation.workspace = true
 anyhow.workspace = true

@@ -6,7 +6,6 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-cli.workspace = true
 gpui-kit.workspace = true
 i18n.workspace = true
 rust-i18n.workspace = true
