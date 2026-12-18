@@ -7,7 +7,7 @@ The session stores one logical rectangle. Export can then resample two
 different physical pixel grids into a single image.
 
 [Freezing the desktop](capture.md) explains where those grids come from.
-[RFC 0001](0001-desktop.md) asks which parts a second platform must supply.
+[RFC 0001](0001-desktop.md) lists what a second platform must supply.
 
 ## How to change this book
 
@@ -24,16 +24,12 @@ the rationale. Use repository history to read how a previous version worked.
 
 ## Build and read offline
 
-Use Node.js 22.12+ with npm. From the repository root on Linux x86-64,
-the setup script installs checksum-verified mdBook and D2 under target
-and the locked KaTeX package under docs/rfc. On other hosts install
-mdBook 0.5.2 and D2 0.11.0 on PATH before running the same commands.
+Install mdBook 0.5.2, D2 0.11.0 and Node.js 22.12+ with npm on your
+`PATH`. From the repository root, install KaTeX and build the book.
 
 ```sh
-bash scripts/setup-rfc.sh
-export PATH="$PWD/target/rfc-tools:$PATH"
+npm ci --prefix docs/rfc
 mdbook build docs/rfc
-python3 scripts/check-rfc.py --rendered
 ```
 
 Open `target/rfc/index.html` in a MathML-capable browser or use
@@ -58,7 +54,7 @@ conventions see [maintaining the book](engineering.md).
   Rust file by its primary chapter. Cross-cutting files also appear in the
   narrative where their behavior matters.
 
-The index measures coverage of source paths. Reviewers still need to check
-the explanations against the implementation. Fine-grained tool geometry,
-individual settings controls and native end-to-end behavior remain areas for
-deeper walkthroughs under [#97](https://github.com/shotori-screenshot/shotori/issues/97).
+The index measures source paths. Review behavior separately using the
+[tool geometry examples](marks.md), [control-to-file map](settings.md)
+and [native handoff checks](startup.md). Each points to owning symbols
+and regression checks so a change can be reviewed in both directions.

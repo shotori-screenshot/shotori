@@ -20,10 +20,19 @@ jobs:
           persist-credentials: false
       - name: Check RFC navigation and source coverage
         run: python3 scripts/check-rfc.py
+      - name: Install mdBook and D2
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o mdbook.tar.gz https://github.com/rust-lang/mdBook/releases/download/v0.5.2/mdbook-v0.5.2-x86_64-unknown-linux-gnu.tar.gz
+          curl -fsSL --retry 3 -o d2.tar.gz https://github.com/d2lang/d2/releases/download/v0.11.0/d2-v0.11.0-linux-amd64.tar.gz
+          echo "084e4342ba564db270108763e404a7d1f309d932651a22484e93c0dc1a071f6d  mdbook.tar.gz" | sha256sum -c
+          echo "ea30b3d25ff70632f54f57d53970c8e782d50ae5448f3328897feea1fc280460  d2.tar.gz" | sha256sum -c
+          tar -xzf mdbook.tar.gz mdbook
+          tar -xzf d2.tar.gz --strip-components=2 d2-v0.11.0/bin/d2
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Build the RFC book
         run: |
-          bash scripts/setup-rfc.sh
-          export PATH="$PWD/target/rfc-tools:$PATH"
+          npm ci --prefix docs/rfc
           mdbook build docs/rfc
           python3 scripts/check-rfc.py --rendered
 
