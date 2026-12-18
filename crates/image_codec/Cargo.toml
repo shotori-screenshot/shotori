@@ -10,7 +10,7 @@ anyhow.workspace = true
 image = { workspace = true, default-features = true }
 platform.workspace = true
 png.workspace = true
-rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
+platform = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

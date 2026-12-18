@@ -27,6 +27,7 @@
 //! transparency (e.g. terminal self-rendered alpha) are handled via `Custom`
 //! enter/exit shell commands.
 
+use ::platform::system::{ProcessBackend, System};
 use platform::effects::{CaptureRegion, EffectsConfig, EffectsMode, EffectsScope};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -696,7 +697,7 @@ fn run_shell_command(
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     env.apply(&mut cmd);
-    let mut child = match platform::process::spawn_group(&mut cmd) {
+    let mut child = match System::spawn_group(&mut cmd) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("[shotori] {tag}: failed to spawn {phase} command: {e}");
@@ -705,7 +706,7 @@ fn run_shell_command(
     };
 
     let stderr = child.stderr.take();
-    let status = match platform::process::wait_group(child, timeout) {
+    let status = match System::wait_group(child, timeout) {
         Ok(status) if status.success() => return true,
         Ok(status) => status,
         Err(error) => {

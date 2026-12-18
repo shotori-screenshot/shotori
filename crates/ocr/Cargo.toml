@@ -10,6 +10,7 @@ anyhow.workspace = true
 image.workspace = true
 image_codec.workspace = true
 pixels.workspace = true
+platform.workspace = true
 tempfile.workspace = true
 
 [features]
@@ -38,3 +39,6 @@ default-features = false
 # Post-download integrity check (expected hashes ship in the model spec)
 [dependencies.sha2]
 version = "0.11"
+
+[dev-dependencies]
+platform = { workspace = true, features = ["test-support"] }

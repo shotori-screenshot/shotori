@@ -1,12 +1,10 @@
 //! The child only chooses a path. Encoding and all file writes stay in
 //! the parent, so a late portal reply cannot commit an abandoned save.
-use anyhow::{Context, ensure};
+use ::platform::system::{DialogBackend, System};
+use anyhow::Context;
 use model::settings::ExportFormat;
-use std::ffi::OsString;
-use std::io::{Read, Seek, Write};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::Duration;
 
 pub const PICKER_ARG: &str = "--file-dialog";
@@ -43,7 +41,7 @@ impl Picker {
                     .arg(&*rust_i18n::locale())
                     .arg(dir.unwrap_or_else(|| Path::new("")))
                     .arg(name);
-                request(&mut cmd, TIMEOUT)
+                System::request(&mut cmd, TIMEOUT)
             });
         match result {
             Ok(path) => path,
@@ -62,32 +60,6 @@ impl Picker {
             }
         }
     }
-}
-
-fn request(cmd: &mut Command, timeout: Duration) -> anyhow::Result<Option<PathBuf>> {
-    // An anonymous file avoids pipe capacity and EOF dependencies on
-    // descendants of a portal fallback such as zenity.
-    let mut reply = tempfile::tempfile()?;
-    cmd.stdin(Stdio::null()).stdout(reply.try_clone()?);
-    let child = desktop::process::spawn_group(cmd)?;
-    let status = desktop::process::wait_group(child, timeout)?;
-    ensure!(status.success(), "file picker exited with {status}");
-    reply.rewind()?;
-    let mut bytes = Vec::new();
-    reply.take(65537).read_to_end(&mut bytes)?;
-    if bytes.is_empty() {
-        return Ok(None);
-    }
-    ensure!(
-        bytes.len() <= 65536 && !bytes.contains(&0),
-        "invalid picker response"
-    );
-    let path = PathBuf::from(OsString::from_vec(bytes));
-    ensure!(
-        path.is_absolute(),
-        "file picker did not return an absolute path"
-    );
-    Ok(Some(path))
 }
 
 pub fn picker_main() -> anyhow::Result<()> {
@@ -146,43 +118,7 @@ pub fn picker_main() -> anyhow::Result<()> {
         }
     };
     if let Some(path) = path {
-        let mut out = std::io::stdout().lock();
-        out.write_all(path.as_os_str().as_bytes())?;
-        out.flush()?;
+        System::reply(&path)?;
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn picker_handles_cancel_non_utf8_failure_and_timeout() -> anyhow::Result<()> {
-        let run = |script: &str| {
-            request(
-                Command::new("/bin/sh").args(["-c", script]),
-                Duration::from_secs(1),
-            )
-        };
-        assert_eq!(run("exit 0")?, None);
-        assert_eq!(
-            run(r"printf '/tmp/test\377'")?
-                .unwrap()
-                .as_os_str()
-                .as_bytes(),
-            b"/tmp/test\xff"
-        );
-        assert!(run("printf relative").is_err());
-        assert!(run("printf /tmp/fail; exit 1").is_err());
-        let error = request(
-            Command::new("/bin/sh").args(["-c", "printf /tmp/late; sleep 10"]),
-            Duration::from_millis(50),
-        )
-        .unwrap_err();
-        assert_eq!(
-            error.downcast_ref::<std::io::Error>().unwrap().kind(),
-            std::io::ErrorKind::TimedOut
-        );
-        Ok(())
-    }
 }

@@ -3873,7 +3873,6 @@ dependencies = [
  "image",
  "platform",
  "png 0.18.1",
- "rustix",
  "tempfile",
 ]
 
@@ -5280,6 +5279,7 @@ dependencies = [
  "image_codec",
  "ort",
  "pixels",
+ "platform",
  "rapidocr-core",
  "reqwest",
  "sha2 0.11.1",
@@ -5698,6 +5698,7 @@ dependencies = [
  "async-channel",
  "pixels",
  "rustix",
+ "tempfile",
  "uuid",
 ]
 
@@ -7083,12 +7084,10 @@ dependencies = [
  "i18n",
  "image",
  "model",
- "notify-rust",
  "ocr",
  "platform",
  "rfd",
  "rust-i18n",
- "rustix",
  "serde",
  "serde_json",
  "settings",
@@ -8524,6 +8523,7 @@ dependencies = [
  "gpui-kit",
  "memmap2",
  "niri-ipc",
+ "notify-rust",
  "pixels",
  "platform",
  "rustix",

@@ -18,7 +18,8 @@ and focus:
 | `SettingsWindow` | `crates/settings_ui/src/lib.rs` | Regular XDG toplevel (`1120×780` default, floating-island sidebar + client drag headers) | **YES** (`gpui_kit::component::Root`) | Compositor-placed | `Root` provides `WindowState` for managed tooltips on the collapsed sidebar; harmless on a regular toplevel |
 
 Use `platform::surface::SurfaceRole` for these desktop surfaces and the
-OCR/custom-action progress chip. Keep native GPUI layer-shell options
+OCR/custom-action progress chip. The desktop adapter passes GPUI window
+options to `SurfaceBackend::configure`. Keep native GPUI layer-shell options
 in `crates/wayland/src/surface.rs`. Compute dynamic input regions in the
 view that owns the hit geometry and pass window-local logical rectangles
 to `surface::restrict_input`. An empty list must pass all input through. The raw Wayland startup preview keeps its own
@@ -34,7 +35,8 @@ connection to finish early pointer grabs. See the [role table](../rfc/src/startu
   without guaranteeing pending surface destroys or buffer releases have
   flushed to the Wayland socket. When surfaces must cleanly unmap or hand
   off (portal save flow, tray), set `QuitMode::Explicit`, remove windows,
-  and quit after a ~150 ms timer.
+  and quit after `SurfaceBackend::close_delay` (~150 ms on Wayland).
+  Pin boards consult `hide_pins_for_dialog` while a picker is open.
 
 ## 2. Single-Source Chrome Placement (`crates/model/src/placement.rs`)
 

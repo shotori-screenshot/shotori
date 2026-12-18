@@ -1,17 +1,36 @@
-//! Backend selection and GPUI adapters. The external platform crate owns
-//! portable contracts, and the application owns the scroll coordinator.
-#[cfg(target_os = "linux")]
-use wayland as native;
+//! Select one driver here. The opaque return type prevents adapters from
+//! accidentally using an inherent method missing on another platform.
+use gpui_kit::{Bounds, Keystroke, Pixels, Point, Window, WindowOptions};
+pub use platform::BackendError;
+use platform::driver::Platform;
+
+#[cfg(not(target_os = "linux"))]
+compile_error!("No Shotori desktop driver selected for this target.");
+
+pub fn backend() -> &'static impl Platform<
+    Point = Point<Pixels>,
+    Bounds = Bounds<Pixels>,
+    Window = Window,
+    Options = WindowOptions,
+    Key = Keystroke,
+> {
+    #[cfg(target_os = "linux")]
+    {
+        &wayland::capture::BACKEND
+    }
+}
 
 pub mod capture;
-pub use native::{clipboard, diagnostics, scroll};
 pub mod display;
 pub mod effects;
 pub mod pin;
 pub mod preview;
-pub use ::platform::process;
 pub mod surface;
-
 pub mod windowsnap;
-
-pub use ::platform::BackendError;
+pub mod diagnostics {
+    pub use platform::diagnostics::Session;
+    use platform::driver::Platform;
+    pub fn session() -> Session {
+        super::backend().session()
+    }
+}

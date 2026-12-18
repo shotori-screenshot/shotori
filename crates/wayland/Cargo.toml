@@ -16,9 +16,10 @@ tempfile.workspace = true
 uuid.workspace = true
 
 [features]
-gpui = ["dep:gpui-kit", "dep:xkbcommon"]
+gpui = ["dep:notify-rust", "dep:gpui-kit", "dep:xkbcommon"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
+notify-rust = { version = "4", optional = true }
 wayland-client.workspace = true
 wayland-protocols-wlr = { workspace = true, features = ["client"] }
 wayland-protocols = { workspace = true, features = ["client", "unstable", "staging"] }

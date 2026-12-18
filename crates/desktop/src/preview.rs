@@ -1,8 +1,9 @@
 //! Optional startup accelerator. Native objects and grabs stay on the
 //! producer thread. Only logical pointer coordinates and GPUI keys cross.
 use super::capture::Capture;
-use async_channel::{Receiver, Sender};
+use async_channel::Receiver;
 use gpui_kit::{Keystroke, Pixels, Point};
+use platform::driver::SurfaceBackend;
 use std::{
     sync::{Arc, atomic::AtomicBool},
     thread,
@@ -15,15 +16,10 @@ pub struct Handoff {
     pub mapped: Arc<AtomicBool>,
 }
 
-type Producer = fn(Arc<Capture>, [u8; 4], Sender<Input>, Arc<AtomicBool>) -> anyhow::Result<()>;
-
-#[cfg(target_os = "linux")]
-const PRODUCER: Option<Producer> = Some(super::native::preview::show);
-#[cfg(not(target_os = "linux"))]
-const PRODUCER: Option<Producer> = None;
+type Producer = platform::driver::Producer<Point<Pixels>, Keystroke>;
 
 pub fn start(c: Arc<Capture>, dim: [u8; 4]) -> Option<Handoff> {
-    start_with(c, dim, PRODUCER)
+    start_with(c, dim, crate::backend().preview())
 }
 
 fn start_with(c: Arc<Capture>, dim: [u8; 4], producer: Option<Producer>) -> Option<Handoff> {

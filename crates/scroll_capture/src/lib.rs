@@ -235,7 +235,6 @@ fn user_message(error: &StartupError) -> String {
 
 /// Set up the UI channels immediately. Start sampling only after the
 /// editor has requested teardown of every frozen overlay.
-#[cfg(target_os = "linux")]
 pub(crate) fn prepare(
     spec: ScrollSpec,
     options: SheetLimits,
@@ -244,8 +243,20 @@ pub(crate) fn prepare(
     Receiver<ScrollEvent>,
     impl FnOnce() + 'static,
 ) {
-    prepare_with(spec, options, |spec| {
-        desktop::scroll::open(&RegionRequest {
+    prepare_for(desktop::backend(), spec, options)
+}
+
+fn prepare_for(
+    driver: &'static (impl ::platform::driver::ScrollBackend + Sync),
+    spec: ScrollSpec,
+    options: SheetLimits,
+) -> (
+    ScrollControls,
+    Receiver<ScrollEvent>,
+    impl FnOnce() + 'static,
+) {
+    prepare_with(spec, options, move |spec| {
+        driver.open_region(RegionRequest {
             output: spec.output.clone(),
             rect: spec.rect.clone(),
             effects: spec.effects.to_effects_config(),

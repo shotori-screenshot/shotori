@@ -1,4 +1,5 @@
 //! Desktop exits and process handoffs shared by application windows.
+use ::platform::system::{ProcessBackend, System};
 use i18n::_rust_i18n_try_translate;
 pub mod clipboard;
 pub mod custom_action;
@@ -45,7 +46,7 @@ pub use ::platform::reap_child;
 pub fn open_external(target: impl Into<std::ffi::OsString>) {
     let target = target.into();
     std::thread::spawn(move || {
-        let Err(detail) = desktop::process::open_target(target) else {
+        let Err(detail) = System::open_target(target) else {
             return;
         };
         crate::notify::send(

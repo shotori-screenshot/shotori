@@ -231,8 +231,10 @@ pub fn bench_main() -> i32 {
     }
 
     // ── Capture format conversion (Linux screencopy path) ────────────
-    #[cfg(target_os = "linux")]
-    if matches!(requested.as_str(), "all" | "convert") {
+    use platform::driver::Platform;
+    if matches!(requested.as_str(), "all" | "convert")
+        && let Some(convert) = desktop::backend().xrgb_converter()
+    {
         let (w, h) = (3840, 2160);
         // 4K XRGB8888 buffer in memory byte order B,G,R,X (stride = w*4)
         let src = ui(w, h);
@@ -242,11 +244,9 @@ pub fn bench_main() -> i32 {
                 .collect::<Vec<u8>>(),
         );
         let xrgb2 = xrgb.clone();
-        let workload: Workload =
-            Box::new(move || desktop::capture::convert_xrgb(&xrgb, w as i32, h as i32, false));
+        let workload: Workload = Box::new(move || convert(&xrgb, w as i32, h as i32, false));
         run("convert4k-xrgb", workload);
-        let workload: Workload =
-            Box::new(move || desktop::capture::convert_xrgb(&xrgb2, w as i32, h as i32, true));
+        let workload: Workload = Box::new(move || convert(&xrgb2, w as i32, h as i32, true));
         run("convert4k-xrgb-yinvert", workload);
         ran += 2;
     }

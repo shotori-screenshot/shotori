@@ -493,7 +493,7 @@ impl PinSurface {
         let board = self.board.clone();
         let interactive = services::save_dialog::needs_picker();
         if interactive {
-            // A Top-layer pin can occlude the portal on a small screen.
+            // Suppress duplicate dialogs even where the board can stay visible.
             board.update(cx, |b, cx| {
                 b.save_dialog_open = true;
                 cx.notify();

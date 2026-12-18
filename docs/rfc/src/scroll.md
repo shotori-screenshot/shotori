@@ -70,7 +70,7 @@ region capture and input pass-through. Check
 
 ### How to supply a native region source
 
-Pass an opener to `scroll_capture::prepare_with`. The opener runs on the
+Implement `ScrollBackend::open_region`. The opener runs on the
 new worker so even a thread-affine native source can live there. It must
 resolve the target and validate the starting rectangle against that
 output. The returned `FrameSource` performs one request per call.

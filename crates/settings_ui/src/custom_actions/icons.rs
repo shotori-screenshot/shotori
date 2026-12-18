@@ -1,6 +1,7 @@
 //! SVG selection, validation and import into the user icon directory.
 
 use super::*;
+use ::platform::system::{DirectoryBackend, System};
 
 impl SettingsWindow {
     fn imported_svg_picked(&mut self, src: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -76,7 +77,7 @@ pub(super) fn pick_svg_file(entity: Entity<SettingsWindow>, window: &Window, cx:
         .effective_config_dir()
         .map(|d| icons_dir(&d))
         .filter(|d| d.is_dir())
-        .or_else(|| std::env::var_os("HOME").map(PathBuf::from));
+        .or_else(|| System::home().map(PathBuf::from));
     let task = cx
         .background_executor()
         .spawn(async move { services::save_dialog::Picker::OpenSvg.choose(dir.as_deref(), "") });

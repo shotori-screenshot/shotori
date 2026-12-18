@@ -66,7 +66,10 @@ Quitting the event loop alone can strand unflushed close requests.
 Leave time for the compositor to process the teardown. Cancellation has
 no output file to advertise.
 
-`notify.rs` delegates thumbnail generation and D-Bus delivery to a child.
+`notify.rs` delegates thumbnail generation and delivery to a child.
+The child asks `NotificationBackend` to show the message. On Linux,
+`crates/wayland/src/notification.rs` returns whether the user activated
+the default action. Only then does the child open the target.
 For a copy the child can read PNG bytes from stdin. For a save it can read
 the saved file. A desktop without a notification service must still be
 able to save. Likewise, `tray.rs` keeps its launcher independent of the
@@ -84,7 +87,7 @@ size before allocation.
 to a configured shell command. Output policy determines whether the result
 becomes text, an image, a pin, a notification or structured instructions.
 Bound the captured pipes. A shell can fork a child that keeps the pipe
-open after the shell exits, so `crates/platform/src/process.rs` provides process
+open after the shell exits, so `crates/platform/src/linux/process.rs` provides process
 group handling for timeouts.
 
 Run `cargo test --workspace clipboard`, `cargo test -p image_codec` and

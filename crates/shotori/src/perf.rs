@@ -22,6 +22,7 @@
 //! Children coordinate over env only (SHOTORI_BOOT marks + the e2e
 //! backdoors), so the measured path is byte-for-byte the user's path.
 
+use ::platform::system::{ProcessBackend, System};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -124,21 +125,14 @@ fn rows_to_json(rows: &[Row]) -> serde_json::Value {
     )
 }
 
-/// `VmXXX` (kB) from /proc/self/status; None off Linux
-fn status_kb(field: &str) -> Option<f64> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    status
-        .lines()
-        .find(|l| l.starts_with(field))
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|v| v.parse().ok())
+fn memory() -> Option<::platform::system::Memory> {
+    System::memory(std::process::id()).ok()
 }
-
 /// Child-side hook, called on the normal GUI exit path: with SHOTORI_BOOT
 /// set, report peak RSS so the parent's startup suite can aggregate it.
 pub fn report_child_rss() {
     if std::env::var_os("SHOTORI_BOOT").is_some()
-        && let Some(kb) = status_kb("VmHWM")
+        && let Some(kb) = memory().and_then(|m| m.peak_kb)
     {
         eprintln!("[boot-rss] hwm_kb={kb}");
     }
@@ -279,7 +273,7 @@ fn suite_capture(runs: usize, json: bool) -> anyhow::Result<serde_json::Value> {
         row.push(t.elapsed().as_secs_f64() * 1e3);
         // captures are dropped between runs; what stays resident shows
         // the allocator's high-water behavior under repeated freezes
-        if let Some(kb) = status_kb("VmRSS") {
+        if let Some(kb) = memory().and_then(|m| m.resident_kb) {
             rss.push(kb / 1024.0);
         }
     }
@@ -360,7 +354,7 @@ fn suite_export(runs: usize, json: bool) -> anyhow::Result<serde_json::Value> {
         write_row.push(t.elapsed().as_secs_f64() * 1e3);
         drop((cropped, png));
 
-        if let Some(kb) = status_kb("VmRSS") {
+        if let Some(kb) = memory().and_then(|m| m.resident_kb) {
             rss.push(kb / 1024.0);
         }
     }
@@ -458,26 +452,18 @@ fn suite_resident(json: bool) -> anyhow::Result<serde_json::Value> {
     if let Some(status) = child.try_wait()? {
         anyhow::bail!("tray exited early ({status}) — is a StatusNotifierItem host running?");
     }
-    let status = std::fs::read_to_string(format!("/proc/{}/status", child.id()));
+    let status = System::memory(child.id());
     child.kill()?;
     child.wait()?;
     let status = status?;
-    let get = |field: &str| {
-        status
-            .lines()
-            .find(|l| l.starts_with(field))
-            .and_then(|l| l.split_whitespace().nth(1))
-            .and_then(|v| v.parse::<f64>().ok())
-    };
-
     let mut rows = vec![
         Row::new("idle tray launcher RSS", "MB"),
         Row::new("peak RSS since start", "MB"),
     ];
-    if let Some(kb) = get("VmRSS") {
+    if let Some(kb) = status.resident_kb {
         rows[0].push(kb / 1024.0);
     }
-    if let Some(kb) = get("VmHWM") {
+    if let Some(kb) = status.peak_kb {
         rows[1].push(kb / 1024.0);
     }
     if !json {

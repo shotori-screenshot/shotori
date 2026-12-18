@@ -2,15 +2,17 @@
 pub mod capture;
 pub mod clipboard;
 pub mod diagnostics;
-#[cfg(unix)]
-pub mod directory;
+pub mod driver;
 pub mod effects;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(any(test, feature = "test-support"))]
+pub mod mock;
 pub mod pin;
 pub mod preview;
-#[cfg(unix)]
-pub mod process;
 pub mod scroll;
 pub mod surface;
+pub mod system;
 pub mod windowsnap;
 
 pub const APP_ID: &str = "shotori";

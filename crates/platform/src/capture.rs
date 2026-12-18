@@ -56,16 +56,16 @@ pub struct OutputInfo {
     pub physical_size: (u32, u32),
     /// True logical size after fractional scale and transform
     pub logical_size: (i32, i32),
-    /// Native fallback scale. The field retains its original public API name.
-    pub wl_scale: f32,
+    /// Native fallback scale before fractional correction.
+    pub native_scale: f32,
     pub transform: Transform,
     pub refresh_mhz: Option<i32>,
 }
 
 impl OutputInfo {
-    /// Preserve the public field and legacy JSON key for existing Linux clients.
+    /// Scale reported by the driver before accounting for logical geometry.
     pub fn native_scale(&self) -> f32 {
-        self.wl_scale
+        self.native_scale
     }
 
     /// Effective physical-to-logical scale factor (e.g. `1.5` on a fractional HiDPI panel).
@@ -74,7 +74,7 @@ impl OutputInfo {
         if self.physical_size.0 > 0 {
             (self.physical_size.0 as f32 / lw).max(1.)
         } else {
-            self.wl_scale.max(1.)
+            self.native_scale.max(1.)
         }
     }
 
@@ -85,7 +85,7 @@ impl OutputInfo {
             output_name: self.name,
             logical_pos: self.logical_pos,
             logical_size: Some(self.logical_size),
-            scale: self.wl_scale,
+            scale: self.native_scale,
             transform: self.transform,
             width: self.physical_size.0.max(1),
             height: self.physical_size.1.max(1),
@@ -262,7 +262,7 @@ mod tests {
                     logical_pos: (-1280, 20),
                     physical_size: (1920, 1080),
                     logical_size: (1280, 720),
-                    wl_scale: 2.,
+                    native_scale: 2.,
                     transform: Transform::Rot90,
                     refresh_mhz: None,
                 }])

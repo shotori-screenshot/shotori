@@ -25,6 +25,7 @@
 //! path keeps working: [`toolbar`] (row items + the factory row) and
 //! [`ocr`] (the model-set table).
 
+use ::platform::system::{DirectoryBackend, System};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, RwLock};
 
@@ -623,10 +624,7 @@ impl Settings {
 /// and settings loaders so the two files can never disagree about
 /// where the config dir is.
 pub fn config_dir() -> Option<PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .map(|base| base.join(platform::APP_ID))
+    System::config()
 }
 
 /// Where settings.toml lives, if a config dir is resolvable at all.

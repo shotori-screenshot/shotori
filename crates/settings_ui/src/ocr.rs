@@ -2,6 +2,7 @@
 //! pre-download, recognition & formatting switches, custom rapidocr TOML
 //! override, and model cache management.
 
+use ::platform::system::{DirectoryBackend, System};
 use i18n::settings::Label;
 use i18n::settings::OcrLabels;
 use std::path::{Path, PathBuf};
@@ -720,7 +721,7 @@ fn write_template(path: &Path, text: String) -> anyhow::Result<PathBuf> {
 fn dialog_start_dir() -> Option<PathBuf> {
     model::settings::config_path()
         .and_then(|p| p.parent().map(Path::to_path_buf))
-        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+        .or_else(|| System::home().map(PathBuf::from))
 }
 
 fn open_dir_button(cx: &App) -> Button {

@@ -11,9 +11,10 @@
 //!   `ignore`, with bounded pipe capture and timeout termination so a
 //!   runaway script can never wedge or OOM Shotori.
 
+use ::platform::system::{ProcessBackend, System};
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 #[cfg(test)]
 use std::time::Instant;
@@ -177,8 +178,7 @@ fn run_process(action: &CustomAction, payload: &ActionPayload) -> anyhow::Result
         CustomActionInput::None => {}
     }
 
-    let mut cmd = Command::new("/bin/sh");
-    cmd.arg("-c").arg(&action.command);
+    let mut cmd = System::shell(&action.command);
     if let Some(dir) = action.resolved_working_dir()
         && dir.is_dir()
     {
@@ -235,8 +235,8 @@ fn run_process(action: &CustomAction, payload: &ActionPayload) -> anyhow::Result
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
 
-    let mut child = desktop::process::spawn_group(&mut cmd)
-        .with_context(|| format!("spawning `/bin/sh -c` for custom action {:?}", action.id))?;
+    let mut child = System::spawn_group(&mut cmd)
+        .with_context(|| format!("spawning shell for custom action {:?}", action.id))?;
 
     // Drain stdin, stdout, and stderr on helper threads so large payloads
     // never deadlock on full OS pipe buffers.
@@ -266,7 +266,7 @@ fn run_process(action: &CustomAction, payload: &ActionPayload) -> anyhow::Result
     let timeout = Duration::from_secs(u64::from(action.timeout_secs.max(1)));
     // On timeout the group is stopped and the drain threads detach.
     // Joining them there could block on an escaped descendant's pipe.
-    let status = desktop::process::wait_group(child, timeout)?;
+    let status = System::wait_group(child, timeout)?;
 
     // Prefer the command's diagnostic if it rejected the input and exited.
     let input = stdin_handle.map(join_pipe).transpose();
@@ -631,15 +631,14 @@ mod tests {
             other => panic!("expected timeout failure, got {other:?}"),
         }
         // Verify the forked grandchild was killed along with the process group.
-        #[cfg(target_os = "linux")]
         {
             let text = std::fs::read_to_string(&pid_file)
                 .expect("grandchild pid file written before 1s timeout");
             let raw: i32 = text.trim().parse().expect("valid grandchild pid");
-            let pid = rustix::process::Pid::from_raw(raw).expect("non-zero pid");
+
             let mut alive = true;
             for _ in 0..20 {
-                if rustix::process::test_kill_process(pid).is_err() {
+                if !System::process_exists(raw) {
                     alive = false;
                     break;
                 }

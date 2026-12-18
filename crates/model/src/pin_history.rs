@@ -13,6 +13,7 @@
 //! - Every write uses a temporary sibling file + `fs::rename` so concurrent
 //!   readers never observe a half-written manifest or truncated PNG.
 
+use ::platform::system::{DirectoryBackend, System};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -360,13 +361,9 @@ pub fn default_history_dir() -> anyhow::Result<PathBuf> {
     if let Some(override_dir) = std::env::var_os(HISTORY_DIR_ENV).filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(override_dir));
     }
-    let base = if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
-        PathBuf::from(xdg)
-    } else {
-        let home = std::env::var_os("HOME").context("HOME environment variable is not set")?;
-        PathBuf::from(home).join(".local/share")
-    };
-    Ok(base.join("shotori/pin-history"))
+    Ok(System::data()
+        .context("missing application data directory")?
+        .join("pin-history"))
 }
 
 /// Ensure the history directory exists on disk and return it (for "Open folder").

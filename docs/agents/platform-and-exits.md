@@ -8,8 +8,21 @@ Read before modifying `crates/platform/`, `crates/wayland/`, `crates/desktop/src
 
 ### Desktop backend contract
 
-Contracts live in `crates/platform/src/capture.rs`. Native paths in this
-section are relative to `crates/wayland/src/` unless qualified.
+The driver implements `Platform` from `crates/platform/src/driver.rs`.
+The reference binding is `crates/wayland/src/driver.rs`. Native paths
+below are relative to `crates/wayland/src/` unless qualified.
+
+- `SurfaceBackend::configure` receives the role and mutable GPUI options.
+  Keep the display ID, focus policy and logical bounds coherent.
+  `restrict_input` uses window-local logical rectangles. Empty means
+  click-through. The driver also owns pin occlusion during file picking,
+  custom window controls and teardown delay.
+- `PinBackend` defaults to local scenes. `Platform::snapshot` defaults to
+  unsupported discovery. `SurfaceBackend::preview` defaults to direct
+  editor startup. None of these requires a protocol stub.
+- `platform::mock::MockPlatform` is available with `test-support`. The
+  mock source disconnects after the first sample. The real scroll worker
+  must preserve the partial image when this happens.
 
 - `capture::DesktopBackend::outputs` reports lightweight `OutputInfo`.
   `freeze` returns its own layout and pixels in one operation. Never
@@ -121,7 +134,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
 
 ### Repeated region sampling
 
-- Register the native opener at `scroll_capture::prepare_with`. Open and
+- Implement `ScrollBackend::open_region`. Open and
   release the source on the scroll worker. Keep native protocol objects
   and any temporary effects guard alive together.
 - Snapshot the logical request before copying. Return its exact geometry
@@ -184,7 +197,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
      `window.remove_window()` (because `handle.update()` on the active
      window is a GPUI no-op) and removes sibling overlays via handles.
      Failed updates retry after dispatch if the registered window still exists.
-  3. After a ~150 ms flush timer, `cx.quit()` exits the GPUI loop.
+  3. After the driver’s close delay (~150 ms on Wayland), `cx.quit()` exits the GPUI loop.
   4. `save_dialog::complete_pending()` starts a `--file-dialog` child
      after the loop returns. The child runs rfd (portal or zenity) and
      returns only a path. The parent encodes PNG/JPEG/WebP, notifies
@@ -194,7 +207,8 @@ startup budget starts at dispatch, including time spent freezing outputs.
   any late reply. Pin boards restore visibility on every completion,
   including cancellation and worker startup failure. Path bytes travel
   through an anonymous file so neither UTF-8 nor pipe capacity is assumed.
-- `crates/platform/src/process.rs` also owns process-group cleanup for custom actions
+  The Linux transport lives in `crates/platform/src/linux/dialog.rs`.
+- `crates/platform/src/linux/process.rs` also owns process-group cleanup for custom actions
   and compositor hooks. Desktop openers may exec a user's viewer directly.
   Wait up to 5 s for launch errors and hand longer lifetimes to a reaper.
 - **Direct save** (`[export] auto_save = true`) or
@@ -242,6 +256,10 @@ startup budget starts at dispatch, including time spent freezing outputs.
      nothing, because `rqrr` only binarizes dark-on-light modules.
 
 ### Desktop Notifications (`crates/services/src/notify.rs`)
+
+The service selects localized labels and opens the target on activation.
+`crates/wayland/src/notification.rs` implements `NotificationBackend`
+and owns the D-Bus request, escaping, action wait and watchdog.
 
 - Spawns detached `shotori --notify <summary> <body> [image] [open_path]`
   (`org.freedesktop.Notifications` over D-Bus) so `cx.quit()` never

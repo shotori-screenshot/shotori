@@ -41,9 +41,9 @@ pub struct SnapshotQuery {
 }
 
 impl SnapshotQuery {
-    #[cfg(target_os = "linux")]
     pub fn start() -> Option<Self> {
-        match Self::start_with(super::native::windowsnap::snapshot) {
+        use platform::driver::Platform;
+        match Self::start_with(|deadline| crate::backend().snapshot(deadline)) {
             Ok(query) => Some(query),
             Err(error) => {
                 eprintln!("[shotori] window snapshot unavailable: {error}");

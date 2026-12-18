@@ -121,9 +121,10 @@ pub fn quit_after_close(window: &mut Window, cx: &mut App) {
 }
 
 pub fn quit_after_flush(cx: &mut App) {
+    use platform::driver::SurfaceBackend;
     cx.spawn(async move |cx| {
         cx.background_executor()
-            .timer(std::time::Duration::from_millis(150))
+            .timer(desktop::backend().close_delay())
             .await;
         cx.update(|cx| cx.quit());
     })

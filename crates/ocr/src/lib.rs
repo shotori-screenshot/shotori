@@ -10,6 +10,7 @@
 //! installed atomically, and initialization failures are never cached.
 //!
 
+use ::platform::system::{DirectoryBackend, System};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -36,13 +37,9 @@ fn pipeline(assume_upright: bool) -> PipelineConfig {
 
 /// Model cache directory (XDG-aware)
 fn model_dir() -> anyhow::Result<PathBuf> {
-    let base = if let Ok(d) = std::env::var("XDG_DATA_HOME") {
-        PathBuf::from(d)
-    } else {
-        let home = std::env::var("HOME").context("HOME environment variable is not set")?;
-        PathBuf::from(home).join(".local/share")
-    };
-    Ok(base.join("shotori/ocr-models"))
+    Ok(System::data()
+        .context("missing application data directory")?
+        .join("ocr-models"))
 }
 
 /// Make sure the cache directory exists and return it — the settings
@@ -70,7 +67,7 @@ pub fn custom_config_from(raw: Option<&str>) -> Option<PathBuf> {
     // engine's error names the mistake, matching the rebase rule.
     let tildeish = path.to_str().is_some_and(|s| s.starts_with('~'));
     if path.is_relative() && !tildeish {
-        return Some(match std::env::var_os("HOME") {
+        return Some(match System::home() {
             Some(home) => PathBuf::from(home).join(path),
             None => path, // no HOME to anchor to; the engine's error will name it
         });
@@ -105,14 +102,14 @@ fn template_config_for(model: &str, dir: &Path) -> anyhow::Result<String> {
 /// [`expand_tilde`], which passes non-tilde shapes through.
 fn tilde_path(raw: &str) -> Option<PathBuf> {
     let rest = match raw.strip_prefix('~')? {
-        "" => return std::env::var_os("HOME").map(PathBuf::from),
+        "" => return System::home().map(PathBuf::from),
         rest => rest,
     };
     let rest = rest.strip_prefix('/')?; // `~name` is another user's home — not ours
     // `~//x` must not fall through with an absolute remainder: pushing
     // that onto HOME would REPLACE the buffer (HOME//x → /x).
     let rest = rest.trim_start_matches('/');
-    let home = std::env::var_os("HOME")?;
+    let home = System::home()?;
     let mut path = PathBuf::from(home);
     path.push(rest);
     Some(path)
@@ -812,6 +809,7 @@ pub fn normalize_recognized_text(text: String, join_lines: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::{DirectoryBackend, System};
     use super::{
         DownloadProgress, assets_needed_for, cache_lock, download_models_in, install_download,
         model_client, verify_cached_assets,
@@ -1067,7 +1065,7 @@ mod tests {
         assert!(!path.exists());
         let target = dir.path().join("original");
         std::fs::write(&target, b"abc").unwrap();
-        std::os::unix::fs::symlink(&target, &path).unwrap();
+        System::symlink(&target, &path).unwrap();
         assert!(verify_cached_assets(dir.path(), &[asset]).is_err());
         assert!(target.exists());
     }
@@ -1265,7 +1263,7 @@ mod tests {
         // relative raw anchors to $HOME — here the anchored file does
         // not exist, so the status must be a missing-file error naming
         // the ANCHORED path, proving the rebase happened
-        let home = std::env::var_os("HOME").expect("tests run with HOME set");
+        let home = System::home().expect("tests run with HOME set");
         let anchored = PathBuf::from(&home).join("shotori-test-does-not-exist.toml");
         let err = super::custom_config_status(Some("shotori-test-does-not-exist.toml"), false)
             .unwrap()
@@ -1300,7 +1298,7 @@ mod tests {
 
     #[test]
     fn tilde_expansion_resolves_against_home() {
-        let home = std::env::var_os("HOME").expect("tests run with HOME set");
+        let home = System::home().expect("tests run with HOME set");
         let mut expected = PathBuf::from(&home);
         expected.push("models/ocr.toml");
         assert_eq!(
@@ -1324,7 +1322,7 @@ mod tests {
     #[test]
     fn custom_config_rebase_expands_tilde_model_paths() {
         let dir = tempfile::tempdir().unwrap();
-        let home = std::env::var_os("HOME").expect("tests run with HOME set");
+        let home = System::home().expect("tests run with HOME set");
         std::fs::write(dir.path().join("rec.onnx"), b"onnx").unwrap();
         std::fs::write(dir.path().join("dict.txt"), b"a\n").unwrap();
         let path = dir.path().join("custom.toml");

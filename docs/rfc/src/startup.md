@@ -51,7 +51,8 @@ dispatch can lose the update.
 
 After [display matching](capture.md), each GPUI desktop view chooses a
 `SurfaceRole` from `crates/platform/src/surface.rs`. The role determines keyboard
-ownership and initial focus together. In `crates/wayland/src/surface.rs`,
+ownership and initial focus together. The driver receives the role through
+`SurfaceBackend::configure`. In `crates/wayland/src/surface.rs`,
 `native_kind` maps it to layer-shell. The shared options retain the display
 ID and logical size. The caller opens a bare view and owns
 its lifetime. Settings and pin history still use regular decorated windows.

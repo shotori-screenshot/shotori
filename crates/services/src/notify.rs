@@ -24,6 +24,7 @@
 //! passes it as the open target — clicking the notification hands it to
 //! the desktop's default text editor through `xdg-open`.
 
+use ::platform::system::{DirectoryBackend, ProcessBackend, System};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -331,9 +332,7 @@ pub fn notify_main() -> i32 {
     }
 }
 
-// ── Linux: org.freedesktop.Notifications over D-Bus ──────────────────
-
-#[cfg(target_os = "linux")]
+// Translate action labels before handing the request to the native helper.
 fn show(
     summary: &str,
     body: &str,
@@ -345,98 +344,66 @@ fn show(
         .and_then(|raw| raw.parse::<u8>().ok())
         .map(|s| s.clamp(2, 30))
         .unwrap_or(10);
-    let timeout_ms = u32::from(timeout_secs) * 1000;
-    let plain_timeout_ms = timeout_ms.min(3500);
-    let mut n = notify_rust::Notification::new();
-    n.appname("Shotori")
-        .summary(&plain_summary(summary))
-        .icon(platform::APP_ID)
-        .hint(notify_rust::Hint::DesktopEntry(platform::APP_ID.into()))
-        .body(&escape_markup(body))
-        .timeout(notify_rust::Timeout::Milliseconds(plain_timeout_ms));
-    // An explicit app icon remains available for cargo installs too. Keep it
-    // separate from image-path, which belongs to the screenshot thumbnail.
-    if let Some(dir) = cache_dir() {
-        match cache_app_icon(&dir) {
-            Ok(path) => {
-                n.icon(&path.to_string_lossy());
-            }
-            Err(error) => eprintln!("[shotori] could not cache app icon: {error}"),
+    use platform::driver::{Notification, NotificationBackend};
+    let icon = cache_dir().and_then(|dir| match cache_app_icon(&dir) {
+        Ok(path) => Some(path),
+        Err(error) => {
+            eprintln!("[shotori] could not cache app icon: {error}");
+            None
         }
-    }
-    if let Some(path) = image {
-        n.image_path(&format!("file://{}", path.display()));
-    }
-    if let Some(path) = open_path {
-        // Clicking the notification body invokes the freedesktop
-        // "default" action — the standard open gesture and the ONLY
-        // control we ship. An explicit button would duplicate exactly
-        // what a click already does. The label follows the target: OCR
-        // text opens in the default editor, screenshots in the viewer.
-        let label = if is_url_target(path) {
+    });
+    let action = open_path.map(|path| {
+        if is_url_target(path) {
             i18n::t!("notify.open_link")
         } else if is_text_target(path) {
             i18n::t!("notify.open_text")
         } else {
             i18n::t!("notify.view_image")
-        };
-        n.action("default", label.as_ref())
-            .timeout(notify_rust::Timeout::Milliseconds(timeout_ms));
-    }
-    let handle = n.show()?;
-    if let Some(path) = open_path {
-        // A watchdog bounds this child's lifetime: notification daemons
-        // with persistent histories (quickshell, notification centers)
-        // may never emit `NotificationClosed`, and `wait_for_action`
-        // would then block forever — every screenshot would leave an
-        // orphan process holding its fds and D-Bus connection (#23).
-        // The 2s grace past `timeout_secs` lets a last-moment click win
-        // the race, and any exit path reaps the thread with the process.
-        let watchdog_secs = u64::from(timeout_secs) + 2;
-        std::thread::Builder::new()
-            .name("shotori-notify-watchdog".into())
-            .spawn(move || {
-                std::thread::sleep(std::time::Duration::from_secs(watchdog_secs));
-                std::process::exit(0);
-            })?;
-        handle.wait_for_action(|action| {
-            if action == "default"
-                && let Err(error) = desktop::process::open_target(path)
-            {
-                if is_text_target(path) {
-                    let is_qr = path
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.starts_with("qr-"));
-                    let (title, body) = if is_qr {
-                        (
-                            i18n::t!("notify.qr.open_failed.title"),
-                            i18n::t!("notify.qr.open_failed.body"),
-                        )
-                    } else {
-                        (
-                            i18n::t!("notify.ocr.open_failed.title"),
-                            i18n::t!("notify.ocr.open_failed.body"),
-                        )
-                    };
-                    eprintln!("[shotori] could not open cached text: {error}");
-                    send(title.as_ref(), body.as_ref());
-                } else {
-                    eprintln!("[shotori] could not open saved screenshot: {error}");
-                    send(
-                        i18n::t!("notify.open_failed.title").as_ref(),
-                        i18n::t!("notify.open_failed.body").as_ref(),
-                    );
-                }
-            }
-        });
+        }
+    });
+    let activated = desktop::backend().notify(Notification {
+        summary,
+        body,
+        image,
+        icon: icon.as_deref(),
+        action: action.as_deref(),
+        timeout_secs,
+    })?;
+    if let Some(path) = open_path
+        && activated
+        && let Err(error) = System::open_target(path)
+    {
+        if is_text_target(path) {
+            let is_qr = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("qr-"));
+            let (title, body) = if is_qr {
+                (
+                    i18n::t!("notify.qr.open_failed.title"),
+                    i18n::t!("notify.qr.open_failed.body"),
+                )
+            } else {
+                (
+                    i18n::t!("notify.ocr.open_failed.title"),
+                    i18n::t!("notify.ocr.open_failed.body"),
+                )
+            };
+            eprintln!("[shotori] could not open cached text: {error}");
+            send(title.as_ref(), body.as_ref());
+        } else {
+            eprintln!("[shotori] could not open saved screenshot: {error}");
+            send(
+                i18n::t!("notify.open_failed.title").as_ref(),
+                i18n::t!("notify.open_failed.body").as_ref(),
+            );
+        }
     }
     Ok(())
 }
 
 /// Atomic replacement prevents simultaneous notification children from reading
 /// a partly written icon. This stable file is not a screenshot-cache entry.
-#[cfg(target_os = "linux")]
 fn cache_app_icon(dir: &std::path::Path) -> std::io::Result<PathBuf> {
     use std::io::Write;
     const PNG: &[u8] = include_bytes!("../../../assets/app/shotori-128.png");
@@ -452,46 +419,20 @@ fn cache_app_icon(dir: &std::path::Path) -> std::io::Result<PathBuf> {
 
 /// OCR results are cached as `.txt`; URL targets open in the browser; every
 /// other open target is an image (the copied PNG or the saved file).
-#[cfg(target_os = "linux")]
 fn is_text_target(path: &std::path::Path) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"))
 }
 
-#[cfg(target_os = "linux")]
 fn is_url_target(path: &std::path::Path) -> bool {
     path.to_str()
         .is_some_and(|s| s.starts_with("https://") || s.starts_with("http://"))
 }
 
-// The notification summary is plain text. Entity escaping belongs to the
-// body only, otherwise "A & B" appears as "A &amp; B" on compliant daemons.
-#[cfg(target_os = "linux")]
-fn plain_summary(text: &str) -> String {
-    text.chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect()
-}
-
-/// Notification daemons may parse body markup, including OCR text and filenames.
-#[cfg(target_os = "linux")]
-fn escape_markup(text: &str) -> String {
-    text.chars()
-        .filter(|&c| !c.is_control() || matches!(c, '\n' | '\t'))
-        .collect::<String>()
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
 // ── Preview thumbnails ────────────────────────────────────────────────
 
 fn cache_dir_raw() -> Option<PathBuf> {
-    let base = match std::env::var("XDG_CACHE_HOME") {
-        Ok(d) => PathBuf::from(d),
-        Err(_) => PathBuf::from(std::env::var("HOME").ok()?).join(".cache"),
-    };
-    Some(base.join("shotori"))
+    System::cache()
 }
 
 fn cache_dir() -> Option<PathBuf> {
@@ -618,7 +559,7 @@ fn cleanup_old_previews(dir: &std::path::Path) {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     #[test]
     fn app_icon_cache_repairs_corruption_and_survives_thumbnail_cleanup() {
@@ -699,16 +640,5 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&first).unwrap(), text);
         assert_eq!(std::fs::read_to_string(&second).unwrap(), text);
         assert!(!super::is_text_target(std::path::Path::new("shot.png")));
-    }
-
-    #[test]
-    fn filenames_and_recognized_text_are_literal_notification_content() {
-        assert_eq!(
-            super::escape_markup("截图 <b>A&B</b>.png"),
-            "截图 &lt;b&gt;A&amp;B&lt;/b&gt;.png"
-        );
-        assert_eq!(super::plain_summary("A & B\nC"), "A & B C");
-        assert_eq!(super::escape_markup("a\u{1b}<b>"), "a&lt;b&gt;");
-        assert_eq!(super::escape_markup("x > y\nA & B"), "x &gt; y\nA &amp; B");
     }
 }

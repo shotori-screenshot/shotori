@@ -40,11 +40,13 @@ impl Render for PinSurface {
                 .as_ref()
                 .is_some_and(|p| p.read(cx).is_open());
 
+        use ::platform::driver::SurfaceBackend;
         let (any_menu, hidden_or_saving, annotating_id, annot_bar) = {
             let state = board.read(cx);
             (
                 state.menu.is_some(),
-                state.hidden || state.save_dialog_open,
+                state.hidden
+                    || (state.save_dialog_open && desktop::backend().hide_pins_for_dialog()),
                 state.annotating_id(),
                 state.annot_bar_bounds_on(output, cx),
             )

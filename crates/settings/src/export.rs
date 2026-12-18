@@ -1,6 +1,7 @@
 //! `[export]` settings: default save directory, direct-save mode (issue #42),
 //! dialog folder memory, filename template, image format, and compression.
 
+use ::platform::system::{DirectoryBackend, System};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
@@ -19,8 +20,9 @@ pub use image_codec::{ExportFormat, PngCompression};
 /// The conventional save directory `~/Pictures/Shotori` (dialog default /
 /// created on demand)
 fn save_dir() -> anyhow::Result<PathBuf> {
-    let home = std::env::var("HOME").context("HOME environment variable is not set")?;
-    Ok(PathBuf::from(home).join("Pictures/Shotori"))
+    Ok(System::pictures()
+        .context("missing pictures directory")?
+        .join("Shotori"))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,11 +109,11 @@ impl ExportSettings {
 pub fn expand_tilde_path(raw: &str) -> anyhow::Result<PathBuf> {
     let trimmed = raw.trim();
     if trimmed == "~" {
-        let home = std::env::var_os("HOME").context("HOME environment variable is not set")?;
+        let home = System::home().context("HOME environment variable is not set")?;
         return Ok(PathBuf::from(home));
     }
     if let Some(rest) = trimmed.strip_prefix("~/") {
-        let home = std::env::var_os("HOME").context("HOME environment variable is not set")?;
+        let home = System::home().context("HOME environment variable is not set")?;
         return Ok(PathBuf::from(home).join(rest));
     }
     Ok(PathBuf::from(trimmed))
@@ -296,10 +298,7 @@ impl ExportSettings {
 /// Stored outside `settings.toml` so saving a screenshot never rewrites the
 /// user's configuration file.
 fn last_dir_state_path() -> Option<PathBuf> {
-    std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
-        .map(|base| base.join(platform::APP_ID).join("last-save-dir"))
+    System::state().map(|base| base.join("last-save-dir"))
 }
 
 pub fn read_last_save_dir() -> Option<PathBuf> {
@@ -371,7 +370,7 @@ mod tests {
     fn tilde_expansion_handles_home_and_plain_paths() {
         let plain = expand_tilde_path("/tmp/shots").unwrap();
         assert_eq!(plain, PathBuf::from("/tmp/shots"));
-        if let Some(home) = std::env::var_os("HOME") {
+        if let Some(home) = System::home() {
             assert_eq!(
                 expand_tilde_path("~/Desktop/Shots").unwrap(),
                 PathBuf::from(&home).join("Desktop/Shots")

@@ -1,14 +1,15 @@
 //! Bounded image decoding and PNG, JPEG and WebP encoding.
-pub use ::platform::directory::private_dir;
-use ::platform::directory::read_flags;
+use ::platform::system::{DirectoryBackend, System};
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
-use rustix::fs::{Mode, OFlags, open};
-use std::fs::File;
 use std::io::{self, Cursor, Read};
 use std::path::Path;
 
 pub use ::platform::MAX_IMAGE_BYTES;
 pub const MAX_CONFIG_BYTES: u64 = 2 * 1024 * 1024;
+
+pub fn private_dir(path: &Path) -> io::Result<()> {
+    System::private_dir(path)
+}
 
 pub fn read_limited(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
@@ -25,7 +26,7 @@ pub fn read_limited(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
 }
 
 pub fn config_text(path: &Path) -> io::Result<String> {
-    let file = File::from(open(path, read_flags(), Mode::empty())?);
+    let file = System::open_input(path)?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -39,7 +40,7 @@ pub fn config_text(path: &Path) -> io::Result<String> {
 // Action scripts already run as the user. Keep ordinary paths and symlinks
 // working, but never block the editor opening a FIFO returned by a script.
 pub fn regular_image(path: &Path) -> anyhow::Result<Vec<u8>> {
-    let file = File::from(open(path, read_flags(), Mode::empty())?);
+    let file = System::open_input(path)?;
     anyhow::ensure!(file.metadata()?.is_file(), "expected a regular image file");
     Ok(read_limited(file, MAX_IMAGE_BYTES)?)
 }
@@ -55,7 +56,7 @@ pub fn decode(bytes: &[u8]) -> anyhow::Result<DynamicImage> {
 pub fn history_png(path: &Path) -> anyhow::Result<DynamicImage> {
     // History must round-trip the largest long capture. Allow a little
     // overhead for incompressible PNG rows and chunk headers.
-    let file = File::from(open(path, read_flags() | OFlags::NOFOLLOW, Mode::empty())?);
+    let file = System::open_history(path)?;
     anyhow::ensure!(
         file.metadata()?.is_file(),
         "expected a regular history image"
@@ -275,8 +276,7 @@ pub fn encode_image(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs::Permissions;
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
     #[test]
     fn bounded_reads_and_pixel_expansion() {
         assert_eq!(read_limited(&b"abc"[..], 3).unwrap(), b"abc");
@@ -295,24 +295,10 @@ mod tests {
         let path = dir.path().join("image");
         let alias = dir.path().join("alias");
         std::fs::write(&path, b"image").unwrap();
-        std::os::unix::fs::symlink(&path, &alias).unwrap();
+        System::symlink(&path, &alias).unwrap();
         assert_eq!(regular_image(&alias).unwrap(), b"image");
         assert!(regular_image(Path::new("/dev/null")).is_err());
         assert!(regular_image(dir.path()).is_err());
         assert!(history_png(&alias).is_err());
-    }
-
-    #[test]
-    fn cache_directory_is_private_and_does_not_follow_links() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("cache");
-        std::fs::create_dir(&path).unwrap();
-        std::fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
-        let link = root.path().join("link");
-        std::os::unix::fs::symlink(&path, &link).unwrap();
-        assert!(private_dir(&link).is_err());
-        assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o755);
-        private_dir(&path).unwrap();
-        assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o700);
     }
 }

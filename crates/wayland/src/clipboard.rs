@@ -8,6 +8,7 @@
 //! clipboard. N screenshots in a row are fine: each new daemon replaces
 //! the previous one automatically.
 
+use ::platform::system::{DirectoryBackend, System};
 use platform::BackendError;
 use platform::clipboard::{ClipboardBackend, ClipboardData};
 
@@ -337,7 +338,7 @@ fn clipboard_file_dir() -> anyhow::Result<PathBuf> {
             env_abs("HOME").map(|p| p.join(".cache").join(platform::APP_ID).join("clipboard"))
         })
         .unwrap_or_else(|| std::env::temp_dir().join("shotori-clipboard"));
-    platform::directory::private_dir(&dir)?;
+    System::private_dir(&dir)?;
     Ok(dir)
 }
 
@@ -1043,7 +1044,7 @@ mod tests {
 
         let dir = tempfile::tempdir().expect("tempdir");
         let sub = dir.path().join("my clipboard #1");
-        platform::directory::private_dir(&sub).expect("create private dir");
+        System::private_dir(&sub).expect("create private dir");
         assert_eq!(
             std::fs::metadata(&sub).unwrap().permissions().mode() & 0o777,
             0o700

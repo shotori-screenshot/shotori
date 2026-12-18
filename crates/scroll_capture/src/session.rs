@@ -623,6 +623,40 @@ mod tests {
     }
 
     #[test]
+    fn mock_driver_runs_the_scroll_worker_and_recovers_the_seed() {
+        let spec = spec(Axis::Vertical);
+        *spec.rect.lock().unwrap() = ScrollRect {
+            x: 0,
+            y: 0,
+            width: 160,
+            height: 120,
+        };
+        let (_controls, events, start) = super::super::prepare_for(
+            &::platform::mock::MockPlatform,
+            spec,
+            SheetLimits::default(),
+        );
+        assert!(events.is_empty());
+        start();
+        assert!(matches!(
+            events.recv_blocking().unwrap(),
+            ScrollEvent::Started {
+                width: 160,
+                height: 120
+            }
+        ));
+        let mut partial = None;
+        while let Ok(event) = events.recv_blocking() {
+            if let ScrollEvent::Failed { partial: image, .. } = event {
+                partial = image;
+            }
+        }
+        let (w, h, rgba) = partial.expect("disconnect should preserve the seed");
+        assert_eq!((w, h), (160, 120));
+        assert_eq!(rgba.as_ref(), &vec![255; 160 * 120 * 4]);
+    }
+
+    #[test]
     fn region_frame_rejects_invalid_geometry_and_byte_counts() {
         let rect = GEOMETRY.rect;
         for invalid in [

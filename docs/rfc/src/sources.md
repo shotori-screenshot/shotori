@@ -77,14 +77,19 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/platform/src/capture.rs` | [Freezing the desktop](capture.md) |
 | `crates/platform/src/clipboard.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/platform/src/diagnostics.rs` | [Choosing a visible window](windows.md) |
-| `crates/platform/src/directory.rs` | [Clipboard, files and helpers](exits.md) |
+| `crates/platform/src/driver.rs` | [Freezing the desktop](capture.md) |
 | `crates/platform/src/effects.rs` | [Freezing the desktop](capture.md) |
 | `crates/platform/src/lib.rs` | [Freezing the desktop](capture.md) |
+| `crates/platform/src/linux.rs` | [Clipboard, files and helpers](exits.md) |
+| `crates/platform/src/linux/dialog.rs` | [Clipboard, files and helpers](exits.md) |
+| `crates/platform/src/linux/directory.rs` | [Clipboard, files and helpers](exits.md) |
+| `crates/platform/src/linux/process.rs` | [Clipboard, files and helpers](exits.md) |
+| `crates/platform/src/mock.rs` | [Freezing the desktop](capture.md) |
 | `crates/platform/src/pin.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/platform/src/preview.rs` | [From command to window](startup.md) |
-| `crates/platform/src/process.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/platform/src/scroll.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/platform/src/surface.rs` | [From command to window](startup.md) |
+| `crates/platform/src/system.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/platform/src/windowsnap.rs` | [Choosing a visible window](windows.md) |
 | `crates/qr/src/lib.rs` | [Reading text and QR codes](recognition.md) |
 | `crates/region_detect/src/edges.rs` | [Finding regions under the pointer](regions.md) |
@@ -179,12 +184,14 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/wayland/src/capture/wayland.rs` | [Freezing the desktop](capture.md) |
 | `crates/wayland/src/clipboard.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/wayland/src/diagnostics.rs` | [Choosing a visible window](windows.md) |
+| `crates/wayland/src/driver.rs` | [Freezing the desktop](capture.md) |
 | `crates/wayland/src/effects.rs` | [Freezing the desktop](capture.md) |
 | `crates/wayland/src/lib.rs` | [Freezing the desktop](capture.md) |
+| `crates/wayland/src/notification.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/wayland/src/pin.rs` | [Keeping a pin on screen](pins.md) |
+| `crates/wayland/src/preview.rs` | [From command to window](startup.md) |
 | `crates/wayland/src/preview/draw.rs` | [From command to window](startup.md) |
 | `crates/wayland/src/preview/keys.rs` | [From command to window](startup.md) |
-| `crates/wayland/src/preview.rs` | [From command to window](startup.md) |
 | `crates/wayland/src/scroll.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/wayland/src/surface.rs` | [From command to window](startup.md) |
 | `crates/wayland/src/wayland_wait.rs` | [Freezing the desktop](capture.md) |

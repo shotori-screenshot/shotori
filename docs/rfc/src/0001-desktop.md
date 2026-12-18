@@ -89,8 +89,8 @@ owning side. A port can omit the startup producer and use local-only
 pins. For repeated capture, test that scrolling reaches the underlying
 application while the grip and preview still receive their own events.
 
-The workspace enforces the dependency direction. The app selects the
-native driver and coordinates the session. The driver depends on
+The workspace enforces the dependency direction. The desktop adapter selects
+the native driver. The editor coordinates the session. The driver depends on
 `platform` and `pixels`. It cannot import the application. The independent
 `stitch` crate takes pixels and limits without a desktop connection.
 Build the backend alone with `cargo check -p wayland --no-default-features`
@@ -114,24 +114,32 @@ commit, first overlay render and preview retirement.
 
 ## Next native integration
 
-Implement `platform::capture::DesktopBackend` in a sibling driver crate.
-Use `crates/wayland/src/capture/driver.rs` as the reference. Export
-`capture::BACKEND` and select the driver as `native` in `crates/desktop/src/lib.rs`.
-Scope its dependency to the target in `crates/desktop/Cargo.toml`.
-The crate guards in `crates/shotori/src/lib.rs` still require Linux and
-little endian. Keep the shared channel dependency available on every target.
-Wayland format conversion and its benchmark are Linux-only. Audit Unix
-process helpers, notifications and target-specific dependencies before
-lifting the guards.
+Implement `platform::driver::Platform` in a sibling driver crate.
+Use `crates/wayland/src/driver.rs` as the reference binding and
+`crates/wayland/src/capture/driver.rs` for display acquisition. Select
+the implementation in `desktop::backend()` and scope its dependency to
+the target in `crates/desktop/Cargo.toml`. The Linux driver owns the
+little-endian SHM restriction. The desktop adapter rejects targets
+without a registered driver.
+
+File access, process management and picker transport are also needed
+before a display is available. For a new OS, implement the three traits
+in `crates/platform/src/system.rs` for `System` in a target module.
+Linux uses `crates/platform/src/linux/`. A second display driver on
+Linux can reuse those implementations.
 
 | Area | Porting checklist |
 | --- | --- |
-| CLI and startup | Preserve the legacy `wl_output_scale` JSON key. Leave `preview::PRODUCER` unset until native early input and retirement work. |
-| Windows | Implement `surface::native_kind` and `surface::restrict_input` beside `crates/wayland/src/surface.rs`. Use window-local logical rectangles. Empty means fully click-through. Verify per-display placement and keyboard ownership. |
-| Pins | Local scenes need no IPC. To share pins across processes, implement owner election, forwarding and a request stream beside `crates/wayland/src/pin.rs`. Acknowledge only after the scene applies the request. |
-| Exits | Select a `ClipboardBackend` in `crates/services/src/clipboard.rs`. Verify paste after exit and replacement. Portal dialogs still require overlay teardown. |
-| Snapping and effects | Select a worker-safe function in `SnapshotQuery::start` and supply session metadata in `crates/wayland/src/diagnostics.rs`. Keep reversible effects inside the native capture drivers. On platforms without automatic effects report no built-in compositor. |
-| Scrolling | Supply an opener for `prepare_with` and keep the native source on its worker. Pass wheel input through to the underlying application. |
+| CLI and startup | Keep the legacy `wl_output_scale` JSON key for scripts. Enable the optional preview producer only after input handoff works. |
+| Windows | Implement `SurfaceBackend`. Verify display placement, keyboard ownership and drag release across outputs. An empty input region passes all pointer events through. |
+| Pins | `PinBackend` supports local scenes by default. Acknowledge cross-process requests only after the scene applies them. Check whether pins must hide during file picking. |
+| Exits | Supply a `ClipboardBackend` and a notification handler. Verify paste after exit, replacement, notification activation and cancellation of a late dialog. |
+| Snapping and effects | Return session metadata and optional window snapshots within the deadline. Keep reversible effects inside the driver. |
+| Scrolling | Implement `ScrollBackend::open_region` on the sampling worker. Pass wheel input through to the underlying application and keep the controls outside the sampled image. |
+
+Run `cargo test -p platform mock_desktop` to exercise capability defaults.
+Run `cargo test -p scroll_capture mock_driver` for the real coordinator
+with a finite source and no display connection.
 
 Before a native port, verify on hardware how display identity survives
 reconfiguration, when permission prompts may run, and whether captured

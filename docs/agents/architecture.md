@@ -45,8 +45,20 @@ alive while borrowing fields. The settings editor uses its own working copy.
 
 ### Adding a desktop backend
 
-Start with the [capture contract](platform-and-exits.md#desktop-backend-contract).
-Keep the editor independent of native APIs. The current path is:
+Start with the [desktop contracts](platform-and-exits.md#desktop-backend-contract).
+There are two integration points because configuration and file access
+must also work in CLI processes with no display connection.
+
+- Implement `platform::driver::Platform` on a native driver. Select it in
+  `desktop::backend()`. The opaque return type exposes only the contracts
+  and binds the frontend types to GPUI. Keep the target dependency in
+  `crates/desktop/Cargo.toml`.
+- Implement `DirectoryBackend`, `ProcessBackend` and `DialogBackend` for
+  `platform::system::System` in a target module of `platform`. The Linux
+  module serves any desktop driver on the same OS. Keep platform-specific
+  dependencies and conditional compilation out of feature crates.
+
+The editor follows this sequence.
 
 1. `main.rs` starts the window snapshot query before capture. The GUI and
    `commands.rs` use `capture_all_outputs_with_effects`. The `outputs`

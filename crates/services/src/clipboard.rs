@@ -3,13 +3,11 @@
 
 pub use ::platform::clipboard::{ClipboardBackend, ClipboardData};
 
-#[cfg(target_os = "linux")]
-use desktop::clipboard as native;
-#[cfg(target_os = "linux")]
-pub use native::{DAEMON_ARG, daemon_main};
+use platform::driver::Platform;
 
-#[cfg(target_os = "linux")]
-const BACKEND: native::Backend = native::Backend { decode_image };
+fn backend() -> impl ClipboardBackend {
+    desktop::backend().clipboard(decode_image)
+}
 
 fn decode_image(bytes: &[u8]) -> anyhow::Result<ClipboardData> {
     let rgba = model::input::decode(bytes)?.into_rgba8();
@@ -25,22 +23,18 @@ fn decode_image(bytes: &[u8]) -> anyhow::Result<ClipboardData> {
 /// A resident offer is optional. Dispatch before CLI parsing so a backend
 /// without a helper never needs to register a hidden command.
 pub fn run_helper(arg: Option<&std::ffi::OsStr>) -> Option<anyhow::Result<()>> {
-    #[cfg(target_os = "linux")]
-    if arg == Some(std::ffi::OsStr::new(DAEMON_ARG)) {
-        return Some(daemon_main());
-    }
-    None
+    desktop::backend().clipboard_helper(arg)
 }
 
 pub fn copy_image(w: u32, h: u32, rgba: &[u8], png: &[u8]) -> anyhow::Result<()> {
     let file_uri = model::settings::current().export().clipboard_file_uri;
-    BACKEND.copy_image(w, h, rgba, png, file_uri)
+    backend().copy_image(w, h, rgba, png, file_uri)
 }
 
 pub fn copy_text(text: String) -> anyhow::Result<()> {
-    BACKEND.copy_text(&text)
+    backend().copy_text(&text)
 }
 
 pub fn read_clipboard() -> anyhow::Result<ClipboardData> {
-    BACKEND.read()
+    backend().read()
 }
