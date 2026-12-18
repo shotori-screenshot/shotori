@@ -25,22 +25,47 @@ the frame list starts with DP-1 while GPUI lists HDMI-A-1 first. Pairing
 the first entries would swap the desktop images. The identity join above
 works even when the panels have the same resolution and scale.
 
-## Discovery and acquisition
+## What a backend supplies
 
-In `src/platform/capture/mod.rs`, `probe_outputs` asks for metadata only.
+`crates/desktop/src/capture.rs` selects `BACKEND` at compile time. The
+three operations on `DesktopBackend` have independent callers.
+
+| Operation | Result | Consumer |
+| --- | --- | --- |
+| `outputs` | Metadata in displayed orientation | CLI listing and [pin layout](pins.md) |
+| `freeze` | Owned frames with their own layout | [Selection](selection.md) and [export](export.md) |
+| `display_uuid` | GPUI identity for a name, if known | Overlay and pin placement |
+
+`capture_with` calls only `freeze`. Each frame carries a unique nonempty
+name, a signed global logical origin and a positive logical extent.
+When the extent is missing, divide physical dimensions by the finite
+positive scale. Validate tightly packed top-down RGBA8 by multiplying
+displayed width, height and four with checked arithmetic. An empty batch,
+invalid frame or duplicate key fails before the preview starts. No pixel
+scan or second buffer is needed.
+
+Return `BackendError::PermissionDenied` only for an explicit refusal.
+A missing protocol or unavailable operation yields `BackendError::Unsupported`.
+Both survive as typed causes in `anyhow::Error`. Preserve transport errors
+and report individual frame failures at the driver. A screencopy failure
+alone cannot tell us whether the user refused permission.
+
+## Wayland discovery and acquisition
+
+In `crates/desktop/src/capture.rs`, `probe_outputs` asks for metadata only.
 The CLI can list outputs or place a file pin even if the compositor lacks
-screencopy. `capture_all_outputs_with_effects` holds an effects guard across
+screencopy. The Wayland driver in `crates/wayland/src/capture/driver.rs` holds an effects guard from `crates/wayland/src/effects.rs` across
 the capture, waiting for repaint only when active. Returning releases it
 even if discovery fails. Capturing does its own discovery, so a previous
 list cannot silently decide which frames belong to this session.
 
-1. `capture_frames` opens a private connection. One round trip discovers
+1. `capture_frames` calls `discover` to open a private connection. One round trip discovers
    globals. The second collects names, modes and, when available, xdg
    logical origins and sizes. Without logical size, divide displayed pixel
    dimensions by the integer scale. A 1920-pixel frame at 1.5× is 1280
    logical pixels wide. An integer hint of 2 predicts only 960, so prefer
    the actual logical geometry and refine it from the window.
-2. Queue every output before waiting. In `capture/wayland.rs`, v3 can
+2. Queue every output before waiting. In `crates/wayland/src/capture/wayland.rs`, v3 can
    advertise multiple buffers. Wait for `buffer_done`, then copy once.
    Dispatch must flush again because a received event can enqueue the
    request that completes the frame. The ten-second deadline expires
@@ -51,7 +76,8 @@ list cannot silently decide which frames belong to this session.
 
 ## From native words to rows
 
-`capture/pixels.rs` checks format and stride. Take a little-endian XRGB8888
+`crates/wayland/src/capture/shm.rs` checks format and stride. The shared orientation functions
+in `crates/pixels/src/lib.rs` consume packed RGBA. Take a little-endian XRGB8888
 word 0x00112233. Its bytes are 33 22 11 00 in hex. The normalized RGBA
 pixel is 11 22 33 FF. Respect row padding and inversion before correcting
 orientation. A 3 by 2 image becomes 2 by 3 on a quarter turn. Pure rotations
@@ -59,19 +85,21 @@ use the inverse transform and each reflection is its own inverse. Applying
 the transform again at export would rotate an already upright image.
 
 The returned `Capture` holds displayed dimensions and RGBA8. Only
-`src/render_image.rs` converts that data for a BGRA GPUI image.
-Run `cargo test platform::capture` for asymmetric rotation and format cases.
+`crates/annotation/src/render_image.rs` converts that data for a BGRA GPUI image.
+Run `cargo test -p pixels` and `cargo test -p wayland capture` for asymmetric rotation and format cases.
 
 ## Matching and startup
 
-`src/main.rs` overlaps window discovery with capture. A single untargeted
-frame can start `ui/fast_select.rs` while GPUI initializes. The static
+`crates/shotori/src/main.rs` overlaps window discovery with capture. A single untargeted
+frame can start `crates/editor/src/fast_select.rs` while GPUI initializes. The static
 preview and editor share the frame through an Arc. A preview failure leaves
 the normal editor path available.
 
-After the first event-loop pass, `platform/display.rs::await_display_ids`
-polls GPUI. Compute UUID v5 in the DNS namespace over the exact connector
-name and claim each matching ID at most once. Missing identities remain
-unmatched. On timeout the GUI warns and leaves placement to the compositor.
+After the first event-loop pass, `crates/desktop/src/display.rs::await_display_ids`
+polls GPUI. The Wayland driver computes UUID v5 in the DNS namespace over
+the exact connector name. The matcher claims each ID at most once. Missing identities remain
+unmatched. Rebuild the matches on each poll and reject ambiguous UUIDs.
+Skip unresolved overlays and report failure when none can open. One-shot
+CLI captures can still use session-only labels on unnamed outputs.
 The session never substitutes a different output for a missing crop.
-Run `cargo test platform::display` to exercise reordered, late and absent IDs.
+Run `cargo test -p desktop display` to exercise reordered, late and absent IDs.

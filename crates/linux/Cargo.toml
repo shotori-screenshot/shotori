@@ -1,0 +1,17 @@
+[package]
+name = "linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+anyhow.workspace = true
+platform.workspace = true
+rustix = { workspace = true, features = ["process", "fs", "event"] }
+tempfile.workspace = true
+rfd = { workspace = true, optional = true }
+
+[features]
+dialogs = ["dep:rfd"]
+test-support = []

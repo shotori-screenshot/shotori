@@ -1,0 +1,44 @@
+[package]
+name = "ocr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+system.workspace = true
+fs.workspace = true
+anyhow.workspace = true
+image.workspace = true
+pixels.workspace = true
+tempfile.workspace = true
+
+[features]
+system-onnxruntime = ["dep:ort"]
+
+[dependencies.rapidocr-core]
+version = "0.3"
+default-features = false
+features = ["model-download", "download-binaries"]
+
+# Feature-gated: turns on ort-sys's pkg-config probe, which runs before
+# its download fallback; pinned to the same RC as rapidocr-core's ort
+[dependencies.ort]
+version = "=2.0.0-rc.15"
+default-features = false
+features = ["pkg-config"]
+optional = true
+
+# First-run model download with progress + cancel (same reqwest version as
+# rapidocr-core's, features unify)
+[dependencies.reqwest]
+version = "0.12"
+features = ["blocking", "rustls-tls"]
+default-features = false
+
+# Post-download integrity check (expected hashes ship in the model spec)
+[dependencies.sha2]
+version = "0.11"
+
+[dev-dependencies]
+system = { workspace = true, features = ["test-support"] }

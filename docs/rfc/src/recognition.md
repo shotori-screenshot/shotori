@@ -2,19 +2,25 @@
 
 A rectangle drawn through a QR finder pattern would make the code harder
 to read. Both `ocr_selection` and `qr_selection` in
-`src/ui/overlay/exits.rs` request an unmarked crop. Keep that snapshot
+`crates/editor/src/overlay/exits.rs` request an unmarked crop. Keep that snapshot
 while handing control to the setup dialog or background worker.
+
+`crates/editor/src/ocr_osd.rs` shares the [Progress role](startup.md) with background
+custom actions. The chip uses the triggering display and leaves keyboard
+focus with the user's application. Its top margin is 14 logical pixels
+below any reserved panel space. A failure to open this window is logged
+and leaves the background task running.
 
 ## OCR is a pipeline with a cache
 
-`src/ocr.rs` resolves a model set or a custom rapidocr-core configuration.
+`crates/ocr/src/lib.rs` resolves a model set or a custom rapidocr-core configuration.
 Detection locates text, optional classification handles orientation, and
 recognition produces text using the configured dictionary. Model and
 dictionary paths must belong to the same pipeline. See the repository's
 `docs/ocr-custom-model.md` for the TOML fields.
 
 Warm-up can load existing files. Missing assets require the explicit
-setup flow in `ui/ocr_setup.rs`. Blocking downloads run on a dedicated
+setup flow in `crates/editor/src/ocr_setup.rs`. Blocking downloads run on a dedicated
 thread. A cross-process lock serializes repair and download. Install
 verified files atomically. Cache a successfully initialized engine only.
 For example, cancelling halfway through setup must allow a later retry
@@ -22,7 +28,7 @@ without restarting just to clear a cached failure.
 
 ## QR needs more than one grayscale pass
 
-`src/qr.rs` records transparency and chroma while converting to grayscale.
+`crates/qr/src/lib.rs` records transparency and chroma while converting to grayscale.
 Run both normal and inverted polarities at native resolution. A screenshot
 can contain dark and light themes side by side, so one successful pass
 does not mean all codes have been found.
@@ -40,5 +46,10 @@ Deduplicate and order hits from top to bottom and left to right. Join
 payloads for the clipboard. The overlay exits on scan failure too, so
 a failed decode cannot leave a frozen desktop obscuring the result.
 
-Run `cargo test qr::` and `cargo test ocr::`. A successful cache test
+`crates/ocr/src/lib.rs` owns model downloads and the lazy inference engine.
+`crates/ocr_service/src/lib.rs` supplies the startup settings, handles text
+delivery and lets the settings window inspect a different model without
+reconfiguring that engine. The QR scanner needs neither OCR nor the UI.
+
+Run `cargo test -p qr` and `cargo test -p ocr`. A successful cache test
 does not measure recognition accuracy on a particular language or font.

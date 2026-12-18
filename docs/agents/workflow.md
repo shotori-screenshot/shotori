@@ -42,11 +42,11 @@ jj workspace list
   / `jj edit` inside a sibling workspace where another agent or the
   maintainer has uncommitted changes.
 - **Keep file scope tight to avoid merge conflicts.** An agent working on
-  UI styles should not opportunistically reformat `src/annotation/`, and a
+  UI styles should not opportunistically reformat `crates/annotation/src/`, and a
   docs-only workspace should avoid unnecessary code churn in active `.rs`
   hotspots unless fixing code/doc contract bugs explicitly in scope.
 - **Never touch the live Wayland desktop.** Do not invoke `shotori`,
-  `shotori settings`, or `tools/vptr` against the maintainer's active
+  `shotori settings`, or `crates/vptr` against the maintainer's active
   `WAYLAND_DISPLAY`. Always isolate GPU/pixel checks inside a private
   headless `sway` instance writing to `<your-workspace>/target/headless/`
   with throwaway `HOME` and `XDG_*` directories
@@ -55,19 +55,13 @@ jj workspace list
 ## 3. Pre-Completion CI Gate
 
 Before declaring any code change ready or opening a commit/PR, run the
-exact four checks enforced by `.github/workflows/ci.yml`:
+checks enforced by `.github/workflows/ci.yml`:
 
 ```bash
+cargo check --locked -p wayland --no-default-features
 cargo fmt --all --check
-cargo clippy --all-targets -- -D warnings
-cargo clippy --all-targets --features perf -- -D warnings
-cargo test
-```
-
-If you modified `tools/vptr` or `tools/scrollprobe`, also run:
-
-```bash
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --features perf -- -D warnings
 cargo test --workspace
 ```
 
@@ -80,13 +74,13 @@ the same commit/branch:
 | --- | --- |
 | Rust paths, subsystem boundaries, algorithms or behavior | [RFC source index](../rfc/src/sources.md) and affected current chapters in the same PR. Run `mdbook build docs/rfc` and `python3 scripts/check-rfc.py --rendered`. See [tool setup](../rfc/src/index.md#build-and-read-offline). Check examples against tests. |
 | Any user-visible UI text, tooltip, or notification | `locales/ui.yml` (both `en` and `zh-CN` columns; quote YAML boolean-like keys such as `"off"`) |
-| `Settings` schema, defaults, or `[keys]` / `[toolbar]` ids (`src/model/settings/`) | [`docs/settings.example.toml`](../settings.example.toml) |
-| `Theme` fields or `ColorKey` / `ThemeFile` (`src/ui/theme/`) | [`docs/theme.example.toml`](../theme.example.toml) |
-| Custom OCR TOML handling (`src/ocr.rs`) | [`docs/ocr-custom-model.md`](../ocr-custom-model.md) |
-| `SHOTORI_DEBUG_*` env vars (`src/ui/e2e.rs` owns environment reads) | [`docs/agents/testing-and-verification.md`](testing-and-verification.md) and [`docs/headless-e2e.md`](../headless-e2e.md) |
+| `Settings` schema, defaults, or `[keys]` / `[toolbar]` ids (`crates/settings/src/`) | [`docs/settings.example.toml`](../settings.example.toml) |
+| `Theme` fields or `ColorKey` / `ThemeFile` (`crates/theme/src/`) | [`docs/theme.example.toml`](../theme.example.toml) |
+| Custom OCR TOML handling (`crates/ocr/src/lib.rs`) | [`docs/ocr-custom-model.md`](../ocr-custom-model.md) |
+| `SHOTORI_DEBUG_*` env vars (`crates/editor/src/e2e.rs` and `crates/ui/src/e2e.rs` own environment reads) | [`docs/agents/testing-and-verification.md`](testing-and-verification.md) and [`docs/headless-e2e.md`](../headless-e2e.md) |
 | Annotation tool parity or interaction rules | [`docs/annotation-parity.md`](../annotation-parity.md) and [`docs/agents/annotations.md`](annotations.md) |
-| Long-capture resolved open questions (`src/model/scroll_sheet*`) | Delete resolved items from [`docs/long-capture.md`](../long-capture.md) and move durable war stories into inline code comments |
-| Top-level modules in `src/` | Crate-root diagram in [`src/lib.rs`](../../src/lib.rs) and [`docs/agents/architecture.md`](architecture.md) |
+| Long-capture resolved open questions (`crates/stitch/src/`) | Delete resolved items from [`docs/long-capture.md`](../long-capture.md) and move durable war stories into inline code comments |
+| Top-level modules in `crates/shotori/src/` | Application entry points in [`crates/shotori/src/lib.rs`](../../crates/shotori/src/lib.rs) and [`docs/agents/architecture.md`](architecture.md) |
 | App icon SVG (`assets/app/`) | Regenerate PNG/ICO set via `python3 scripts/generate-icons.py` |
 | User-facing features or CLI behavior | Describe clearly in commit/PR message — **never edit `README.md` or `README.zh-CN.md`** |
 

@@ -1,0 +1,18 @@
+[package]
+name = "annotation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ab_glyph.workspace = true
+anyhow.workspace = true
+cosmic-text.workspace = true
+gpui-kit.workspace = true
+image.workspace = true
+lyon_tessellation = "=1.0.23"
+smallvec.workspace = true
+
+[features]
+test-support = []

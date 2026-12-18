@@ -1,0 +1,63 @@
+[package]
+name = "shotori"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Shotori — Wayland-native screenshot tool: select, annotate, pin, long-capture scrolling pages, with on-device OCR (gpui-kit UI)"
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+keywords = ["screenshot", "wayland", "gpui", "screencopy", "clipboard"]
+categories = ["graphics", "multimedia::images", "command-line-utilities"]
+
+[features]
+# Developer-only E2E perf harness (`shotori --perf`): not part of
+# release builds; run with `cargo build --release --features perf`
+perf = []
+# Distro-provided ONNX Runtime via pkg-config instead of the prebuilt
+# download (pyke ships none for musl, so Alpine builds need this); run
+# with `cargo build --features system-onnxruntime`
+system-onnxruntime = ["ocr/system-onnxruntime"]
+
+# Unit tests live in `src/` modules under the library target (`src/main.rs`
+# has no `#[test]`s and there are no doc-tests). Disabling the empty bin-test
+# and doctest targets avoids compiling `shotori` a second time as an `rlib`,
+# linking a duplicate ~100 MiB binary, and running `rustdoc` on zero tests.
+[lib]
+doctest = false
+
+[[bin]]
+name = "shotori"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+system = { workspace = true, features = ["dialogs"] }
+actions.workspace = true
+annotation.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+cli.workspace = true
+desktop.workspace = true
+editor.workspace = true
+gpui-kit = { workspace = true, features = ["assets", "component"] }
+i18n.workspace = true
+image.workspace = true
+model.workspace = true
+ocr.workspace = true
+pin.workspace = true
+platform.workspace = true
+qr.workspace = true
+rust-i18n.workspace = true
+serde_json.workspace = true
+clipboard.workspace = true
+notification.workspace = true
+ocr_service.workspace = true
+save_dialog.workspace = true
+settings_ui.workspace = true
+tempfile.workspace = true
+tray.workspace = true
+ui.workspace = true
+
+[dev-dependencies]
+platform = { workspace = true, features = ["test-support"] }

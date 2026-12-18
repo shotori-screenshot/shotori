@@ -1,0 +1,23 @@
+[package]
+name = "custom_action"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clipboard.workspace = true
+gpui-kit.workspace = true
+model.workspace = true
+notification.workspace = true
+ocr_service.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+system.workspace = true
+tempfile.workspace = true
+i18n.workspace = true
+rust-i18n.workspace = true
+
+[dev-dependencies]
+system = { workspace = true, features = ["test-support"] }

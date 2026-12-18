@@ -7,8 +7,18 @@ visibility, focus and stacking information before applying a size tie-break.
 
 ## One deadline for discovery
 
-`src/platform/windowsnap/mod.rs::SnapshotQuery::start` sets a deadline
-one second ahead and starts a helper thread. It tries niri, Sway and
+`crates/wayland/src/diagnostics.rs` reports the first advertised provider from the
+same ordered list that drives discovery. Reading settings never initiates
+an IPC request. The actual query can fall through to another provider.
+
+`crates/desktop/src/windowsnap.rs::SnapshotQuery::start` sets a deadline
+one second ahead through `SnapshotQuery::start_with`. Its worker takes
+a single function from deadline to `Result<CompositorSnapshot>`. Return
+visible `SnapRect` values in signed global logical coordinates. Use the
+same output keys as [capture](capture.md) for the optional focus hint.
+The query runs independently of the capture backend.
+
+On Linux, `crates/wayland/src/windowsnap/linux.rs` tries niri, Sway and
 Hyprland in order when their socket environment variables exist. A
 successful snapshot ends the search. The deadline is checked before
 starting each backend. Individual socket timeouts bound the helper's
@@ -34,6 +44,21 @@ If freezing and other startup work consume 650 ms, `finish` has about
 350 ms left to wait. When the whole second has elapsed, it can still
 collect a queued reply without waiting. A machine with no supported IPC
 can still use [pixel candidates](regions.md) and manual dragging.
+
+### Empty desktop or failed query?
+
+`finish_result` preserves errors. No advertised Linux provider yields
+`BackendError::Unsupported`. If providers exist but none responds
+successfully, discovery fails. A deadline can expire before another
+provider starts. A native port may also report an explicit permission
+denial. An empty successful list stops probing and can
+still carry the name of the focused output.
+
+The existing `finish` call collapses failures to `None` for optional
+snapping. An explicit noninteractive `full --window` still requires a
+focused rectangle. A failed query cannot silently widen it to the desktop.
+Run `cargo test --workspace windowsnap` to exercise the shared deadline,
+fallback order, negative origins and focus selection.
 
 ## Three ways to recover visibility
 
@@ -87,6 +112,6 @@ its area never enters the decision. Only equal focus and recency let the
 smaller panel win. The focused-window CLI target uses a different query.
 It considers only focused rectangles, without a pointer containment test.
 
-Run `cargo test platform::windowsnap` for clipping, inactive workspaces,
+Run `cargo test --workspace windowsnap` for clipping, inactive workspaces,
 floating focus order and hidden tabs. Fixtures exercise the conversion
 rules. They cannot verify the geometry reported by every compositor build.

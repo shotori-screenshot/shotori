@@ -1,0 +1,13 @@
+[package]
+name = "clipboard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+desktop.workspace = true
+image_codec.workspace = true
+platform.workspace = true
+settings.workspace = true

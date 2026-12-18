@@ -1,0 +1,16 @@
+[package]
+name = "system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+platform.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+linux.workspace = true
+
+[features]
+dialogs = ["linux/dialogs"]
+test-support = ["linux/test-support"]

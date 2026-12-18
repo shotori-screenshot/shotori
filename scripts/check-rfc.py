@@ -38,8 +38,7 @@ def check(root, book):
 
     sources = {
         path.relative_to(root).as_posix()
-        for tree in ("src", "tools")
-        for path in (root / tree).rglob("*.rs")
+        for path in (root / "crates").rglob("*.rs")
     }
     for path in sorted(sources | index.keys()):
         if path not in sources:
@@ -65,7 +64,7 @@ def check_test_filters(book, listing):
     # libtest exits successfully for zero matches, including a renamed test.
     names = [line.removesuffix(": test") for line in listing.splitlines() if line.endswith(": test")]
     for page in book.rglob("*.md"):
-        commands = re.findall(r"`cargo test ([a-zA-Z0-9_:]+)`", page.read_text(encoding="utf-8"))
+        commands = re.findall(r"`cargo test (?:(?:--workspace|-p [a-z0-9_-]+) )?([a-zA-Z0-9_:]+)`", page.read_text(encoding="utf-8"))
         for pattern in commands:
             if not any(pattern in name for name in names):
                 yield f"{page.name}: cargo test {pattern} matches no registered test"

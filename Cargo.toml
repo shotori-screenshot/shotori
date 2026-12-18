@@ -1,39 +1,110 @@
 [workspace]
-# `cargo build` / `cargo test` at the root still mean the root package
-# only; the tools build via `cargo build --workspace` / `-p vptr`.
-members = ["tools/vptr", "tools/scrollprobe"]
+resolver = "3"
+members = [
+    "crates/actions",
+    "crates/annotation",
+    "crates/cli",
+    "crates/clipboard",
+    "crates/custom_action",
+    "crates/desktop",
+    "crates/editor",
+    "crates/fs",
+    "crates/i18n",
+    "crates/image_codec",
+    "crates/launcher",
+    "crates/linux",
+    "crates/model",
+    "crates/notification",
+    "crates/ocr",
+    "crates/ocr_service",
+    "crates/pin",
+    "crates/pixels",
+    "crates/platform",
+    "crates/qr",
+    "crates/region_detect",
+    "crates/save_dialog",
+    "crates/scroll_capture",
+    "crates/scrollprobe",
+    "crates/settings",
+    "crates/settings_ui",
+    "crates/shotori",
+    "crates/stitch",
+    "crates/system",
+    "crates/theme",
+    "crates/tray",
+    "crates/ui",
+    "crates/vptr",
+    "crates/wayland",
+]
+default-members = ["crates/shotori"]
 
-[features]
-# Developer-only E2E perf harness (`shotori --perf`): not part of
-# release builds; run with `cargo build --release --features perf`
-perf = []
-# Distro-provided ONNX Runtime via pkg-config instead of the prebuilt
-# download (pyke ships none for musl, so Alpine builds need this); run
-# with `cargo build --features system-onnxruntime`
-system-onnxruntime = ["dep:ort"]
-
-[package]
-name = "shotori"
-version = "0.20.1"
-edition = "2024"
-description = "Shotori — Wayland-native screenshot tool: select, annotate, pin, long-capture scrolling pages, with on-device OCR (gpui-kit UI)"
-license = "MIT"
+[workspace.package]
 homepage = "https://shotori.mengh04.top"
 repository = "https://github.com/shotori-screenshot/shotori"
-keywords = ["screenshot", "wayland", "gpui", "screencopy", "clipboard"]
-categories = ["graphics", "multimedia::images", "command-line-utilities"]
+version = "0.20.1"
+edition = "2024"
+license = "MIT"
+publish = false
 
-# Unit tests live in `src/` modules under the library target (`src/main.rs`
-# has no `#[test]`s and there are no doc-tests). Disabling the empty bin-test
-# and doctest targets avoids compiling `shotori` a second time as an `rlib`,
-# linking a duplicate ~100 MiB binary, and running `rustdoc` on zero tests.
-[lib]
-doctest = false
+[workspace.dependencies]
+actions = { path = "crates/actions" }
+annotation = { path = "crates/annotation" }
+cli = { path = "crates/cli" }
+clipboard = { path = "crates/clipboard" }
+custom_action = { path = "crates/custom_action" }
+desktop = { path = "crates/desktop" }
+editor = { path = "crates/editor" }
+fs = { path = "crates/fs" }
+i18n = { path = "crates/i18n" }
+image_codec = { path = "crates/image_codec" }
+launcher = { path = "crates/launcher" }
+linux = { path = "crates/linux" }
+model = { path = "crates/model" }
+notification = { path = "crates/notification" }
+ocr = { path = "crates/ocr" }
+ocr_service = { path = "crates/ocr_service" }
+pin = { path = "crates/pin" }
+pixels = { path = "crates/pixels" }
+platform = { path = "crates/platform" }
+qr = { path = "crates/qr" }
+region_detect = { path = "crates/region_detect" }
+save_dialog = { path = "crates/save_dialog" }
+scroll_capture = { path = "crates/scroll_capture" }
+settings = { path = "crates/settings" }
+settings_ui = { path = "crates/settings_ui" }
+stitch = { path = "crates/stitch" }
+system = { path = "crates/system" }
+theme = { path = "crates/theme" }
+tray = { path = "crates/tray" }
+ui = { path = "crates/ui" }
+wayland = { path = "crates/wayland" }
 
-[[bin]]
-name = "shotori"
-path = "src/main.rs"
-test = false
+smallvec = "1"
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1"
+chrono = "0.4"
+rust-i18n = "4"
+unicode-segmentation = "1"
+clap = { version = "4.6.8", features = ["derive"] }
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
+png = "0.18"
+cosmic-text = "0.19.0"
+ab_glyph = "0.2.32"
+anyhow = "1.0"
+async-channel = "2"
+gpui-kit = { version = "0.10", default-features = false }
+image = { version = "0.25", default-features = false }
+memmap2 = "0.9"
+niri-ipc = "26.4.0"
+rustix = "1.1"
+serde_json = "1"
+tempfile = "3"
+uuid = { version = "1", default-features = false, features = ["v5"] }
+wayland-client = "0.31"
+wayland-protocols = "0.32.13"
+wayland-protocols-wlr = "0.3"
+xkbcommon = { version = "0.8", default-features = false }
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
 
 # Pixel-heavy tests (ScrollSheet stitching, blur/mosaic/lens rasterization)
 # and pure-Rust font/blur leaf crates need LLVM loop vectorization (`opt-level = 2`),
@@ -77,127 +148,10 @@ opt-level = 2
 [profile.test.package.cosmic-text]
 opt-level = 2
 
-[dependencies]
-# default-features off: the default pulls the component library, whose
-# Root/WindowState is poison for layer-shell overlays (AGENTS.md "the
-# Root/CSD poisoning case"). We only use the base layer + assets.
-gpui-kit = { version = "0.10", default-features = false, features = ["assets", "component"] }
-anyhow = "1.0"
-png = "0.18"
-
-# System tray (Linux StatusNotifierItem over zbus, native AppKit/Win32 — one
-# crate). The gpui-kit feature makes its types interoperate with our
-# gpui-pre 0.3.x directly.
-gpui-tray = { version = "0.3.0", default-features = false, features = [
-    "gpui-kit",
-    "menu-state",
-] }
-
-# In-memory pixels → gpui display (RenderImage is built from the image
-# crate's Frames; must match gpui-pre's version, currently 0.25.10)
-image = "0.25"
-rqrr = "0.11"
-smallvec = "1"
-unicode-segmentation = "1"
-
-# Embed assets/icons at build time (the self-maintained toolbar SVGs —
-# same 8.x line gpui-kit-assets already compiles, zero extra cost)
-rust-embed = "8"
-
-# Sequence badge text: parse and rasterize a bundled font.
-ab_glyph = "0.2.32"
-
-# Use the same stroke/fill tessellator as GPUI for caps, joins and concave geometry.
-lyon_tessellation = "=1.0.23"
-
-# Multilingual text annotations use the same shaping stack as GPUI.
-cosmic-text = "0.19.0"
-
-# Human-readable timestamp for save filenames (chrono is already in the
-# gpui dep tree — zero extra compile)
-chrono = "0.4"
-# Match gpui WaylandDisplay::uuid() (v5 DNS namespace over wl_output name;
-# already in the gpui-pre-linux dep tree — zero extra compile)
-uuid = { version = "1", default-features = false, features = ["v5"] }
-
-# Native "save as" dialog: GTK-free xdg-portal on Linux
-rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
-
-# Scratch files (OCR model download staging; wayland shm)
-tempfile = "3"
-
-# window-snap backends: sway (i3 GET_TREE) and Hyprland (j/clients) speak
-# JSON over their unix sockets; parsed with serde_json Values (their
-# schemas drift across versions, tolerant field-by-field beats typed)
-serde_json = "1"
-toml = "1"
-serde = { version = "1.0.229", features = ["derive"] }
-clap = { version = "4.6.8", features = ["derive"] }
-
-# UI strings: the same i18n engine gpui-component already embeds (its
-# calendar/table/dialog texts), so one set_locale switches our strings
-# and the component library's together. Translations live in locales/.
-rust-i18n = "4"
-# Resolve `language = "auto"` to the user's system locale (already in
-# the tree via the font stack, no extra compilation)
-sys-locale = "0.3"
-
-# ── Linux (Wayland): screencopy capture, wlr-data-control clipboard,
-#    D-Bus notifications, compositor IPC for window snapping ──────────
-[target.'cfg(target_os = "linux")'.dependencies]
-async-channel = "2"
-wayland-client = "0.31"
-xkbcommon = { version = "0.8", default-features = false }
-# Bounded poll() on the wayland socket in the capture wait loop, plus
-# process-group SIGKILL for timed-out custom actions and scroll hooks.
-rustix = { version = "1.1", features = ["event", "process", "fs"] }
-wayland-protocols-wlr = "0.3"
-wayland-protocols = { version = "0.32.13", features = ["client", "unstable", "staging"] }
-memmap2 = "0.9"
-niri-ipc = "26.4.0"
-notify-rust = "4"
-# Already in the dependency tree via ashpd/oo7; reused directly for
-# KDE KWin `/Effects` blur toggle during long screenshots.
-zbus = { version = "5", default-features = false, features = ["blocking-api"] }
-
-[dependencies.rapidocr-core]
-version = "0.3"
-default-features = false
-features = ["model-download", "download-binaries"]
-
-# Feature-gated: turns on ort-sys's pkg-config probe, which runs before
-# its download fallback; pinned to the same RC as rapidocr-core's ort
-[dependencies.ort]
-version = "=2.0.0-rc.15"
-default-features = false
-features = ["pkg-config"]
-optional = true
-
-# First-run model download with progress + cancel (same reqwest version as
-# rapidocr-core's, features unify)
-[dependencies.reqwest]
-version = "0.12"
-features = ["blocking", "rustls-tls"]
-default-features = false
-
-# Post-download integrity check (expected hashes ship in the model spec)
-[dependencies.sha2]
-version = "0.11"
-
-[dev-dependencies]
-# default-features off here too: feature unification with the main
-# dependency would resurrect component otherwise
-gpui-kit = { version = "0.10", default-features = false, features = ["test-support"] }
-qrcode = { version = "0.14", default-features = false }
-
 # The symbol tables cost ~26 MiB of the 105 MiB binary and nothing ships
 # a debugger for it. `strip` runs once after linking (measured 0.1 s on
 # the 105 MiB file), so compile and link times are unchanged — unlike
 # `lto` / `codegen-units = 1`, which measured at +26% cold builds and
 # +50 s per incremental relink for a 5-9% size win.
-#
-# This reaches `cargo install` too (verified on a fresh target dir: a
-# `cargo install --locked` lands a 79 MiB binary), so crates.io users get
-# the stripped binary without passing any flag.
 [profile.release]
 strip = "symbols"

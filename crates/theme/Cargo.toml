@@ -1,0 +1,20 @@
+[package]
+name = "theme"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+i18n.workspace = true
+rust-i18n.workspace = true
+serde.workspace = true
+settings.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[features]
+test-support = []

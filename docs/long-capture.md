@@ -1,7 +1,7 @@
 # Long capture — open questions and verification notes
 
-Working notes for the manual long-screenshot engine (`model/scroll_sheet`
-+ `platform/scroll_capture` + `ui/scroll_bar`). Not user documentation:
+Working notes for the manual long-screenshot engine (`crates/stitch/src`
++ `crates/scroll_capture/src/` + `crates/scroll_capture/src/scroll_bar`). Not user documentation:
 everything here is an open design question, a tradeoff worth re-reading
 before touching the matcher, or a measurement nobody has made yet.
 **Delete an entry when it is resolved** — the reasoning that outlives the
@@ -9,7 +9,7 @@ fix belongs in a code comment next to the logic, which is where the rest
 of this subsystem's war stories already live.
 
 Current session invariants (covered by unit tests in
-`model/scroll_sheet/tests.rs` and `platform/scroll_capture/session.rs`):
+`crates/stitch/src/tests.rs` and `crates/scroll_capture/src/session.rs`):
 
 - a refused frame writes *nothing* (one position base, `stable_profile`);
 - the ten-minute limit is a true idle timeout refreshed on every accepted
@@ -86,14 +86,14 @@ candidate receives the full check so ambiguity cannot be hidden.
 ## Not verified yet
 
 - **screencopy roundtrip cost.** `MANUAL_POLL = 28 ms`
-  (`platform/scroll_capture/session.rs`) sleeps only the *remainder*, so
+  (`crates/scroll_capture/src/session.rs`) sleeps only the *remainder*, so
   the real rate is `max(capture + matching + preview, 28 ms)`. If a frame takes 40 ms+, the
   loop is capture-bound and the step sizes are bigger than the fixtures
   assume. The loop logs `frame #N → … (NNms)` — read that first.
 - **Texture churn.** One preview bitmap per accepted frame (~35/s): a new
   gpui texture per frame, the previous one evicted via `window.drop_image`.
   Never measured on a weak GPU.
-- **Horizontal sessions.** `transpose_rgba` (`platform/capture/pixels.rs`)
+- **Horizontal sessions.** `transpose_rgba` (`crates/pixels/src/lib.rs`)
   uses 32×32 tiles but still copies one frame per push. Final delivery
   transposes the canvas once. Vertical sessions transfer it directly.
   Right-column detection and lateral correction assume a vertical page.
@@ -107,7 +107,7 @@ candidate receives the full check so ambiguity cannot be hidden.
 
 ## Fixtures worth knowing
 
-`model/scroll_sheet/tests.rs` and `scene_tests.rs` (run with `--nocapture`
+`crates/stitch/src/tests.rs` and `scene_tests.rs` (run with `--nocapture`
 when tuning):
 
 - `a_smooth_flick_of_a_real_page_folds_every_frame` — eased-out flick,

@@ -1,0 +1,15 @@
+[package]
+name = "ocr_service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clipboard.workspace = true
+notification.workspace = true
+ocr.workspace = true
+settings.workspace = true
+i18n.workspace = true
+rust-i18n.workspace = true

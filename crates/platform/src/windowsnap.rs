@@ -1,0 +1,86 @@
+//! Window discovery in signed logical desktop coordinates.
+
+/// A visible toplevel in global logical coordinates, ready for
+/// hit-testing. Built by whichever backend found its compositor.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SnapRect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub app_id: String,
+    pub focused: bool,
+    /// Stacking / focus-recency tiebreaker (millisecond focus timestamp on
+    /// niri, layer + MRU focus rank on sway and Hyprland; 0 when absent).
+    pub recency: u64,
+}
+
+impl SnapRect {
+    /// Shared tail of every backend's assembly: wrap an output-global
+    /// logical rect plus metadata. Callers keep their own unit math
+    /// (sources differ: f64 JSON numbers, f32 IPC sums); this only
+    /// centralizes the field plumbing.
+    pub fn from_xywh(
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        app_id: String,
+        focused: bool,
+        recency: u64,
+    ) -> Self {
+        Self {
+            x,
+            y,
+            width: w,
+            height: h,
+            app_id,
+            focused,
+            recency,
+        }
+    }
+}
+
+/// Visible windows + focused-output hint from one compositor IPC round.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CompositorSnapshot {
+    pub rects: Vec<SnapRect>,
+    pub focused_output: Option<String>,
+}
+
+impl CompositorSnapshot {
+    /// Bounds of the focused visible window, if the compositor reported one.
+    pub fn focused_window(&self) -> Option<&SnapRect> {
+        self.rects.iter().filter(|r| r.focused).max_by(|a, b| {
+            a.recency.cmp(&b.recency).then_with(|| {
+                area(b)
+                    .partial_cmp(&area(a))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+        })
+    }
+}
+
+/// Which window (if any) contains a point. Focused wins, then the most
+/// recently focused, then the smallest area — for overlapping floating
+/// windows the innermost rect is almost always the intended target.
+pub fn hit_test(rects: &[SnapRect], (px, py): (f32, f32)) -> Option<usize> {
+    rects
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| px >= r.x && px <= r.x + r.width && py >= r.y && py <= r.y + r.height)
+        .max_by(|(_, a), (_, b)| {
+            (a.focused, a.recency)
+                .cmp(&(b.focused, b.recency))
+                .then_with(|| {
+                    area(b)
+                        .partial_cmp(&area(a))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+        })
+        .map(|(i, _)| i)
+}
+
+fn area(r: &SnapRect) -> f32 {
+    r.width * r.height
+}

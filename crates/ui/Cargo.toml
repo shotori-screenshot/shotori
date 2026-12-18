@@ -1,0 +1,30 @@
+[package]
+name = "ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+actions.workspace = true
+annotation.workspace = true
+anyhow.workspace = true
+cosmic-text.workspace = true
+gpui-kit = { workspace = true, features = ["assets", "component"] }
+i18n.workspace = true
+image.workspace = true
+model.workspace = true
+rust-embed = "8"
+rust-i18n.workspace = true
+theme.workspace = true
+unicode-segmentation.workspace = true
+
+[dev-dependencies]
+annotation = { workspace = true, features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }
+model = { workspace = true, features = ["test-support"] }
+platform = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+
+[features]
+test-support = []

@@ -1,5 +1,5 @@
 # Shotori UI strings. Embedded at compile time by rust-i18n (the same
-# engine gpui-component uses); `fallback = "en"` in src/i18n.rs makes a
+# engine gpui-component uses); `fallback = "en"` in crates/i18n/src/lib.rs makes a
 # missing translation degrade to English. Keys are grouped by module.
 _version: 2
 osd:
@@ -67,7 +67,7 @@ settings:
       en: "annotation palette swatch stroke arrow highlighter mosaic blur eraser text wrap bold outline number badge spotlight magnifier pencil radius fill"
       zh-CN: "标注 调色板 色块 线条 箭头 荧光笔 马赛克 模糊 橡皮擦 文字 换行 粗体 描边 序号 徽章 空心 聚光灯 铅笔 圆角 填充"
     export:
-      en: "save export folder directory path auto direct dialog filename template format png jpeg jpg webp quality compression clipboard backup x11 xwayland uri incr"
+      en: "save export folder directory path auto direct dialog filename template format png jpeg jpg webp quality compression clipboard backup file uri"
       zh-CN: "保存 导出 目录 文件夹 路径 直存 弹窗 文件名 模板 格式 质量 压缩 剪贴板 备份 兼容"
     desktop:
       en: "notification notify toast test thumbnail timeout pin zoom opacity double click border shadow edge snap qr"
@@ -82,7 +82,7 @@ settings:
       en: "ocr model text upright join lines cache download ppocrv6 ppocrv5"
       zh-CN: "文字 识别 模型 方向 合并 换行 缓存 下载"
     advanced:
-      en: "advanced config files toml reload cache diagnostics wayland factory reset"
+      en: "advanced config files toml reload cache diagnostics session factory reset"
       zh-CN: "高级 配置 文件 重载 缓存 诊断 恢复出厂"
   preferences:
     appearance:
@@ -181,8 +181,8 @@ settings:
         en: Couldn't open the config file
         zh-CN: 无法打开配置文件
       body:
-        en: "xdg-open: %{error}"
-        zh-CN: "xdg-open：%{error}"
+        en: "%{error}"
+        zh-CN: "%{error}"
     language:
       english:
         en: English
@@ -237,8 +237,8 @@ settings:
       en: About
       zh-CN: 关于
     tagline:
-      en: Wayland screenshots, annotations, pins, scrolling capture, QR codes and local OCR
-      zh-CN: Wayland 原生截图、标注、悬浮贴图、长截图、二维码扫描与本地文字识别
+      en: Screenshots, annotations, pins, scrolling capture, QR codes and local OCR
+      zh-CN: 截图、标注、悬浮贴图、长截图、二维码扫描与本地文字识别
     website:
       en: Website
       zh-CN: 官方网站
@@ -264,8 +264,8 @@ settings:
       en: Architecture & credits
       zh-CN: 架构与致谢
     tech_ui:
-      en: GPU-accelerated Wayland UI hand-drawn with gpui-kit
-      zh-CN: 基于 gpui-kit 手绘的 Wayland 原生 GPU 加速界面
+      en: GPU-accelerated UI hand-drawn with gpui-kit
+      zh-CN: 基于 gpui-kit 手绘的 GPU 加速界面
     tech_ocr:
       en: 100% offline text & QR recognition via RapidOCR (PP-OCR) and rqrr
       zh-CN: 基于 RapidOCR（PP-OCR）与 rqrr 的纯本地文字与二维码识别
@@ -274,8 +274,8 @@ settings:
       zh-CN: "内置社区配色：Catppuccin · Dracula · Gruvbox · Nord · Rosé Pine · Tokyo Night · Solarized · GitHub"
   advanced:
     blurb:
-      en: Configuration files, local caches, Wayland session diagnostics and factory reset
-      zh-CN: 配置文件读写、本地缓存清理、Wayland 会话诊断与恢复出厂设置
+      en: Configuration files, local caches, desktop session diagnostics and factory reset
+      zh-CN: 配置文件读写、本地缓存清理、桌面会话诊断与恢复出厂设置
     reload:
       en: Reload from disk
       zh-CN: 从磁盘重新加载
@@ -329,9 +329,9 @@ settings:
       copied:
         en: Copied ✓
         zh-CN: 已复制 ✓
-      wayland:
-        en: Wayland display
-        zh-CN: Wayland 显示套接字
+      display:
+        en: "%{protocol} display"
+        zh-CN: "%{protocol} 显示套接字"
       desktop:
         en: Desktop session
         zh-CN: 当前桌面会话
@@ -1185,10 +1185,10 @@ settings:
     clipboard_file_uri:
       title:
         en: Include file URI when copying images
-        zh-CN: 复制图片时附加文件 URI（兼容旧版 X11 应用）
+        zh-CN: 复制图片时附加文件 URI（兼容旧版应用）
       body:
-        en: Save copied images to a private temp file and offer text/uri-list so X11/Xwayland apps without INCR support can paste large screenshots
-        zh-CN: 将复制的截图写入私有临时文件并提供 text/uri-list，使不支持 INCR 增量传输的 X11/Xwayland 应用也能粘贴大图
+        en: Save copied images to a private temp file and offer text/uri-list so older apps can paste large screenshots
+        zh-CN: 将复制的截图写入私有临时文件并提供 text/uri-list，方便旧版应用粘贴大图
     filename_template:
       title:
         en: Filename template
@@ -1361,8 +1361,8 @@ settings:
         en: SVG vector image
         zh-CN: SVG 矢量图标
       command:
-        en: Shell command (/bin/sh -c)
-        zh-CN: Shell 命令 (/bin/sh -c)
+        en: Shell command
+        zh-CN: Shell 命令
       command_hint:
         en: "Receives SHOTORI_IMAGE_PATH (file input), SHOTORI_TEXT_PATH (OCR input), SHOTORI_WIDTH, SHOTORI_HEIGHT, SHOTORI_X/Y/W/H, SHOTORI_OUTPUT, SHOTORI_FORMAT, and SHOTORI_ANNOTATED."
         zh-CN: "运行时自动注入环境变量：SHOTORI_IMAGE_PATH（文件输入）、SHOTORI_TEXT_PATH（OCR 输入）、SHOTORI_WIDTH/HEIGHT、SHOTORI_X/Y/W/H、SHOTORI_OUTPUT、SHOTORI_FORMAT、SHOTORI_ANNOTATED。"

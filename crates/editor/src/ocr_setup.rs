@@ -1,0 +1,555 @@
+//! # First-run OCR setup UI: confirm dialog → progress bar → cancel/retry
+//!
+//! Shown inside the overlay when Ctrl+O is pressed and no models are cached.
+//! The download itself lives in [`ocr_service::spawn_download`]; this module
+//! only owns UI state and rendering. The overlay polls the shared progress
+//! at ~80ms and transitions on completion.
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use ui::labels::Label;
+
+use gpui_kit::base::Button;
+use gpui_kit::*;
+
+use ocr_service::DownloadProgress;
+use ui::theme;
+
+gpui_kit::actions!([
+    OcrSetupConfirm,
+    OcrSetupCancel,
+    OcrSetupNext,
+    OcrSetupPrevious
+]);
+
+pub fn init(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("right", OcrSetupNext, Some("ShotoriOcrSetup")),
+        KeyBinding::new("l", OcrSetupNext, Some("ShotoriOcrSetup")),
+        KeyBinding::new("left", OcrSetupPrevious, Some("ShotoriOcrSetup")),
+        KeyBinding::new("h", OcrSetupPrevious, Some("ShotoriOcrSetup")),
+        KeyBinding::new("escape", OcrSetupCancel, Some("ShotoriOcrSetup")),
+    ]);
+}
+
+/// Retained button identities survive progress renders and stage changes.
+pub(crate) struct SetupFocus {
+    confirm: FocusHandle,
+    cancel: FocusHandle,
+}
+
+impl SetupFocus {
+    pub fn new(cx: &mut App) -> Self {
+        Self {
+            confirm: cx.focus_handle(),
+            cancel: cx.focus_handle(),
+        }
+    }
+
+    pub fn focus_confirm(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.confirm, cx);
+    }
+
+    pub fn focus_cancel(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.cancel, cx);
+    }
+}
+
+/// Cropped pixels frozen at Ctrl+O time. The selection may change while the
+/// dialog is open; the frozen screen cannot — so we keep the exact crop the
+/// user OCR'd and run it once the download finishes.
+pub(crate) struct Snapshot {
+    pub w: u32,
+    pub h: u32,
+    pub rgba: Vec<u8>,
+}
+
+pub(crate) enum Stage {
+    /// Awaiting the user's decision
+    Confirm,
+    /// Downloading; the overlay polls `progress`
+    Downloading,
+    /// Download or post-download OCR failed; message shown
+    Failed(String),
+}
+
+pub(crate) struct OcrSetup {
+    pub stage: Stage,
+    pub snapshot: Snapshot,
+    pub progress: Arc<DownloadProgress>,
+}
+
+impl OcrSetup {
+    pub fn new(snapshot: Snapshot) -> Self {
+        Self {
+            stage: Stage::Confirm,
+            snapshot,
+            progress: Arc::new(ocr_service::download_progress()),
+        }
+    }
+
+    /// Only the active download may update this dialog or consume its snapshot.
+    pub fn owns_download(&self, progress: &Arc<DownloadProgress>) -> bool {
+        Arc::ptr_eq(&self.progress, progress)
+            && !progress.cancel.load(Ordering::Relaxed)
+            && matches!(self.stage, Stage::Downloading)
+    }
+}
+
+/// The setup card: dim backdrop + centered card, rendered above everything
+/// else in the overlay. Clicks inside are swallowed (no new selections).
+pub(crate) fn setup_card(setup: &OcrSetup, focus: &SetupFocus) -> impl IntoElement {
+    div()
+        .id("shotori-ocr-setup")
+        .key_context("ShotoriOcrSetup")
+        .tab_group()
+        // Native Button also activates on Space; this dialog uses Enter only.
+        .capture_key_down(|event, window, cx| {
+            if event.keystroke.key == "space" {
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+        })
+        .capture_key_up(|event, window, cx| {
+            if event.keystroke.key == "space" {
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+        })
+        // The overlay removes its toolbar while this modal is open, so these
+        // are the window's only tab stops. GPUI cycles in both directions.
+        .on_action(|_: &OcrSetupNext, window, cx| {
+            window.focus_next(cx);
+            cx.stop_propagation();
+        })
+        .on_action(|_: &OcrSetupPrevious, window, cx| {
+            window.focus_prev(cx);
+            cx.stop_propagation();
+        })
+        .absolute()
+        .size_full()
+        .left_0()
+        .top_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(rgba(theme::c().dim()))
+        // Any button on the backdrop (or on the card) must not reach the
+        // overlay underneath: middle-click/right-click would start a new
+        // selection through the modal.
+        .on_mouse_down(MouseButton::Left, swallow)
+        .on_mouse_down(MouseButton::Middle, swallow)
+        .on_mouse_down(MouseButton::Right, swallow)
+        .child(card_body(setup, focus))
+}
+
+/// Shared stop_propagation handler for the modal's button swallowing.
+fn swallow(_: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App) {
+    cx.stop_propagation();
+}
+
+fn card_body(setup: &OcrSetup, focus: &SetupFocus) -> impl IntoElement {
+    const CARD_W: f32 = 460.;
+
+    let (title, body, buttons): (String, Vec<AnyElement>, Vec<AnyElement>) = match &setup.stage {
+        Stage::Confirm => (
+            i18n::t!("ocr.setup.title").to_string(),
+            // Two lines on purpose: the question and the cache path are
+            // separate statements, and text_line flattens \n — one run-on
+            // paragraph here read badly with long cache paths.
+            vec![
+                text_line(&i18n::t!(
+                    "ocr.setup.confirm",
+                    model = model::settings::current().ocr_model().label()
+                )),
+                text_line(&i18n::t!(
+                    "ocr.setup.stored_at",
+                    dir = ocr_service::model_dir_display()
+                )),
+            ],
+            // Alert sheet button order: Cancel on the left, Primary action on the right
+            vec![
+                action_button(
+                    false,
+                    "ocr-setup-no",
+                    i18n::t!("ocr.setup.cancel").as_ref(),
+                    OcrSetupCancel,
+                    &focus.cancel,
+                ),
+                action_button(
+                    true,
+                    "ocr-setup-go",
+                    i18n::t!("ocr.setup.download").as_ref(),
+                    OcrSetupConfirm,
+                    &focus.confirm,
+                ),
+            ],
+        ),
+        Stage::Downloading => {
+            let p = &setup.progress;
+            let bytes = p.bytes.load(Ordering::Relaxed);
+            let total = p.total.load(Ordering::Relaxed);
+            let idx = p.file_idx.load(Ordering::Relaxed);
+            let file = ocr_service::asset_name(idx);
+            let pct = if total > 0 {
+                (bytes as f32 / total as f32).clamp(0., 1.)
+            } else {
+                0.
+            };
+            let mb = |v: u64| format!("{:.1} MB", v as f64 / 1e6);
+            // Set-wide line: with only the per-file bar, file 1 of a
+            // 5-file set looks stalled for hundreds of MB.
+            let done = p.done_bytes.load(Ordering::Relaxed);
+            let overall = format!(
+                "{} · {} + {}",
+                i18n::t!("ocr.setup.overall", idx = idx, count = p.file_count),
+                mb(done),
+                mb(bytes)
+            );
+            (
+                i18n::t!("ocr.setup.downloading").to_string(),
+                vec![
+                    text_line(&overall),
+                    text_line(&format!("{file} ({idx}/{})", p.file_count)),
+                    progress_bar(pct, CARD_W - 64.),
+                    text_line(&if total > 0 {
+                        format!("{} / {}", mb(bytes), mb(total))
+                    } else {
+                        mb(bytes)
+                    }),
+                ],
+                vec![action_button(
+                    false,
+                    "ocr-setup-abort",
+                    i18n::t!("ocr.setup.cancel").as_ref(),
+                    OcrSetupCancel,
+                    &focus.cancel,
+                )],
+            )
+        }
+        Stage::Failed(msg) => (
+            i18n::t!("ocr.setup.failed").to_string(),
+            vec![text_line(&truncate(msg, 320))],
+            vec![
+                action_button(
+                    false,
+                    "ocr-setup-close",
+                    i18n::t!("ocr.setup.close").as_ref(),
+                    OcrSetupCancel,
+                    &focus.cancel,
+                ),
+                action_button(
+                    true,
+                    "ocr-setup-retry",
+                    i18n::t!("ocr.setup.retry").as_ref(),
+                    OcrSetupConfirm,
+                    &focus.confirm,
+                ),
+            ],
+        ),
+    };
+
+    let t = theme::c();
+    let card = div()
+        .w(px(CARD_W))
+        .flex()
+        .flex_col()
+        .gap_2()
+        .on_mouse_down(MouseButton::Left, swallow)
+        .on_mouse_down(MouseButton::Middle, swallow)
+        .on_mouse_down(MouseButton::Right, swallow)
+        .rounded(px(18.))
+        .bg(rgba(t.capsule_sheet_surface()))
+        .border_1()
+        .border_color(rgba(t.capsule_border()))
+        .shadow(theme::capsule_floating_shadow())
+        .p_5();
+    let title_el = div()
+        .text_size(px(15.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgba(t.toolbar_text))
+        .child(title);
+    card.child(title_el)
+        .children(body)
+        .child(div().flex().justify_end().gap_2().pt_2().children(buttons))
+}
+
+fn text_line(s: &str) -> AnyElement {
+    div()
+        .text_size(px(13.))
+        .text_color(rgba(theme::c().hint_text))
+        .line_height(px(19.))
+        .child(s.replace('\n', " "))
+        .into_any_element()
+}
+
+fn progress_bar(pct: f32, w: f32) -> AnyElement {
+    let h = 6.;
+    let r = h * 0.5;
+    div()
+        .w(px(w))
+        .h(px(h))
+        .rounded(px(r))
+        .bg(rgba(theme::alpha(theme::c().toolbar_border, 0x88)))
+        .overflow_hidden()
+        .child(
+            div()
+                .h_full()
+                .w(px(w * pct))
+                .rounded(px(r))
+                .bg(rgba(theme::c().accent)),
+        )
+        .into_any_element()
+}
+
+fn action_button<A: Action + Clone + 'static>(
+    primary: bool,
+    id: &'static str,
+    label: &str,
+    action: A,
+    focus: &FocusHandle,
+) -> AnyElement {
+    let t = theme::c();
+    let base = Button::new(id)
+        .track_focus(focus)
+        .accessibility_label(label)
+        .text_size(px(13.))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
+        .on_click(move |_, window, cx| {
+            window.dispatch_action(Box::new(action.clone()), cx);
+        });
+    let styled = if primary {
+        base.px_4()
+            .py(px(5.))
+            .rounded(px(8.))
+            .font_weight(FontWeight::MEDIUM)
+            .bg(rgba(t.accent))
+            .text_color(rgba(t.capsule_on_accent()))
+            .border_1()
+            .border_color(rgba(t.accent))
+            .hover(move |s| s.opacity(0.92))
+            .focus_visible(move |s| s.border_color(rgba(t.toolbar_text)))
+    } else {
+        base.px_4()
+            .py(px(5.))
+            .rounded(px(8.))
+            .bg(rgba(t.capsule_hover()))
+            .text_color(rgba(t.toolbar_text))
+            .border_1()
+            .border_color(rgba(t.capsule_border()))
+            .hover(move |s| s.bg(rgba(t.toolbar_hover)))
+            .focus_visible(move |s| s.border_color(rgba(t.accent)))
+    };
+    styled.child(label.to_string()).into_any_element()
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        let cut: String = s.chars().take(max).collect();
+        format!("{cut}…")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OcrSetup, Snapshot, Stage};
+    use ocr_service::DownloadProgress;
+    use std::sync::{Arc, atomic::Ordering};
+
+    fn setup() -> OcrSetup {
+        OcrSetup::new(Snapshot {
+            w: 1,
+            h: 1,
+            rgba: vec![0; 4],
+        })
+    }
+
+    #[test]
+    fn cancelled_download_cannot_update_reopened_dialog() {
+        let mut old_setup = setup();
+        old_setup.stage = Stage::Downloading;
+        let old = old_setup.progress.clone();
+        assert!(old_setup.owns_download(&old));
+        old.cancel.store(true, Ordering::Relaxed);
+        assert!(!old_setup.owns_download(&old));
+
+        let mut reopened = setup();
+        assert!(!reopened.owns_download(&old));
+        reopened.stage = Stage::Downloading;
+        assert!(!reopened.owns_download(&old));
+        assert!(reopened.owns_download(&reopened.progress));
+    }
+
+    #[test]
+    fn retry_rejects_previous_attempt_even_without_cancellation() {
+        let mut setup = setup();
+        setup.stage = Stage::Downloading;
+        let old = setup.progress.clone();
+        setup.stage = Stage::Failed("network error".into());
+        assert!(!setup.owns_download(&old));
+        setup.progress = Arc::new(DownloadProgress::default());
+        setup.stage = Stage::Downloading;
+        assert!(!setup.owns_download(&old));
+        assert!(setup.owns_download(&setup.progress));
+    }
+}
+
+#[cfg(test)]
+mod keyboard_tests {
+    use super::{
+        OcrSetup, OcrSetupCancel, OcrSetupConfirm, SetupFocus, Snapshot, Stage, init, setup_card,
+    };
+    use gpui_kit::{
+        App, Context, Entity, FocusHandle, IntoElement, KeyBinding, Render, TestAppContext,
+        VisualTestContext, Window,
+    };
+    use gpui_kit::{InteractiveElement, ParentElement, Styled, div};
+
+    gpui_kit::actions!([CopyBehindDialog]);
+
+    struct Harness {
+        setup: OcrSetup,
+        focus: SetupFocus,
+        root_focus: FocusHandle,
+        closed: bool,
+        confirmations: usize,
+        cancellations: usize,
+        copies: usize,
+    }
+
+    impl Render for Harness {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("keyboard-harness")
+                .size_full()
+                .key_context(if self.closed {
+                    "ShotoriOverlay"
+                } else {
+                    "ShotoriOcrSetup"
+                })
+                .track_focus(&self.root_focus)
+                .on_action(cx.listener(|this, _: &OcrSetupConfirm, window, cx| {
+                    this.confirmations += 1;
+                    this.setup.stage = Stage::Downloading;
+                    this.focus.focus_cancel(window, cx);
+                    cx.notify();
+                }))
+                .on_action(cx.listener(|this, _: &OcrSetupCancel, window, cx| {
+                    this.cancellations += 1;
+                    this.closed = true;
+                    window.focus(&this.root_focus, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }))
+                .on_action(cx.listener(|this, _: &CopyBehindDialog, _, _| {
+                    this.copies += 1;
+                }))
+                .children((!self.closed).then(|| setup_card(&self.setup, &self.focus)))
+        }
+    }
+
+    fn harness(cx: &mut TestAppContext, stage: Stage) -> (Entity<Harness>, &mut VisualTestContext) {
+        cx.update(|cx: &mut App| {
+            gpui_kit::base::init(cx);
+            init(cx);
+            cx.bind_keys([
+                KeyBinding::new("enter", CopyBehindDialog, Some("ShotoriOverlay")),
+                KeyBinding::new("ctrl-c", CopyBehindDialog, Some("ShotoriOverlay")),
+                KeyBinding::new("ctrl-s", CopyBehindDialog, Some("ShotoriOverlay")),
+            ]);
+        });
+        let (entity, cx) = cx.add_window_view(move |window, cx| {
+            let focus = SetupFocus::new(cx);
+            if matches!(stage, Stage::Downloading) {
+                focus.focus_cancel(window, cx);
+            } else {
+                focus.focus_confirm(window, cx);
+            }
+            let mut setup = OcrSetup::new(Snapshot {
+                w: 1,
+                h: 1,
+                rgba: vec![0; 4],
+            });
+            setup.stage = stage;
+            Harness {
+                setup,
+                focus,
+                root_focus: cx.focus_handle(),
+                closed: false,
+                confirmations: 0,
+                cancellations: 0,
+                copies: 0,
+            }
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        (entity, cx)
+    }
+
+    // GPUI's simulate_keystrokes emits key-down only. Native Button clicks
+    // require a complete press/release pair.
+    fn press(cx: &mut VisualTestContext, keys: &str) {
+        for key in keys.split_whitespace() {
+            cx.simulate_keystrokes(key);
+            cx.simulate_event(gpui_kit::KeyUpEvent {
+                keystroke: actions::parse_keystroke(key).unwrap(),
+            });
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn dialog_keys_cycle_confirm_ignore_space_and_shield_overlay(cx: &mut TestAppContext) {
+        let (view, cx) = harness(cx, Stage::Confirm);
+        press(cx, "space right space left h l");
+        cx.update(|window, cx| {
+            let view = view.read(cx);
+            assert_eq!(view.confirmations, 0);
+            assert_eq!(view.cancellations, 0);
+            assert!(!view.closed);
+            assert!(view.focus.confirm.is_focused(window));
+        });
+        press(cx, "ctrl-c ctrl-s enter space");
+        cx.update(|window, cx| {
+            let view = view.read(cx);
+            assert_eq!(view.confirmations, 1);
+            assert_eq!(view.copies, 0);
+            assert!(view.focus.cancel.is_focused(window));
+        });
+        press(cx, "enter");
+        cx.update(|window, cx| {
+            let view = view.read(cx);
+            assert_eq!(view.cancellations, 1);
+            assert!(view.closed);
+            assert!(view.root_focus.is_focused(window));
+            assert_eq!(view.copies, 0);
+        });
+        press(cx, "enter");
+        cx.update(|_, cx| assert_eq!(view.read(cx).copies, 1));
+    }
+
+    #[gpui_kit::test]
+    fn failed_retry_and_escape_cancel_restore_focus(cx: &mut TestAppContext) {
+        let (view, cx) = harness(cx, Stage::Failed("test network error".into()));
+        press(cx, "enter");
+        cx.update(|window, cx| {
+            let view = view.read(cx);
+            assert_eq!(view.confirmations, 1);
+            assert!(view.focus.cancel.is_focused(window));
+        });
+        press(cx, "escape");
+        cx.update(|window, cx| {
+            let view = view.read(cx);
+            assert!(view.closed);
+            assert_eq!(view.cancellations, 1);
+            assert!(view.root_focus.is_focused(window));
+        });
+    }
+}

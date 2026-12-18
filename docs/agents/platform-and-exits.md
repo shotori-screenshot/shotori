@@ -1,10 +1,61 @@
 # Platform Capture, Window Snapping & Desktop Exits
 
-Read before modifying `src/platform/`, `src/clipboard.rs`,
-`src/save_dialog.rs`, `src/ocr.rs`, `src/qr.rs`, `src/notify.rs`, or
-`src/tray.rs`.
+Read before modifying `crates/platform/`, `crates/wayland/`, `crates/desktop/src/`, `crates/clipboard/src/lib.rs`,
+`crates/save_dialog/src/lib.rs`, `crates/ocr/src/lib.rs`, `crates/qr/src/lib.rs`, `crates/notification/src/lib.rs`, or
+`crates/tray/src/lib.rs`.
 
-## 1. Screen Capture & Pixel Normalization (`src/platform/capture/`)
+## 1. Screen Capture & Pixel Normalization (`crates/wayland/src/capture/`)
+
+### Desktop backend contract
+
+The driver implements `Platform` from `crates/platform/src/driver.rs`.
+The reference binding is `crates/wayland/src/driver.rs`. Native paths
+below are relative to `crates/wayland/src/` unless qualified.
+
+- `SurfaceBackend::configure` receives the role and mutable GPUI options.
+  Keep the display ID, focus policy and logical bounds coherent. Return
+  setup errors before opening the window. Validate empty input regions
+  during pin and scroll startup so failed handoffs keep the editor alive.
+  `restrict_input` uses window-local logical rectangles. Empty means
+  click-through. The driver also owns pin occlusion during file picking,
+  custom window controls and teardown delay.
+- `PinBackend` defaults to local scenes. `Platform::snapshot` defaults to
+  unsupported discovery. `SurfaceBackend::preview` defaults to direct
+  editor startup. None of these requires a protocol stub.
+- `platform::mock::MockPlatform` is available with `test-support`. The
+  mock source disconnects after the first sample. The real scroll worker
+  must preserve the partial image when this happens.
+
+- `capture::DesktopBackend::outputs` reports lightweight `OutputInfo`.
+  `freeze` returns its own layout and pixels in one operation. Never
+  require a preliminary probe or join snapshots by list index. The
+  Wayland implementation in `capture/driver.rs` preserves the dedicated
+  connection and concurrent frame requests.
+- A frame name is a unique, nonempty key within a freeze. Use the same
+  name for discovery and capture of a connected display. `display_uuid`
+  maps it into GPUI's identity space or returns `None` when unknown.
+  Wayland hashes the connector name with UUID v5 DNS. Fallback names
+  for unnamed outputs carry `OutputIdentity::SessionOnly`. They can label
+  a one-shot frame but cannot match an independent display connection.
+  Never place an interactive surface without a matched display. Verify
+  the ID again before opening a pin board or scroll frame.
+- Use signed global logical origins, positive logical sizes in displayed
+  orientation, and physical dimensions after applying rotation/reflection.
+  Supply tightly packed top-down RGBA8, with no native stride or pending
+  transform. `transform` records the orientation already applied. Supply
+  the true logical size for fractional DPI. `scale` is a positive finite
+  fallback. Crop ratios come from physical and logical dimensions.
+- Call `capture_with` to validate the batch before constructing a session.
+  A backend may omit failed outputs. An empty batch, ambiguous identity,
+  malformed geometry or invalid byte count fails the call. Use
+  `DisplayGeometry` for pin placement without full-screen buffers.
+- Return `BackendError::PermissionDenied` for an explicit denial and
+  `BackendError::Unsupported` for an unavailable operation. Callers can
+  use `anyhow::Error::downcast_ref` or print the error chain. Preserve
+  other native errors. A failed screencopy event alone cannot establish
+  denial. Discovery can work without the screencopy protocol.
+
+### Wayland implementation
 
 - **Wayland protocol state machine (`capture/wayland.rs`)**:
   - Uses `zwlr_screencopy_manager_v1` + `wl_shm` + `zxdg_output_v1`.
@@ -13,7 +64,7 @@ Read before modifying `src/platform/`, `src/clipboard.rs`,
     `buffer_done`. Never issue `copy` before `buffer_done` on v3+, and
     guard with `copied: bool` so duplicate buffer batches never copy
     twice.
-  - Dedicated capture and clipboard queues share `platform/wayland_wait.rs`.
+  - Dedicated capture and clipboard queues share `crates/wayland/src/wayland_wait.rs`.
     Each setup sync has a 3 s deadline. Flush requests again after
     dispatch because a buffer event can enqueue the copy that unblocks
     the compositor. A 10 s one-shot deadline drops unfinished frames
@@ -28,7 +79,7 @@ Read before modifying `src/platform/`, `src/clipboard.rs`,
     true logical position and logical size (with fractional scale and
     transform applied); `wl_output` only reports integer `ceil` scale and
     unrotated mode size.
-- **Format swizzling & rotation (`capture/pixels.rs`)**:
+- **Format swizzling & rotation (`capture/shm.rs` and `crates/pixels/src/lib.rs`)**:
   - Shotori targets little-endian Linux. The crate rejects other targets
     explicitly because of Wayland dependencies and native pixel swizzles.
   - Asymmetric matrix tests cover all eight output orientations. A headless
@@ -42,8 +93,8 @@ Read before modifying `src/platform/`, `src/clipboard.rs`,
     and `Rgb888` as `B, G, R` (and `wl_shm::Format` uses ordinals `0`/`1`
     for `Argb8888`/`Xrgb8888` and DRM fourccs for everything else).
   - **Fail soft on unsupported formats / bad strides**: `shm_bytes_per_pixel`
-    is the single allow-list shared by `capture/pixels.rs`,
-    `capture/wayland.rs`, and `scroll_capture/wayland.rs` — supporting
+    is the single allow-list shared by `capture/shm.rs`,
+    `capture/wayland.rs`, and `crates/wayland/src/scroll.rs` — supporting
     32-bit (`Xrgb8888`, `Argb8888`, `Xbgr8888`, `Abgr8888`) and 24-bit
     (`Bgr888`, `Rgb888`). Unsupported 10-bit/HDR shm formats (e.g. KWin
     HDR) or malformed compositor strides are skipped during v3 buffer
@@ -51,7 +102,7 @@ Read before modifying `src/platform/`, `src/clipboard.rs`,
     skip the frame/output cleanly instead of scrambling channels or
     panicking inside the Wayland event loop.
 
-## 2. Display Matching (`src/platform/display.rs`)
+## 2. Display Matching (`crates/desktop/src/display.rs`)
 
 - GPUI's Wayland connection and Shotori's capture connection do not share
   `wl_output` object IDs; both bind `wl_output` up to v4 and receive the
@@ -66,10 +117,13 @@ Read before modifying `src/platform/`, `src/clipboard.rs`,
   rounds, then 50 ms up to ~1 s) because `cx.displays()` is empty before
   the first event-loop turn.
 
-## 3. Compositor Window Snapping (`src/platform/windowsnap/`)
+## 3. Compositor Window Snapping (`crates/wayland/src/windowsnap/`)
 
 Wayland exposes no cross-client window tree protocol, so Shotori queries
-per-compositor IPC sockets (`first env var hit wins`):
+per-compositor IPC sockets. `windowsnap/linux.rs` tries advertised providers
+in order until the first successful reply, including an empty desktop.
+Use `SnapshotQuery::start_with` for a new worker-safe provider. Preserve
+typed failures in `finish_result` and manual selection fallback in `finish`.
 
 | Compositor | Env Trigger | Mechanism & Schema Rules |
 | --- | --- | --- |
@@ -82,26 +136,42 @@ All backends return `SnapRect` in **desktop-global logical coordinates**.
 The overlay starts `SnapshotQuery` alongside screencopy. Its one-second
 startup budget starts at dispatch, including time spent freezing outputs.
 
-### Compositor Transparency & Blur Guard (`src/platform/effects.rs`)
+### Repeated region sampling
+
+- Implement `ScrollBackend::open_region`. Open and
+  release the source on the scroll worker. Keep native protocol objects
+  and any temporary effects guard alive together.
+- Snapshot the logical request before copying. Return its exact geometry
+  and displayed RGBA bytes together via `platform::scroll::RegionFrame::new`.
+  Never query the UI's current rectangle to interpret a completed copy.
+- `session::run` owns the initial scale and sheet limits. Keep manual
+  input pass-through in the window integration. See the
+  [worked example](../rfc/src/scroll.md).
+
+### Compositor Transparency & Blur Guard (`crates/wayland/src/effects.rs`)
 
 - Shared by both regular screen capture (`[capture] disable_transparency = true`, scoped to `AllOutputs`) and scroll capture (`[scroll] transparency_mode` = `auto` | `custom` | `off`, default `auto`, scoped to `ScrollRegion`).
 - Held as an RAII `EffectsGuard`:
   - For regular screen capture (`capture_all_outputs_with_effects`), dropped immediately once `capture_all_outputs()` returns (before overlays open, pins stay alive, or long capture starts — preventing niri double-toggles or leaked opaque state).
-  - For scroll capture (`platform::scroll_capture::wayland::run`), kept alive until the scroll session ends (Copy, Save, Pin, Cancel, idle timeout, or failure — before a pinned result keeps the process alive or a portal dialog opens).
+  - For scroll capture (`wayland::scroll::open`), kept alive until the scroll session ends (Copy, Save, Pin, Cancel, idle timeout, or failure — before a pinned result keeps the process alive or a portal dialog opens).
 - When `capture.disable_transparency = true`, `Settings::capture_effects_config()` reuses `[scroll]`'s `enter_command` / `exit_command` when `scroll.transparency_mode = "custom"`, and otherwise uses built-in `auto` detection.
 - Built-in `auto` mode only touches compositors whose prior state can be restored cleanly: **Hyprland** (`j/getoption` + `keyword` over the shared `windowsnap::hyprland::ipc_request` socket), **niri** (`ToggleWindowRuleOpacity` on visible active-workspace windows — intersecting the selection for scroll capture or across all outputs for full-screen capture — toggled back symmetrically), and **KDE KWin** (session D-Bus `org.kde.KWin /Effects` `isEffectLoaded`/`unloadEffect`/`loadEffect("blur")`).
 - `custom` mode runs user hooks via `/bin/sh -c` with a 3 s timeout; scroll-capture hooks also receive `SHOTORI_SCROLL_OUTPUT` / `SHOTORI_SCROLL_{X,Y,W,H}` env vars.
 
 ## 4. Selection Exits & Resident Helpers
 
-### Clipboard (`src/clipboard.rs`)
+### Clipboard (`crates/clipboard/src/lib.rs`)
 
+- Select a `ClipboardBackend` independently from screenshot capture.
+  Implement only supported operations. Never retain borrowed image data
+  beyond the call. Dispatch optional child entry points via `clipboard::run_helper`. Keep Linux child and protocol code in `crates/wayland/src/clipboard.rs`.
 - Wayland requires a live `zwlr_data_control_source_v1` owner to serve
   paste requests. `copy_image` (`image/png`) and `copy_text`
   (`text/plain;charset=utf-8`) spawn `shotori --clipboard-daemon <mime> [--file-uri]`
   via `Command::new(current_exe())` (never `fork()` inside a
   multithreaded GPUI/Vulkan process) and pipe bytes over `stdin`.
-  The daemon acknowledges on stdout after the selection roundtrip.
+  The daemon writes status 1 to stdout after the selection roundtrip.
+  Status 2 reports unavailable data control. EOF and unknown bytes fail.
   Clipboard and notification children use `crate::reap_child` so resident
   pin windows can collect them without blocking the UI.
 - When `[export] clipboard_file_uri = true` (opt-in, default `false`),
@@ -123,33 +193,36 @@ startup budget starts at dispatch, including time spent freezing outputs.
 - Error reporting distinguishes missing `WAYLAND_DISPLAY` from a
   compositor lacking `zwlr_data_control_manager_v1`.
 
-### Save Flow (`src/save_dialog.rs` & `src/model/export.rs`)
+### Save Flow (`crates/save_dialog/src/lib.rs` & `crates/model/src/export.rs`)
 
 - **Portal dialog path** (`auto_save = false`):
   1. Overlay crops RGBA8 pixels into `save_dialog::stash` (`PENDING`).
-  2. `close_overlays(window, cx)` removes the active window via
+  2. `desktop::lifecycle::close_overlays(window, cx)` removes the active window via
      `window.remove_window()` (because `handle.update()` on the active
      window is a GPUI no-op) and removes sibling overlays via handles.
      Failed updates retry after dispatch if the registered window still exists.
-  3. After a ~150 ms flush timer, `cx.quit()` exits the GPUI loop.
+  3. After the driver’s close delay (~150 ms on Wayland), `cx.quit()` exits the GPUI loop.
   4. `save_dialog::complete_pending()` starts a `--file-dialog` child
      after the loop returns. The child runs rfd (portal or zenity) and
      returns only a path. The parent encodes PNG/JPEG/WebP, notifies
      and optionally copies the result.
-- Screenshots, pins, history and settings share `save_dialog/picker.rs`.
+- Screenshots, pins, history and settings share `crates/save_dialog/src/picker.rs`.
   The parent stops the picker process group after 120 s and discards
   any late reply. Pin boards restore visibility on every completion,
   including cancellation and worker startup failure. Path bytes travel
   through an anonymous file so neither UTF-8 nor pipe capacity is assumed.
-- `platform/process.rs` also owns process-group cleanup for custom actions
+  The UI supplies a localized `DialogRequest` with the preferred filter first.
+  Only `crates/linux/src/dialog.rs` handles rfd and child transport.
+- `crates/linux/src/process.rs` also owns process-group cleanup for custom actions
   and compositor hooks. Desktop openers may exec a user's viewer directly.
   Wait up to 5 s for launch errors and hand longer lifetimes to a reaper.
 - **Direct save** (`[export] auto_save = true`) or
   `SHOTORI_DEBUG_SAVE_PATH`: writes directly without opening the portal
   and supports `keep_open_after_save`.
 
-### External input limits (`src/model/input.rs`)
+### External input limits (`fs` and `image_codec`)
 
+- CLI image paths must resolve to regular files. Use `-` for stdin.
 - CLI images, clipboard images and custom action results share a 128 MiB
   encoded ceiling and a 256 MiB decoded pixel budget. The decoder checks
   both native bytes and RGBA expansion before allocating the output.
@@ -161,7 +234,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
 - Custom commands are trusted local scripts. JSON image fields accept
   regular files, including symlink targets. See `docs/settings.example.toml`.
 
-### On-Device OCR (`src/ocr.rs` & `src/ui/ocr_setup.rs`)
+### On-Device OCR (`crates/ocr/src/lib.rs` & `crates/editor/src/ocr_setup.rs`)
 
 - Runs `rapidocr-core` (`PP-OCRv5` / `PP-OCRv6` presets or user
   `[ocr] custom_config`, documented in
@@ -178,7 +251,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
     errors surface to the user and leave `OnceLock` unset so retries
     succeed after fixing files or finishing downloads.
 
-### QR Code Scanner (`src/qr.rs`)
+### QR Code Scanner (`crates/qr/src/lib.rs`)
 
 - Uses `rqrr` on cropped RGBA8 buffers:
   1. Alpha-composites transparent pixels over white before luma
@@ -188,7 +261,11 @@ startup budget starts at dispatch, including time spent freezing outputs.
   3. Retries on **inverted luma** (`255 - y`) when the normal pass finds
      nothing, because `rqrr` only binarizes dark-on-light modules.
 
-### Desktop Notifications (`src/notify.rs`)
+### Desktop Notifications (`crates/notification/src/lib.rs`)
+
+The service selects localized labels and opens the target on activation.
+`crates/wayland/src/notification.rs` implements `NotificationBackend`
+and owns the D-Bus request, escaping, action wait and watchdog.
 
 - Spawns detached `shotori --notify <summary> <body> [image] [open_path]`
   (`org.freedesktop.Notifications` over D-Bus) so `cx.quit()` never
@@ -202,7 +279,7 @@ startup budget starts at dispatch, including time spent freezing outputs.
 - Missing/failing notification daemons log/ignore silently — notifications
   must never fail a capture exit.
 
-### System Tray (`src/tray.rs`)
+### System Tray (`crates/tray/src/lib.rs`)
 
 - `shotori tray` acquires an OS single-instance lock, runs under
   `QuitMode::Explicit` (zero windows), and hosts a `StatusNotifierItem`

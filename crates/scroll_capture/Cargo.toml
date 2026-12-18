@@ -1,0 +1,27 @@
+[package]
+name = "scroll_capture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+actions.workspace = true
+anyhow.workspace = true
+async-channel.workspace = true
+desktop.workspace = true
+gpui-kit.workspace = true
+i18n.workspace = true
+model.workspace = true
+pin.workspace = true
+platform.workspace = true
+rust-i18n.workspace = true
+clipboard.workspace = true
+notification.workspace = true
+save_dialog.workspace = true
+ui.workspace = true
+
+[dev-dependencies]
+platform = { workspace = true, features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

@@ -1,10 +1,12 @@
 # Building and verifying Shotori
 
-The root package builds a binary and library. `src/lib.rs` maps the
-dependency direction from UI to model to platform. Capture and display
-provide the platform data the model consumes. Live scroll coordination
-is an explicit exception because it drives the pure sheet. Shared action
-types and image conversion keep these layers from importing the overlay.
+The virtual workspace defaults to the binary and library in `crates/shotori`.
+The application assembles `editor`, `settings_ui` and `tray`. Shared widgets
+live in `ui`. The editor opens `pin` and `scroll_capture` windows. The
+`model` crate consumes portable data, while `desktop` selects the native
+driver. The image engines can run without GPUI. For example, run
+`cargo test -p ocr` or `cargo test -p region_detect`. Use `cargo test --workspace`
+to cover all members.
 
 ## Choose a test that can see the failure
 
@@ -16,18 +18,18 @@ types and image conversion keep these layers from importing the overlay.
 | Did faster encoding improve startup? | Separate microbenchmarks and process-level timing |
 
 `cargo build --workspace` includes two developer tools.
-`tools/vptr` injects real virtual keyboard and pointer events. Its keep
+`crates/vptr` injects real virtual keyboard and pointer events. Its keep
 mode supplies persistent devices for an otherwise empty seat.
-`tools/scrollprobe` compares full and regional protocol traces with the
+`crates/scrollprobe` compares full and regional protocol traces with the
 library path. A missing copy after buffer negotiation can be distinguished
 from a bad pointer transform before investigating sheet math.
 
 Follow `docs/headless-e2e.md` for a private compositor with isolated
 HOME and XDG directories. Never target the user's active display.
-`src/ui/e2e.rs` can seed selections and actions for reproducible scenes.
+`crates/editor/src/e2e.rs` can seed selections and actions for reproducible scenes.
 These scenes can bypass the static preview, so use a normal GUI launch
 when measuring preview timing. The bench module measures components.
-The perf feature adds `src/perf.rs` for startup, capture, export, warm
+The perf feature adds `crates/shotori/src/perf.rs` for startup, capture, export, warm
 windows and resident memory. Compare like build profiles and screen sizes.
 
 ## From source to packages
@@ -55,18 +57,18 @@ edit. For a rename with unchanged behavior, updating the path may suffice.
 
 A test filter that matches nothing still exits successfully. The Rust CI
 job checks simple inline cargo test commands against the test harness
-inventory. For example, `cargo test background_crop_keeps_the_requested_geometry_across_later_edits`
+inventory. For example, `cargo test --workspace background_crop_keeps_the_requested_geometry_across_later_edits`
 should lead to a real regression case. After renaming a test, run the
 following from the repository root.
 
 ```sh
-cargo test -- --list > target/rfc-tests.txt
+cargo test --workspace -- --list > target/rfc-tests.txt
 python3 scripts/check-rfc.py --test-list target/rfc-tests.txt
 ```
 
 The check follows substring matching for plain filters, including module
-paths. Commands with flags, ignored-test execution and the meaning of a
-test still need review. Keep the example specific enough that a different
+paths. It recognizes workspace and single-package filters. Package selection,
+ignored-test execution and the meaning of a test still need review. Keep the example specific enough that a different
 test cannot accidentally stand in for the intended one.
 
 ### Diagrams and equations
