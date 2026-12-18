@@ -356,7 +356,7 @@ pub(super) fn outline_polygons(shape: &Shape) -> Vec<Vec<Point<Pixels>>> {
     polygons_with_mode(shape, false, 0.)
 }
 
-fn polygons_with_mode(shape: &Shape, filled: bool, extra_inset: f32) -> Vec<Vec<Point<Pixels>>> {
+fn shape_contour(shape: &Shape, filled: bool, extra_inset: f32) -> Vec<Point<Pixels>> {
     let width = f32::from(shape.bounds.size.width).max(0.);
     let height = f32::from(shape.bounds.size.height).max(0.);
     if width <= 0. || height <= 0. {
@@ -414,33 +414,41 @@ fn polygons_with_mode(shape: &Shape, filled: bool, extra_inset: f32) -> Vec<Vec<
             }
         }
     }
-    let mut contour: Vec<_> = contour
+    contour
         .into_iter()
         .map(|p| shape.rotated_point(p, false))
-        .collect();
+        .collect()
+}
+
+fn polygons_with_mode(shape: &Shape, filled: bool, extra_inset: f32) -> Vec<Vec<Point<Pixels>>> {
+    let mut contour = shape_contour(shape, filled, extra_inset);
     if filled {
         return tessellate_fill(&contour);
     }
     if let Some(first) = contour.first().copied() {
         contour.push(first);
     }
+    let stroke = shape
+        .size()
+        .min(f32::from(shape.bounds.size.width))
+        .min(f32::from(shape.bounds.size.height));
     super::line::patterned_geometry(&contour, stroke, shape.line_style())
 }
 
-/// Paint the fill mesh together so internal edges share one antialiasing pass.
-pub(super) fn filled_path(shape: &Shape, offset: Point<Pixels>) -> Option<Path<Pixels>> {
-    let triangles = polygons(shape);
-    let start = triangles.first()?.first()?;
-    let mut path = Path::new(*start + offset);
-    for triangle in triangles {
-        if let [a, b, c] = triangle.as_slice() {
-            path.push_triangle(
-                (*a + offset, *b + offset, *c + offset),
-                (point(0., 1.), point(0., 1.), point(0., 1.)),
-            );
-        }
+/// GPUI 0.3 fills contours directly. Feed it the same even-odd outline
+/// used by export so concave sectors and ring holes stay intact.
+pub(super) fn filled_path(shape: &Shape, offset: Point<Pixels>) -> Option<Path> {
+    let contour = shape_contour(shape, true, 0.);
+    if contour.len() < 3 {
+        return None;
     }
-    Some(path)
+    let mut builder = gpui_kit::PathBuilder::fill();
+    builder.add_polygon(&contour, true);
+    builder.translate(offset);
+    builder
+        .build()
+        .map_err(|error| eprintln!("Annotation fill path failed: {error:?}"))
+        .ok()
 }
 
 fn positive_sweep(angle: f32) -> f32 {
@@ -530,18 +538,14 @@ mod tests {
     }
 
     #[test]
-    fn filled_preview_batches_the_export_mesh_into_one_path() {
+    fn filled_preview_shares_one_contour_with_export() {
         let offset = point(px(17.25), px(-3.5));
         for shape in filled_geometries() {
             let paths = super::super::line::paths(&shape, offset);
             assert_eq!(paths.len(), 1, "{:?}", shape.parameters);
-            let expected: Vec<_> = polygons(&shape).into_iter().flatten().collect();
-            assert!(expected.len() > 3);
-            assert_eq!(paths[0].vertices.len(), expected.len());
-            for (vertex, expected) in paths[0].vertices.iter().zip(expected) {
-                assert_eq!(vertex.xy_position, expected + offset);
-                assert_eq!(vertex.st_position, point(0., 1.));
-            }
+            let contour = super::shape_contour(&shape, true, 0.);
+            assert!(contour.len() > 3);
+            assert_eq!(super::tessellate_fill(&contour), polygons(&shape));
         }
     }
 

@@ -1711,25 +1711,18 @@ fn font_menu_preserves_committed_text_selection(cx: &mut TestAppContext) {
         cx.run_until_parked();
         cx.simulate_keystrokes("down");
         let choice = cx.update(|window, cx| {
-            use gpui_kit::component::ActiveTheme;
             window.draw(cx).clear(cx);
-            let color = *cx.theme().tokens.accent;
-            let mut choices = window
-                .painted_quads()
+            let choices = gpui_kit::base::test_support::snapshots(window)
                 .into_iter()
-                .filter(|quad| {
-                    let Some(mut fill) = quad.background.as_solid() else {
-                        return false;
-                    };
-                    fill.a = color.a;
-                    fill == color && quad.bounds.size.width.0 > 100.
+                .filter(|row| {
+                    row.role() == Some(gpui_kit::Role::ListItem)
+                        && row.visible()
+                        && row.selected() == Some(true)
                 })
-                .map(|quad| quad.bounds)
                 .collect::<Vec<_>>();
-            choices.dedup();
             assert_eq!(choices.len(), 1, "one highlighted font result");
-            let center = choices[0].center();
-            point(px(center.x.0), px(center.y.0)) / window.scale_factor()
+            assert_eq!(choices[0].label(), Some(family.as_str()));
+            choices[0].bounds().center()
         });
         cx.simulate_event(gpui_kit::ScrollEvent {
             position: choice,

@@ -92,8 +92,13 @@ const RAIL_SLOT_W: f32 = 10.;
 /// Launch the scroll-capture chrome and start the engine. Must be called
 /// BEFORE the overlays unmap — closing every window would end the app
 /// loop with the capture half-started.
-pub fn launch(spec: ScrollSpec, cx: &mut App) -> anyhow::Result<()> {
-    let (output, other_output) = desktop::display::scroll_outputs(cx, &spec.output)?;
+pub async fn launch(
+    spec: ScrollSpec,
+    cx: &mut AsyncApp,
+    close_editor: impl FnOnce(&mut App) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let (output, other_output) =
+        cx.update(|cx| desktop::display::scroll_outputs(cx, &spec.output))?;
     let width = f32::from(output.bounds.size.width);
     let height = f32::from(output.bounds.size.height);
     let options = SheetLimits {
@@ -131,26 +136,28 @@ pub fn launch(spec: ScrollSpec, cx: &mut App) -> anyhow::Result<()> {
     };
 
     let frame_pin_ctx = pin_ctx.clone();
-    let frame = cx.open_window(frame_options, |window, cx| {
-        let view = cx.new(|cx| {
-            FrameView::new(
-                shared_rect.clone(),
-                rect_now,
-                width,
-                height,
-                dock,
-                frame_pin_ctx,
-                cx.focus_handle(),
-            )
-        });
-        // Chrome-free: this window IS the keyboard — focus its handle
-        // (WindowOptions::focus only activates the window).
-        if chrome_free {
-            let handle = view.read(cx).focus.clone();
-            window.focus(&handle, cx);
-        }
-        view
-    })?;
+    let frame = cx
+        .open_window(frame_options, move |window, cx| {
+            let view = cx.new(|cx| {
+                FrameView::new(
+                    shared_rect,
+                    rect_now,
+                    width,
+                    height,
+                    dock,
+                    frame_pin_ctx,
+                    cx.focus_handle(),
+                )
+            });
+            // Chrome-free: this window IS the keyboard — focus its handle
+            // (WindowOptions::focus only activates the window).
+            if chrome_free {
+                let handle = view.read(cx).focus.clone();
+                window.focus(&handle, cx);
+            }
+            view
+        })
+        .await?;
 
     // Check pass-through while the editor still owns the selection.
     if let Err(error) = frame
@@ -159,7 +166,7 @@ pub fn launch(spec: ScrollSpec, cx: &mut App) -> anyhow::Result<()> {
         })
         .and_then(|r| r)
     {
-        exits::close_surface(frame.into(), cx);
+        cx.update(|cx| exits::close_surface(frame.into(), cx));
         return Err(error);
     }
 
@@ -167,13 +174,16 @@ pub fn launch(spec: ScrollSpec, cx: &mut App) -> anyhow::Result<()> {
     // lifecycle and the keyboard alone (strokes outside the region are
     // the only pixels; the notification carries the shortcuts).
     if chrome_free {
-        if let Err(error) = frame.update(cx, |f, _, cx| {
-            f.host_engine(controls, events, frame.into(), cx)
-        }) {
-            exits::close_surface(frame.into(), cx);
+        if let Err(error) = frame
+            .update(cx, |f, _, cx| {
+                f.host_engine(controls, events, frame.into(), cx)
+            })
+            .and_then(|_| cx.update(close_editor))
+        {
+            cx.update(|cx| exits::close_surface(frame.into(), cx));
             return Err(error);
         }
-        cx.defer(move |_| start());
+        start();
         notification::send(
             i18n::t!("scroll.notify.running.title").as_ref(),
             i18n::t!("scroll.notify.running.body").as_ref(),
@@ -205,29 +215,33 @@ pub fn launch(spec: ScrollSpec, cx: &mut App) -> anyhow::Result<()> {
         origin: point(px(panel_left), px(panel_top)),
     }
     .window_options(panel_display, size(px(panel_w), px(panel_h)));
-    let panel = panel_options.and_then(|options| {
-        cx.open_window(options, |window, cx| {
-            cx.new(|cx| {
-                PreviewPanel::new(
-                    controls,
-                    events,
-                    panel_w,
-                    panel_h,
-                    panel_scale,
-                    preview_geom,
-                    pin_ctx,
-                    window,
-                    cx,
-                )
+    let panel = match panel_options {
+        Ok(options) => {
+            cx.open_window(options, move |window, cx| {
+                cx.new(|cx| {
+                    PreviewPanel::new(
+                        controls,
+                        events,
+                        panel_w,
+                        panel_h,
+                        panel_scale,
+                        preview_geom,
+                        pin_ctx,
+                        window,
+                        cx,
+                    )
+                })
             })
-        })
-    });
+            .await
+        }
+        Err(e) => Err(e),
+    };
     // Keep the editor alive until every control is usable. A partially
     // opened frame must never consume input after a failed handoff.
     let panel = match panel {
         Ok(panel) => panel,
         Err(error) => {
-            exits::close_surface(frame.into(), cx);
+            cx.update(|cx| exits::close_surface(frame.into(), cx));
             return Err(error);
         }
     };
@@ -240,12 +254,12 @@ pub fn launch(spec: ScrollSpec, cx: &mut App) -> anyhow::Result<()> {
         })?;
         frame.update(cx, |f, _, _| f.bind(controls, weak_panel))
     };
-    if let Err(error) = bind() {
-        exits::close_surface(panel.into(), cx);
-        exits::close_surface(frame.into(), cx);
+    if let Err(error) = bind().and_then(|_| cx.update(close_editor)) {
+        cx.update(|cx| exits::close_surface(panel.into(), cx));
+        cx.update(|cx| exits::close_surface(frame.into(), cx));
         return Err(error);
     }
-    cx.defer(move |_| start());
+    start();
     Ok(())
 }
 
@@ -258,22 +272,24 @@ mod panel;
 #[cfg(test)]
 mod tests {
     #[gpui_kit::test]
-    fn unresolved_scroll_output_never_opens_a_window(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(|cx| {
-            let spec = crate::ScrollSpec {
-                output: "gone".into(),
-                rect: std::sync::Arc::new(std::sync::Mutex::new(crate::ScrollRect {
-                    x: 0,
-                    y: 0,
-                    width: 300,
-                    height: 200,
-                })),
-                axis: crate::ScrollAxis::Vertical,
-                preview: crate::PreviewGeometry::new(),
-                effects: Default::default(),
-            };
-            assert!(super::launch(spec, cx).is_err());
-            assert!(cx.windows().is_empty());
-        })
+    async fn unresolved_scroll_output_never_opens_a_window(cx: &mut gpui_kit::TestAppContext) {
+        let spec = crate::ScrollSpec {
+            output: "gone".into(),
+            rect: std::sync::Arc::new(std::sync::Mutex::new(crate::ScrollRect {
+                x: 0,
+                y: 0,
+                width: 300,
+                height: 200,
+            })),
+            axis: crate::ScrollAxis::Vertical,
+            preview: crate::PreviewGeometry::new(),
+            effects: Default::default(),
+        };
+        assert!(
+            super::launch(spec, &mut cx.to_async(), |_| unreachable!())
+                .await
+                .is_err()
+        );
+        cx.update(|cx| assert!(cx.windows().is_empty()));
     }
 }

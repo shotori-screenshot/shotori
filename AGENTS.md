@@ -103,7 +103,7 @@ libxkbcommon-dev libwayland-dev`.
 - **`window.scale_factor()` misreports across monitors.** Always compute
   crop/raster scale as `captured_physical_width / window_logical_width`.
 - **Match gpui displays by `wl_output` name UUID, never by `bounds()`.**
-  `gpui-pre-linux` does not bind `zxdg_output_v1` and derives `bounds()`
+  `gpui_platform_linux` does not bind `zxdg_output_v1` and derives `bounds()`
   from deprecated `wl_output::Event::Geometry` (which many compositors
   report as `(0, 0)` for every output), storing outputs in a randomized
   `HashMap`. Instead, match `display.uuid()` against
@@ -145,7 +145,7 @@ libxkbcommon-dev libwayland-dev`.
 
 ### Dependencies
 
-- Keep `image` locked to the exact minor version `gpui-pre` builds
+- Keep `image` locked to the exact minor version `gpui` builds
   `RenderImage` from.
 - Keep `reqwest` on `0.12` (matches `rapidocr-core`; `0.13` duplicates
   the entire HTTP/TLS dependency tree).

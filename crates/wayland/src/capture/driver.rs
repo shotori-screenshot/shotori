@@ -2,14 +2,14 @@
 //! a dedicated connection independent of GPUI's event loop.
 
 //! **Matching algorithm (one rule only — resist adding complexity)**:
-//! `gpui-pre-linux` binds `wl_output` up to v4 and exposes the compositor's
+//! `gpui_platform_linux` binds `wl_output` up to v4 and exposes the compositor's
 //! `wl_output::Event::Name` through `PlatformDisplay::uuid` as
 //! `Uuid::new_v5(&Uuid::NAMESPACE_DNS, name.as_bytes())`. Our capture
 //! connection binds the same `wl_output` v4 global and receives the exact
 //! same `output_name`. Matching on that UUID is geometry-independent and
 //! scale-independent.
 //!
-//! Why NOT geometry matching: `gpui-pre-linux` does not bind `zxdg_output_v1`
+//! Why NOT geometry matching: `gpui_platform_linux` does not bind `zxdg_output_v1`
 //! and derives `display.bounds().origin` solely from deprecated
 //! `wl_output::Event::Geometry`, where many Wayland compositors (Hyprland,
 //! wlroots/KWin configs, etc.) report `(0, 0)` for every output. Because
@@ -27,7 +27,7 @@ use uuid::Uuid;
 pub struct Wayland;
 
 impl DesktopBackend for Wayland {
-    // gpui-pre-linux derives WaylandDisplay::uuid from the connector name.
+    // gpui_platform_linux derives WaylandDisplay::uuid from the connector name.
     fn display_uuid(&self, name: &str) -> Option<Uuid> {
         (!name.is_empty()).then(|| Uuid::new_v5(&Uuid::NAMESPACE_DNS, name.as_bytes()))
     }

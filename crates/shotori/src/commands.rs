@@ -613,16 +613,14 @@ pub fn run_pin(args: &PinArgs) -> i32 {
             let exit_code = exit_out.clone();
             cx.spawn(async move |cx| {
                 let targets = desktop::display::await_display_ids(layout, cx).await;
-                cx.update(|cx| {
-                    desktop::display::install_layout(cx, targets);
-                    if let Err(e) = pin::open(prepared, cx) {
-                        eprintln!("[shotori] pin failed: {e:#}");
-                        exit_code.store(1, Ordering::Relaxed);
-                        cx.quit();
-                    } else {
-                        eprintln!("[shotori] pinned {pw}x{ph}");
-                    }
-                });
+                cx.update(|cx| desktop::display::install_layout(cx, targets));
+                if let Err(e) = pin::open(prepared, cx).await {
+                    eprintln!("[shotori] pin failed: {e:#}");
+                    exit_code.store(1, Ordering::Relaxed);
+                    cx.update(|cx| cx.quit());
+                } else {
+                    eprintln!("[shotori] pinned {pw}x{ph}");
+                }
             })
             .detach();
         });

@@ -107,7 +107,7 @@ below are relative to `crates/wayland/src/` unless qualified.
 - GPUI's Wayland connection and Shotori's capture connection do not share
   `wl_output` object IDs; both bind `wl_output` up to v4 and receive the
   same connector name (`wl_output::Event::Name`).
-- `gpui-pre-linux` exposes that name via `PlatformDisplay::uuid()` as
+- `gpui_platform_linux` exposes that name via `PlatformDisplay::uuid()` as
   `Uuid::new_v5(&Uuid::NAMESPACE_DNS, name.as_bytes())`. Outputs are
   matched strictly on that UUID (never on `bounds()`, because GPUI derives
   `bounds()` from deprecated `wl_output::Event::Geometry` without

@@ -112,7 +112,10 @@ fn spinner() -> impl IntoElement {
 /// the overlay's window options follow). Best-effort by design: `None`
 /// only degrades feedback to the completion notification; it never fails
 /// the background task itself.
-pub(crate) fn open(display_id: Option<DisplayId>, cx: &mut App) -> Option<AnyWindowHandle> {
+pub(crate) fn open(
+    display_id: Option<DisplayId>,
+    cx: &mut App,
+) -> gpui_kit::Task<Option<AnyWindowHandle>> {
     open_with_label(display_id, i18n::t!("osd.ocr_running").into_owned(), cx)
 }
 
@@ -122,15 +125,23 @@ pub(crate) fn open_with_label(
     display_id: Option<DisplayId>,
     label: impl Into<SharedString>,
     cx: &mut App,
-) -> Option<AnyWindowHandle> {
+) -> gpui_kit::Task<Option<AnyWindowHandle>> {
     let label = label.into();
     let options = SurfaceRole::Progress.window_options(display_id, size(px(OSD_W), px(OSD_H)));
-    match options.and_then(|options| cx.open_window(options, |_, cx| cx.new(|_| OcrOsd { label })))
-    {
-        Ok(handle) => Some(handle.into()),
-        Err(e) => {
-            eprintln!("[shotori] could not open the progress indicator: {e:#}");
-            None
+    cx.spawn(async move |cx| {
+        let opened = match options {
+            Ok(options) => {
+                cx.open_window(options, move |_, cx| cx.new(|_| OcrOsd { label }))
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        match opened {
+            Ok(handle) => Some(handle.into()),
+            Err(e) => {
+                eprintln!("[shotori] could not open the progress indicator: {e:#}");
+                None
+            }
         }
-    }
+    })
 }

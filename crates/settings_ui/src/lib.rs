@@ -170,8 +170,8 @@ pub fn run(initial_page: Option<Section>) {
             // this toplevel; the first event-loop pass is still the
             // safe place to create it.
             cx.spawn(async move |cx| {
-                let opened = cx.update(|cx| {
-                    cx.open_window(window_options(), |window, cx| {
+                let opened = cx
+                    .open_window(window_options(), move |window, cx| {
                         let view = cx.new(|cx| SettingsWindow::new_on(initial_page, window, cx));
                         // Root hosts the WindowState plugin — without it
                         // managed tooltips (collapsed-sidebar item
@@ -179,7 +179,7 @@ pub fn run(initial_page: Option<Section>) {
                         // must stay bare; a regular toplevel wants this.
                         cx.new(|cx| Root::new(view, window, cx))
                     })
-                });
+                    .await;
                 if let Err(err) = opened {
                     // App already shutting down before the task ran, or the
                     // compositor going away / window limit reached: report

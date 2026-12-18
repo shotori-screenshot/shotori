@@ -9,6 +9,7 @@ members = [
     "crates/desktop",
     "crates/editor",
     "crates/fs",
+    "crates/gpui_tray_compat",
     "crates/i18n",
     "crates/image_codec",
     "crates/launcher",
@@ -92,7 +93,8 @@ cosmic-text = "0.19.0"
 ab_glyph = "0.2.32"
 anyhow = "1.0"
 async-channel = "2"
-gpui-kit = { version = "0.10", default-features = false }
+# The upstream GPUI 0.3 feature kept its historical name in Kit 1.0.
+gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-pre"] }
 image = { version = "0.25", default-features = false }
 memmap2 = "0.9"
 niri-ipc = "26.4.0"
@@ -133,9 +135,6 @@ opt-level = 2
 [profile.test.package.ttf-parser]
 opt-level = 2
 
-[profile.test.package.rustybuzz]
-opt-level = 2
-
 [profile.test.package.swash]
 opt-level = 2
 
@@ -155,3 +154,7 @@ opt-level = 2
 # +50 s per incremental relink for a 5-9% size win.
 [profile.release]
 strip = "symbols"
+
+[patch.crates-io]
+# Remove once gpui-tray accepts gpui 0.3 directly.
+gpui-pre = { path = "crates/gpui_tray_compat" }

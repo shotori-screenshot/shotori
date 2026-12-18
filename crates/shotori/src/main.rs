@@ -334,7 +334,7 @@ fn main() {
                 let perf_warm = std::env::var_os("SHOTORI_PERF_WARM").is_some();
                 #[cfg(feature = "perf")]
                 let mut warm_reopen = None;
-                cx.update(|cx| {
+                let session = cx.update(|cx| {
                     let layout = targets
                         .iter()
                         .map(|(cap, id)| (capture::DisplayGeometry::from(cap.as_ref()), *id));
@@ -395,54 +395,63 @@ fn main() {
                         .detach();
                         ::platform::boot_mark("region detection dispatched");
                     }
-                    let mut opened_any = false;
-                    for (cap, did) in targets {
-                        // True logical size (fractional scale + transform)
-                        // for the layer surface request; see window_options
-                        let (lw, lh) = cap.logical_size_f32();
-                        let logical = size(px(lw), px(lh));
-                        // perf warm-window suite: remember the first
-                        // target so a second overlay can be opened later
-                        #[cfg(feature = "perf")]
-                        if perf_warm && warm_reopen.is_none() {
-                            warm_reopen = Some((cap.clone(), did, session.clone(), logical));
-                        }
-                        let opened = Overlay::window_options(did, logical).and_then(|options| {
-                            cx.open_window(options, |window, cx| {
-                                let overlay = cx.new(|cx| {
-                                    Overlay::new(cap.clone(), session.clone(), window, cx)
-                                });
-                                if let Some(preview) = preview.take() {
-                                    preview.handoff(session.clone(), window, cx);
+                    session
+                });
+                let mut opened_any = false;
+                for (cap, did) in targets {
+                    // True logical size (fractional scale + transform)
+                    // for the layer surface request; see window_options
+                    let (lw, lh) = cap.logical_size_f32();
+                    let logical = size(px(lw), px(lh));
+                    // perf warm-window suite: remember the first
+                    // target so a second overlay can be opened later
+                    #[cfg(feature = "perf")]
+                    if perf_warm && warm_reopen.is_none() {
+                        warm_reopen = Some((cap.clone(), did, session.clone(), logical));
+                    }
+                    let opened = match Overlay::window_options(did, logical) {
+                        Ok(options) => {
+                            let session = session.clone();
+                            let cap = cap.clone();
+                            let preview = preview.take();
+                            cx.open_window(options, move |window, cx| {
+                                let overlay =
+                                    cx.new(|cx| Overlay::new(cap, session.clone(), window, cx));
+                                if let Some(preview) = preview {
+                                    preview.handoff(session, window, cx);
                                 }
                                 overlay
                             })
-                        });
-                        // One output's surface failing (compositor
-                        // without layer-shell, geometry race) must not
-                        // kill the whole screenshot: skip it and let
-                        // the remaining overlays come up.
-                        let handle = match opened {
-                            Ok(handle) => handle,
-                            Err(error) => {
-                                eprintln!(
-                                    "[shotori] overlay window failed to open on {}: {error:?}",
-                                    cap.output_name
-                                );
-                                continue;
-                            }
-                        };
-                        // Needed by the save flow to unmap every overlay
-                        // before the file dialog takes over the screen
-                        desktop::lifecycle::register_overlay(handle.into(), cx);
-                        opened_any = true;
-                    }
-                    if !opened_any {
-                        failed.set(true);
-                        cx.quit();
-                        return;
-                    }
+                            .await
+                        }
+                        Err(error) => Err(error),
+                    };
+                    // One output's surface failing (compositor
+                    // without layer-shell, geometry race) must not
+                    // kill the whole screenshot: skip it and let
+                    // the remaining overlays come up.
+                    let handle = match opened {
+                        Ok(handle) => handle,
+                        Err(error) => {
+                            eprintln!(
+                                "[shotori] overlay window failed to open on {}: {error:?}",
+                                cap.output_name
+                            );
+                            continue;
+                        }
+                    };
+                    // Needed by the save flow to unmap every overlay
+                    // before the file dialog takes over the screen
+                    cx.update(|cx| desktop::lifecycle::register_overlay(handle.into(), cx));
+                    opened_any = true;
+                }
+                if !opened_any {
+                    failed.set(true);
+                    cx.update(|cx| cx.quit());
+                    return;
+                }
 
+                cx.update(|cx| {
                     // Apply CLI pre-selection (`--full`, `--screen`, `--output`,
                     // `--region`, `--window`) and initial annotation tool (`--tool`)
                     // after every Overlay::new has reported its window size.
@@ -469,23 +478,26 @@ fn main() {
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(400))
                         .await;
-                    cx.update(|cx| {
-                        ::platform::boot_mark("warm reopen requested");
-                        match Overlay::window_options(did, logical).and_then(|options| {
-                            cx.open_window(options, |window, cx| {
+                    ::platform::boot_mark("warm reopen requested");
+                    let opened = match Overlay::window_options(did, logical) {
+                        Ok(options) => {
+                            cx.open_window(options, move |window, cx| {
                                 cx.new(|cx| Overlay::new(cap, session, window, cx))
                             })
-                        }) {
-                            Ok(handle) => {
-                                desktop::lifecycle::register_overlay(handle.into(), cx);
-                            }
-                            Err(error) => {
-                                // perf-only path: a failed warm window is
-                                // a lost data point, not a failure.
-                                eprintln!("[shotori] warm reopen failed: {error:?}");
-                            }
+                            .await
                         }
-                    });
+                        Err(error) => Err(error),
+                    };
+                    match opened {
+                        Ok(handle) => {
+                            cx.update(|cx| desktop::lifecycle::register_overlay(handle.into(), cx));
+                        }
+                        Err(error) => {
+                            // perf-only path: a failed warm window is
+                            // a lost data point, not a failure.
+                            eprintln!("[shotori] warm reopen failed: {error:?}");
+                        }
+                    }
                 }
             })
             .detach();

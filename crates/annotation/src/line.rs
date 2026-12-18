@@ -462,7 +462,7 @@ fn curve_points(shape: &super::Shape) -> std::borrow::Cow<'_, [Point<Pixels>]> {
     )
 }
 
-pub(super) fn paths(shape: &super::Shape, offset: Point<Pixels>) -> Vec<Path<Pixels>> {
+pub(super) fn paths(shape: &super::Shape, offset: Point<Pixels>) -> Vec<Path> {
     if shape.geometry_fill_mode() == super::GeometryFill::Solid {
         return super::geometry::filled_path(shape, offset)
             .into_iter()
@@ -489,13 +489,14 @@ pub(super) fn paths(shape: &super::Shape, offset: Point<Pixels>) -> Vec<Path<Pix
 /// coat once, matching the export's coverage union. The lyon default
 /// fill rule is EvenOdd, which would punch a hole at every capsule
 /// overlap. Chunks stay under the u16 tessellation index ceiling.
-pub(super) fn draft_paths(shape: &super::Shape, offset: Point<Pixels>) -> Vec<Path<Pixels>> {
+pub(super) fn draft_paths(shape: &super::Shape, offset: Point<Pixels>) -> Vec<Path> {
     const CHUNK: usize = 1024; // 34 vertices per capsule × 1024 ≪ u16::MAX
     polygons(&shape.points, shape.size())
         .chunks(CHUNK)
         .filter_map(|chunk| {
-            let mut builder =
-                PathBuilder::fill().with_style(PathStyle::Fill(FillOptions::non_zero()));
+            let mut builder = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions {
+                fill_rule: gpui_kit::FillRule::NonZero,
+            }));
             for polygon in chunk {
                 builder.move_to(polygon[0] + offset);
                 for p in &polygon[1..] {

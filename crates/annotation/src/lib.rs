@@ -175,7 +175,7 @@ impl Shape {
         self.parameters.size()
     }
 
-    pub fn line_paths(&self, offset: Point<Pixels>) -> Vec<Path<Pixels>> {
+    pub fn line_paths(&self, offset: Point<Pixels>) -> Vec<Path> {
         line::paths(self, offset)
     }
 
@@ -183,7 +183,7 @@ impl Shape {
     /// `line::draft_paths`): painted per frame while drawing, while the
     /// rasterized form only materializes in the selection image on
     /// release.
-    pub fn draft_paths(&self, offset: Point<Pixels>) -> Vec<Path<Pixels>> {
+    pub fn draft_paths(&self, offset: Point<Pixels>) -> Vec<Path> {
         line::draft_paths(self, offset)
     }
 
@@ -196,7 +196,7 @@ impl Shape {
     }
 
     /// Match export's inward ellipse ring; reverse the inner contour to cut a hole.
-    pub fn ellipse_path(&self, offset: Point<Pixels>) -> Option<Path<Pixels>> {
+    pub fn ellipse_path(&self, offset: Point<Pixels>) -> Option<Path> {
         let rx = f32::from(self.bounds.size.width) / 2.;
         let ry = f32::from(self.bounds.size.height) / 2.;
         if rx <= 0. || ry <= 0. {

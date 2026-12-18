@@ -181,14 +181,10 @@ pub(super) fn scroll_pin_exit(
         ),
     );
     let spec = pin::PinSpec::new(width, height, Arc::unwrap_or_clone(rgba), pin_bounds);
-    let prepared = cx
-        .background_executor()
-        .spawn(async move { pin::prepare(spec) });
     cx.spawn(async move |cx| {
-        let prepared = prepared.await;
+        let before = cx.update(|cx| cx.windows().len());
+        let opened = pin::prepare_and_open(spec, cx).await;
         cx.update(|cx| {
-            let before = cx.windows().len();
-            let opened = prepared.and_then(|p| pin::open(p, cx));
             let local_pin_opened = opened.is_ok() && cx.windows().len() > before;
             if !local_pin_opened {
                 cx.set_quit_mode(gpui_kit::QuitMode::Explicit);

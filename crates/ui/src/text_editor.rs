@@ -307,7 +307,7 @@ mod tests {
             });
             let borders = quads
                 .iter()
-                .filter(|q| q.border_widths.top.0 > 0.)
+                .filter(|q| !q.border_color.is_transparent())
                 .collect::<Vec<_>>();
             let mut outlines = borders.iter().map(|q| q.bounds).collect::<Vec<_>>();
             outlines.dedup();

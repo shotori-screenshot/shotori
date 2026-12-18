@@ -51,6 +51,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/editor/src/overlay/text_edit.rs` | [Painting and editing marks](marks.md) |
 | `crates/editor/src/overlay.rs` | [Selection across displays](selection.md) |
 | `crates/fs/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
+| `crates/gpui_tray_compat/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/i18n/src/lib.rs` | [Settings, themes and input](settings.md) |
 | `crates/image_codec/src/lib.rs` | [Composing the final pixels](export.md) |
 | `crates/launcher/src/lib.rs` | [Clipboard, files and helpers](exits.md) |

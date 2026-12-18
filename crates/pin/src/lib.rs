@@ -567,11 +567,17 @@ impl PinSurface {
 
 /// Build the scene once. Later requests add to this same scene rather than
 /// opening more layer surfaces whose stacking would be compositor-dependent.
-fn open_board(spec: PinSpec, cx: &mut App) -> anyhow::Result<Entity<PinBoard>> {
-    let outputs = desktop::display::outputs(cx);
+async fn open_board(
+    spec: PinSpec,
+    cx: &mut gpui_kit::AsyncApp,
+) -> anyhow::Result<Entity<PinBoard>> {
+    let outputs = cx.update(|cx| desktop::display::outputs(cx));
     anyhow::ensure!(!outputs.is_empty(), "no outputs registered");
-    let board = cx.new(|_| {
-        PinBoard::new(outputs.iter().map(|output| output.bounds).collect()).with_default_history()
+    let board = cx.update(|cx| {
+        cx.new(|_| {
+            PinBoard::new(outputs.iter().map(|output| output.bounds).collect())
+                .with_default_history()
+        })
     });
     // Validate every target before opening the first window. A board
     // spanning only some outputs would let pins disappear during a drag.
@@ -589,6 +595,7 @@ fn open_board(spec: PinSpec, cx: &mut App) -> anyhow::Result<Entity<PinBoard>> {
             .open_window(options, move |window, cx| {
                 cx.new(|cx| PinSurface::new(st, output, window, cx))
             })
+            .await
             .and_then(|handle| {
                 windows.push(handle.into());
                 handle.update(cx, |_, window, _| {
@@ -617,11 +624,19 @@ mod render;
 use desktop::pin::Incoming;
 pub use desktop::pin::{ControlCommand, PinSpec, Prepared, prepare, send_control};
 
-pub fn open(prepared: Prepared, cx: &mut App) -> anyhow::Result<()> {
+pub async fn prepare_and_open(spec: PinSpec, cx: &mut gpui_kit::AsyncApp) -> anyhow::Result<()> {
+    let prepared = cx
+        .background_executor()
+        .spawn(async move { prepare(spec) })
+        .await?;
+    open(prepared, cx).await
+}
+
+pub async fn open(prepared: Prepared, cx: &mut gpui_kit::AsyncApp) -> anyhow::Result<()> {
     let Some(scene) = prepared.into_scene()? else {
         return Ok(());
     };
-    let board = open_board(scene.spec, cx)?;
+    let board = open_board(scene.spec, cx).await?;
     if let Some(requests) = scene.requests {
         cx.spawn(async move |cx| {
             while let Ok(request) = requests.recv().await {

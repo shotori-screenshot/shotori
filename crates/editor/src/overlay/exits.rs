@@ -141,18 +141,32 @@ impl Overlay {
             axis: scroll_settings.default_axis.to_axis(),
             effects: scroll_capture::ScrollEffectsConfig::from_settings(&scroll_settings),
         };
-        if let Err(e) = scroll_capture::scroll_bar::launch(spec, cx) {
-            eprintln!("[shotori] scroll: could not open the control bar: {e:#}");
-            notification::send(
-                i18n::t!("notify.scroll.start_failed.title").as_ref(),
-                i18n::t!("notify.scroll.start_failed.no_bar").as_ref(),
-            );
-            return;
-        }
-        // Overlay teardown LAST: the bar is up, the loop has a window.
-        // Same flush caveat as the save flow — close_overlays removes
-        // this window through its own reference.
-        desktop::lifecycle::close_overlays(window, cx);
+        let owner = window.window_handle();
+        let session = self.session.clone();
+        session.update(cx, |s, cx| {
+            s.set_blocked(true);
+            cx.notify();
+        });
+        cx.spawn(async move |_, cx| {
+            let result = scroll_capture::scroll_bar::launch(spec, cx, |cx| {
+                owner.update(cx, |_, window, cx| {
+                    desktop::lifecycle::close_overlays(window, cx)
+                })
+            })
+            .await;
+            if let Err(e) = result {
+                session.update(cx, |s, cx| {
+                    s.set_blocked(false);
+                    cx.notify();
+                });
+                eprintln!("[shotori] scroll: could not open the control bar: {e:#}");
+                notification::send(
+                    i18n::t!("notify.scroll.start_failed.title").as_ref(),
+                    i18n::t!("notify.scroll.start_failed.no_bar").as_ref(),
+                );
+            }
+        })
+        .detach();
     }
 
     /// Ctrl+P / toolbar [Pin]: crop → floating pinned layer surfaces →
@@ -172,15 +186,14 @@ impl Overlay {
             session.set_blocked(true);
             cx.notify();
         });
-        let prepared = cx.background_spawn(async move { pin::prepare(spec) });
         cx.spawn_in(window, async move |this, cx| {
-            let prepared = prepared.await;
+            let opened = pin::prepare_and_open(spec, cx).await;
             if let Err(err) = this.update_in(cx, |this, window, cx| {
                 this.session.update(cx, |session, cx| {
                     session.set_blocked(false);
                     cx.notify();
                 });
-                match prepared.and_then(|prepared| pin::open(prepared, cx)) {
+                match opened {
                     Ok(()) => {
                         println!("[shotori] pinned {w}x{h}");
                         desktop::lifecycle::close_overlays(window, cx);
@@ -432,13 +445,14 @@ impl Overlay {
             let label =
                 i18n::t!("osd.custom_action_running", name = action.name.as_str()).into_owned();
             let osd = desktop::display::display_for_capture(&self.capture, cx)
-                .and_then(|did| crate::ocr_osd::open_with_label(Some(did), label, cx));
+                .map(|did| crate::ocr_osd::open_with_label(Some(did), label, cx));
             desktop::lifecycle::close_overlays(window, cx);
 
             let work = cx
                 .background_executor()
                 .spawn(async move { custom_action::execute(&action, payload) });
             cx.spawn(async move |_, cx| {
+                let osd = resolve_osd(osd).await;
                 let outcome = work.await;
                 match outcome {
                     custom_action::ActionOutcome::PinImage {
@@ -447,13 +461,10 @@ impl Overlay {
                         rgba,
                     } => {
                         let spec = pin::PinSpec::new(width, height, rgba, bounds_logical);
-                        let prepared = cx
-                            .background_executor()
-                            .spawn(async move { pin::prepare(spec) })
-                            .await;
+                        let opened = pin::prepare_and_open(spec, cx).await;
                         cx.update(|cx| {
                             close_osd(osd, cx);
-                            match prepared.and_then(|p| pin::open(p, cx)) {
+                            match opened {
                                 Ok(()) => {
                                     cx.set_quit_mode(gpui_kit::QuitMode::LastWindowClosed);
                                 }
@@ -491,20 +502,15 @@ impl Overlay {
                     rgba,
                 } => {
                     let spec = pin::PinSpec::new(width, height, rgba, bounds_logical);
-                    let prepared = cx
-                        .background_executor()
-                        .spawn(async move { pin::prepare(spec) })
-                        .await;
-                    if let Err(error) = this.update_in(cx, |_, window, cx| {
-                        match prepared.and_then(|p| pin::open(p, cx)) {
-                            Ok(()) => desktop::lifecycle::close_overlays(window, cx),
-                            Err(error) => {
-                                eprintln!("[shotori] custom action pin failed: {error:#}");
-                                notification::send(
-                                    i18n::t!("notify.pin.failed.title").as_ref(),
-                                    i18n::t!("notify.pin.failed.body").as_ref(),
-                                );
-                            }
+                    let opened = pin::prepare_and_open(spec, cx).await;
+                    if let Err(error) = this.update_in(cx, |_, window, cx| match opened {
+                        Ok(()) => desktop::lifecycle::close_overlays(window, cx),
+                        Err(error) => {
+                            eprintln!("[shotori] custom action pin failed: {error:#}");
+                            notification::send(
+                                i18n::t!("notify.pin.failed.title").as_ref(),
+                                i18n::t!("notify.pin.failed.body").as_ref(),
+                            );
                         }
                     }) {
                         eprintln!("[shotori] could not open custom action pin: {error}");
@@ -518,6 +524,12 @@ impl Overlay {
             .detach();
         }
     }
+}
+
+async fn resolve_osd(
+    task: Option<gpui_kit::Task<Option<AnyWindowHandle>>>,
+) -> Option<AnyWindowHandle> {
+    task?.await
 }
 
 fn close_osd(osd: Option<AnyWindowHandle>, cx: &mut App) {
@@ -695,7 +707,7 @@ fn exit_into_background_ocr(
     // Pin the chip to the triggering output (position-matched — see
     // display_for_capture for why Window::display is not usable here)
     let osd = desktop::display::display_for_capture(capture, cx)
-        .and_then(|did| crate::ocr_osd::open(Some(did), cx));
+        .map(|did| crate::ocr_osd::open(Some(did), cx));
     desktop::lifecycle::close_overlays(window, cx);
 
     let work = cx.background_executor().spawn(async move {
@@ -704,6 +716,7 @@ fn exit_into_background_ocr(
     });
     cx.spawn(async move |cx| {
         work.await;
+        let osd = resolve_osd(osd).await;
         cx.update(|cx| {
             close_osd(osd, cx);
             desktop::lifecycle::quit_after_flush(cx);

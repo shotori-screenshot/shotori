@@ -94,7 +94,7 @@ impl ToolbarRow {
     }
 }
 
-/// Mirror `gpui-pre`'s Taffy `round_to_device_pixel` snapping so fractional
+/// Mirror `gpui`'s Taffy `round_to_device_pixel` snapping so fractional
 /// scales (`1.25x`, `1.5x`, `1.75x`) measure the true laid-out bar width.
 fn snap(v: f32, scale: f32) -> f32 {
     if scale > 0. && scale.is_finite() {

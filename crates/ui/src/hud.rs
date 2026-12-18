@@ -813,7 +813,9 @@ mod tests {
                     window.draw(cx).clear(cx);
                     window.painted_quads()
                 });
-                let border = quads.iter().find(|q| q.border_widths.top.0 > 0.);
+                // GPUI 0.3 paints a plain outline as masked strips. Each
+                // retains the outline bounds and color with zero border widths.
+                let border = quads.iter().find(|q| !q.border_color.is_transparent());
                 assert_eq!(border.is_some(), selection.is_some());
                 let contains = |b: &gpui_kit::Bounds<gpui_kit::ScaledPixels>, x: f32, y: f32| {
                     x >= b.left().0 && x < b.right().0 && y >= b.top().0 && y < b.bottom().0
@@ -824,7 +826,10 @@ mod tests {
                         let inside = border.is_some_and(|q| contains(&q.bounds, x, y));
                         let layers = quads
                             .iter()
-                            .filter(|q| q.border_widths.top.0 == 0. && contains(&q.bounds, x, y))
+                            .filter(|q| {
+                                q.border_color.is_transparent()
+                                    && contains(&q.bounds.intersect(&q.content_mask.bounds), x, y)
+                            })
                             .count();
                         assert_eq!(
                             layers,
@@ -851,7 +856,7 @@ mod tests {
         let border = quads
             .iter()
             .find(|q| {
-                q.border_widths.top.0 > 0.
+                !q.border_color.is_transparent()
                     && (q.bounds.right().0 - q.bounds.left().0 - 60.).abs() < 1.5
             })
             .expect("capsule selection border quad should render");
@@ -897,6 +902,14 @@ mod tests {
         }
     }
 
+    // GPUI splits a rounded fill into a rectangular interior and masked
+    // edge strips. Keep one rounded strip per circle, with its original bounds.
+    fn handle_circles(mut quads: Vec<gpui_kit::Quad>) -> Vec<gpui_kit::Quad> {
+        quads.retain(|q| q.corner_radii.top_left.0 > 0.);
+        quads.dedup_by(|a, b| a.bounds == b.bounds && a.background == b.background);
+        quads
+    }
+
     #[gpui_kit::test]
     fn selection_handles_paint_elevated_jewel_circles(cx: &mut gpui_kit::TestAppContext) {
         let (view, cx) = cx.add_window_view(|_, _| HandleHarness {
@@ -909,6 +922,7 @@ mod tests {
             window.draw(cx).clear(cx);
             window.painted_quads()
         });
+        let quads = handle_circles(quads);
         assert_eq!(quads.len(), 24);
         let white_bg: Background = rgba(0xFFFFFFFF).into();
         let expected_bg: Background = rgba(super::theme::c().accent).into();
@@ -997,6 +1011,7 @@ mod tests {
             window.draw(cx).clear(cx);
             window.painted_quads()
         });
+        let quads = handle_circles(quads);
         assert_eq!(quads.len(), 24);
         let expected_ring: Background = rgba(0xFFFF_FFA6).into();
         let expected_core: Background =
@@ -1077,6 +1092,7 @@ mod tests {
             .find(|q| {
                 q.border_widths.top.0 == 0.
                     && q.background == expected_bg
+                    && q.corner_radii.top_left.0 > 0.
                     && (q.bounds.size.width.0 - 160.).abs() < 0.5
                     && (q.bounds.size.height.0 - 160.).abs() < 0.5
             })

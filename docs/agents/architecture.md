@@ -22,7 +22,15 @@ suite with `cargo test --workspace`.
 | `save_dialog`, `ocr_service`, `custom_action` | Save handoff, configured OCR and command execution |
 | `ui` | Shared widgets, HUD, text editing, toolbar assets and component palette |
 | `editor`, `pin`, `scroll_capture`, `settings_ui`, `tray` | Overlay and specialized windows, each owning its lifecycle |
+| `gpui_tray_compat` (package `gpui-pre`) | Temporary re-export of upstream GPUI for gpui-tray 0.3 |
 | `vptr`, `scrollprobe` | Developer-only input and capture probes |
+
+GPUI Kit 1.0 uses upstream `gpui` 0.3 via its historically named
+`gpui-pre` feature. Keep `gpui-tray` on the same engine. Until its
+manifest accepts upstream GPUI 0.3, the workspace patches its old
+package name to a local re-export. Remove the patch and compatibility
+crate together when updating the tray dependency. Check with
+`cargo tree -i gpui` and `cargo tree -i gpui-pre`.
 
 Selected dependency paths follow. Arrows point to imported packages.
 

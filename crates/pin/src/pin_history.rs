@@ -59,12 +59,12 @@ pub fn run() -> i32 {
 
             let store = store.clone();
             cx.spawn(async move |cx| {
-                let opened = cx.update(|cx| {
-                    cx.open_window(window_options(), |window, cx| {
+                let opened = cx
+                    .open_window(window_options(), move |window, cx| {
                         let view = cx.new(|cx| PinHistoryWindow::new(store, window, cx));
                         cx.new(|cx| Root::new(view, window, cx))
                     })
-                });
+                    .await;
                 if let Err(err) = opened {
                     eprintln!("[shotori] failed to open pin history window: {err:#}");
                 }
