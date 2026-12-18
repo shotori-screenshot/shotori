@@ -1,6 +1,6 @@
 //! GDI provides display-oriented pixels, including on portrait monitors.
 use super::Windows;
-use crate::windows_geometry::{Panel, display_uuid, layout, span};
+use crate::windows_geometry::{Panel, layout, span};
 use anyhow::{Context, Result, ensure};
 use platform::{capture::*, driver::ScrollBackend, scroll::*};
 use std::{
@@ -13,7 +13,6 @@ pub(super) struct Monitor {
     pub handle: HMONITOR,
     pub info: OutputInfo,
     pub bounds: RECT,
-    pub work: RECT,
 }
 
 pub(super) fn monitor(handle: HMONITOR) -> Result<Monitor> {
@@ -59,7 +58,6 @@ pub(super) fn monitor(handle: HMONITOR) -> Result<Monitor> {
         handle,
         info,
         bounds,
-        work: raw.monitorInfo.rcWork,
     })
 }
 
@@ -108,9 +106,7 @@ impl DesktopBackend for Windows {
     fn outputs(&self) -> Result<Vec<OutputInfo>> {
         Ok(monitors()?.into_iter().map(|m| m.info).collect())
     }
-    fn display_uuid(&self, name: &str) -> Option<uuid::Uuid> {
-        display_uuid(name)
-    }
+
     fn freeze(&self) -> Result<Vec<Capture>> {
         monitors()?
             .into_iter()

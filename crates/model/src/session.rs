@@ -10,7 +10,8 @@
 //! session through its public surface.
 use std::sync::Arc;
 
-use gpui_kit::*;
+use ::geometry::*;
+use annotation::render_image::RasterImage;
 
 use crate::selection::Selection;
 use ::platform::capture::Capture;
@@ -139,7 +140,7 @@ struct FilterPreview {
     // Background exports retain a snapshot. Editing stays in-place
     // unless an export is still reading the same frame.
     pixels: Arc<Vec<u8>>,
-    image: Arc<RenderImage>,
+    image: Arc<RasterImage>,
     stroke: Option<annotation::StrokePreview>,
     /// Split-plane state for a live move/handle drag (see export.rs):
     /// `base` composites every committed shape EXCEPT the replay set,
@@ -161,14 +162,14 @@ struct MovedReplay {
     prev_dirty: Option<(usize, usize, usize, usize)>,
 }
 
-/// GPU-composited split planes for a live body-move drag (#32), mapped
-/// into the requesting window's local coordinates. Every `Arc<RenderImage>`
-/// keeps a stable `ImageId` across pointer-move frames so GPUI's texture
-/// atlas never re-uploads the 8–33 MB full-selection canvas per move.
+/// Split raster planes for a live body-move drag (#32), mapped
+/// into the requesting window's local coordinates. Every `Arc<RasterImage>`
+/// shares its allocation across pointer moves to avoid copying the
+/// 8–33 MB full-selection canvas per move.
 pub struct DragPreviewPlanes {
-    pub base: (Bounds<Pixels>, Arc<RenderImage>),
-    pub dragged: (Bounds<Pixels>, Arc<RenderImage>),
-    pub above: Option<(Bounds<Pixels>, Arc<RenderImage>)>,
+    pub base: (Bounds<Pixels>, Arc<RasterImage>),
+    pub dragged: (Bounds<Pixels>, Arc<RasterImage>),
+    pub above: Option<(Bounds<Pixels>, Arc<RasterImage>)>,
 }
 
 struct DragOverlayCache {
@@ -179,9 +180,9 @@ struct DragOverlayCache {
     baked_anchor_origin: Point<Pixels>,
     static_shapes: Vec<(usize, annotation::Shape)>,
     base_bounds: Bounds<Pixels>,
-    base_image: Arc<RenderImage>,
-    sprite: (Bounds<Pixels>, Arc<RenderImage>),
-    above: Option<(Bounds<Pixels>, Arc<RenderImage>)>,
+    base_image: Arc<RasterImage>,
+    sprite: (Bounds<Pixels>, Arc<RasterImage>),
+    above: Option<(Bounds<Pixels>, Arc<RasterImage>)>,
 }
 
 struct DisplayPreview {
@@ -190,7 +191,7 @@ struct DisplayPreview {
     draft_kind: Option<annotation::ShapeKind>,
     draft_generation: u64,
     bounds: Bounds<Pixels>,
-    image: Arc<RenderImage>,
+    image: Arc<RasterImage>,
 }
 
 pub struct ScreenshotSession {
@@ -243,7 +244,7 @@ pub struct ScreenshotSession {
     /// its configured width). One frame stale after any geometry
     /// change (paint runs after the render that reads it); the
     /// derivation stays as the first-frame fallback.
-    toolbar_grips_reported: Option<(SharedString, Bounds<Pixels>, Bounds<Pixels>)>,
+    toolbar_grips_reported: Option<(String, Bounds<Pixels>, Bounds<Pixels>)>,
     /// Window-snap targets in global logical coordinates; empty when the
     /// compositor exposes no supported IPC — see [`::platform::windowsnap`]
     snaps: Vec<::platform::windowsnap::SnapRect>,
@@ -268,11 +269,17 @@ pub struct ScreenshotSession {
     pending_tool: Option<annotation::ShapeKind>,
     filter_preview: std::cell::RefCell<Option<FilterPreview>>,
     drag_overlay: std::cell::RefCell<Option<DragOverlayCache>>,
-    preview_busy: bool,
+    preview_task: Option<PendingPreview>,
     preview_display: Option<DisplayPreview>,
     geometry_revision: u64,
 }
 
+struct PendingPreview {
+    task: std::thread::JoinHandle<Option<FilterPreview>>,
+    output: String,
+    geometry_revision: u64,
+    selection: Option<Bounds<Pixels>>,
+}
 impl ScreenshotSession {
     pub fn new(captures: Vec<Arc<Capture>>, snaps: Vec<::platform::windowsnap::SnapRect>) -> Self {
         let cfg = crate::settings::current();
@@ -317,7 +324,7 @@ impl ScreenshotSession {
             pending_tool: None,
             filter_preview: Default::default(),
             drag_overlay: Default::default(),
-            preview_busy: false,
+            preview_task: None,
             preview_display: None,
             geometry_revision: 0,
         }
@@ -661,7 +668,7 @@ impl ScreenshotSession {
     }
 
     /// Track the region under the cursor for the hover outline. Returns
-    /// whether the hover changed (callers decide on cx.notify()).
+    /// whether the hover changed so callers can schedule a repaint.
     /// Suppressed while dragging — the freehand region takes over — and
     /// while a modal is open. A FINALIZED selection ends the phase
     /// entirely: once the user has picked a region (drawn or snapped),
@@ -742,13 +749,12 @@ mod tests {
     use super::ScreenshotSession;
     use crate::selection::Selection;
     use crate::session::ScrollRect;
+    use ::geometry::{Bounds, point, px, size};
     use ::platform::capture::Capture;
-    use gpui_kit::{Bounds, point, px, size};
     use std::sync::Arc;
-    #[gpui_kit::test]
-    fn move_drag_preview_matches_full_rasterization(cx: &mut gpui_kit::TestAppContext) {
+    #[test]
+    fn move_drag_preview_matches_full_rasterization() {
         use annotation::ShapeKind;
-        use gpui_kit::AppContext;
 
         // The lens variant covers the replay-set expansion: a magnifier
         // always re-rasterizes with the dragged shapes, or its content
@@ -759,8 +765,9 @@ mod tests {
             capture.width = 640;
             capture.height = 480;
             capture.rgba = [90, 120, 60, 255].repeat(640 * 480);
-            let session = cx.new(|_| ScreenshotSession::new(vec![Arc::new(capture)], Vec::new()));
-            session.update(cx, |s, _cx| {
+            let mut session = ScreenshotSession::new(vec![Arc::new(capture)], Vec::new());
+            {
+                let s = &mut session;
                 s.select_all();
                 let area = s.selection.bounds().unwrap();
                 s.edit_annotations(|a| {
@@ -824,8 +831,8 @@ mod tests {
                     original.original.height,
                 );
                 assert_eq!(
-                    preview.as_bytes(0).unwrap(),
-                    expected.as_bytes(0).unwrap(),
+                    preview.rgba.as_slice(),
+                    expected.rgba.as_slice(),
                     "split replay diverged (lens={lens})"
                 );
                 // Release keeps the final frame — the split composite
@@ -833,24 +840,23 @@ mod tests {
                 drop(cache);
                 s.pointer_up("left", press + point(px(54.), px(10.)), false);
                 let (_, after) = s.filtered_preview("left").unwrap();
-                assert_eq!(preview.id, after.id, "release rebuilt the frame");
-            });
+                assert!(Arc::ptr_eq(&preview, &after), "release rebuilt the frame");
+            };
         }
     }
 
-    #[gpui_kit::test]
-    fn lens_option_changes_publish_current_pixels_without_worker(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
+    #[test]
+    fn lens_option_changes_publish_current_pixels_without_worker() {
         use annotation::{LensOption, ShapeKind};
-        use gpui_kit::AppContext;
+
         let mut capture = Capture::for_test((0, 0), 1.);
         capture.output_name = "left".into();
         capture.width = 800;
         capture.height = 800;
         capture.rgba = [50, 100, 150, 255].repeat(800 * 800);
-        let session = cx.new(|_| ScreenshotSession::new(vec![Arc::new(capture)], Vec::new()));
-        session.update(cx, |s, cx| {
+        let mut session = ScreenshotSession::new(vec![Arc::new(capture)], Vec::new());
+        {
+            let s = &mut session;
             s.select_all();
             let area = s.selection.bounds().unwrap();
             s.edit_annotations(|a| {
@@ -862,48 +868,48 @@ mod tests {
             });
             let (_, before) = s.filtered_preview("left").unwrap();
             s.edit_annotations(|a| a.set_lens_connector(annotation::LensConnector::CenterDot));
-            let (_, during) = s.request_filtered_preview("left", cx).unwrap();
-            assert_ne!(before.id, during.id);
-            assert!(!s.preview_busy);
+            let (_, during) = s.request_filtered_preview("left").unwrap();
+            assert!(!Arc::ptr_eq(&before, &during));
+            assert!(!s.is_preview_busy());
             for option in [LensOption::Annotations, LensOption::Smooth] {
                 s.edit_annotations(|a| a.set_lens_option(option, false));
-                let (_, during) = s.request_filtered_preview("left", cx).unwrap();
-                assert!(!s.preview_busy);
+                let (_, during) = s.request_filtered_preview("left").unwrap();
+                assert!(!s.is_preview_busy());
                 let mut pixels = [50, 100, 150, 255].repeat(800 * 800);
                 s.annotations
                     .rasterize(&mut pixels, 800, 800, point(px(0.), px(0.)), 1.);
                 let expected = annotation::render_image::rgba_to_render_image(pixels, 800, 800);
-                assert_eq!(during.as_bytes(0).unwrap(), expected.as_bytes(0).unwrap());
-                assert_eq!(
-                    s.request_filtered_preview("left", cx).unwrap().1.id,
-                    during.id
-                );
+                assert_eq!(during.rgba.as_slice(), expected.rgba.as_slice());
+                assert!(Arc::ptr_eq(
+                    &s.request_filtered_preview("left").unwrap().1,
+                    &during
+                ));
             }
-        });
-        cx.run_until_parked();
-        session.update(cx, |s, cx| {
-            let (_, preview) = s.request_filtered_preview("left", cx).unwrap();
-            assert!(!s.preview_busy);
+        };
+        session.drain_preview();
+        {
+            let s = &mut session;
+            let (_, preview) = s.request_filtered_preview("left").unwrap();
+            assert!(!s.is_preview_busy());
             let (w, h, pixels) = s.crop("left").unwrap();
             let expected = annotation::render_image::rgba_to_render_image(pixels, w, h);
-            assert_eq!(preview.as_bytes(0).unwrap(), expected.as_bytes(0).unwrap());
-        });
+            assert_eq!(preview.rgba.as_slice(), expected.rgba.as_slice());
+        };
     }
 
-    #[gpui_kit::test]
-    fn lens_source_outline_tracks_both_shapes_without_rebuilding_the_image(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
+    #[test]
+    fn lens_source_outline_tracks_both_shapes_without_rebuilding_the_image() {
         use annotation::{LensOption, ShapeKind};
-        use gpui_kit::AppContext;
+
         for ellipse in [false, true] {
             let mut cap = Capture::for_test((0, 0), 1.);
             cap.output_name = "left".into();
             cap.width = 600;
             cap.height = 600;
             cap.rgba = vec![255; 600 * 600 * 4];
-            let session = cx.new(|_| ScreenshotSession::new(vec![Arc::new(cap)], Vec::new()));
-            session.update(cx, |s, cx| {
+            let mut session = ScreenshotSession::new(vec![Arc::new(cap)], Vec::new());
+            {
+                let s = &mut session;
                 s.select_all();
                 let area = s.selection.bounds().unwrap();
                 s.edit_annotations(|a| {
@@ -915,7 +921,7 @@ mod tests {
                     a.set_lens_option(LensOption::Ellipse, ellipse);
                     a.begin(point(px(100.), px(100.)), area, false);
                 });
-                let (_, image) = s.request_filtered_preview("left", cx).unwrap();
+                let (_, image) = s.request_filtered_preview("left").unwrap();
                 for x in 110..450 {
                     let end = point(px(x as f32), px(450.));
                     s.pointer_move("left", end, false);
@@ -929,11 +935,11 @@ mod tests {
                         }
                     );
                     assert_eq!(outline.bounds.bottom_right(), end);
-                    assert_eq!(
-                        s.request_filtered_preview("left", cx).unwrap().1.id,
-                        image.id
-                    );
-                    assert!(!s.preview_busy);
+                    assert!(Arc::ptr_eq(
+                        &s.request_filtered_preview("left").unwrap().1,
+                        &image
+                    ));
+                    assert!(!s.is_preview_busy());
                 }
                 // Export still sees the live mark; only interactive preview defers it.
                 assert_ne!(
@@ -942,19 +948,20 @@ mod tests {
                 );
                 s.pointer_up("left", point(px(450.), px(450.)), false);
                 assert!(s.local_lens_draft_outline("left").is_none());
-                assert_ne!(
-                    s.request_filtered_preview("left", cx).unwrap().1.id,
-                    image.id
-                );
-                assert!(!s.preview_busy);
-            });
-            cx.run_until_parked();
-            session.update(cx, |s, cx| {
-                let (_, image) = s.request_filtered_preview("left", cx).unwrap();
+                assert!(!Arc::ptr_eq(
+                    &s.request_filtered_preview("left").unwrap().1,
+                    &image
+                ));
+                assert!(!s.is_preview_busy());
+            };
+            session.drain_preview();
+            {
+                let s = &mut session;
+                let (_, image) = s.request_filtered_preview("left").unwrap();
                 let (w, h, pixels) = s.crop("left").unwrap();
                 let expected = annotation::render_image::rgba_to_render_image(pixels, w, h);
-                assert_eq!(image.as_bytes(0).unwrap(), expected.as_bytes(0).unwrap());
-            });
+                assert_eq!(image.rgba.as_slice(), expected.rgba.as_slice());
+            };
         }
     }
 
@@ -997,17 +1004,18 @@ mod tests {
         assert!(s.annotations.committed()[0].bounds.bottom() <= px(198.));
     }
 
-    #[gpui_kit::test]
-    fn first_text_input_updates_lens_before_confirmation(cx: &mut gpui_kit::TestAppContext) {
+    #[test]
+    fn first_text_input_updates_lens_before_confirmation() {
         use annotation::ShapeKind;
-        use gpui_kit::AppContext;
+
         let mut cap = Capture::for_test((0, 0), 1.);
         cap.output_name = "left".into();
         cap.width = 240;
         cap.height = 240;
         cap.rgba = vec![255; 240 * 240 * 4];
-        let session = cx.new(|_| ScreenshotSession::new(vec![Arc::new(cap)], Vec::new()));
-        session.update(cx, |s, cx| {
+        let mut session = ScreenshotSession::new(vec![Arc::new(cap)], Vec::new());
+        {
+            let s = &mut session;
             s.select_all();
             let area = s.selection.bounds().unwrap();
             s.edit_annotations(|a| {
@@ -1022,17 +1030,17 @@ mod tests {
             for value in ["A", "AB", ""] {
                 s.preview_text(bounds, value.into());
                 assert_eq!(s.annotations.committed().len(), 1);
-                let (_, image) = s.request_filtered_preview("left", cx).unwrap();
+                let (_, image) = s.request_filtered_preview("left").unwrap();
                 let mut pixels = vec![255; 240 * 240 * 4];
                 s.annotations
                     .rasterize(&mut pixels, 240, 240, point(px(0.), px(0.)), 1.);
                 let expected = annotation::render_image::rgba_to_render_image(pixels, 240, 240);
-                assert_eq!(image.as_bytes(0).unwrap(), expected.as_bytes(0).unwrap());
+                assert_eq!(image.rgba.as_slice(), expected.rgba.as_slice());
             }
             s.finish_text_edit(false);
             assert_eq!(s.annotations.committed().len(), 1);
             assert!(s.annotations.editing_text().is_none());
-        });
+        };
     }
 
     #[test]
@@ -1080,25 +1088,26 @@ mod tests {
         );
     }
 
-    #[gpui_kit::test]
-    fn text_drag_and_later_ink_remain_current_inside_lens(cx: &mut gpui_kit::TestAppContext) {
+    #[test]
+    fn text_drag_and_later_ink_remain_current_inside_lens() {
         use annotation::ShapeKind;
-        use gpui_kit::AppContext;
+
         let mut cap = Capture::for_test((0, 0), 1.);
         cap.output_name = "left".into();
         cap.width = 240;
         cap.height = 240;
         cap.rgba = vec![255; 240 * 240 * 4];
-        let session = cx.new(|_| ScreenshotSession::new(vec![Arc::new(cap)], Vec::new()));
-        let verify = |s: &mut ScreenshotSession, cx: &mut gpui_kit::Context<ScreenshotSession>| {
-            let (_, image) = s.request_filtered_preview("left", cx).unwrap();
+        let mut session = ScreenshotSession::new(vec![Arc::new(cap)], Vec::new());
+        let verify = |s: &mut ScreenshotSession| {
+            let (_, image) = s.request_filtered_preview("left").unwrap();
             let mut pixels = vec![255; 240 * 240 * 4];
             s.annotations
                 .rasterize(&mut pixels, 240, 240, point(px(0.), px(0.)), 1.);
             let expected = annotation::render_image::rgba_to_render_image(pixels, 240, 240);
-            assert_eq!(image.as_bytes(0).unwrap(), expected.as_bytes(0).unwrap());
+            assert_eq!(image.rgba.as_slice(), expected.rgba.as_slice());
         };
-        session.update(cx, |s, cx| {
+        {
+            let s = &mut session;
             s.select_all();
             let area = s.selection.bounds().unwrap();
             s.edit_annotations(|a| {
@@ -1117,32 +1126,33 @@ mod tests {
             // Unselected heavy changes still use the worker; text edits must
             // supersede an already running job rather than revive its old pixels.
             s.edit_annotations(|a| a.deselect());
-            s.request_filtered_preview("left", cx);
-            assert!(s.preview_busy);
+            s.request_filtered_preview("left");
+            assert!(s.is_preview_busy());
             let bounds = s.text_bounds("left", point(px(30.), px(35.)), 18.).unwrap();
             s.edit_annotations(|a| {
                 a.add_text(bounds, "Sample".into());
             });
-            verify(s, cx);
+            verify(s);
             let press = s.annotations.selected().unwrap().bounds.center();
             s.pointer_down("left", press, false, false);
             for delta in [8., 16.] {
                 s.pointer_move("left", press + point(px(delta), px(delta)), false);
                 assert!(s.is_body_moving());
-                verify(s, cx);
+                verify(s);
             }
             s.pointer_up("left", press + point(px(16.), px(16.)), false);
-            verify(s, cx);
-        });
-        cx.run_until_parked();
-        session.update(cx, |s, cx| verify(s, cx));
-        session.update(cx, |s, cx| {
+            verify(s);
+        };
+        session.drain_preview();
+        verify(&mut session);
+        {
+            let s = &mut session;
             s.undo();
             s.filtered_preview("left").unwrap();
-            verify(s, cx);
+            verify(s);
             s.redo();
             s.filtered_preview("left").unwrap();
-            verify(s, cx);
+            verify(s);
             let area = s.selection.bounds().unwrap();
             s.edit_annotations(|a| {
                 a.toggle(ShapeKind::Pencil);
@@ -1158,24 +1168,23 @@ mod tests {
             s.annotations
                 .rasterize(&mut pixels, 240, 240, point(px(0.), px(0.)), 1.);
             let expected = annotation::render_image::rgba_to_render_image(pixels, 240, 240);
-            assert_eq!(image.as_bytes(0).unwrap(), expected.as_bytes(0).unwrap());
-        });
+            assert_eq!(image.rgba.as_slice(), expected.rgba.as_slice());
+        };
     }
 
-    #[gpui_kit::test]
-    fn image_annotation_drags_keep_complete_frames_across_pauses_and_release(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
+    #[test]
+    fn image_annotation_drags_keep_complete_frames_across_pauses_and_release() {
         use annotation::ShapeKind;
-        use gpui_kit::AppContext;
+
         for kind in [ShapeKind::Magnifier, ShapeKind::Spotlight] {
             let mut cap = Capture::for_test((0, 0), 1.);
             cap.output_name = "left".into();
             cap.width = 600;
             cap.height = 600;
             cap.rgba = vec![255; 600 * 600 * 4];
-            let session = cx.new(|_| ScreenshotSession::new(vec![Arc::new(cap)], Vec::new()));
-            session.update(cx, |s, cx| {
+            let mut session = ScreenshotSession::new(vec![Arc::new(cap)], Vec::new());
+            {
+                let s = &mut session;
                 s.select_all();
                 let area = s.selection.bounds().unwrap();
                 s.edit_annotations(|a| {
@@ -1189,12 +1198,13 @@ mod tests {
                 });
                 s.filtered_preview("left").unwrap();
                 s.pointer_move("left", point(px(400.), px(400.)), false);
-                assert!(s.request_filtered_preview("left", cx).is_some());
-            });
-            cx.run_until_parked();
-            session.update(cx, |s, cx| {
+                assert!(s.request_filtered_preview("left").is_some());
+            };
+            session.drain_preview();
+            {
+                let s = &mut session;
                 // A held pointer at rest must not schedule more jobs or alternate images.
-                let (_, image) = s.request_filtered_preview("left", cx).unwrap();
+                let (_, image) = s.request_filtered_preview("left").unwrap();
                 let (w, h, pixels) =
                     if kind == ShapeKind::Magnifier && s.annotations.draft_shape().is_some() {
                         s.crop_without_freehand_draft("left").unwrap()
@@ -1202,20 +1212,21 @@ mod tests {
                         s.crop("left").unwrap()
                     };
                 let expected = annotation::render_image::rgba_to_render_image(pixels, w, h);
-                assert_eq!(image.as_bytes(0).unwrap(), expected.as_bytes(0).unwrap());
+                assert_eq!(image.rgba.as_slice(), expected.rgba.as_slice());
                 for _ in 0..4 {
                     s.pointer_move("left", point(px(400.), px(400.)), false);
-                    let (_, idle) = s.request_filtered_preview("left", cx).unwrap();
-                    assert_eq!(image.id, idle.id);
-                    assert!(!s.preview_busy);
+                    let (_, idle) = s.request_filtered_preview("left").unwrap();
+                    assert!(Arc::ptr_eq(&image, &idle));
+                    assert!(!s.is_preview_busy());
                 }
                 s.pointer_move("left", point(px(410.), px(410.)), false);
-                assert!(s.request_filtered_preview("left", cx).is_some());
+                assert!(s.request_filtered_preview("left").is_some());
                 s.pointer_up("left", point(px(410.), px(410.)), false);
-                assert!(s.request_filtered_preview("left", cx).is_some());
-            });
-            cx.run_until_parked();
-            session.update(cx, |s, cx| {
+                assert!(s.request_filtered_preview("left").is_some());
+            };
+            session.drain_preview();
+            {
+                let s = &mut session;
                 let shape = s.annotations.selected().unwrap();
                 let press = if kind == ShapeKind::Magnifier {
                     shape.magnified_bounds().unwrap().bottom_right() - point(px(20.), px(20.))
@@ -1227,19 +1238,19 @@ mod tests {
                 s.pointer_move("left", destination, false);
                 assert!(s.is_body_moving());
                 assert!(
-                    s.request_filtered_preview("left", cx).is_some(),
+                    s.request_filtered_preview("left").is_some(),
                     "{kind:?} cleared the frame"
                 );
                 // Move drags replay synchronously over the split plane;
                 // the retired per-frame worker is the bug this test
                 // guards against.
-                assert!(!s.preview_busy, "{kind:?} spawned a drag worker");
+                assert!(!s.is_preview_busy(), "{kind:?} spawned a drag worker");
                 if kind == ShapeKind::Magnifier {
                     // No executor drain: every pointer update must already contain
                     // the new lens pixels used by the current selection frame.
                     for step in 1..8 {
                         s.pointer_move("left", destination - point(px(step as f32), px(0.)), false);
-                        let (_, image) = s.request_filtered_preview("left", cx).unwrap();
+                        let (_, image) = s.request_filtered_preview("left").unwrap();
                         let original = s.crop_original("left").unwrap();
                         let mut pixels = original.2;
                         s.annotations.rasterize(
@@ -1252,18 +1263,19 @@ mod tests {
                         let expected = annotation::render_image::rgba_to_render_image(
                             pixels, original.0, original.1,
                         );
-                        assert_eq!(image.as_bytes(0).unwrap(), expected.as_bytes(0).unwrap());
-                        assert!(!s.preview_busy);
+                        assert_eq!(image.rgba.as_slice(), expected.rgba.as_slice());
+                        assert!(!s.is_preview_busy());
                     }
                 }
                 s.pointer_move("left", destination - point(px(5.), px(5.)), false);
-                assert!(s.request_filtered_preview("left", cx).is_some());
+                assert!(s.request_filtered_preview("left").is_some());
                 s.pointer_up("left", destination, false);
-                assert!(s.request_filtered_preview("left", cx).is_some());
-            });
-            cx.run_until_parked();
-            session.update(cx, |s, cx| {
-                let (_, image) = s.request_filtered_preview("left", cx).unwrap();
+                assert!(s.request_filtered_preview("left").is_some());
+            };
+            session.drain_preview();
+            {
+                let s = &mut session;
+                let (_, image) = s.request_filtered_preview("left").unwrap();
                 let (w, h, pixels) =
                     if kind == ShapeKind::Magnifier && s.annotations.draft_shape().is_some() {
                         s.crop_without_freehand_draft("left").unwrap()
@@ -1271,25 +1283,24 @@ mod tests {
                         s.crop("left").unwrap()
                     };
                 let expected = annotation::render_image::rgba_to_render_image(pixels, w, h);
-                assert_eq!(image.as_bytes(0).unwrap(), expected.as_bytes(0).unwrap());
-                assert!(!s.preview_busy);
-            });
+                assert_eq!(image.rgba.as_slice(), expected.rgba.as_slice());
+                assert!(!s.is_preview_busy());
+            };
         }
     }
 
-    #[gpui_kit::test]
-    fn background_preview_preserves_release_and_never_reuses_a_cancelled_gesture(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
+    #[test]
+    fn background_preview_preserves_release_and_never_reuses_a_cancelled_gesture() {
         use annotation::ShapeKind;
-        use gpui_kit::AppContext;
+
         let mut cap = Capture::for_test((0, 0), 1.);
         cap.output_name = "left".into();
         cap.width = 560;
         cap.height = 560;
         cap.rgba = vec![255; 560 * 560 * 4];
-        let session = cx.new(|_| ScreenshotSession::new(vec![Arc::new(cap)], Vec::new()));
-        session.update(cx, |s, cx| {
+        let mut session = ScreenshotSession::new(vec![Arc::new(cap)], Vec::new());
+        {
+            let s = &mut session;
             s.select_all();
             s.edit_annotations(|a| a.toggle(ShapeKind::Blur));
             // Exercise raster jobs directly: pressing on an existing blur
@@ -1299,14 +1310,15 @@ mod tests {
             s.pointer_move("left", point(px(540.), px(540.)), false);
             s.filtered_preview("left").unwrap();
             s.pointer_move("left", point(px(560.), px(560.)), false);
-            assert!(s.request_filtered_preview("left", cx).is_some());
-            assert!(s.preview_busy);
+            assert!(s.request_filtered_preview("left").is_some());
+            assert!(s.is_preview_busy());
             s.pointer_up("left", point(px(560.), px(560.)), false);
             // Keep the last completed preview visible until the final one arrives.
-            assert!(s.request_filtered_preview("left", cx).is_some());
-        });
-        cx.run_until_parked();
-        session.update(cx, |s, cx| {
+            assert!(s.request_filtered_preview("left").is_some());
+        };
+        session.drain_preview();
+        {
+            let s = &mut session;
             // the committed blur auto-selected (select-on-place); this
             // second gesture must DRAW again, not move it
             s.edit_annotations(|a| a.deselect());
@@ -1315,32 +1327,31 @@ mod tests {
             s.pointer_move("left", point(px(540.), px(540.)), false);
             s.filtered_preview("left").unwrap();
             s.pointer_move("left", point(px(560.), px(560.)), false);
-            assert!(s.request_filtered_preview("left", cx).is_some());
+            assert!(s.request_filtered_preview("left").is_some());
             s.cancel_annotation();
             s.edit_annotations(|a| a.deselect());
             // Same tool and same start position, but a distinct gesture.
             let selection = s.selection.bounds().unwrap();
             s.edit_annotations(|a| a.begin(point(px(0.), px(0.)), selection, false));
             s.pointer_move("left", point(px(520.), px(520.)), false);
-            assert!(s.request_filtered_preview("left", cx).is_none());
-        });
-        cx.run_until_parked();
-        session.update(cx, |s, cx| {
-            assert!(!s.preview_busy);
-            assert!(s.request_filtered_preview("left", cx).is_some());
+            assert!(s.request_filtered_preview("left").is_none());
+        };
+        session.drain_preview();
+        {
+            let s = &mut session;
+            assert!(!s.is_preview_busy());
+            assert!(s.request_filtered_preview("left").is_some());
             assert_eq!(
                 s.filter_preview.borrow().as_ref().unwrap().draft_generation,
                 s.annotations.draft_generation()
             );
-        });
+        };
     }
 
-    #[gpui_kit::test]
-    fn background_preview_coalesces_updates_and_rejects_cancelled_geometry(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
+    #[test]
+    fn background_preview_coalesces_updates_and_rejects_cancelled_geometry() {
         use annotation::ShapeKind;
-        use gpui_kit::AppContext;
+
         let mut cap = Capture::for_test((0, 0), 1.);
         cap.output_name = "left".into();
         cap.width = 560;
@@ -1348,24 +1359,25 @@ mod tests {
         cap.rgba = (0..560 * 560)
             .flat_map(|i| [(i % 251) as u8, 70, 140, 255])
             .collect();
-        let session = cx.new(|_| ScreenshotSession::new(vec![Arc::new(cap)], Vec::new()));
-        let immediate = session.update(cx, |s, cx| {
+        let mut session = ScreenshotSession::new(vec![Arc::new(cap)], Vec::new());
+        let immediate = {
+            let s = &mut session;
             s.select_all();
             s.edit_annotations(|a| a.toggle(ShapeKind::Blur));
             let selection = s.selection.bounds().unwrap();
             s.edit_annotations(|a| a.begin(point(px(0.), px(0.)), selection, false));
             s.pointer_move("left", point(px(560.), px(560.)), false);
-            assert!(s.request_filtered_preview("left", cx).is_none());
-            assert!(s.preview_busy);
+            assert!(s.request_filtered_preview("left").is_none());
+            assert!(s.is_preview_busy());
             for i in 0..8 {
                 s.pointer_move("left", point(px(520. + i as f32 * 4.), px(540.)), false);
-                s.request_filtered_preview("left", cx);
-                assert!(s.preview_busy);
+                s.request_filtered_preview("left");
+                assert!(s.is_preview_busy());
             }
             // Copy before draining the preview worker. The original 560-wide
             // draft would also blur the right-hand strip beyond the release.
             s.pointer_up("left", point(px(540.), px(540.)), false);
-            assert!(s.preview_busy);
+            assert!(s.is_preview_busy());
             let copy = s.crop_job("left", true)().unwrap();
             let raw = s.crop_job("left", false)().unwrap();
             assert_eq!((copy.width, copy.height), (560, 560));
@@ -1385,54 +1397,47 @@ mod tests {
                 );
             }
             copy.rgba
-        });
-        cx.run_until_parked();
-        session.update(cx, |s, cx| {
-            assert!(!s.preview_busy);
-            let (_, image) = s.request_filtered_preview("left", cx).unwrap();
+        };
+        session.drain_preview();
+        {
+            let s = &mut session;
+            assert!(!s.is_preview_busy());
+            let (_, image) = s.request_filtered_preview("left").unwrap();
             assert!(immediate == s.crop("left").unwrap().2);
-            let expected: Vec<_> = immediate
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .flat_map(|p| [p[2], p[1], p[0], p[3]])
-                .collect();
-            assert_eq!(image.as_bytes(0).unwrap(), expected);
+            let expected = immediate;
+            assert_eq!(image.rgba.as_slice(), expected);
             s.edit_annotations(|a| a.deselect());
             let selection = s.selection.bounds().unwrap();
             s.edit_annotations(|a| a.begin(point(px(0.), px(0.)), selection, false));
             s.pointer_move("left", point(px(560.), px(560.)), false);
-            s.request_filtered_preview("left", cx);
-            assert!(s.preview_busy);
+            s.request_filtered_preview("left");
+            assert!(s.is_preview_busy());
             s.cancel_annotation();
             s.undo();
-            assert!(s.request_filtered_preview("left", cx).is_none());
-        });
-        cx.run_until_parked();
-        session.update(cx, |s, cx| {
-            assert!(!s.preview_busy);
-            assert!(s.request_filtered_preview("left", cx).is_none());
+            assert!(s.request_filtered_preview("left").is_none());
+        };
+        session.drain_preview();
+        {
+            let s = &mut session;
+            assert!(!s.is_preview_busy());
+            assert!(s.request_filtered_preview("left").is_none());
             assert!(s.filter_preview.borrow().is_none());
             let selection = s.selection.bounds().unwrap();
             s.edit_annotations(|a| a.begin(point(px(0.), px(0.)), selection, false));
             s.pointer_move("left", point(px(560.), px(560.)), false);
-            s.request_filtered_preview("left", cx);
-            assert!(s.preview_busy);
+            s.request_filtered_preview("left");
+            assert!(s.is_preview_busy());
             s.set_size("left", size(px(300.), px(300.)));
-        });
-        cx.run_until_parked();
-        session.update(cx, |s, cx| {
-            assert!(!s.preview_busy);
-            let (_, actual) = s.request_filtered_preview("left", cx).unwrap();
+        };
+        session.drain_preview();
+        {
+            let s = &mut session;
+            assert!(!s.is_preview_busy());
+            let (_, actual) = s.request_filtered_preview("left").unwrap();
             let expected = s.crop("left").unwrap().2;
-            let expected: Vec<_> = expected
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .flat_map(|p| [p[2], p[1], p[0], p[3]])
-                .collect();
-            assert_eq!(actual.as_bytes(0).unwrap(), expected);
-        });
+
+            assert_eq!(actual.rgba.as_slice(), expected);
+        };
     }
 
     fn frame(name: &str, pos: (i32, i32), scale: f32, color: [u8; 4]) -> Capture {
@@ -2173,7 +2178,7 @@ mod tests {
         off.pointer_up("left", point(px(40.), px(40.)), false);
         // Annotation handle drag also suppressed when master loupe = false.
         let sel = off.selection().bounds().unwrap();
-        let local = |p: gpui_kit::Point<gpui_kit::Pixels>| p - point(px(-100.), px(20.));
+        let local = |p: ::geometry::Point<::geometry::Pixels>| p - point(px(-100.), px(20.));
         off.edit_annotations(|a| {
             a.toggle(ShapeKind::Line);
             a.begin(point(px(-90.), px(30.)), sel, false);
@@ -2233,7 +2238,7 @@ mod tests {
         let mut s = session();
         s.select_all();
         let sel = s.selection.bounds().unwrap();
-        let local = |p: gpui_kit::Point<gpui_kit::Pixels>| p - point(px(-100.), px(20.));
+        let local = |p: ::geometry::Point<::geometry::Pixels>| p - point(px(-100.), px(20.));
         s.edit_annotations(|a| {
             a.toggle(ShapeKind::Line);
             a.begin(point(px(10.), px(10.)), sel, false);
@@ -2500,15 +2505,9 @@ mod tests {
         *s.filter_preview.borrow_mut() = cached;
         match s.filtered_preview("left") {
             Some((_, preview)) => {
-                let expected: Vec<_> = pixels
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .flat_map(|p| [p[2], p[1], p[0], p[3]])
-                    .collect();
-                let actual = preview.as_bytes(0).unwrap();
-                assert_eq!(actual.len(), expected.len());
-                let mismatch = actual.iter().zip(&expected).position(|(a, b)| a != b);
+                let actual = preview.rgba.as_slice();
+                assert_eq!(actual.len(), pixels.len());
+                let mismatch = actual.iter().zip(&pixels).position(|(a, b)| a != b);
                 assert!(
                     mismatch.is_none(),
                     "preview differs at byte {mismatch:?}; draft {:?}",
@@ -2814,9 +2813,9 @@ mod tests {
             a.toggle(ShapeKind::Select); // click-select needs the mode
         });
         // global → "left"-window local: left's origin is (-100, 20)
-        let local = |p: gpui_kit::Point<gpui_kit::Pixels>| p - point(px(-100.), px(20.));
+        let local = |p: ::geometry::Point<::geometry::Pixels>| p - point(px(-100.), px(20.));
         // a point on the rectangle's left edge band (width 3)
-        let edge = |b: Bounds<gpui_kit::Pixels>| point(b.left() + px(2.), b.top() + px(15.));
+        let edge = |b: Bounds<::geometry::Pixels>| point(b.left() + px(2.), b.top() + px(15.));
 
         // click-select
         s.pointer_down("left", local(edge(rect)), false, false);
@@ -2862,7 +2861,7 @@ mod tests {
         let mut s = session();
         s.select_all();
         let sel = s.selection.bounds().unwrap();
-        let local = |p: gpui_kit::Point<gpui_kit::Pixels>| p - point(px(-100.), px(20.));
+        let local = |p: ::geometry::Point<::geometry::Pixels>| p - point(px(-100.), px(20.));
 
         // a line; endpoints may be snapped — read them back
         s.edit_annotations(|a| {
@@ -3144,13 +3143,8 @@ mod tests {
                 left_bounds.origin - right_bounds.origin,
                 point(px(100.), px(-20.))
             );
-            let bgra: Vec<_> = pixels
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .flat_map(|p| [p[2], p[1], p[0], p[3]])
-                .collect();
-            assert_eq!(left.as_bytes(0).unwrap(), bgra);
+
+            assert_eq!(left.rgba, pixels);
             let encoded = crate::export::encode_png(w, h, &pixels).unwrap();
             assert_eq!(
                 image::load_from_memory(&encoded)
@@ -3404,7 +3398,7 @@ mod tests {
             let (w, h, mut pixels) = s.crop_original("screen").unwrap();
             s.annotations.rasterize(&mut pixels, w, h, area.origin, 1.);
             let expected = annotation::render_image::rgba_to_render_image(pixels, w, h);
-            assert_eq!(image.as_bytes(0).unwrap(), expected.as_bytes(0).unwrap());
+            assert_eq!(image.rgba.as_slice(), expected.rgba.as_slice());
         };
         check(&s);
         let original = s.annotations.committed().to_vec();
@@ -3475,7 +3469,7 @@ mod tests {
             let (_, image) = s.filtered_preview("screen").unwrap();
             let (w, h, pixels) = s.crop("screen").unwrap();
             let expected = annotation::render_image::rgba_to_render_image(pixels, w, h);
-            assert_eq!(image.as_bytes(0).unwrap(), expected.as_bytes(0).unwrap());
+            assert_eq!(image.rgba.as_slice(), expected.rgba.as_slice());
         };
         check(&s);
         // Dragging the lens itself (with annotations=false and a later Pencil above it)
@@ -3520,8 +3514,8 @@ mod tests {
                 s.pointer_move("screen", point(px(x), px(70.)), false);
                 let (_, image) = s.filtered_preview("screen").unwrap();
                 assert_eq!(
-                    image.as_bytes(0).unwrap(),
-                    expected.as_bytes(0).unwrap(),
+                    image.rgba.as_slice(),
+                    expected.rgba.as_slice(),
                     "{kind:?} at {x}"
                 );
             }

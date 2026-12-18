@@ -1,8 +1,7 @@
 # Reading the code
 
 The [Native Shell entry point](startup.md#native-shell-capture) is active.
-GPUI view code and widget tests remain in the workspace. References to
-GPUI lifecycle, layout and focus describe those retained implementations.
+Logical geometry and key parsing are independent of the window host.
 The session, rasterizer, platform drivers and stitching logic serve NSH.
 
 Follow a drag across two displays. Each overlay sees a local pointer position.

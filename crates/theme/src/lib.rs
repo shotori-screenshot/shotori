@@ -24,13 +24,20 @@
 //! matches the desktop it was taken on, and a fixed palette still
 //! never changes look mid-session.
 //!
-//! Colors are `u32` in gpui's `0xRRGGBBAA` layout (e.g. the orange
+//! Colors are `u32` in the `0xRRGGBBAA` layout (e.g. the orange
 //! accent is `0xFF6A00FF`).
 
 use i18n::_rust_i18n_try_translate;
 use std::sync::RwLock;
 
-use gpui_kit::WindowAppearance;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WindowAppearance {
+    #[default]
+    Light,
+    Dark,
+    VibrantLight,
+    VibrantDark,
+}
 
 pub mod load;
 use load::ThemeFile;
@@ -553,17 +560,6 @@ impl Theme {
             0x000000FF
         }
     }
-}
-
-/// Two-layer contact + ambient drop shadow shared by Capsule-style floating pills.
-pub fn capsule_floating_shadow() -> Vec<gpui_kit::BoxShadow> {
-    use gpui_kit::{BoxShadow, px, rgba};
-    vec![
-        BoxShadow::new(px(0.), px(1.5), rgba(0x00000022).into()).blur_radius(px(3.)),
-        BoxShadow::new(px(0.), px(6.), rgba(0x00000036).into())
-            .blur_radius(px(10.))
-            .spread_radius(px(-2.)),
-    ]
 }
 
 /// `..dark()` spelled for const fn (struct-update syntax is not const).

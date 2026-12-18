@@ -1,5 +1,5 @@
 //! OS services are selected independently of the display server. Settings,
-//! codecs and model storage must work before GPUI or a display is available.
+//! codecs and model storage must work before the UI or a display is available.
 use std::{
     ffi::{OsStr, OsString},
     fs::File,

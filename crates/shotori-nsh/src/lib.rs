@@ -2,7 +2,7 @@
 //! each view. Return the requested exit only after all native windows close.
 use annotation::ShapeKind;
 use anyhow::{Context, Result, ensure};
-use gpui_kit::{Bounds, Pixels, point, px};
+use geometry::{Bounds, Pixels, point, px};
 use i18n::_rust_i18n_try_translate;
 use model::{
     session::{RasterSelection, ScreenshotSession},
@@ -20,6 +20,8 @@ pub mod panels;
 pub use scroll::scroll;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 mod windows;
 
@@ -76,6 +78,8 @@ pub fn edit(frames: Vec<Arc<Capture>>, editor: ScreenshotSession) -> Result<Opti
     linux::run(session, screens)?;
     #[cfg(windows)]
     windows::run(session, screens)?;
+    #[cfg(target_os = "macos")]
+    macos::run(session, screens)?;
     Ok(result.take())
 }
 
@@ -95,7 +99,7 @@ struct Session {
     outputs: Vec<Output>,
     pressed: Option<usize>,
     wheel: f32,
-    last_press: Option<(std::time::Instant, gpui_kit::Point<Pixels>)>,
+    last_press: Option<(std::time::Instant, geometry::Point<Pixels>)>,
     exit: Rc<RefCell<Option<Exit>>>,
     text: Option<(Bounds<Pixels>, String)>,
     shift: bool,
@@ -437,10 +441,10 @@ impl Session {
                     };
                     self.editor.nudge(point(px(x), px(y)));
                 }
-                "[" | "]" => {
+                "[" | "]" if ctrl => {
                     use annotation::LayerOrder::*;
                     self.editor
-                        .reorder_selected_annotations(match (key, ctrl && shift) {
+                        .reorder_selected_annotations(match (key, shift) {
                             ("[", true) => SendToBack,
                             ("]", true) => BringToFront,
                             ("[", false) => SendBackward,
@@ -455,8 +459,8 @@ impl Session {
                 "backspace" => {
                     self.editor.pop_polyline_vertex();
                 }
-                "plus" | "equal" => return self.act("larger"),
-                "minus" => return self.act("smaller"),
+                "]" | "+" | "=" | "plus" | "equal" => return self.act("larger"),
+                "[" | "-" | "minus" => return self.act("smaller"),
                 _ => return Ok(false),
             }
         }
@@ -681,6 +685,11 @@ mod tests {
         let plain = s.editor.crop("display-0").unwrap();
         s.key("r", Some('r'), false, false, false)?;
         assert_eq!(s.editor.annotations().tool(), Some(ShapeKind::Rectangle));
+        let width = s.editor.annotations().size_of(ShapeKind::Rectangle);
+        s.key("]", Some(']'), false, false, false)?;
+        assert!(s.editor.annotations().size_of(ShapeKind::Rectangle) > width);
+        s.key("[", Some('['), false, false, false)?;
+        assert_eq!(s.editor.annotations().size_of(ShapeKind::Rectangle), width);
         s.input(0, Input::Press, 90., 90.)?;
         s.input(0, Input::Motion, 200., 200.)?;
         s.input(0, Input::Release, 200., 200.)?;

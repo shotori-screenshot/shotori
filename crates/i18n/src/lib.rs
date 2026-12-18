@@ -1,6 +1,6 @@
 //! # i18n: user-facing strings (`locales/ui.yml`, en + zh-CN)
 //!
-//! Shotori rides the SAME engine gpui-component embeds (rust-i18n):
+//! Shotori uses rust-i18n:
 //! our table and the component library's table are separate, but the
 //! active locale is process-global — one `set_locale` switches both.
 //! The macro call below embeds `locales/` at compile time, so the

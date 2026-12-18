@@ -1,21 +1,17 @@
-//! GPUI identifies NSScreens by the CoreGraphics display UUID. Numeric IDs
+//! Shotori identifies NSScreens by the CoreGraphics display UUID. Numeric IDs
 //! only live long enough to address one ScreenCaptureKit request.
 #![cfg(any(target_os = "macos", test))]
 use anyhow::{Context, ensure};
-use gpui_kit::{Bounds, Keystroke, Pixels, Point, Window, WindowKind, WindowOptions};
 use platform::{
     BackendError,
     capture::{Capture, DesktopBackend, OutputIdentity, OutputInfo, Transform},
     clipboard::{ClipboardBackend, ClipboardData, Format},
     diagnostics::Session,
     driver::{
-        Decoder, DesktopCapabilities, Notification, NotificationBackend, Platform, PreviewBackend,
-        ScrollBackend, SurfaceBackend,
+        Decoder, DesktopCapabilities, Notification, NotificationBackend, Platform, ScrollBackend,
     },
     scroll::{FrameSource, RegionFrame, ScrollRect, StartupError},
-    surface::{Level, Placement, SurfaceSpec},
 };
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{ffi::c_void, time::Duration};
 use uuid::Uuid;
 
@@ -47,8 +43,6 @@ struct Rect {
 unsafe extern "C" {
     fn shotori_screens(screens: *mut Screen, capacity: usize) -> usize;
     fn shotori_capture(screen: Screen, rect: Rect, width: u32, height: u32, rgba: *mut u8) -> i32;
-    fn shotori_surface(view: *mut c_void, overlay: bool, placement: i32, x: f32, y: f32) -> bool;
-    fn shotori_regions(view: *mut c_void, rects: *const Rect, count: usize) -> bool;
     fn shotori_copy(bytes: *const u8, len: usize, image: bool) -> bool;
     fn shotori_paste(kind: i32, data: *mut *const u8, len: *mut usize) -> *mut c_void;
     fn shotori_release(owner: *mut c_void);
@@ -128,9 +122,7 @@ impl DesktopBackend for Mac {
     fn outputs(&self) -> anyhow::Result<Vec<OutputInfo>> {
         Ok(screens()?.into_iter().map(Screen::info).collect())
     }
-    fn display_uuid(&self, name: &str) -> Option<Uuid> {
-        Uuid::parse_str(name).ok()
-    }
+
     fn freeze(&self) -> anyhow::Result<Vec<Capture>> {
         let mut frames = Vec::new();
         let mut failure = None;
@@ -179,61 +171,6 @@ impl FrameSource for Screen {
         let frame = self.capture(rect)?;
         RegionFrame::new(rect, frame.width, frame.height, frame.rgba)
     }
-}
-
-fn view(window: &Window) -> anyhow::Result<*mut c_void> {
-    let RawWindowHandle::AppKit(handle) = HasWindowHandle::window_handle(window)?.as_raw() else {
-        anyhow::bail!("expected NSView")
-    };
-    Ok(handle.ns_view.as_ptr())
-}
-
-impl SurfaceBackend for Mac {
-    type Window = Window;
-    type Options = WindowOptions;
-    type Point = Point<Pixels>;
-    type Bounds = Bounds<Pixels>;
-    fn configure(
-        &self,
-        _: SurfaceSpec<Self::Point>,
-        options: &mut WindowOptions,
-    ) -> anyhow::Result<()> {
-        options.kind = WindowKind::Floating;
-        options.is_movable = false;
-        options.is_resizable = false;
-        Ok(())
-    }
-    fn apply(&self, window: &Window, spec: &SurfaceSpec<Self::Point>) -> anyhow::Result<()> {
-        let (mode, x, y) = match spec.placement {
-            Placement::FillDisplay => (0, 0., 0.),
-            Placement::At(p) => (1, p.x.as_f32(), p.y.as_f32()),
-            Placement::WorkAreaTopCenter { offset } => (2, 0., offset),
-        };
-        ensure!(
-            unsafe { shotori_surface(view(window)?, spec.level == Level::Overlay, mode, x, y) },
-            "missing AppKit screen"
-        );
-        Ok(())
-    }
-    fn restrict_input(&self, window: &Window, regions: &[Self::Bounds]) -> anyhow::Result<()> {
-        let rects: Vec<_> = regions
-            .iter()
-            .map(|r| Rect {
-                x: r.origin.x.as_f32(),
-                y: r.origin.y.as_f32(),
-                width: r.size.width.as_f32(),
-                height: r.size.height.as_f32(),
-            })
-            .collect();
-        ensure!(
-            unsafe { shotori_regions(view(window)?, rects.as_ptr(), rects.len()) },
-            "missing AppKit window"
-        );
-        Ok(())
-    }
-}
-impl PreviewBackend for Mac {
-    type Key = Keystroke;
 }
 
 struct Pasteboard(Decoder);
@@ -289,8 +226,13 @@ impl NotificationBackend for Mac {
             display notification (item 2 of argv) with title (item 1 of argv)\n\
             end run";
         let result = system::process::run(
-            std::process::Command::new("/usr/bin/osascript")
-                .args(["-e", SCRIPT, "--", request.summary, request.body]),
+            std::process::Command::new("/usr/bin/osascript").args([
+                "-e",
+                SCRIPT,
+                "--",
+                request.summary,
+                request.body,
+            ]),
             system::process::Input::None,
             0,
             4096,
@@ -330,7 +272,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn retina_metadata_matches_gpui_without_screen_recording() {
+    fn retina_metadata_uses_uuid_without_screen_recording() {
         let screen = Screen {
             uuid: [7; 16],
             x: -1512,
@@ -343,10 +285,10 @@ mod tests {
         };
         let info = screen.info();
         assert_eq!(
-            Mac.display_uuid(&info.name),
+            Uuid::parse_str(&info.name).ok(),
             Some(Uuid::from_bytes(screen.uuid))
         );
-        assert_eq!(Mac.display_uuid("Display 0"), None);
+
         assert_eq!(info.effective_scale(), 2.);
         assert_eq!(info.logical_pos, (-1512, -20));
         assert_eq!(info.logical_size, (1512, 982));

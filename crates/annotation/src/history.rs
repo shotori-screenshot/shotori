@@ -3,7 +3,7 @@
 //! remain valid because entries are unwound in reverse order.
 
 use super::{Annotations, Shape};
-use gpui_kit::{Bounds, Pixels};
+use ::geometry::{Bounds, Pixels};
 
 /// Session geometry restored by a history step.
 pub enum HistoryEffect {

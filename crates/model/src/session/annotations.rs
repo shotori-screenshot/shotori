@@ -7,7 +7,7 @@
 
 use super::{CLICK_SLOP, EraserChrome, HandleDrag, Loupe, MoveDrag, ScreenshotSession};
 use crate::selection::Selection;
-use gpui_kit::*;
+use ::geometry::*;
 
 // One inset for placement, editing and movement; the outline is painted inside
 // the text bounds, so no separate border outset may consume this breathing room.

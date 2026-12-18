@@ -23,12 +23,14 @@ main
 Run `cargo run --locked -p shotori`. The CLI calls the `shotori-nsh` library
 for editing, pin windows, history and preferences. The tray runs its own
 background NSH application. The editor embeds NSH views in native windows.
-The underlying model still uses GPUI geometry and shared UI assets.
+The dependency-free `geometry` crate supplies points, sizes and bounds.
+The model shares RGBA buffers with the view and never receives a window handle.
 
 ```text
 desktop capture → validate names and pixels → one shared ScreenshotSession
                  ├─ GTK layer surface per connector → NSH AppView
-                 └─ Win32 popup per device name     → NSH AppView
+                 ├─ Win32 popup per device name     → NSH AppView
+                 └─ AppKit window per display UUID  → NSH AppView
 native press → drag → output-local mask updates → release → toolbar → edit or export
 ```
 
@@ -77,8 +79,7 @@ The GTK host requests exclusive keyboard input per output. Each controller
 routes to the same session. Win32 pumps all NSH views on one thread and
 captures the pointer on press. The native adapter owns the grab and
 `Session::input` checks which output began the drag. There is no separate
-static preview during startup. The GPUI preview and surface adapters remain
-in the workspace for their own tests.
+static preview during startup. AppKit routes events by the originating window slot and converts local y from bottom to top.
 
 `Session::paint` publishes a mask and a wrapped toolbar on the active
 selection output. `bar.rs` shares one grid between hit testing and layout.
@@ -110,7 +111,7 @@ compositor-free parts see [selection](selection.md) and [export](export.md).
    pending events and flush outgoing requests before waiting again.
    Otherwise an announcement can enqueue a copy that never reaches the
    compositor. The [capture chapter](capture.md) follows buffer conversion
-   and the legacy GPUI UUID join.
+   and native output matching.
 3. The editor opens one bare overlay per captured output. Use the
    matched connector or monitor device name and actual logical size. On two 1280-wide logical
    displays the second surface starts at local x = 0 even if its desktop

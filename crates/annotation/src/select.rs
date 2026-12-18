@@ -8,7 +8,7 @@
 //! the session, which drives these APIs.
 use super::history::ShapeEdit;
 use super::{Annotations, HistoryEntry, Shape, ShapeKind, line};
-use gpui_kit::{Bounds, Pixels, Point, point, px, size};
+use ::geometry::{Bounds, Pixels, Point, point, px, size};
 
 /// Pointing forgiveness for hairline geometry — the hit region is the
 /// visible stroke itself; this only covers the antialiased fringe so

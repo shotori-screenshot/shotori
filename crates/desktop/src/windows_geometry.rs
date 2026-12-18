@@ -1,18 +1,4 @@
-//! GPUI identity and edge conversions independent of Win32 handles.
-use uuid::Uuid;
-
-pub fn display_uuid(name: &str) -> Option<Uuid> {
-    // gpui_platform_windows hashes all 32 UTF-16 slots, including padding.
-    let mut bytes = [0; 64];
-    for (i, unit) in name.encode_utf16().enumerate() {
-        if i >= 31 || unit == 0 {
-            return None;
-        }
-        bytes[2 * i..2 * i + 2].copy_from_slice(&unit.to_be_bytes());
-    }
-    (!name.is_empty()).then(|| Uuid::new_v5(&Uuid::NAMESPACE_DNS, &bytes))
-}
-
+//! Edge conversions independent of Win32 handles.
 pub fn span(origin: i32, start: i32, length: i32, logical: i32, physical: i32) -> (i32, i32) {
     let edge = |x: i32| (x as f64 * physical as f64 / logical as f64).round() as i32;
     let left = edge(start);
@@ -114,17 +100,6 @@ mod tests {
         assert_eq!(layout(&[left]), [None]);
     }
 
-    #[test]
-    fn padded_device_identity() {
-        let mut bytes = [0; 64];
-        bytes[..4].copy_from_slice(&[0, b'A', 0, b'B']);
-        assert_eq!(
-            display_uuid("AB"),
-            Some(Uuid::new_v5(&Uuid::NAMESPACE_DNS, &bytes))
-        );
-        assert_eq!(display_uuid(""), None);
-        assert_eq!(display_uuid(&"a".repeat(32)), None);
-    }
     #[test]
     fn fractional_edges_tile_negative_monitor() {
         assert_eq!(span(-150, 0, 1, 100, 150), (-150, 2));

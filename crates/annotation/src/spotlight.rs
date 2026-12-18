@@ -1,6 +1,6 @@
 //! Spotlight masks preserve the union of highlighted regions.
 use super::{Annotations, Shape, ShapeKind, ShapeParameters};
-use gpui_kit::{Bounds, Pixels, Point, point, px, size};
+use ::geometry::{Bounds, Pixels, Point, point, px, size};
 
 /// The outline is painted inside the highlighted region, never outside the crop.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -269,7 +269,7 @@ pub(super) fn contains(shape: &Shape, p: Point<Pixels>) -> bool {
 mod tests {
     use super::*;
     use crate::{Annotations, ShapeKind};
-    use gpui_kit::{Bounds, size};
+    use ::geometry::{Bounds, size};
 
     #[test]
     fn regions_share_one_mask_and_preserve_alpha() {

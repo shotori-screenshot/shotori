@@ -331,6 +331,3 @@ fn prepare_with<S: Sampler + 'static>(
     };
     (ScrollControls { tx: cmd_tx }, ev_rx, start)
 }
-
-#[cfg(feature = "gpui-hud")]
-pub mod scroll_bar;

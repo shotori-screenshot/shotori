@@ -14,7 +14,7 @@ pub fn wheel(ctrl: bool, shift: bool, alt: bool) -> Option<settings::PinWheelAct
     let config = settings::current();
     let pin = config.pin();
     settings::resolve_pin_wheel_action(
-        &gpui_kit::Modifiers {
+        &actions::Modifiers {
             control: ctrl,
             shift,
             alt,
@@ -96,7 +96,7 @@ impl Pin {
 fn bounds(g: &DisplayGeometry) -> Bounds<Pixels> {
     Bounds::new(
         point(px(g.logical_pos.0 as f32), px(g.logical_pos.1 as f32)),
-        gpui_kit::size(px(g.logical_size.0), px(g.logical_size.1)),
+        geometry::size(px(g.logical_size.0), px(g.logical_size.1)),
     )
 }
 pub fn pin(spec: PinSpec, layout: Vec<DisplayGeometry>) -> Result<()> {
@@ -132,7 +132,13 @@ pub fn pin(spec: PinSpec, layout: Vec<DisplayGeometry>) -> Result<()> {
         Ok(())
     }
     #[cfg(windows)]
-    super::windows::pin(first)
+    {
+        super::windows::pin(first)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        super::macos::pin(first)
+    }
 }
 
 #[cfg(target_os = "linux")]

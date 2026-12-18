@@ -10,7 +10,7 @@
 //! opt-in because the default deliberately stays one fixed palette:
 //! pins outlive a system flip (see [`super`] module docs).
 use super::{ColorKey, Theme};
-use gpui_kit::WindowAppearance;
+use crate::WindowAppearance;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 

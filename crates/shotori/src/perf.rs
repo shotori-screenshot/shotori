@@ -27,7 +27,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
-use gpui_kit::*;
+use geometry::*;
 
 pub const PERF_ARG: &str = "--perf";
 

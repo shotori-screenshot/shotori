@@ -231,7 +231,7 @@ impl Component for Canvas {
                     let bounds = ui::hud::loupe_frame_sized(
                         lens.focus,
                         lens.outward,
-                        gpui_kit::size(gpui_kit::px(w), gpui_kit::px(h)),
+                        geometry::size(geometry::px(w), geometry::px(h)),
                         side,
                     );
                     view()

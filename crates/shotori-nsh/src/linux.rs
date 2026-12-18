@@ -67,6 +67,10 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
                 gdk::Key::bracketleft | gdk::Key::braceleft => "[".into(),
                 gdk::Key::bracketright | gdk::Key::braceright => "]".into(),
                 gdk::Key::comma => ",".into(),
+                gdk::Key::Page_Up => "pageup".into(),
+                gdk::Key::Page_Down => "pagedown".into(),
+                gdk::Key::minus => "-".into(),
+                gdk::Key::equal => "=".into(),
                 _ => key
                     .name()
                     .map(|n| n.to_ascii_lowercase())

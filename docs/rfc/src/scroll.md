@@ -45,7 +45,7 @@ outside that output fails before sampling. Quarter turns, including
 reflected quarter turns, swap the axes and are rejected here even though
 [one-shot capture](capture.md) can normalize them.
 
-The UI prepares channels before opening the controls. GPUI defers the worker
+The UI prepares channels before opening the controls. The host defers the worker
 until the editor requests overlay teardown, so opening the controls cannot
 consume the grace period and leave a selection border in the seed.
 The effects guard spans the session, including early returns. Allow the
@@ -216,8 +216,7 @@ keyboard popup and a separate topmost NSH preview when space permits.
 
 Space pauses or resumes. Enter and Ctrl+C copy, Ctrl+S saves, Ctrl+P pins,
 and Escape cancels. On partial failure the host copies the partial image
-and reports the reason. The worker still supports axis changes and moving
-the region through the optional GPUI HUD. The NSH host keeps the configured
+and reports the reason. The NSH host keeps the configured
 axis and initial region. Test placement with `preview_never_overlaps_the_sample`.
 
 ## Limits and preview

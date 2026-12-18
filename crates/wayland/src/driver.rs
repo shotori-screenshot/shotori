@@ -1,17 +1,10 @@
-//! The only native bindings the GPUI application needs to select.
-use crate::{
-    capture::Wayland, clipboard, diagnostics, effects, ipc, preview, scroll, surface, windowsnap,
-};
-use gpui_kit::{Bounds, Keystroke, Pixels, Point, Window, WindowOptions};
+//! The only native bindings the UI application needs to select.
+use crate::{capture::Wayland, clipboard, diagnostics, effects, ipc, scroll, windowsnap};
 use platform::{
     clipboard::ClipboardBackend,
-    driver::{
-        Decoder, DesktopCapabilities, Platform, PreviewBackend, Producer, ScrollBackend,
-        SurfaceBackend,
-    },
+    driver::{Decoder, DesktopCapabilities, Platform, ScrollBackend},
     ipc::{Channel, Stream},
     scroll::{FrameSource, ScrollRect, StartupError},
-    surface::SurfaceSpec,
     windowsnap::CompositorSnapshot,
 };
 use std::{
@@ -50,7 +43,7 @@ impl Platform for Wayland {
         DesktopCapabilities {
             custom_window_controls: true,
             floating_covers_dialogs: true,
-            // GPUI may quit before wl_surface.destroy reaches the compositor.
+            // the UI may quit before wl_surface.destroy reaches the compositor.
             close_delay: Duration::from_millis(150),
             // Leave time for the editor to unmap before seeding a live capture.
             overlay_settle: Duration::from_millis(400),
@@ -72,31 +65,5 @@ impl ScrollBackend for Wayland {
         rect: ScrollRect,
     ) -> Result<impl FrameSource + 'static, StartupError> {
         scroll::open(&output, rect)
-    }
-}
-
-impl SurfaceBackend for Wayland {
-    type Window = Window;
-    type Options = WindowOptions;
-    type Point = Point<Pixels>;
-    type Bounds = Bounds<Pixels>;
-
-    fn configure(
-        &self,
-        spec: SurfaceSpec<Self::Point>,
-        options: &mut WindowOptions,
-    ) -> anyhow::Result<()> {
-        options.kind = surface::native_kind(spec);
-        Ok(())
-    }
-    fn restrict_input(&self, window: &Window, regions: &[Self::Bounds]) -> anyhow::Result<()> {
-        surface::restrict_input(window, regions);
-        Ok(())
-    }
-}
-impl PreviewBackend for Wayland {
-    type Key = Keystroke;
-    fn preview(&self) -> Option<Producer<Self::Point, Self::Key>> {
-        Some(preview::show)
     }
 }

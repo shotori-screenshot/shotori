@@ -14,7 +14,7 @@
 //! - [`Selection::cancel_drag`] while dragging (Esc) only abandons this drag
 //!   (and reverts an in-flight move/resize to the pre-edit bounds)
 
-use gpui_kit::*;
+use ::geometry::*;
 
 /// Threshold for "click, not drag" (logical pixels): a selection with either
 /// side smaller than this is considered meaningless
@@ -213,8 +213,7 @@ impl Selection {
         };
     }
 
-    /// Drag to p; returns whether anything actually changed (callers decide
-    /// on cx.notify() accordingly)
+    /// Drag to p and report whether the view needs a repaint.
     pub fn drag_to(&mut self, p: Point<Pixels>) -> bool {
         if let Self::Dragging { current, .. } = self
             && *current != p
@@ -488,11 +487,8 @@ impl Selection {
 
 #[cfg(test)]
 mod tests {
-    // Deliberately not `use super::*`: the parent module's `use gpui_kit::*`
-    // pulls in gpui's own `test` attribute macro which shadows the built-in
-    // #[test] (macro expansion hits the recursion limit)
     use super::{Handle, PressTarget, Selection, press_target};
-    use gpui_kit::{Bounds, Pixels, Point, point, px, size};
+    use ::geometry::{Bounds, Pixels, Point, point, px, size};
 
     fn pt(x: f32, y: f32) -> Point<Pixels> {
         point(px(x), px(y))
@@ -826,7 +822,7 @@ mod tests {
 
     // ── Wheel zoom ─────────────────────────────────────────────
 
-    fn centre(b: gpui_kit::Bounds<Pixels>) -> (f32, f32) {
+    fn centre(b: ::geometry::Bounds<Pixels>) -> (f32, f32) {
         (
             (f32::from(b.left()) + f32::from(b.right())) * 0.5,
             (f32::from(b.top()) + f32::from(b.bottom())) * 0.5,

@@ -1,6 +1,6 @@
 //! Project compositor snapshots into editor coordinates.
+use ::geometry::{Bounds, Pixels, Point, point, px, size};
 use ::platform::windowsnap::SnapRect;
-use gpui_kit::{Bounds, Pixels, Point, point, px, size};
 
 pub fn bounds(r: &SnapRect) -> Bounds<Pixels> {
     Bounds::new(point(px(r.x), px(r.y)), size(px(r.width), px(r.height)))
@@ -14,8 +14,8 @@ pub fn hit_test(rects: &[SnapRect], p: Point<Pixels>) -> Option<usize> {
 mod tests {
     use super::bounds;
     use super::{SnapRect, hit_test};
+    use ::geometry::{Bounds, Pixels, Point, point, px, size};
     use ::platform::windowsnap::CompositorSnapshot;
-    use gpui_kit::{Bounds, Pixels, Point, point, px, size};
 
     fn rect(x: f32, y: f32, w: f32, h: f32, focused: bool, recency: u64) -> SnapRect {
         SnapRect::from_xywh(x, y, w, h, String::new(), focused, recency)

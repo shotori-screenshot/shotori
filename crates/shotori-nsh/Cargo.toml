@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+geometry.workspace = true
 anyhow.workspace = true
 platform.workspace = true
 pixels.workspace = true
@@ -26,7 +27,6 @@ i18n.workspace = true
 rust-i18n.workspace = true
 scroll_capture.workspace = true
 model.workspace = true
-gpui-kit.workspace = true
 async-channel.workspace = true
 nsh-core = { version = "=0.9.0", default-features = false }
 
@@ -37,3 +37,6 @@ nsh-platform-linux = { version = "=0.9.0", default-features = false, features = 
 [target.'cfg(windows)'.dependencies]
 nsh-platform-windows = { version = "=0.9.0", default-features = false, features = ["svg"] }
 windows-sys = { version = "0.61", features = ["Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Ole", "Win32_System_Com", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nsh-platform-macos = { version = "=0.9.0", default-features = false, features = ["svg"] }

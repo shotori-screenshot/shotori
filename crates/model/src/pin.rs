@@ -1,11 +1,11 @@
 //! Pure floating-pin geometry, magnetic alignment, thumbnail collapse math,
 //! and lossless RGBA8 pixel transforms.
 //!
-//! Kept free of Wayland surfaces and GPUI element trees so every rotation,
+//! Kept free of Wayland surfaces and UI element trees so every rotation,
 //! flip, grayscale/invert pass, edge/sibling snap rule, and collapse/expand
 //! round-trip is unit-tested deterministically.
 
-use gpui_kit::{Bounds, Pixels, Point, Size, point, px, size};
+use ::geometry::{Bounds, Pixels, Point, Size, point, px, size};
 
 /// Magnetic snap radius (logical px) when aligning against output edges.
 pub const EDGE_SNAP_PX: f32 = 10.;
@@ -314,7 +314,7 @@ mod tests {
         COLLAPSED_SIDE, apply_color_effects, center_square_crop, collapse_bounds, expand_bounds,
         flip_rgba_horizontal, flip_rgba_vertical, rotate_rgba_ccw, rotate_rgba_cw, snap_pin_origin,
     };
-    use gpui_kit::{Bounds, point, px, size};
+    use ::geometry::{Bounds, point, px, size};
 
     fn sample_2x3() -> (u32, u32, Vec<u8>) {
         // 2 wide × 3 tall, unique RGBA per pixel

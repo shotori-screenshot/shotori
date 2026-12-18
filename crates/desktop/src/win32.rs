@@ -1,7 +1,6 @@
 //! Win32 session integration. Clipboard ownership transfers to the system,
 //! so there is no clipboard daemon or resident selection source.
 mod capture;
-mod surface;
 mod windowsnap;
 
 use anyhow::{Result, ensure};
@@ -49,9 +48,6 @@ impl Platform for Windows {
             ..Default::default()
         }
     }
-}
-impl PreviewBackend for Windows {
-    type Key = gpui_kit::Keystroke;
 }
 impl NotificationBackend for Windows {
     fn notify(&self, request: Notification<'_>) -> Result<bool> {

@@ -1,8 +1,6 @@
 # From a press to an undo entry
 
-Native events enter `shotori_nsh::Session` through GTK controllers or
-the Win32 pump. Both call the shared model methods below. GPUI focus paths
-and widget callbacks apply only to the retained editor package.
+Native events enter `shotori_nsh::Session` through GTK controllers, the Win32 message pump or AppKit. They all call the shared model methods below.
 
 Press a selected rectangle, move three logical pixels to the right and
 release. Now repeat, moving three pixels right and three down. The first

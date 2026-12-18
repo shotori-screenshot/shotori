@@ -713,7 +713,7 @@ impl Engine {
     }
 
     /// Acquire the engine (lock-guarded). OCR is inherently serial: inference
-    /// runs on gpui's background thread pool, so lock contention only happens
+    /// runs on a worker thread, so lock contention only happens
     /// when Ctrl+O is pressed in rapid succession (requests simply queue).
     /// Initialization failures are not cached — OnceLock stays unset, so the
     /// next call retries init.

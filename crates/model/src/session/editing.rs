@@ -2,8 +2,8 @@
 
 use super::{ScreenshotSession, annotations::group_movement_bounds};
 use crate::selection::Selection;
+use ::geometry::{Bounds, Pixels, Point, point, px};
 use annotation::{HistoryEffect, Shape};
-use gpui_kit::{Bounds, Pixels, Point, point, px};
 
 pub(super) struct SelectionSnapshot {
     bounds: Bounds<Pixels>,
@@ -294,7 +294,7 @@ pub(super) fn movement_delta(
 mod tests {
     use super::*;
     use annotation::ShapeKind;
-    use gpui_kit::size;
+    use geometry::size;
     use platform::capture::Capture;
     use std::sync::Arc;
 

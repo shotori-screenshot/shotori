@@ -185,8 +185,16 @@ fn host(mut session: Session, screens: Vec<Screen>) -> Result<()> {
                         VK_DOWN => "down".into(),
                         VK_LEFT => "left".into(),
                         VK_RIGHT => "right".into(),
-                        VK_OEM_MINUS => "minus".into(),
-                        VK_OEM_PLUS => "plus".into(),
+                        VK_F1..=VK_F24 => format!("f{}", vk - VK_F1 + 1),
+                        VK_HOME => "home".into(),
+                        VK_END => "end".into(),
+                        VK_PRIOR => "pageup".into(),
+                        VK_NEXT => "pagedown".into(),
+                        VK_TAB => "tab".into(),
+                        VK_SPACE => "space".into(),
+                        VK_INSERT => "insert".into(),
+                        VK_OEM_MINUS => "-".into(),
+                        VK_OEM_PLUS => "=".into(),
                         VK_OEM_4 => "[".into(),
                         VK_OEM_6 => "]".into(),
                         VK_OEM_COMMA => ",".into(),
@@ -392,10 +400,10 @@ pub fn pin(pin: super::pins::Pin) -> Result<()> {
             .context("pin monitor disconnected")?;
         let origin = pin.target.logical_pos;
         let scale = pin.target.display_scale;
-        let x = |v: gpui_kit::Pixels| {
+        let x = |v: geometry::Pixels| {
             monitor.left + ((f32::from(v) - origin.0 as f32) * scale).round() as i32
         };
-        let y = |v: gpui_kit::Pixels| {
+        let y = |v: geometry::Pixels| {
             monitor.top + ((f32::from(v) - origin.1 as f32) * scale).round() as i32
         };
         let mut surface = Overlay {

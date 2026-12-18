@@ -21,7 +21,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use anyhow::Context as _;
-use gpui_kit::{Bounds, Pixels};
+use geometry::{Bounds, Pixels};
 use serde::Deserialize;
 
 use model::export;
@@ -419,7 +419,7 @@ fn apply_json_response(action: &CustomAction, resp: JsonResponse) -> anyhow::Res
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::{point, px, size};
+    use geometry::{point, px, size};
     use model::settings::{CustomActionOrigin, CustomActionSource};
 
     fn synthetic_payload() -> ActionPayload {

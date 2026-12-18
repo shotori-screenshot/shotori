@@ -5,11 +5,11 @@ The mosaic must sample the stroke at its new position. A screenshot
 of the old mosaic would preserve the wrong colors even if the stroke
 itself moved perfectly.
 
-`crates/editor/src/overlay/render.rs` first tries independent image layers for a
-body drag on a participating output. If that fails, it asks the session
-for a filtered preview. A valid set of layers may stay on screen after
-release while a worker finishes. The logic lives in
-`crates/model/src/session/export.rs`.
+The NSH canvas currently displays the same marked crop used for export.
+The following optimization is available in `crates/model/src/session/export.rs`.
+Model tests exercise it independently of the window host. A heavy preview
+runs on a worker. Poll completion with `poll_preview` and discard stale
+revisions. A cache hit reuses the same shared RGBA allocation.
 
 ## When three images suffice
 

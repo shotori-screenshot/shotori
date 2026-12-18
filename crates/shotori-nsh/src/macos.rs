@@ -1,0 +1,262 @@
+//! NSH owns the view tree. AppKit owns screen placement and event delivery.
+//! The C ABI is implemented in macos/src/native.m alongside display identity.
+use super::*;
+use nsh_platform_macos::{
+    App, AppView,
+    objc2::{MainThreadMarker, rc::Retained},
+};
+use std::ffi::{CString, c_char, c_void};
+
+#[repr(C)]
+#[derive(Default)]
+struct Rect {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct Event {
+    slot: i32,
+    kind: i32,
+    modifiers: i32,
+    x: f32,
+    y: f32,
+    delta: f32,
+    key: u32,
+    typed: u32,
+}
+
+unsafe extern "C" {
+    fn shotori_begin();
+    fn shotori_open(
+        view: *mut c_void,
+        name: *const c_char,
+        local: Rect,
+        slot: i32,
+        mode: i32,
+    ) -> *mut c_void;
+    fn shotori_close(window: *mut c_void);
+    fn shotori_adjust(window: *mut c_void, opacity: f32, zoom: f32);
+    fn shotori_next(event: *mut Event);
+}
+
+struct Window {
+    handle: *mut c_void,
+    view: Option<Rc<AppView>>,
+}
+impl Window {
+    fn open(
+        name: Option<&str>,
+        rect: Rect,
+        slot: usize,
+        mode: i32,
+        root: Option<nsh_core::element::Root>,
+    ) -> Result<Self> {
+        let mtm = MainThreadMarker::new().context("AppKit requires the main thread")?;
+        let name = name.map(CString::new).transpose()?;
+        unsafe { shotori_begin() };
+        let view = root.as_ref().map(|_| AppView::new(mtm, Default::default()));
+        let native = view.as_ref().map(|v| v.view());
+        let handle = unsafe {
+            shotori_open(
+                native.as_ref().map_or(std::ptr::null_mut(), |v| {
+                    Retained::as_ptr(v).cast_mut().cast()
+                }),
+                name.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+                rect,
+                slot as i32,
+                mode,
+            )
+        };
+        ensure!(!handle.is_null(), "cannot open window on captured display");
+        if let (Some(view), Some(root)) = (&view, root) {
+            view.load(App::Rust(root));
+        }
+        Ok(Self { handle, view })
+    }
+}
+impl Drop for Window {
+    fn drop(&mut self) {
+        if let Some(view) = &self.view {
+            view.stop();
+        }
+        unsafe { shotori_close(self.handle) }
+    }
+}
+
+impl Event {
+    fn next() -> Self {
+        let mut e = Self::default();
+        unsafe { shotori_next(&mut e) };
+        e
+    }
+    fn ctrl(&self) -> bool {
+        self.modifiers & 1 != 0
+    }
+    fn shift(&self) -> bool {
+        self.modifiers & 2 != 0
+    }
+    fn alt(&self) -> bool {
+        self.modifiers & 4 != 0
+    }
+    fn key(&self) -> String {
+        match self.key {
+            27 => "escape",
+            13 | 3 => "enter",
+            32 => "space",
+            127 | 8 => "backspace",
+            0xf728 => "delete",
+            0xf700 => "up",
+            0xf701 => "down",
+            0xf702 => "left",
+            0xf703 => "right",
+            0xf704..=0xf71b => return format!("f{}", self.key - 0xf703),
+            _ => {
+                return char::from_u32(self.key)
+                    .map(|c| c.to_ascii_lowercase().to_string())
+                    .unwrap_or_default();
+            }
+        }
+        .into()
+    }
+}
+
+pub fn run(mut session: Session, screens: Vec<Screen>) -> Result<()> {
+    let mut windows = Vec::new();
+    for screen in screens {
+        windows.push(Window::open(
+            Some(&screen.frame.output_name),
+            Rect::default(),
+            windows.len(),
+            0,
+            Some(screen.root),
+        )?);
+    }
+    let mut debug = ui::e2e::SCENE.action.is_some();
+    let since = std::time::Instant::now();
+    loop {
+        if debug && since.elapsed().as_millis() >= 1500 {
+            debug = false;
+            if session.scripted_action()? {
+                return Ok(());
+            }
+        }
+        let e = Event::next();
+        if e.kind == 0 {
+            continue;
+        }
+        session.shift = e.shift();
+        session.alt = e.alt();
+        let input = match e.kind {
+            1 => {
+                if session.key(
+                    &e.key(),
+                    char::from_u32(e.typed),
+                    e.ctrl(),
+                    e.shift(),
+                    e.alt(),
+                )? {
+                    return Ok(());
+                }
+                continue;
+            }
+            2 => Input::Press,
+            3 => Input::Motion,
+            4 => Input::Release,
+            5 => Input::Right,
+            6 => Input::Wheel(e.delta),
+            _ => continue,
+        };
+        if session.input(e.slot as usize, input, e.x, e.y)? {
+            return Ok(());
+        }
+    }
+}
+
+pub fn pin(pin: pins::Pin) -> Result<()> {
+    let (x, y) = pin.target.logical_pos;
+    let rect = Rect {
+        x: f32::from(pin.rect.left()) - x as f32,
+        y: f32::from(pin.rect.top()) - y as f32,
+        width: pin.rect.size.width.into(),
+        height: pin.rect.size.height.into(),
+    };
+    let window = Window::open(
+        Some(&pin.target.output_name),
+        rect,
+        0,
+        1,
+        Some(canvas::pin(pin.frame.clone())),
+    )?;
+    let mut opacity = f32::from(pin.opacity) / 100.;
+    unsafe { shotori_adjust(window.handle, opacity, 1.) };
+    loop {
+        let e = Event::next();
+        match e.kind {
+            1 => match e.key().as_str() {
+                "escape" => return Ok(()),
+                "c" if e.ctrl() => pin.copy()?,
+                "s" if e.ctrl() => pin.save(),
+                _ => {}
+            },
+            6 => {
+                let Some(action) = pins::wheel(e.ctrl(), e.shift(), e.alt()) else {
+                    continue;
+                };
+                let zoom = if matches!(action, settings::PinWheelAction::Opacity) {
+                    opacity = (opacity + e.delta * 0.05).clamp(0.2, 1.);
+                    1.
+                } else {
+                    (1. + f32::from(settings::current().pin().zoom_step) / 100.).powf(e.delta)
+                };
+                unsafe { shotori_adjust(window.handle, opacity, zoom) };
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn scroll(
+    state: Rc<RefCell<scroll::Controller>>,
+    hud: Option<scroll::Hud>,
+    start: impl FnOnce(),
+) -> Result<()> {
+    let _window = if let Some(hud) = hud {
+        let (x, y, w, h) = hud.rect;
+        Window::open(
+            Some(&hud.output),
+            Rect {
+                x: x as f32,
+                y: y as f32,
+                width: w as f32,
+                height: h as f32,
+            },
+            0,
+            2,
+            Some(hud.root),
+        )?
+    } else {
+        Window::open(
+            None,
+            Rect {
+                width: 1.,
+                height: 1.,
+                ..Default::default()
+            },
+            0,
+            2,
+            None,
+        )?
+    };
+    start();
+    while !state.borrow_mut().done() {
+        let e = Event::next();
+        if e.kind == 1 {
+            state.borrow_mut().key(&e.key(), e.ctrl());
+        }
+    }
+    Ok(())
+}

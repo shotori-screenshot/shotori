@@ -3,7 +3,7 @@
 //! Magnifiers sample the complete ordinary mark layer without recursively sampling
 //! other lenses. Display order remains independent of that sampling pass.
 use super::{Annotations, Shape, ShapeKind, filter, line, magnifier, number, spotlight, text};
-use gpui_kit::{Bounds, Pixels, Point, point, px, size};
+use ::geometry::{Bounds, Pixels, Point, point, px, size};
 
 /// Tight straight-alpha RGBA sprite baked from one or more source-over marks
 /// (issue #32). Reused across pointer-move frames so dragging a long stroke,
@@ -488,7 +488,7 @@ fn draw_ordinary_shape(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::{Bounds, point, px, size};
+    use ::geometry::{Bounds, point, px, size};
 
     fn selection() -> Bounds<Pixels> {
         Bounds::new(point(px(-20.), px(0.)), size(px(100.), px(100.)))

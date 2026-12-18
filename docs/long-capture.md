@@ -90,9 +90,8 @@ candidate receives the full check so ambiguity cannot be hidden.
   the real rate is `max(capture + matching + preview, 28 ms)`. If a frame takes 40 ms+, the
   loop is capture-bound and the step sizes are bigger than the fixtures
   assume. The loop logs `frame #N → … (NNms)` — read that first.
-- **Texture churn.** One preview bitmap per accepted frame (~35/s): a new
-  gpui texture per frame, the previous one evicted via `window.drop_image`.
-  Never measured on a weak GPU.
+- **Texture churn.** One preview bitmap per accepted frame (~35/s): the NSH preview
+  receives the newest bitmap from the worker.
 - **Horizontal sessions.** `transpose_rgba` (`crates/pixels/src/lib.rs`)
   uses 32×32 tiles but still copies one frame per push. Final delivery
   transposes the canvas once. Vertical sessions transfer it directly.

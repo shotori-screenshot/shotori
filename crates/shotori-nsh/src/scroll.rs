@@ -168,6 +168,8 @@ pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
     super::linux::scroll(controller.clone(), hud, start)?;
     #[cfg(windows)]
     super::windows::scroll(controller.clone(), hud, start)?;
+    #[cfg(target_os = "macos")]
+    super::macos::scroll(controller.clone(), hud, start)?;
     let mut state = controller.borrow_mut();
     match state
         .result
@@ -187,7 +189,7 @@ pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
                         px((rect.x + origin.0) as f32),
                         px((rect.y + origin.1) as f32),
                     ),
-                    gpui_kit::size(px(width as f32 * scale), px(height as f32 * scale)),
+                    geometry::size(px(width as f32 * scale), px(height as f32 * scale)),
                 );
                 return Ok(Some(desktop::pin::PinSpec::new(
                     width,

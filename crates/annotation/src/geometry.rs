@@ -1,7 +1,8 @@
 //! Filled and patterned geometry shares polygons across preview, export and picking.
 use super::parameters::GeometryFill;
 use super::{Annotations, LineStyle, Shape, ShapeKind, ShapeParameters};
-use gpui_kit::{Path, Pixels, Point, point, px};
+use ::geometry::{Pixels, Point, point, px};
+use lyon_tessellation::path::Path;
 
 /// Ellipse angles use clockwise radians in the mark's unrotated coordinate system.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -165,7 +166,7 @@ impl Shape {
             }
             let local_center = (min + max) / 2.;
             let world_center = self.rotated_point(local_center, false);
-            self.bounds = gpui_kit::Bounds::from_corners(min, max);
+            self.bounds = ::geometry::Bounds::from_corners(min, max);
             self.bounds.origin += world_center - local_center;
             return;
         }
@@ -235,7 +236,7 @@ impl Annotations {
         before: &Shape,
         press: Point<Pixels>,
         p: Point<Pixels>,
-        area: gpui_kit::Bounds<Pixels>,
+        area: ::geometry::Bounds<Pixels>,
         snap: bool,
     ) {
         if !before.can_rotate() {
@@ -435,20 +436,14 @@ fn polygons_with_mode(shape: &Shape, filled: bool, extra_inset: f32) -> Vec<Vec<
     super::line::patterned_geometry(&contour, stroke, shape.line_style())
 }
 
-/// GPUI 0.3 fills contours directly. Feed it the same even-odd outline
+/// Build the same even-odd outline
 /// used by export so concave sectors and ring holes stay intact.
 pub(super) fn filled_path(shape: &Shape, offset: Point<Pixels>) -> Option<Path> {
     let contour = shape_contour(shape, true, 0.);
     if contour.len() < 3 {
         return None;
     }
-    let mut builder = gpui_kit::PathBuilder::fill();
-    builder.add_polygon(&contour, true);
-    builder.translate(offset);
-    builder
-        .build()
-        .map_err(|error| eprintln!("Annotation fill path failed: {error:?}"))
-        .ok()
+    super::line::polygon_path(&[contour], offset)
 }
 
 fn positive_sweep(angle: f32) -> f32 {
@@ -498,7 +493,7 @@ pub(super) fn tessellate_fill(contour: &[Point<Pixels>]) -> Vec<Vec<Point<Pixels
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::{Bounds, size};
+    use ::geometry::{Bounds, size};
 
     fn filled_geometries() -> Vec<Shape> {
         let area = Bounds::new(point(px(0.), px(0.)), size(px(200.), px(180.)));

@@ -1,9 +1,8 @@
 //! Native Shell toolbar. Paint and pointer routing share the same wrapped grid.
 use super::{Button, ShapeKind, settings};
-use gpui_kit::{AssetSource, Pixels, Size};
+use geometry::{Pixels, Size};
 use nsh_core::{element::ImageSrc, prelude::*};
 use settings::ToolbarItem;
-use ui::toolbar::{ButtonIcon, ToolbarSource, meta_for};
 
 pub fn kind(id: &str) -> Option<ShapeKind> {
     use ShapeKind::*;
@@ -127,23 +126,10 @@ impl Bar {
                         .h(px(18.))
                         .bg(rgba(settings::current().annotation_colors()[index])),
                 );
-            } else if let Some(meta) = Button::from_id(id).and_then(meta_for) {
-                let path = match meta.icon {
-                    ButtonIcon::Kit(name) => name.path().to_string(),
-                    ButtonIcon::Own(path) => path.into(),
-                };
-                match ToolbarSource.load(&path) {
-                    Ok(Some(bytes)) => {
-                        let svg = String::from_utf8_lossy(&bytes)
-                            .replace("currentColor", &format!("#{:06x}", c.toolbar_text >> 8));
-                        cell = cell.child(image(ImageSrc::svg_markup(&svg)).w(px(18.)).h(px(18.)));
-                    }
-                    _ => {
-                        cell = cell.child(
-                            text(meta.label().into_owned()).text_color(rgba(c.toolbar_text)),
-                        );
-                    }
-                }
+            } else if let Some(button) = Button::from_id(id) {
+                let svg = ui::toolbar::icon(button)
+                    .replace("currentColor", &format!("#{:06x}", c.toolbar_text >> 8));
+                cell = cell.child(image(ImageSrc::svg_markup(&svg)).w(px(18.)).h(px(18.)));
             } else {
                 let label = match id.as_str() {
                     "smaller" => "−".into(),

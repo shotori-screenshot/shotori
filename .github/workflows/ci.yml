@@ -44,7 +44,7 @@ jobs:
       - name: Check portable crates without a desktop backend
         run: >-
           cargo check --locked --target ${{ matrix.target }}
-          -p platform -p pixels -p image_codec -p stitch -p region_detect -p qr -p cli -p i18n
+          -p geometry -p actions -p platform -p pixels -p image_codec -p stitch -p region_detect -p qr -p cli -p i18n
 
   rfc:
     runs-on: ubuntu-latest
@@ -104,7 +104,10 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
 
-      - name: Check the standalone backend without GPUI
+      - name: Keep geometry dependency-free
+        run: test "$(cargo tree --locked -p geometry --target all --depth 1 --prefix none | wc -l)" -eq 1
+
+      - name: Check the standalone Wayland backend
         run: cargo check --locked -p wayland --no-default-features
 
       - name: Clippy

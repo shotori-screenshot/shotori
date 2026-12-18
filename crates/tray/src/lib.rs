@@ -9,6 +9,8 @@ use nsh_core::{
 };
 #[cfg(target_os = "linux")]
 use nsh_platform_linux as host;
+#[cfg(target_os = "macos")]
+use nsh_platform_macos as host;
 #[cfg(windows)]
 use nsh_platform_windows as host;
 

@@ -7,9 +7,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-async-channel.workspace = true
 pixels.workspace = true
-uuid.workspace = true
 
 [features]
 test-support = []

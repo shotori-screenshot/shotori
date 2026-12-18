@@ -6,9 +6,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+geometry.workspace = true
 anyhow.workspace = true
 clipboard.workspace = true
-gpui-kit.workspace = true
 model.workspace = true
 notification.workspace = true
 ocr_service.workspace = true

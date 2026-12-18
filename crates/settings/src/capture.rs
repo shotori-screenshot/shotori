@@ -584,7 +584,7 @@ impl PinZoomModifier {
         Self::ALL.iter().copied().find(|m| m.id() == id.trim())
     }
 
-    pub fn matches(self, modifiers: &gpui_kit::Modifiers) -> bool {
+    pub fn matches(self, modifiers: &actions::Modifiers) -> bool {
         match self {
             Self::None => true,
             Self::Ctrl => modifiers.control,
@@ -593,7 +593,7 @@ impl PinZoomModifier {
         }
     }
 
-    pub fn explicit_matches(self, modifiers: &gpui_kit::Modifiers) -> bool {
+    pub fn explicit_matches(self, modifiers: &actions::Modifiers) -> bool {
         match self {
             Self::None => false,
             Self::Ctrl => modifiers.control,
@@ -637,7 +637,7 @@ impl PinOpacityModifier {
         Self::ALL.iter().copied().find(|m| m.id() == id.trim())
     }
 
-    pub fn explicit_matches(self, modifiers: &gpui_kit::Modifiers) -> bool {
+    pub fn explicit_matches(self, modifiers: &actions::Modifiers) -> bool {
         match self {
             Self::Ctrl => modifiers.control,
             Self::Alt => modifiers.alt,
@@ -660,7 +660,7 @@ pub enum PinWheelAction {
 /// (`None`) wheel bindings so the factory pair (`zoom = none`, `opacity = ctrl`)
 /// zooms on bare wheel and adjusts opacity on `Ctrl+Wheel`.
 pub fn resolve_pin_wheel_action(
-    modifiers: &gpui_kit::Modifiers,
+    modifiers: &actions::Modifiers,
     zoom: PinZoomModifier,
     opacity: PinOpacityModifier,
 ) -> Option<PinWheelAction> {
@@ -920,12 +920,12 @@ mod tests {
 
     #[test]
     fn wheel_modifier_arbitration_prefers_explicit_chord_over_unmodified() {
-        let plain = gpui_kit::Modifiers::default();
-        let ctrl = gpui_kit::Modifiers {
+        let plain = actions::Modifiers::default();
+        let ctrl = actions::Modifiers {
             control: true,
             ..Default::default()
         };
-        let alt = gpui_kit::Modifiers {
+        let alt = actions::Modifiers {
             alt: true,
             ..Default::default()
         };

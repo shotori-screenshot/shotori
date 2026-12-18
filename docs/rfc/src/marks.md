@@ -103,9 +103,9 @@ and `cargo test --workspace all_angle_constraints_clip_length_without_changing_d
   becomes a disc. Reversals share coverage. `highlighter.rs` applies a
   translucent stroke once so a join does not get a second coat.
 - `text.rs` shapes text with cosmic-text and caches font and glyph work
-  per thread. `crates/ui/src/text_input.rs` delegates wrapping, cursor hit tests and
-  edits to the same family of layout primitives. GPUI supplies IME events.
-  Finishing composition and committing a canvas mark are separate steps.
+  per thread. The NSH session forwards characters to `preview_text` and
+  commits or cancels the mark with `finish_text_edit`. IME composition
+  remains incomplete.
 - `spotlight.rs` preserves the union of the cutouts. Two overlapping
   spotlights should leave the intersection undimmed. In `raster.rs`,
   a lens can sample the complete ordinary mark layer while excluding

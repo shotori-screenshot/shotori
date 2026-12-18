@@ -5,14 +5,11 @@ history. Drag to move, scroll to resize and hold Ctrl while scrolling to
 change opacity. Ctrl+C copies, Ctrl+S saves and Escape closes the pin.
 The Linux board polls for additions, restore, visibility and close requests.
 Windows opens a topmost popup per process. History lists saved entries and
-supports restore and removal. The GPUI board below also implements transforms,
-ghost mode and editing that the current NSH board lacks.
+supports restore and removal. AppKit uses a floating window. The NSH pin host does not yet expose transforms, ghost mode or editing.
 
 Pinning preserves the [crop](export.md) and its logical bounds. An image
 loaded from a file needs output geometry but does not need another screen
-capture. One scene can span multiple output-pinned surfaces. A ghost pin
-excludes its body from the input region so the application below can
-receive the pointer.
+capture.
 
 In `crates/shotori/src/commands.rs`, file, clipboard and history pins convert `OutputInfo`
 to `DisplayGeometry`. A capture pin takes the same geometry from each
@@ -21,17 +18,9 @@ The [display matcher](capture.md) needs just the output name from either
 type. A 1920-pixel panel with a logical width of 1280 yields a display
 scale of 1.5 even when the native integer hint is 2.
 
-`open_board` in `crates/pin/src/lib.rs` requests the [Pin role](startup.md)
-once per registered output. All windows share a single board. If a
-window fails to open, close the ones already created for that board.
-In `crates/pin/src/render.rs`, intersect each visible pin with the output and
-subtract the output origin before publishing the local input region.
-A ghost contributes its chip alone. The annotation bar contributes
-its own clipped rectangle. Pass these rectangles to `surface::restrict_input` as pins move. An empty
-list must make the entire surface transparent to pointer events.
-
-On Windows a board is local to one process. A separate invocation
-opens another board. Remote controls require a shared transport.
+In `crates/shotori-nsh/src/pins.rs`, reject malformed buffers, pick the
+display with the largest intersection, then clamp the initial rectangle
+to its bounds. Use the native name to place the view on that monitor.
 
 ## Ownership and recovery
 
@@ -56,7 +45,7 @@ Missing payloads are skipped. A corrupt manifest warns and yields an
 empty history. The regular history window can restore a snapshot without
 replaying the annotations that created it.
 
-## Magnetism, visibility and transforms
+## Model operations outside the native pin controls
 
 `crates/model/src/pin.rs::snap_pin_origin` uses a 10-unit radius for output edges
 and 8 for neighboring pins. The tighter sibling tolerance leaves more

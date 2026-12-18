@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use desktop::pin;
-use gpui_kit::*;
+use geometry::*;
 
 use cli::{
     FullArgs, OcrArgs, OutputsArgs, PinArgs, PointSpec, QrArgs, RegionSpec, SelectionTarget,
@@ -950,7 +950,7 @@ mod tests {
     use cli::{PointSpec, RegionSpec, SelectionTarget};
     use desktop::capture::{Capture, OutputInfo, Transform};
     use desktop::windowsnap::{CompositorSnapshot, SnapRect};
-    use gpui_kit::{Bounds, point, px, size};
+    use geometry::{Bounds, point, px, size};
     use model::session::ScreenshotSession;
     use std::sync::Arc;
 

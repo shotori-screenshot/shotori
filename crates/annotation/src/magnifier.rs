@@ -1,6 +1,6 @@
 //! Editable source and destination geometry for pixel magnification.
 use super::{Annotations, Shape, ShapeKind, ShapeParameters};
-use gpui_kit::{Bounds, Pixels, Point, point, px, size};
+use ::geometry::{Bounds, Pixels, Point, point, px, size};
 
 #[derive(Clone, Copy, Debug)]
 pub enum LensOption {
@@ -483,7 +483,7 @@ mod tests {
         }
         for ellipse in [false, true] {
             let point = boundary_towards(shape.bounds, point(px(80.), px(20.)), ellipse);
-            assert_eq!(point, gpui_kit::point(px(28.), px(20.)));
+            assert_eq!(point, ::geometry::point(px(28.), px(20.)));
         }
     }
 

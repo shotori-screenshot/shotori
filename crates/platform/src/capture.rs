@@ -2,7 +2,6 @@
 //! owns native acquisition, orientation and display identity.
 
 use std::borrow::Borrow;
-use uuid::Uuid;
 
 /// A generated label is useful within one snapshot but cannot identify
 /// a display on a second connection, even if it resembles a real connector.
@@ -44,9 +43,6 @@ pub trait DesktopBackend {
     /// Return successful outputs in global logical coordinates. Normalize
     /// row order, rotation and channel layout before returning ownership.
     fn freeze(&self) -> anyhow::Result<Vec<Capture>>;
-
-    /// Identity in GPUI's namespace. Never guess from desktop positions.
-    fn display_uuid(&self, name: &str) -> Option<Uuid>;
 }
 
 pub use pixels::Transform;
@@ -242,10 +238,6 @@ impl DesktopBackend for Synthetic {
     fn freeze(&self) -> anyhow::Result<Vec<Capture>> {
         (self.0)()
     }
-
-    fn display_uuid(&self, name: &str) -> Option<Uuid> {
-        Uuid::parse_str(name).ok()
-    }
 }
 
 #[cfg(test)]
@@ -283,10 +275,6 @@ mod tests {
 
             fn freeze(&self) -> anyhow::Result<Vec<Capture>> {
                 Err(BackendError::Unsupported("screen capture").into())
-            }
-
-            fn display_uuid(&self, _: &str) -> Option<Uuid> {
-                None
             }
         }
 

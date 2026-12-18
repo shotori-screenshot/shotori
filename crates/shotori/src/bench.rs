@@ -96,14 +96,14 @@ fn ui(w: u32, h: u32) -> Vec<u8> {
 
 /// Deterministic dense Lissajous scribble with per-point jitter — the
 /// shared stroke input for the stroke/erase benches.
-fn scribble(n: usize, seed: u64, w: f32, h: f32) -> Vec<gpui_kit::Point<gpui_kit::Pixels>> {
+fn scribble(n: usize, seed: u64, w: f32, h: f32) -> Vec<geometry::Point<geometry::Pixels>> {
     let mut rng = Rng(seed);
     let mut pts = Vec::with_capacity(n);
     for i in 0..n {
         let t = i as f32 * 0.021;
         let x = (0.5 + 0.45 * t.sin()) * w + f32::from(rng.next_u8()) * 0.8;
         let y = (0.5 + 0.45 * (2.3 * t).sin()) * h + f32::from(rng.next_u8()) * 0.8;
-        pts.push(gpui_kit::point(gpui_kit::px(x), gpui_kit::px(y)));
+        pts.push(geometry::point(geometry::px(x), geometry::px(y)));
     }
     pts
 }
@@ -213,7 +213,7 @@ pub fn bench_main() -> i32 {
                 (0.0_f32, 0.0, 3840.0, 2160.0),
             ),
         ] {
-            use gpui_kit::{Bounds, point, px, size};
+            use geometry::{Bounds, point, px, size};
             use model::export;
             let (x, y, sw, sh) = sel;
             let bounds = Bounds {
@@ -278,7 +278,7 @@ pub fn bench_main() -> i32 {
     // ── Annotation filters on a 1080p selection (the drag-jank path) ─
     if matches!(requested.as_str(), "all" | "filter") {
         use annotation::{Annotations, ShapeKind};
-        use gpui_kit::{Bounds, point, px, size};
+        use geometry::{Bounds, point, px, size};
         let (w, h) = (1920u32, 1080u32);
         let sel = Bounds::new(point(px(0.), px(0.)), size(px(1920.), px(1080.)));
         let make = |kind: ShapeKind| {
@@ -310,7 +310,7 @@ pub fn bench_main() -> i32 {
     //    pencil stroke: full coverage() replay over every capsule) ──────
     if matches!(requested.as_str(), "all" | "stroke") {
         use annotation::{Annotations, ShapeKind};
-        use gpui_kit::{Bounds, point, px, size};
+        use geometry::{Bounds, point, px, size};
 
         for (w, h, n, tag) in [
             (1920u32, 1080u32, 2000usize, "stroke1080p-p2000"),
@@ -346,7 +346,7 @@ pub fn bench_main() -> i32 {
     // pointer move.
     if matches!(requested.as_str(), "all" | "move") {
         use annotation::{Annotations, ShapeKind};
-        use gpui_kit::{Bounds, point, px, size};
+        use geometry::{Bounds, point, px, size};
         for (lens, tag) in [
             (false, "move-frame-full-1080p"),
             (true, "move-frame-full-lens-1080p"),
@@ -493,7 +493,7 @@ pub fn bench_main() -> i32 {
     //   100-point strokes (`ink_bounds` intersection + removal).
     if matches!(requested.as_str(), "all" | "erase") {
         use annotation::{Annotations, ShapeKind};
-        use gpui_kit::{Bounds, point, px, size};
+        use geometry::{Bounds, point, px, size};
 
         let (w, h) = (1920u32, 1080u32);
         let sel = Bounds::new(point(px(0.), px(0.)), size(px(w as f32), px(h as f32)));

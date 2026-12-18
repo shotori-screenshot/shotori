@@ -32,6 +32,7 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
+geometry.workspace = true
 shotori-nsh = { path = "../shotori-nsh" }
 custom_action.workspace = true
 system = { workspace = true, features = ["dialogs"] }
@@ -40,7 +41,6 @@ anyhow.workspace = true
 clap.workspace = true
 cli.workspace = true
 desktop.workspace = true
-gpui-kit.workspace = true
 i18n.workspace = true
 image.workspace = true
 model.workspace = true

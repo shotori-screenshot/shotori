@@ -8,7 +8,7 @@
 //! private fields without widening them.
 
 use super::ScreenshotSession;
-use gpui_kit::{Bounds, Pixels, Point, point, px, size};
+use ::geometry::{Bounds, Pixels, Point, point, px, size};
 
 /// An in-flight toolbar drag: `grab` is the press offset from the
 /// toolbar's origin (press − origin, window-local) so the toolbar
@@ -192,8 +192,8 @@ impl ScreenshotSession {
 #[cfg(test)]
 mod tests {
     use super::ScreenshotSession;
+    use ::geometry::{point, px, size};
     use ::platform::capture::Capture;
-    use gpui_kit::{point, px, size};
     use std::sync::Arc;
 
     fn screen(name: &str, pos: (i32, i32), scale: f32, color: [u8; 4]) -> Arc<Capture> {

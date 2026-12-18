@@ -1,7 +1,7 @@
 //! Sequence badges rendered by ab_glyph, shared by preview and PNG export.
 use super::{Annotations, NumberFormat, Shape, ShapeKind, ShapeParameters, history::HistoryEntry};
+use ::geometry::{Bounds, Pixels, Point, point, px, size};
 use ab_glyph::{Font, FontRef, Glyph, ScaleFont};
-use gpui_kit::{Bounds, Pixels, Point, RenderImage, point, px, size};
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, OnceLock},
@@ -543,7 +543,7 @@ pub(super) fn rasterize(
 #[derive(Clone)]
 pub struct NumberImage {
     pub bounds: Bounds<Pixels>,
-    pub image: Arc<RenderImage>,
+    pub image: Arc<crate::render_image::RasterImage>,
 }
 
 /// Owned by one overlay. Include subpixel position and DPI so moving a badge or
@@ -961,7 +961,7 @@ mod format_tests {
         marks.set_number_format(NumberFormat::Alphabetic);
         assert_eq!(marks.selected_index(), Some(0));
         let changed = cache.prepare(&marks.shapes, 1.25)[0].clone().unwrap();
-        assert_ne!(old.image.as_bytes(0), changed.image.as_bytes(0));
+        assert_ne!(old.image.rgba, changed.image.rgba);
         marks.undo();
         assert_eq!(marks.shapes[0].number_format(), NumberFormat::Decimal);
         marks.redo();
