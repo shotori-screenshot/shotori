@@ -148,3 +148,88 @@ touches the moving stroke can still need repainting.
 Run `cargo test blur_matches_naive_alpha_weighted_reference`,
 `cargo test move_drag_preview_matches_full_rasterization` and
 `cargo test eraser_deletes_touched_marks_across_outputs_and_undo_restores`.
+
+## How tool geometry survives export
+
+The examples below use logical pixels before the [export transform](export.md).
+Shape bounds describe the edit box. Ink can reach outside the centerline,
+especially at arrowheads. Use the painted outline when constraining a drag.
+
+### Rectangle corners, ellipse sectors and holes
+
+In `src/annotation/geometry.rs::polygons_with_mode`, limit the stroke to
+the shorter side. For an outline, inset the centerline by half the stroke.
+A 40 by 20 rectangle with stroke 4 leaves a 36 by 16 centerline box.
+A requested radius of 15 becomes 13 after the inset, then clamps to 8
+so adjacent arcs cannot cross. A collapsed box contributes no polygons.
+Each corner has 16 angular intervals. The solid fill starts at the outer
+contour. A translucent fill has a separate wash to avoid tinting the
+border twice.
+
+For an ellipse with inset dimensions w and h, sample the selected sweep
+in this many intervals, including both endpoints.
+
+```math
+n=\min(512,\max(32,\lceil (w+h)\pi/2\rceil))
+```
+
+The 36 by 16 example uses 82 intervals. A partial sector closes through
+the center. A ring instead traverses its inner contour backwards to
+preserve the hole during tessellation. Check a pixel inside the hole and
+one in the ring at fractional scale with
+`cargo test filled_export_has_solid_interiors`.
+
+### Lines, polylines and arrows
+
+For a bent line or arrow, `line.rs::curve_points` stores endpoints A and B
+and a point M on the curve. Solve for the quadratic Bézier control C.
+
+```math
+C=2M-\frac{A+B}{2},\qquad
+B(t)=(1-t)^2 A+2t(1-t)C+t^2 B
+```
+
+For endpoints (0, 0) and (40, 0) and a bend at (20, 10), C is (20, 20).
+Using M directly as C would draw the midpoint at y = 5. The sampler
+estimates length along the control polygon, divides by four, rounds up,
+clamps to 8 through 512 and rounds up to an even count. That guarantees
+a sample at t = 0.5. A three-vertex polyline keeps its actual corner.
+
+`patterned_stroke` measures distance over the entire path. At width 2 a
+dash covers 8 units followed by a gap of 6. A corner at distance 5 leaves
+3 units of ink on the next segment. Restarting at the vertex loses the
+gap. For an open arrow, `arrow_geometry` trims the path backwards from
+the tip by the smaller of 30% of path length and the larger of 10 or
+four stroke widths. At length 20 and width 3 the head is 6 long and
+its wings extend 2.7 on either side of the base. The separate triangle
+style uses `styled_geometry`. See `cargo test free_bend_handle`,
+`cargo test patterned_lines_keep_phase` and `cargo test arrow_tip_and_head`.
+
+### Number pointers and text
+
+`number.rs::number_arrow` starts a pointer on the badge circumference.
+For a badge of diameter 32 centered at (40, 40), a tip at (80, 40)
+starts the shaft at (56, 40) with width 2. A tip no farther than 18
+from the center produces no arrow. When the full ink bounds cross the
+crop, `drag_number_tip` bisects the center-to-pointer segment 24 times
+to constrain the tip while leaving the badge at the press position.
+Check `cargo test number_pointer`. Rotated text has distinct edit and
+paint geometry. Verify the upright editor, rotated picking and restored
+ink bounds with `cargo test rotated_text_updates`.
+
+### Lens placement and spotlight overlap
+
+`magnifier.rs::place_lens_beside_source` tries right, left, below and
+above with a 16-unit gap. Clamp each candidate origin to the selection.
+Rank by overlap area with the source, then by the sum of absolute x and
+y corrections. Equal scores preserve trial order. In a 200 by 100 crop,
+a 20 by 10 source at (170, 40) and 2× zoom needs a 40 by 20 destination.
+The right candidate clamps to x = 160 and covers the source. The left
+candidate at (114, 35) fits without overlap or correction and wins.
+Store the center offset so moving the lens preserves the sampled region.
+Check `cargo test drawing_places_a_separate_image`.
+
+`spotlight.rs::rasterize` takes the strongest opacity across all regions.
+At 25% and 75%, an outside channel of 200 becomes 50. A pixel inside
+either cutout keeps its original value even where the two overlap.
+The mask preserves alpha. Check `cargo test regions_share_one_mask`.

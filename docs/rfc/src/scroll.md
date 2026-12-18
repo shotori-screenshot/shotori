@@ -163,3 +163,27 @@ idle clock. Resume still requires overlap.
 Run `cargo test model::scroll_sheet` and `cargo test platform::scroll_capture`.
 The scene tests cover stationary panes, sticky edges and recovery. See
 `docs/long-capture.md` for remaining trade-offs and measurement recipes.
+
+## From an output-local rectangle to a seed
+
+`src/platform/scroll_capture/wayland.rs` resolves the connector and
+requires its logical size. A negative origin, nonpositive extent or edge
+outside that output fails before sampling. Quarter turns, including
+reflected quarter turns, swap the axes and are rejected here even though
+[one-shot capture](capture.md) can normalize them.
+
+The effects guard spans the session, including early returns. Allow the
+remaining portion of a 400 ms overlay teardown interval or the active
+effects settling delay, whichever is longer. The per-frame deadline is
+two seconds. Use the first actual buffer width to scale the logical
+length limit, with the scale clamped to 1 through 4. For a 700-unit rectangle
+returning 875 pixels, a 20,000-unit limit becomes 25,000 pixels before
+memory constraints. A seed rejected for excessive size never emits a
+successful start. On success publish physical dimensions and the
+unlocked axis, then pass the sheet to `session.rs::run_session`.
+
+The production engine observes manual scrolling. The development
+injector in `tools/vptr` drives tests. A new backend needs repeated
+region capture and input pass-through. Check
+`cargo test moving_or_resizing_a_locked_region` and
+`cargo test height_cap_delivers_partial` for partial results.

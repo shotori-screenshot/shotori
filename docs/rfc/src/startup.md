@@ -75,3 +75,81 @@ opening a compositor window.
 Trace startup with `SHOTORI_BOOT=1` inside the private compositor described
 in [verification](engineering.md). Compare capture, preview commit, first
 overlay render and preview retirement separately.
+
+## Native handoffs from capture to exit
+
+Use this trace to locate the last owner of a frame, a pointer grab or
+a clipboard offer. The paths below are relative to `src/`. For the
+compositor-free parts see [selection](selection.md) and [export](export.md).
+
+### Acquiring a usable desktop
+
+1. `main.rs` can start [window discovery](windows.md) while
+   `platform/capture` freezes the outputs. An empty window list still
+   permits a manual crop. A failed batch with no usable pixels does not.
+   For example, if the left frame is ready when the right times out,
+   retain the left mapping. Never assign its pixels to the right output.
+   Check `cargo test timeout_preserves_completed_outputs_only`.
+2. `platform/wayland_wait.rs` limits a synchronization round trip to
+   three seconds. This is separate from the frame deadline. Dispatch
+   pending events and flush outgoing requests before waiting again.
+   Otherwise an announcement can enqueue a copy that never reaches the
+   compositor. The [capture chapter](capture.md) follows buffer conversion
+   and the UUID join between independent connections.
+3. The editor opens one bare overlay per captured output. Use the
+   matched display ID and actual logical size. On two 1280-wide logical
+   displays the second surface starts at local x = 0 even if its desktop
+   origin is 1280. A pointer at local x = 20 there selects global x = 1300.
+   A compositor grab may also deliver that same position as x = 1300
+   to the first window. Use the event's receiving window exactly once.
+
+### Retiring the static preview
+
+`ui/fast_select.rs::start` creates a bounded 256-event channel for the
+single-output fast path. Debug scenes that require the editor skip it.
+A missing logical size or unexpected configure prevents the preview from
+committing. The full editor can still open.
+
+`Preview::handoff` drains the queued prefix before layout. A press and
+release already in that prefix can make the toolbar visible on frame one.
+The first frame callback can precede buffer attachment, so a second
+callback marks the editor ready. The worker checks for retirement at
+five-millisecond intervals on a quiet seat. It waits out a held press and
+performs another round trip before retiring to catch a queued press.
+Test both event orders with `cargo test early_reverse_drag` and
+`cargo test escape_during_preview_grab`.
+
+### Which owner must stay alive?
+
+| Exit | Handoff and failure behavior |
+| --- | --- |
+| Copy | `clipboard/wayland.rs` pipes PNG or UTF-8 to a re-executed owner. Wait for its one-byte acknowledgement after selection registration. EOF before that byte is a failed copy. A new selection ends the old owner. See [clipboard transfers](exits.md). |
+| Save | `ui/overlay/exits.rs::save_crop` can keep the editor open during automatic saving. For a picker it stashes the crop and calls `save_dialog.rs::quit_after_close`. Remove surfaces and allow 150 ms for pending teardown before quitting. `complete_pending` uses a fixed path when supplied or asks for a destination. Cancelling writes nothing. |
+| OCR and QR | Both take the original crop. OCR setup can keep the overlay for confirmation. Background work can show a progress chip without taking keyboard focus. QR tries several passes on the same crop. See [recognition](recognition.md). |
+| Pin | `ui/pin/transport.rs` forwards to an existing owner or opens a scene on registered outputs. The owning scene acknowledges acceptance. A ghost exposes its chip while the rest of its body passes clicks through. See [pin ownership](pins.md). |
+| Scroll | Open the frame before closing overlays so the application keeps a window. User wheel input passes through the capture area to the underlying application. The preview takes the keyboard if present, otherwise the frame does. See [live acquisition](scroll.md). |
+
+### Reproducing the native checks
+
+Use the private Sway environment in `docs/headless-e2e.md`. Keep its
+socket, runtime directory and clipboard isolated from the live desktop.
+
+- At 1× and 1.25×, compare `shotori outputs --json` with the configured
+  modes, then draw across the seam. A 1600-pixel-wide secondary at 1.25×
+  has logical width 1280. Compare settled pixels after both overlays map.
+- Place a focused floating client at (200, 100) with a 500 by 320 logical
+  rectangle. Compare `shotori full --window --stdout --no-notify` with
+  `shotori full --region 200,100,500,320 --stdout --no-notify` on static
+  content. Without window IPC the first command must fail without a PNG.
+- After `shotori full --region 50,60,240,170 --clipboard --no-notify`
+  exits, read `wl-paste -n -t image/png`. Compare with the same region
+  written to stdout. Replace the offer and check that the old owner exits.
+  Exercise `shotori pin --clipboard` before replacing the image.
+- Try scroll capture with side space, only another output available, and
+  no room for a preview. Escape should cancel in all three cases. Check
+  the frame and panel after the engine starts. Do not compare startup
+  frames with a settled panel.
+
+These checks exercise Sway. Portal behavior, compositor-specific effects
+and recognition accuracy need their own environments. A source review
+or a passing Sway test cannot certify them.
