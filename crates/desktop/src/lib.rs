@@ -8,7 +8,7 @@ use platform::driver::Platform;
 mod win32;
 #[cfg(any(windows, test))]
 mod windows_geometry;
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 compile_error!("No Shotori desktop driver selected for this target.");
 
 pub fn backend() -> &'static impl Platform<
@@ -21,6 +21,10 @@ pub fn backend() -> &'static impl Platform<
     #[cfg(target_os = "linux")]
     {
         &wayland::capture::BACKEND
+    }
+    #[cfg(target_os = "macos")]
+    {
+        &macos::Mac
     }
     #[cfg(windows)]
     {

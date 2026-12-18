@@ -13,7 +13,7 @@ members = [
     "crates/i18n",
     "crates/image_codec",
     "crates/launcher",
-    "crates/linux",
+    "crates/macos",
     "crates/model",
     "crates/notification",
     "crates/ocr",
@@ -34,6 +34,7 @@ members = [
     "crates/theme",
     "crates/tray",
     "crates/ui",
+    "crates/unix_system",
     "crates/vptr",
     "crates/wayland",
 ]
@@ -59,7 +60,8 @@ fs = { path = "crates/fs" }
 i18n = { path = "crates/i18n" }
 image_codec = { path = "crates/image_codec" }
 launcher = { path = "crates/launcher" }
-linux = { path = "crates/linux" }
+unix_system = { path = "crates/unix_system" }
+macos = { path = "crates/macos" }
 model = { path = "crates/model" }
 notification = { path = "crates/notification" }
 ocr = { path = "crates/ocr" }

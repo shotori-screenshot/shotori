@@ -127,3 +127,27 @@ Skip unresolved overlays and report failure when none can open. One-shot
 CLI captures can still use session-only labels on unnamed outputs.
 The session never substitutes a different output for a missing crop.
 Run `cargo test -p desktop display` to exercise reordered, late and absent IDs.
+
+## macOS 14 and later
+
+Build the experimental driver with Xcode command line tools and
+`MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --locked -p shotori`.
+The build script compiles `crates/macos/src/native.m` with ARC.
+CoreGraphics supplies signed logical bounds and the UUID used by GPUI.
+The UUID string is also the CLI output name. Enumeration needs no
+recording permission. A freeze requests Screen Recording access and
+propagates refusal as a permission error.
+
+Each display gets a ScreenCaptureKit request. Check the ID, UUID and
+logical extent again before capturing. Skip disconnected outputs and
+report the failure when none remain. The callback retains the image
+independently of the caller. Only a successful wait within five seconds
+allows the caller to draw into the Rust buffer, using opaque sRGB RGBA.
+The [scroll worker](scroll.md) requests display-local regions, rounds
+the two pixel edges independently and excludes this process's windows.
+
+Run `cargo test -p macos` for Retina identity and rounding. On a
+dedicated Mac, check `shotori outputs` before granting access, refuse
+capture, then enable Screen Recording and relaunch. Check a numbered
+color grid across 1× and 2× screens, negative origins, rotation, unplug,
+scroll controls, paste after exit and cancellation of a save dialog.

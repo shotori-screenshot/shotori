@@ -23,12 +23,14 @@ preserve other native errors. A failed frame alone cannot prove denial.
 ```d2
 # Each backend supplies identity and normalized frames. The editor and exporters share one implementation.
 wayland: Wayland driver
+mac: ScreenCaptureKit and AppKit
 test: Synthetic driver
 api: Desktop interface
 layout: Display matching
 editor: Shared session
 png: Markup and export
 wayland -> api
+mac -> api
 test -> api
 api -> layout: identity
 api -> editor: frames
@@ -128,8 +130,7 @@ without a registered driver.
 File access, process management and picker transport are also needed
 before a display is available. For a new OS, implement the three traits
 in `crates/platform/src/system.rs` and select the implementation as
-`System` in `crates/system/src/lib.rs`. Linux uses `crates/linux/src/`. A second display driver on
-Linux can reuse those implementations.
+`System` in `crates/system/src/lib.rs`. Linux and macOS share `crates/unix_system/src/`.
 
 | Area | Porting checklist |
 | --- | --- |
@@ -150,4 +151,4 @@ with a finite source and no display connection.
 
 Before a native port, verify on hardware how display identity survives
 reconfiguration, when permission prompts may run, and whether captured
-content is already oriented. No native macOS or Windows support is implied.
+content is already oriented. The [macOS driver](capture.md#macos-14-and-later) remains experimental.

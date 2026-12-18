@@ -10,12 +10,12 @@ tempfile.workspace = true
 anyhow.workspace = true
 platform.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
-linux.workspace = true
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+unix_system.workspace = true
 
 [features]
-dialogs = ["linux/dialogs", "dep:rfd"]
-test-support = ["linux/test-support"]
+dialogs = ["unix_system/dialogs", "dep:rfd"]
+test-support = ["unix_system/test-support"]
 
 [target.'cfg(windows)'.dependencies]
 dirs = "6"
