@@ -200,14 +200,6 @@ fn main() {
     ::platform::boot_mark("capture done (screencopy frozen)");
 
     let caps: Vec<_> = caps.into_iter().map(std::sync::Arc::new).collect();
-    // Warm the shared OCR engine once per screenshot session.
-    if let Err(err) = std::thread::Builder::new()
-        .name("shotori-ocr-warmup".into())
-        .spawn(ocr_service::warmup)
-    {
-        eprintln!("[shotori] OCR warmup unavailable: {err}");
-    }
-
     ::platform::boot_mark("windowsnap wait");
     let snapshot = pending_snapshot.and_then(|query| match query.finish_result() {
         Ok(snapshot) => Some(snapshot),

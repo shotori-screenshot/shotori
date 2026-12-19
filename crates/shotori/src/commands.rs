@@ -432,19 +432,18 @@ pub fn run_ocr(args: &OcrArgs) -> i32 {
         Err(code) => return code,
     };
 
-    if ocr_service::models_missing() {
-        if !args.download {
-            eprintln!(
-                "[shotori] OCR models are not downloaded yet (stored in {}).\n\
+    if args.download {
+        if let Err(e) = install_ocr_components_cli() {
+            eprintln!("[shotori] OCR component download failed: {e:#}");
+            return 1;
+        }
+    } else if ocr_service::components_missing() {
+        eprintln!(
+            "[shotori] OCR components are missing (stored in {}).\n\
                  Pass `--download` to download them now, or open `shotori settings ocr`.",
-                ocr_service::model_dir_display()
-            );
-            return 1;
-        }
-        if let Err(e) = download_ocr_models_cli() {
-            eprintln!("[shotori] OCR model download failed: {e:#}");
-            return 1;
-        }
+            ocr_service::model_dir_display()
+        );
+        return 1;
     }
 
     let text = match ocr_service::run_ocr(&rgba, w, h) {
@@ -497,8 +496,8 @@ pub fn run_qr(args: &QrArgs) -> i32 {
     )
 }
 
-fn download_ocr_models_cli() -> anyhow::Result<()> {
-    let progress = Arc::new(ocr_service::download_progress());
+fn install_ocr_components_cli() -> anyhow::Result<()> {
+    let progress = Arc::new(ocr_service::DownloadProgress::default());
     ocr_service::spawn_download(progress.clone());
     let mut last_idx = 0u8;
     while progress.is_running() {
@@ -506,16 +505,16 @@ fn download_ocr_models_cli() -> anyhow::Result<()> {
         if idx != 0 && idx != last_idx {
             last_idx = idx;
             eprintln!(
-                "[shotori] downloading OCR model {}/{}: {}…",
+                "[shotori] downloading OCR component {}/{}: {}…",
                 idx,
-                progress.file_count,
-                ocr_service::asset_name(idx)
+                progress.file_count(),
+                progress.component_name(idx)
             );
         }
         std::thread::sleep(Duration::from_millis(80));
     }
     if progress.finished_ok() {
-        eprintln!("[shotori] OCR model download complete");
+        eprintln!("[shotori] OCR component download complete");
         Ok(())
     } else {
         anyhow::bail!("{}", progress.error())
@@ -644,7 +643,7 @@ pub fn deliver(exit: shotori_nsh::Exit) -> anyhow::Result<()> {
         }
         "pin" => pin_image(w, h, rgba)?,
         "ocr" => {
-            if !ocr_service::models_missing() || shotori_nsh::panels::setup_ocr()? {
+            if !ocr_service::components_missing() || shotori_nsh::panels::setup_ocr()? {
                 ocr_service::deliver_text(w, h, ocr_service::run_ocr(&rgba, w, h));
             }
         }

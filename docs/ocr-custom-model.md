@@ -6,6 +6,13 @@ community recognizer, a different dictionary — you can point shotori
 at a [rapidocr-core](https://crates.io/crates/rapidocr-core) config
 TOML and it will run exactly that pipeline instead.
 
+Custom configurations use the same on-demand ONNX Runtime as presets.
+Setup only installs the runtime for a custom config. It never downloads
+or changes your model files. For offline deployment set `ORT_DYLIB_PATH`
+to the absolute path of a trusted ONNX Runtime 1.24+ shared library.
+Distro packagers can use `--features system-onnxruntime` with the
+`libonnxruntime` pkg-config package.
+
 ## Enabling
 
 Settings → OCR → Custom model:

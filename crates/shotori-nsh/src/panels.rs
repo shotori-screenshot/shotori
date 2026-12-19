@@ -315,7 +315,7 @@ pub fn setup_ocr() -> Result<bool> {
         ) == 0,
         "OCR window failed"
     );
-    Ok(!ocr_service::models_missing())
+    Ok(!ocr_service::components_missing())
 }
 
 #[component]
@@ -343,7 +343,7 @@ fn Setup() -> impl IntoElement {
                         i18n::t!(
                             "ocr.setup.overall",
                             idx = progress.file_idx.load(Ordering::Relaxed),
-                            count = progress.file_count
+                            count = progress.file_count()
                         )
                         .into_owned(),
                     );
@@ -397,7 +397,8 @@ fn Setup() -> impl IntoElement {
                             i18n::t!("ocr.setup.download").into_owned(),
                             move || {
                                 if job.borrow().is_none() {
-                                    let progress = Arc::new(ocr_service::download_progress());
+                                    let progress =
+                                        Arc::new(ocr_service::DownloadProgress::default());
                                     ocr_service::spawn_download(progress.clone());
                                     job.replace(Some(progress));
                                     status.set(i18n::t!("ocr.setup.downloading").into_owned());

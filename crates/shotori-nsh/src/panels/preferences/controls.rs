@@ -307,8 +307,7 @@ pub(super) fn models(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -> i
                                 j.cancel.store(true, Ordering::Relaxed);
                                 return;
                             }
-                            let progress =
-                                Arc::new(ocr_service::DownloadProgress::for_model(id, upright));
+                            let progress = Arc::new(ocr_service::DownloadProgress::default());
                             ocr_service::spawn_download_for(model, upright, progress.clone());
                             job.replace(Some(progress));
                             running.set(true);

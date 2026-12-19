@@ -14,20 +14,27 @@ pixels.workspace = true
 tempfile.workspace = true
 
 [features]
-system-onnxruntime = ["dep:ort"]
+system-onnxruntime = ["dep:pkg-config"]
 
 [dependencies.rapidocr-core]
 version = "0.3"
 default-features = false
-features = ["model-download", "download-binaries"]
+features = ["model-download", "load-dynamic"]
 
-# Feature-gated: turns on ort-sys's pkg-config probe, which runs before
-# its download fallback; pinned to the same RC as rapidocr-core's ort
-[dependencies.ort]
-version = "=2.0.0-rc.15"
+[build-dependencies]
+pkg-config = { version = "0.3", optional = true }
+
+[dependencies.flate2]
+version = "1"
+
+[dependencies.tar]
+version = "0.4"
 default-features = false
-features = ["pkg-config"]
-optional = true
+
+[dependencies.zip]
+version = "9.9"
+default-features = false
+features = ["deflate-flate2"]
 
 # First-run model download with progress + cancel (same reqwest version as
 # rapidocr-core's, features unify)

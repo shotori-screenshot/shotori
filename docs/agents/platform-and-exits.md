@@ -246,8 +246,13 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
 - Runs `rapidocr-core` (`PP-OCRv5` / `PP-OCRv6` presets or user
   `[ocr] custom_config`, documented in
   [`docs/ocr-custom-model.md`](../ocr-custom-model.md)).
-- Cached models in `$XDG_DATA_HOME/shotori/ocr-models` pre-warm in the
-  background. Missing bundled assets open `OcrSetup` in-overlay.
+- Load ONNX Runtime only on OCR requests. Use an explicit absolute
+  `ORT_DYLIB_PATH`, a distro installation (`system-onnxruntime`), or a
+  verified versioned library under `$XDG_DATA_HOME/shotori/ocr-models`.
+  Setup or CLI `--download` is required before fetching missing components.
+  Custom model users need only the runtime. Never pass an unchecked cached
+  path to the loader. For a version bump verify all official release
+  archives with `SHOTORI_ORT_FIXTURES=/absolute/archive/dir cargo test -p ocr verify_published_archives -- --ignored`.
 - **Download & init invariants**:
   - Downloads run on a dedicated OS thread (`reqwest::blocking` panics
     inside an async executor), hold a cross-process lock, verify

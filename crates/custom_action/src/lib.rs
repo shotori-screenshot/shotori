@@ -159,8 +159,8 @@ fn run_process(action: &CustomAction, payload: &ActionPayload) -> anyhow::Result
             stdin_bytes = Some(encoded);
         }
         CustomActionInput::OcrText => {
-            if ocr_service::models_missing() {
-                anyhow::bail!("OCR models are not downloaded yet — run OCR once first");
+            if ocr_service::components_missing() {
+                anyhow::bail!("OCR components are missing — run OCR once first");
             }
             let text = ocr_service::run_ocr(&payload.rgba, payload.width, payload.height)
                 .context("running OCR before custom action")?;

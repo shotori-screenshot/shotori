@@ -63,7 +63,9 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/model/src/session/toolbar.rs` | [Selection across displays](selection.md) |
 | `crates/model/src/windowsnap.rs` | [Choosing a visible window](windows.md) |
 | `crates/notification/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
+| `crates/ocr/build.rs` | [Reading text and QR codes](recognition.md) |
 | `crates/ocr/src/lib.rs` | [Reading text and QR codes](recognition.md) |
+| `crates/ocr/src/runtime.rs` | [Reading text and QR codes](recognition.md) |
 | `crates/ocr_service/src/lib.rs` | [Reading text and QR codes](recognition.md) |
 | `crates/pixels/src/lib.rs` | [Freezing the desktop](capture.md) |
 | `crates/platform/src/capture.rs` | [Freezing the desktop](capture.md) |

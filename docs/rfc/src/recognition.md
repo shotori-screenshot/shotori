@@ -13,7 +13,20 @@ recognition produces text using the configured dictionary. Model and
 dictionary paths must belong to the same pipeline. See the repository's
 `docs/ocr-custom-model.md` for the TOML fields.
 
-Warm-up can load existing files. Missing assets require the explicit
+Ordinary screenshots never warm up OCR. The first recognition request loads
+ONNX Runtime through rapidocr-core's explicit library API. An absolute
+`ORT_DYLIB_PATH` is a trusted override. With `system-onnxruntime`,
+`crates/ocr/build.rs` probes the distro library directory via pkg-config.
+Otherwise `crates/ocr/src/runtime.rs` selects the Microsoft 1.24.4 CPU archive
+for GNU Linux or Windows (x64 and arm64), or Apple Silicon. Other targets
+need an operator-provided library. This has no effect on QR or image editing.
+
+Check the pinned SHA-256 before parsing the size-limited HTTPS response.
+Stream only the exact library member into a private versioned directory
+under the model cache. Verify its independent digest before installation
+and again before loading. An invalid cached library is removed for retry.
+Custom pipelines request only the runtime, never preset assets. CLI users
+opt in with `ocr --download`. Missing assets in the GUI require the explicit
 setup flow in `crates/shotori-nsh/src/panels.rs`. Blocking downloads run on a dedicated
 thread. A cross-process lock serializes repair and download. Install
 verified files atomically. Cache a successfully initialized engine only.

@@ -18,26 +18,14 @@ static ENGINE: LazyLock<::ocr::Engine> = LazyLock::new(|| {
     )
 });
 
-pub fn warmup() {
-    ENGINE.warmup();
-}
-pub fn models_missing() -> bool {
-    ENGINE.models_missing()
+pub fn components_missing() -> bool {
+    ENGINE.components_missing()
 }
 pub fn run_ocr(rgba: &[u8], w: u32, h: u32) -> anyhow::Result<String> {
     ENGINE.run_ocr(rgba, w, h)
 }
-pub fn download_progress() -> DownloadProgress {
-    let s = settings::current();
-    DownloadProgress::for_model(s.ocr_model().id(), s.ocr_assume_upright())
-}
-pub fn asset_name(idx: u8) -> &'static str {
-    let s = settings::current();
-    ::ocr::asset_name(s.ocr_model().id(), s.ocr_assume_upright(), idx)
-}
 pub fn spawn_download(progress: Arc<DownloadProgress>) {
-    let s = settings::current();
-    spawn_download_for(s.ocr_model(), s.ocr_assume_upright(), progress);
+    ENGINE.spawn_download(progress);
 }
 pub fn spawn_download_for(model: OcrModel, upright: bool, progress: Arc<DownloadProgress>) {
     ::ocr::spawn_download_for(model.id(), upright, progress);

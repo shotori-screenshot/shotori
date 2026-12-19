@@ -4,11 +4,13 @@
 //! The application supplies an immutable model choice and optional custom
 //! configuration. A worker shares one lazy engine for that choice.
 //!
-//! Engine loading pre-warms cached models in the background. Missing models
+//! Load the inference library only on OCR requests. Missing components
 //! are downloaded only through the setup workflow, with progress and cancellation.
 //! Downloads and cache repair share a cross-process lock; verified files are
 //! installed atomically, and initialization failures are never cached.
 //!
+
+mod runtime;
 
 use ::system::{DirectoryBackend, System};
 use std::path::{Path, PathBuf};
@@ -278,19 +280,15 @@ fn verify_cached_assets(dir: &Path, assets: &[ModelAssetSpec]) -> anyhow::Result
     Ok(())
 }
 
-/// How many of the needed model files are absent from `dir` (the
-/// pipeline's files — an upright-assume user is not blocked by a
-/// missing classifier they will never run).
-/// Whether every file `model` + `assume_upright` would need is already
-/// cached (the settings page's per-row readiness chip). Shares and
-/// files between sets are naturally accounted for — the check is per
-/// FILE, and sets with distinct variants reuse each other's assets.
+/// Cheap settings check. Verify the library and model hashes on the worker.
 pub fn set_ready(model: &str, assume_upright: bool) -> bool {
     let Ok(dir) = model_dir() else {
         return false;
     };
     let needed = assets_needed_for(model, assume_upright);
-    !needed.is_empty() && needed.iter().all(|a| dir.join(a.filename).is_file())
+    runtime::present()
+        && !needed.is_empty()
+        && needed.iter().all(|a| dir.join(a.filename).is_file())
 }
 
 /// Human-readable model cache path (shown in the setup dialog)
@@ -348,66 +346,42 @@ pub fn clear_model_cache() -> anyhow::Result<usize> {
     Ok(removed)
 }
 
-/// Filename of the 1-based asset `idx` (progress readout).
-/// Zero means the download has not started; invalid indices return `?`.
-pub fn asset_name(model: &str, upright: bool, idx: u8) -> &'static str {
-    let Some(index) = usize::from(idx).checked_sub(1) else {
-        return "?";
-    };
-    assets_needed_for(model, upright)
-        .get(index)
-        .map(|a| a.filename)
-        .unwrap_or("?")
-}
-
-// ── First-run download with progress + cancellation ───────────────────
-
 /// Shared state between the download thread and the setup UI.
-/// All fields are lock-free; the UI polls at ~80ms.
+#[derive(Default)]
 pub struct DownloadProgress {
-    /// Set by the UI to abort; checked between chunks
     pub cancel: AtomicBool,
-    /// Bytes written for the current file
     pub bytes: AtomicU64,
-    /// Content length of the current file (zero when unknown)
     pub total: AtomicU64,
-    /// 1-based index of the file currently downloading
     pub file_idx: AtomicU8,
-    /// Bytes already installed from earlier files in the set — the UI
-    /// adds the current file's `bytes` on top for a set-wide total
-    pub done_bytes: AtomicU64,
-    /// Number of files in the set
-    pub file_count: u8,
+    files: OnceLock<Vec<&'static str>>,
     status: AtomicU8, // 0 running, 1 ok, 2 failed
     error: Mutex<String>,
 }
 
-impl Default for DownloadProgress {
-    /// file_count is UNKNOWN here — `Default` only serves lock/cancel
-    /// holders that never render progress (`init_engine`, tests). The
-    /// UI must construct through [`DownloadProgress::for_model`].
-    fn default() -> Self {
-        Self {
-            cancel: AtomicBool::new(false),
-            bytes: AtomicU64::new(0),
-            total: AtomicU64::new(0),
-            file_idx: AtomicU8::new(0),
-            done_bytes: AtomicU64::new(0),
-            file_count: 0,
-            status: AtomicU8::new(0),
-            error: Mutex::new(String::new()),
-        }
-    }
-}
-
 impl DownloadProgress {
-    /// A progress carrier for an explicit `(model, assume_upright)` pair
-    /// (used by the Settings OCR page before process restart).
-    pub fn for_model(model: &str, assume_upright: bool) -> Self {
-        Self {
-            file_count: assets_needed_for(model, assume_upright).len() as u8,
-            ..Self::default()
-        }
+    // Plan only after acquiring the cross-process lock. Another download
+    // may have completed while this worker was waiting.
+    fn plan(&self, runtime: bool, assets: &[ModelAssetSpec]) -> anyhow::Result<()> {
+        let names = runtime
+            .then_some("ONNX Runtime")
+            .into_iter()
+            .chain(assets.iter().map(|asset| asset.filename))
+            .collect();
+        self.files
+            .set(names)
+            .map_err(|_| anyhow::anyhow!("download already started"))
+    }
+
+    pub fn file_count(&self) -> usize {
+        self.files.get().map_or(0, Vec::len)
+    }
+
+    pub fn component_name(&self, idx: u8) -> &'static str {
+        self.files
+            .get()
+            .and_then(|names| names.get(usize::from(idx).checked_sub(1)?))
+            .copied()
+            .unwrap_or("?")
     }
 
     pub fn is_running(&self) -> bool {
@@ -507,7 +481,9 @@ fn download_models_for(
     progress: &DownloadProgress,
 ) -> anyhow::Result<()> {
     let client = model_client()?;
-    download_models_in(&model_dir()?, assets, progress, &client)
+    let dir = model_dir()?;
+    let _lock = cache_lock(&dir, progress, None)?;
+    download_models_in(&dir, assets, progress, &client, true)
 }
 
 fn model_client() -> anyhow::Result<reqwest::blocking::Client> {
@@ -533,18 +509,30 @@ fn download_models_in(
     assets: &[ModelAssetSpec],
     progress: &DownloadProgress,
     client: &reqwest::blocking::Client,
+    include_runtime: bool,
 ) -> anyhow::Result<()> {
-    let _lock = cache_lock(dir, progress, None)?;
-    for (i, asset) in assets.iter().enumerate() {
+    let mut pending = Vec::new();
+    for asset in assets {
         check_cancelled(progress)?;
         let dest = dir.join(asset.filename);
         let expected = asset.sha256.context("missing built-in model checksum")?;
-        if dest.symlink_metadata().is_ok_and(|m| m.is_file()) && sha256_file(&dest)? == expected {
-            continue;
+        if !dest.symlink_metadata().is_ok_and(|m| m.is_file()) || sha256_file(&dest)? != expected {
+            pending.push(*asset);
         }
+    }
+    let runtime = include_runtime && runtime::needs_install(dir)?;
+    progress.plan(runtime, &pending)?;
+    if include_runtime {
+        runtime::install(dir, client, progress, runtime)?;
+    }
+    for (i, asset) in pending.iter().enumerate() {
+        check_cancelled(progress)?;
+        let dest = dir.join(asset.filename);
         progress.bytes.store(0, Ordering::Relaxed);
         progress.total.store(0, Ordering::Relaxed);
-        progress.file_idx.store(i as u8 + 1, Ordering::Relaxed);
+        progress
+            .file_idx
+            .store(i as u8 + 1 + u8::from(runtime), Ordering::Relaxed);
         let mut resp = client
             .get(asset.url)
             .send()
@@ -556,11 +544,6 @@ fn download_models_in(
             progress.total.store(len, Ordering::Relaxed);
         }
         install_download(&mut resp, &dest, asset.sha256, progress)?;
-        // Set-wide running total: the UI shows it so a 5-file set doesn't
-        // look stalled on file 1. `bytes` ends at this file's size on Ok.
-        progress
-            .done_bytes
-            .fetch_add(progress.bytes.load(Ordering::Relaxed), Ordering::Relaxed);
     }
     check_cancelled(progress)
 }
@@ -571,6 +554,16 @@ fn install_download(
     dest: &Path,
     expected_sha256: Option<&str>,
     progress: &DownloadProgress,
+) -> anyhow::Result<()> {
+    write_verified(reader, dest, expected_sha256, progress, true)
+}
+
+fn write_verified(
+    reader: &mut impl std::io::Read,
+    dest: &Path,
+    expected_sha256: Option<&str>,
+    progress: &DownloadProgress,
+    count_transfer: bool,
 ) -> anyhow::Result<()> {
     use std::io::Write as _;
 
@@ -590,7 +583,9 @@ fn install_download(
         }
         temp.write_all(&buf[..n])
             .context("writing download chunk")?;
-        progress.bytes.fetch_add(n as u64, Ordering::Relaxed);
+        if count_transfer {
+            progress.bytes.fetch_add(n as u64, Ordering::Relaxed);
+        }
     }
     temp.flush().context("flushing model download")?;
     if let Some(expected) = expected_sha256 {
@@ -648,32 +643,21 @@ impl Engine {
             init_lock: Mutex::new(()),
         }
     }
+    /// Hold the installer lock through verification and engine construction.
     fn init_engine(&self) -> anyhow::Result<Mutex<rapidocr_core::RapidOcr>> {
-        // Custom config: the user owns the files — no registry assets, no
-        // download lock, no checksum repair. Errors carry the config path
-        // and surface through the OCR-failed notification and the
-        // settings page's readiness chip.
+        let dir = model_dir()?;
+        let progress = DownloadProgress::default();
+        let _lock = cache_lock(&dir, &progress, Some(Duration::from_secs(30)))?;
+        let runtime = runtime::load(&dir)?;
         if let Some(path) = &self.custom {
-            let upright = self.upright;
-            let cfg = load_custom_config(path, upright)?;
-            return rapidocr_core::RapidOcr::new(cfg)
+            let cfg = load_custom_config(path, self.upright)?;
+            return rapidocr_core::RapidOcr::new_with_runtime(cfg, &runtime)
                 .map(Mutex::new)
                 .context("custom OCR engine init failed; check the config in settings → OCR");
         }
-        let dir = model_dir()?;
         anyhow::ensure!(
             self.assets_missing(&dir) == 0,
-            "OCR models are missing; reopen OCR setup to download them"
-        );
-        let progress = DownloadProgress::default();
-        // Bounded wait: this progress has no cancel flag (no UI owns it), so an
-        // unbounded poll would hang the OCR action forever if another process's
-        // downloader is wedged. 30 s covers a finishing download; a retry after
-        // the clear error is cheap.
-        let _lock = cache_lock(&dir, &progress, Some(Duration::from_secs(30)))?;
-        anyhow::ensure!(
-            self.assets_missing(&dir) == 0,
-            "OCR models are missing; reopen OCR setup to download them"
+            "missing OCR models; reopen OCR setup"
         );
 
         let set = model::model_set_by_name(self.model).context("unknown OCR model set")?;
@@ -683,13 +667,11 @@ impl Engine {
         // loading the cls model entirely when use_cls is false).
         cfg.pipeline = pipeline(self.upright);
         verify_cached_assets(&dir, &set.assets_for_pipeline(pipeline(self.upright)))?;
-        rapidocr_core::RapidOcr::new(cfg)
+        rapidocr_core::RapidOcr::new_with_runtime(cfg, &runtime)
             .map(Mutex::new)
             .context("OCR engine init failed")
     }
 
-    /// Hold the installer lock through verification and engine construction.
-    /// A load failure alone is never sufficient evidence to delete a model.
     fn assets_missing(&self, dir: &std::path::Path) -> usize {
         assets_needed_for(self.model, self.upright)
             .iter()
@@ -697,19 +679,21 @@ impl Engine {
             .count()
     }
 
-    /// Whether any model files are missing (cheap existence check; used to
-    /// decide between "run OCR" and "show the setup dialog")
-    pub fn models_missing(&self) -> bool {
-        // Custom config: never route to the download dialog — it installs
-        // registry models the user explicitly opted out of. A broken
-        // custom config fails at engine init instead, and the settings
-        // page's readiness chip catches it at edit time.
+    pub fn components_missing(&self) -> bool {
         if self.custom.is_some() {
-            return false;
+            !runtime::present()
+        } else {
+            !set_ready(self.model, self.upright)
         }
-        model_dir()
-            .map(|d| self.assets_missing(&d) > 0)
-            .unwrap_or(true)
+    }
+
+    // Custom pipelines own all model files. Only the runtime can be installed.
+    pub fn spawn_download(&self, progress: std::sync::Arc<DownloadProgress>) {
+        if self.custom.is_some() {
+            spawn_download_assets(Vec::new(), progress);
+        } else {
+            spawn_download_for(self.model, self.upright, progress);
+        }
     }
 
     /// Acquire the engine (lock-guarded). OCR is inherently serial: inference
@@ -741,29 +725,6 @@ impl Engine {
             .get_or_init(|| eng)
             .lock()
             .map_err(|_| anyhow::anyhow!("OCR engine lock poisoned"))
-    }
-
-    /// Pre-initialize the engine in the background (no inference). The overlay
-    /// calls this on open so the ~1s init hides behind the user drawing their
-    /// selection. Only runs when models are already cached — a first-ever run
-    /// must not surprise the user with a 31MB download during a plain screenshot.
-    pub fn warmup(&self) {
-        // Custom config: warmable whenever the config file itself is
-        // readable — the registry's missing-asset check does not apply
-        // (its files may legitimately be absent).
-        if let Some(path) = &self.custom {
-            if path.is_file() {
-                drop(self.engine());
-            }
-            return;
-        }
-        if let Ok(dir) = model_dir()
-            && self.assets_missing(&dir) == 0
-        {
-            // We only want the init side effect; the guard is released
-            // immediately (that's the point of a warmup)
-            drop(self.engine());
-        }
     }
 
     /// RGBA pixels → OCR text.
@@ -815,10 +776,6 @@ mod tests {
         model_client, verify_cached_assets,
     };
     use rapidocr_core::model::PPOCRV6_SMALL;
-    fn asset_name(idx: u8) -> &'static str {
-        super::asset_name("ppocrv6-small", false, idx)
-    }
-
     #[test]
     fn malformed_input_never_initializes_the_engine() {
         let engine = super::Engine::new("ppocrv6-small", false, None);
@@ -850,25 +807,18 @@ mod tests {
     }
 
     #[test]
-    fn initial_download_progress_has_no_asset_name() {
+    fn progress_tracks_only_pending_components() {
         let progress = DownloadProgress::default();
-        assert_eq!(asset_name(progress.file_idx.load(Ordering::Relaxed)), "?");
-    }
-
-    #[test]
-    fn asset_names_use_one_based_indices() {
-        // Factory configuration uses the full pipeline.
-        // v6-small with the full pipeline — exactly PPOCRV6_SMALL's
-        // four assets, cls included
-        for (index, asset) in PPOCRV6_SMALL.assets().iter().enumerate() {
-            assert_eq!(asset_name((index + 1) as u8), asset.filename);
-        }
-    }
-
-    #[test]
-    fn out_of_range_asset_index_has_no_name() {
-        let index = u8::try_from(PPOCRV6_SMALL.assets().len() + 1).unwrap();
-        assert_eq!(asset_name(index), "?");
+        assert_eq!(progress.component_name(0), "?");
+        let assets = PPOCRV6_SMALL.assets();
+        progress.plan(true, &assets[1..]).unwrap();
+        assert_eq!(progress.component_name(1), "ONNX Runtime");
+        assert_eq!(progress.component_name(2), assets[1].filename);
+        assert_eq!(progress.file_count(), assets.len());
+        assert_eq!(progress.component_name(255), "?");
+        let custom = DownloadProgress::default();
+        custom.plan(true, &[]).unwrap();
+        assert_eq!(custom.file_count(), 1);
     }
 
     #[test]
@@ -1096,7 +1046,8 @@ mod tests {
             .unwrap();
         let progress = DownloadProgress::default();
 
-        download_models_in(dir.path(), &[asset], &progress, &client).unwrap();
+        download_models_in(dir.path(), &[asset], &progress, &client, false).unwrap();
+        assert_eq!(progress.file_count(), 0);
         assert_eq!(progress.bytes.load(Ordering::Relaxed), 0);
     }
 

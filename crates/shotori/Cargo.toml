@@ -14,8 +14,7 @@ categories = ["graphics", "multimedia::images", "command-line-utilities"]
 # Developer-only E2E perf harness (`shotori --perf`): not part of
 # release builds; run with `cargo build --release --features perf`
 perf = []
-# Distro-provided ONNX Runtime via pkg-config instead of the prebuilt
-# download (pyke ships none for musl, so Alpine builds need this); run
+# Prefer the distro ONNX Runtime directory for on-demand loading, e.g. on Alpine
 # with `cargo build --features system-onnxruntime`
 system-onnxruntime = ["ocr/system-onnxruntime"]
 

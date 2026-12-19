@@ -262,7 +262,7 @@ pub struct OcrArgs {
     #[arg(short = 'n', long)]
     pub no_notify: bool,
 
-    /// Download missing OCR models automatically on first use
+    /// Install missing ONNX Runtime and OCR model files on first use
     #[arg(long)]
     pub download: bool,
 }
