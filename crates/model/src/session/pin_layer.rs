@@ -31,6 +31,7 @@ impl ScreenshotSession {
         ensure!(
             source.width > 0
                 && source.height > 0
+                && source.rgba.len().is_multiple_of(4)
                 && source.rgba.len() as u64 / 4
                     == u64::from(source.width) * u64::from(source.height),
             "invalid pin image"
@@ -78,6 +79,7 @@ impl ScreenshotSession {
     /// downsampled, clipped by the display edge or zoomed far past 100%.
     pub fn render_pin(&self, source: &Capture) -> Result<RasterSelection> {
         let anchor = self.pin_anchor.context("not a pin layer")?;
+        ensure!(source.width > 0 && source.height > 0, "empty pin image");
         let scale = source.width as f32 / f32::from(anchor.size.width);
         let mut area = anchor;
         for shape in self.annotations.committed() {
@@ -104,8 +106,14 @@ impl ScreenshotSession {
             rgba[i..i + stride].copy_from_slice(src);
         }
         let origin = anchor.origin - point(px(left as f32 / scale), px(top as f32 / scale));
-        self.annotations
-            .rasterize(&mut rgba, width, height, origin, scale);
+        annotation::Annotations::rasterize_pin_shapes(
+            self.annotations.visible(),
+            &mut rgba,
+            width,
+            height,
+            origin,
+            scale,
+        );
         let bounds = Bounds::new(
             origin,
             size(

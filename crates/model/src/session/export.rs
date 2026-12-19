@@ -80,8 +80,14 @@ impl ScreenshotSession {
     /// Later source-over marks stay separate in the native preview.
     pub fn preview_backdrop(&self, output: &str, count: usize) -> Option<RasterSelection> {
         let mut crop = self.original_selection(output)?;
-        annotation::Annotations::rasterize_shapes(
-            self.annotations.visible().take(count),
+        let shapes = self.annotations.visible().take(count);
+        let rasterize = if self.pin_anchor.is_some() {
+            annotation::Annotations::rasterize_pin_shapes
+        } else {
+            annotation::Annotations::rasterize_shapes
+        };
+        rasterize(
+            shapes,
             &mut crop.rgba,
             crop.width,
             crop.height,

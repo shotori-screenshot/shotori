@@ -269,6 +269,66 @@ impl Annotations {
         Self::rasterize_shapes(self.visible(), rgba, w, h, origin, scale);
     }
 
+    /// Transparent pixels in a pin are drawable, unlike gaps between displays.
+    /// Keep the sampling pass for effects, then recover ink on empty pixels
+    /// using the same dual matte as the drag preview. Bound scratch memory
+    /// even for marks spanning a large, mostly empty canvas.
+    pub fn rasterize_pin_shapes<'a>(
+        shapes: impl Iterator<Item = &'a Shape>,
+        rgba: &mut [u8],
+        w: u32,
+        h: u32,
+        origin: Point<Pixels>,
+        scale: f32,
+    ) {
+        let mut shapes: Vec<_> = shapes.collect();
+        Self::rasterize_shapes(shapes.iter().copied(), rgba, w, h, origin, scale);
+        shapes.retain(|s| s.is_source_over_layerable());
+        let Some(area) = shapes
+            .iter()
+            .map(|s| s.raster_dirty_bounds())
+            .reduce(|a, b| a.union(&b))
+        else {
+            return;
+        };
+        let x = (f32::from(area.left() - origin.x) * scale).floor() as u32;
+        let end = ((f32::from(area.right() - origin.x) * scale).ceil() as u32).min(w);
+        if x >= end {
+            return;
+        }
+        let y0 = (f32::from(area.top() - origin.y) * scale).floor() as u32;
+        let y1 = ((f32::from(area.bottom() - origin.y) * scale).ceil() as u32).min(h);
+        let rows = (1024 * 1024 / (end - x)).max(1);
+        for y in (y0..y1).step_by(rows as usize) {
+            let height = rows.min(y1 - y);
+            let start = ((y * w + x) as usize) * 4;
+            let stride = w as usize * 4;
+            let len = (end - x) as usize * 4;
+            let band = &mut rgba[start..start + (height as usize - 1) * stride + len];
+            if !band
+                .chunks(stride)
+                .any(|row| row[..len].as_chunks::<4>().0.iter().any(|p| p[3] == 0))
+            {
+                continue;
+            }
+            let local = origin + point(px(x as f32 / scale), px(y as f32 / scale));
+            if let Some(layer) = Self::bake_region(&shapes, local, scale, end - x, height) {
+                for (dst, src) in band.chunks_mut(stride).zip(layer.rgba.chunks_exact(len)) {
+                    for (p, ink) in dst
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(src.as_chunks::<4>().0)
+                    {
+                        if p[3] == 0 && ink[3] != 0 {
+                            p.copy_from_slice(ink);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pub fn rasterize_shapes<'a>(
         shapes: impl Iterator<Item = &'a Shape>,
         rgba: &mut [u8],
@@ -355,8 +415,18 @@ impl Annotations {
         }
         let w = (right - left) as u32;
         let h = (bottom - top) as u32;
-        let n = (w as usize).checked_mul(h as usize)?;
         let origin = point(px(left / scale), px(top / scale));
+        Self::bake_region(shapes, origin, scale, w, h)
+    }
+
+    fn bake_region(
+        shapes: &[&Shape],
+        origin: Point<Pixels>,
+        scale: f32,
+        w: u32,
+        h: u32,
+    ) -> Option<BakedLayer> {
+        let n = (w as usize).checked_mul(h as usize)?;
         let mut on_black = [0u8, 0, 0, 255].repeat(n);
         let mut on_white = vec![255u8; n * 4];
         Self::rasterize_ordinary(shapes.iter().copied(), &mut on_black, w, h, origin, scale);
@@ -640,6 +710,21 @@ mod tests {
             &[10, 20, 30, 255]
         );
         assert_eq!(&pixels[gap..gap + 4], &[0; 4]);
+    }
+
+    #[test]
+    fn pin_ink_can_cross_transparent_pixels_while_desktop_gaps_stay_empty() {
+        let mut a = Annotations::default();
+        a.toggle(super::ShapeKind::Rectangle);
+        rectangle(&mut a);
+        let origin = point(px(0.), px(0.));
+        let mut pixels = vec![0; 100 * 100 * 4];
+        a.rasterize(&mut pixels, 100, 100, origin, 1.);
+        assert!(pixels.iter().all(|p| *p == 0));
+        Annotations::rasterize_pin_shapes(a.visible(), &mut pixels, 100, 100, origin, 1.);
+        let edge = (10 * 100 + 15) * 4;
+        assert_eq!(&pixels[edge..edge + 4], &a.color().0.to_be_bytes());
+        assert_eq!(pixels[(20 * 100 + 20) * 4 + 3], 0);
     }
 
     #[test]

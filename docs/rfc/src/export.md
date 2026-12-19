@@ -37,6 +37,13 @@ width. A higher density screen outside the crop has no vote. Allocate an
 80 by 40 zero-filled RGBA image with checked byte counts. Gaps remain
 transparent. The single-screen path can crop directly.
 
+For pin edits, clear pixels are drawable. The regular compositor still
+protects gaps in desktop captures. The pin compositor recovers source-over
+ink on empty pixels using black and white mattes in horizontal bands.
+Effects that sample a backdrop use only image pixels, never the desktop.
+Check `pin_ink_can_cross_transparent_pixels_while_desktop_gaps_stay_empty`
+against both paths.
+
 ## Why a one-pixel seam appears
 
 `crates/model/src/export.rs::crop` checks the buffer length and clamps independently
