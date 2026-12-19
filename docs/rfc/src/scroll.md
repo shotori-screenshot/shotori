@@ -205,7 +205,12 @@ The viewport moves in both directions while the sheet extent only grows.
   at its original document location only. A bottom band follows the end.
 - `sidebar.rs` can carry a separated right column at a different scroll
   position. An observed gutter supplies padding. A later full-width
-  section can terminate that column.
+  section can terminate that column. A narrow column of digits may lack
+  enough features for independent alignment. After rejection, try the body
+  step only within the configured motion and overlap limits, without
+  horizontal or subpixel drift. Require byte-identical overlap and a
+  textured row unique in both views among the first eight textured overlap
+  rows. Blank or repeated patterns cannot supply that evidence.
 - `floating.rs` tracks stationary overlays. Replace occluded content
   only where another accepted view actually exposed it. Content hidden
   throughout the capture cannot be recovered.

@@ -839,6 +839,57 @@ impl FlowTail {
     }
 }
 
+/// The profile matcher can miss a narrow column of digits surrounded
+/// by white space. Only confirm the parent's step on an exact overlap
+/// against the accepted canvas, with a distinctive row in both views.
+/// Periodic rows, blank gutters and independently moving panes cannot
+/// use the body as their sole motion evidence.
+pub(super) fn exact_step(sheet: &ScrollSheet, frame: &[u8], dy: i32) -> bool {
+    let step = dy.unsigned_abs() as usize;
+    let h = sheet.viewport_height as usize;
+    if step == 0
+        || step > h.saturating_sub(sheet.options.min_overlap as usize)
+        || step > (h as f32 * sheet.options.max_motion_ratio) as usize
+        || sheet.horizontal_offset != 0
+        || sheet.subpixel_carry != 0.
+    {
+        return false;
+    }
+    let stride = sheet.width as usize * 4;
+    if stride == 0 || frame.len() != h * stride {
+        return false;
+    }
+    let start = sheet.state.position as usize * stride;
+    let Some(anchor) = sheet.canvas.get(start..start + h * stride) else {
+        return false;
+    };
+    let (early, late) = if dy > 0 {
+        (anchor, frame)
+    } else {
+        (frame, anchor)
+    };
+    let overlap = &early[step * stride..];
+    if overlap != &late[..overlap.len()] {
+        return false;
+    }
+    // Search a bounded number of distinct textured rows, rather than
+    // comparing every possible translation of a mostly white column.
+    overlap
+        .chunks_exact(stride)
+        .filter(|row| row.as_chunks::<4>().0.iter().any(|p| p != &row[..4]))
+        .take(8)
+        .any(|row| {
+            [early, late].iter().all(|image| {
+                image
+                    .chunks_exact(stride)
+                    .filter(|r| *r == row)
+                    .take(2)
+                    .count()
+                    == 1
+            })
+        })
+}
+
 fn color_matches(a: &[u8], b: &[u8]) -> bool {
     a.iter()
         .zip(b)
@@ -959,6 +1010,29 @@ fn structured(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn document_step_requires_exact_and_distinctive_column_overlap() {
+        let column = |offset: usize, period: usize| {
+            let mut pixels = vec![255; 160 * 180 * 4];
+            for y in 0..180 {
+                pixels[y * 160 * 4] = ((y + offset) % period) as u8;
+            }
+            pixels
+        };
+        let sheet = |data: &[u8]| ScrollSheet::new(160, 180, data, SheetLimits::default()).unwrap();
+        let seed = sheet(&column(30, 256));
+        let mut next = column(60, 256);
+        assert!(exact_step(&seed, &next, 30));
+        assert!(exact_step(&seed, &column(0, 256), -30));
+        next[100] = 0;
+        assert!(!exact_step(&seed, &next, 30));
+        assert!(!exact_step(&seed, &[], 30));
+        let repeated = column(0, 10);
+        assert!(!exact_step(&sheet(&repeated), &repeated, 30));
+        let blank = vec![255; repeated.len()];
+        assert!(!exact_step(&sheet(&blank), &blank, 30));
+    }
 
     #[test]
     fn new_tiny_glyphs_on_plain_rows_do_not_count_as_known_column_detail() {

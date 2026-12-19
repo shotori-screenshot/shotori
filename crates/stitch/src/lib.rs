@@ -724,6 +724,19 @@ impl ScrollSheet {
         } else {
             self.classify(&self.stable_profile, &profile, document_motion)
         };
+        if matches!(placement, Placement::Reject(_))
+            && let Some(dy) = document_motion
+            && sidebar::exact_step(self, frame, dy)
+        {
+            placement = Placement::Match(OffsetEstimate {
+                dy,
+                subpixel_dy: dy as f32,
+                cost: 0.,
+                runner_up: f32::INFINITY,
+                window: dy.abs(),
+                foreground: false,
+            });
+        }
         let recovered;
         let mut offset = self.horizontal_offset;
         let frame = if matches!(placement, Placement::Reject(_)) {
