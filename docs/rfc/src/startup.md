@@ -94,6 +94,14 @@ options on the active output. `canvas/hud.rs` clips the global edges.
 `bar.rs` shares one grid between hit testing and `bar/render.rs`.
 A press inside an NSH control stays with that control through release.
 The native host retains cross-output canvas and toolbar grip drags.
+Each panel has its own origin because rows clamp independently at screen
+edges. Cells use panel-local coordinates for both layout and hit testing.
+For capture and pin editing, `bar::render::Mounted` binds origins to
+`left` and `top` separately from the dynamic controls. Rebuilding image
+nodes on every move can outrun GTK's deferred SVG loads, leaving only
+the background and grips visible. The test
+`moving_rows_preserves_content_and_moves_hit_targets` checks both rows
+at fractional scale. Inspect frames during motion to catch blank icons.
 NSH Base buttons and sliders send commands back to the session.
 Commands and discrete choices use `desktop::popup_menu`. Font entries
 are built when the menu opens. Menu checks and actions participate in

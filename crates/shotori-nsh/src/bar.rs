@@ -147,14 +147,20 @@ pub(super) struct State {
 
 #[derive(Clone, Default)]
 pub struct Bar {
-    panels: Vec<[f32; 4]>,
+    origins: Vec<[f32; 2]>,
+    content: Content,
+}
+
+#[derive(Clone, Default)]
+struct Content {
+    sizes: Vec<[f32; 2]>,
     cells: Vec<Cell>,
     actions: Vec<Action>,
     sender: Option<async_channel::Sender<Action>>,
 }
-impl PartialEq for Bar {
+impl PartialEq for Content {
     fn eq(&self, b: &Self) -> bool {
-        self.panels == b.panels && self.cells == b.cells && self.actions == b.actions
+        self.sizes == b.sizes && self.cells == b.cells && self.actions == b.actions
     }
 }
 impl Bar {
@@ -252,7 +258,10 @@ impl Bar {
             items.push(control);
         }
         let mut bar = Self {
-            sender: Some(sender),
+            content: Content {
+                sender: Some(sender),
+                ..Default::default()
+            },
             ..Default::default()
         };
         let center = f32::from(bounds.center().x);
@@ -291,16 +300,16 @@ impl Bar {
                 + gap * entries.len().saturating_sub(1) as f32
                 + 2. * pad;
             let left = (center - width / 2.).clamp(8., (screen[0] - 8. - width).max(8.));
-            bar.panels.push([left, y, width, ROW_H]);
-            let mut x = left + pad;
+            bar.panel(left, y, width, ROW_H);
+            let mut x = pad;
             for it in entries {
                 // A system menu can show commands and choices, but a narrow
                 // secondary row can overflow live sliders and palette controls.
                 if matches!(it.action,Action::Menu(k) if state.menu==Some(k)) {
-                    popup = Some((x, y, it.options.clone()));
+                    popup = Some((left + x, y, it.options.clone()));
                 }
                 let step = it.width + gap;
-                bar.push(it, x, y + 6.);
+                bar.push(it, x, 6.);
                 x += step;
             }
         }
@@ -328,12 +337,16 @@ impl Bar {
             } else {
                 (y - height).max(0.)
             };
-            bar.panels.push([left, top, width, height]);
+            bar.panel(left, top, width, height);
             for (it, dx, dy) in positions {
-                bar.push(it, left + 6. + dx, top + 6. + dy);
+                bar.push(it, 6. + dx, 6. + dy);
             }
         }
         bar
+    }
+    fn panel(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        self.origins.push([x, y]);
+        self.content.sizes.push([w, h]);
     }
     fn push(&mut self, it: Item, x: f32, y: f32) {
         let options = if it.options.iter().all(Item::is_menu_entry) {
@@ -341,9 +354,9 @@ impl Bar {
         } else {
             vec![]
         };
-        self.cells.push(Cell {
+        self.content.cells.push(Cell {
             options,
-            panel: self.panels.len() - 1,
+            panel: self.origins.len() - 1,
             x,
             y,
             w: it.width,
@@ -351,21 +364,24 @@ impl Bar {
             active: it.active,
             hint: it.hint,
         });
-        self.actions.push(it.action);
+        self.content.actions.push(it.action);
     }
     fn hit(&self, x: f32, y: f32) -> Option<usize> {
-        self.cells
-            .iter()
-            .rposition(|c| x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + BTN_SIZE)
+        self.content.cells.iter().rposition(|c| {
+            let [left, top] = self.origins[c.panel];
+            let (dx, dy) = (x - left - c.x, y - top - c.y);
+            (0.0..c.w).contains(&dx) && (0.0..BTN_SIZE).contains(&dy)
+        })
     }
     pub(super) fn grip(&self, x: f32, y: f32) -> bool {
         self.hit(x, y)
-            .is_some_and(|i| matches!(self.actions[i], Action::Grip))
+            .is_some_and(|i| matches!(self.content.actions[i], Action::Grip))
     }
     fn contains(&self, x: f32, y: f32) -> bool {
-        self.panels
+        self.origins
             .iter()
-            .any(|&[l, t, w, h]| x >= l && x < l + w && y >= t && y < t + h)
+            .zip(&self.content.sizes)
+            .any(|(&[l, t], &[w, h])| x >= l && x < l + w && y >= t && y < t + h)
     }
 }
 impl super::Session {
@@ -407,10 +423,7 @@ impl super::Session {
             return false;
         }
         if matches!(event, Press) {
-            if bar
-                .hit(x, y)
-                .is_some_and(|i| matches!(bar.actions[i], Action::Grip))
-            {
+            if bar.grip(x, y) {
                 return false;
             }
             self.last_press = None;
@@ -508,10 +521,39 @@ mod tests {
     }
 
     #[test]
+    fn moving_rows_preserves_content_and_moves_hit_targets() {
+        use geometry::{point, px, size};
+        let mut marks = annotation::Annotations::default();
+        marks.toggle(ShapeKind::Rectangle);
+        let (tx, _rx) = async_channel::unbounded();
+        let build = |x, y| {
+            Bar::new(
+                Bounds::new(point(px(x), px(y)), size(px(800.), px(96.))),
+                [1600., 1000.],
+                1.25,
+                &marks,
+                &State::default(),
+                tx.clone(),
+            )
+        };
+        let before = build(100., 200.);
+        let after = build(400.5, 350.25);
+        assert!(before.content == after.content);
+        assert_eq!(after.origins.len(), 2);
+        for (i, cell) in after.content.cells.iter().enumerate() {
+            let [left, top] = after.origins[cell.panel];
+            let (x, y) = (left + cell.x + cell.w / 2., top + cell.y + BTN_SIZE / 2.);
+            assert!(after.contains(x, y));
+            assert_eq!(after.hit(x, y), Some(i));
+            assert_eq!(before.hit(x, y), None);
+        }
+    }
+
+    #[test]
     fn changing_the_checked_item_invalidates_an_otherwise_identical_bar() {
         let build = |active| {
             let mut bar = Bar::default();
-            bar.panels.push([0., 0., 200., 40.]);
+            bar.panel(0., 0., 200., 40.);
             bar.push(
                 Item::menu(
                     "ellipsis",
@@ -525,7 +567,7 @@ mod tests {
                 0.,
                 0.,
             );
-            bar
+            bar.content
         };
         assert!(build(true) == build(true));
         assert!(build(false) != build(true));

@@ -104,7 +104,7 @@ impl Component for Canvas {
         let c = ui::theme::c();
         let rect = signal([0f32; 4]);
         let field = signal(None::<super::editing::Field>);
-        let bar = signal(None::<super::bar::Bar>);
+        let bar = super::bar::render::Mounted::new();
         let layers = preview::Mounted::new();
         spawn(async move {
             while let Ok(next) = rx.recv().await {
@@ -115,9 +115,7 @@ impl Component for Canvas {
                 loupe.set(next.loupe);
                 eraser.set(next.eraser);
                 rect.set(next.rect);
-                if bar.get() != next.bar {
-                    bar.set(next.bar);
-                }
+                bar.update(next.bar);
                 layers.update(next.preview);
             }
         });
@@ -258,9 +256,7 @@ impl Component for Canvas {
             .child(dynamic(move || {
                 field.get().map(|f| f.render().into_element())
             }))
-            .child(dynamic(move || {
-                bar.get().map(|b| b.render().into_element())
-            }))
+            .child(bar.view())
     }
 }
 
@@ -306,7 +302,7 @@ fn pin_view(
     let ghost = signal(false);
     let size = signal((0f32, 0f32));
     let editing = signal(false);
-    let bar = signal(None::<super::bar::Bar>);
+    let bar = super::bar::render::Mounted::new();
     let field = signal(None::<super::editing::Field>);
     let layers = preview::Mounted::new();
     let chrome = signal(hud::Chrome::default());
@@ -319,7 +315,7 @@ fn pin_view(
             editing.set(scene.annotating);
             chrome.set(scene.chrome);
             field.set(scene.field);
-            bar.set(scene.bar);
+            bar.update(scene.bar);
             layers.update(scene.preview);
         }
     });
@@ -345,9 +341,7 @@ fn pin_view(
         .child(dynamic(move || {
             field.get().map(|f| f.render().into_element())
         }))
-        .child(dynamic(move || {
-            bar.get().map(|b| b.render().into_element())
-        }));
+        .child(bar.view());
     content = content.child(dynamic(move || {
         notice.get().map(|label| {
             view()

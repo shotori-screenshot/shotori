@@ -165,19 +165,53 @@ fn size_control(
         )
 }
 
-impl Bar {
-    pub fn render(&self) -> impl IntoElement {
+// Remounting image nodes on every motion can outrun GTK's deferred SVG
+// loads. Each row clamps independently, so bind its own origin to layout.
+#[derive(Clone, Copy)]
+pub(crate) struct Mounted {
+    origins: Signal<Vec<[f32; 2]>>,
+    content: Signal<Option<Content>>,
+}
+
+impl Mounted {
+    pub(crate) fn new() -> Self {
+        Self {
+            origins: signal(Vec::new()),
+            content: signal(None),
+        }
+    }
+
+    pub(crate) fn update(self, bar: Option<Bar>) {
+        let content = bar.map(|bar| {
+            self.origins.set(bar.origins);
+            bar.content
+        });
+        self.content.set(content);
+    }
+
+    pub(crate) fn view(self) -> impl IntoElement {
+        dynamic(move || {
+            self.content
+                .get()
+                .map(|c| c.render(self.origins).into_element())
+        })
+    }
+}
+
+impl Content {
+    fn render(&self, origins: Signal<Vec<[f32; 2]>>) -> impl IntoElement {
         let t = theme::c();
         let mut root = view().absolute().left_0().top_0().w_full().h_full();
         let Some(sender) = &self.sender else {
             return root;
         };
-        for (index, &[x, y, w, h]) in self.panels.iter().enumerate() {
+        for (index, &[w, h]) in self.sizes.iter().enumerate() {
+            let origin = move || origins.with(|rows| rows.get(index).copied().unwrap_or_default());
             let panel = toolbar()
                 .cursor(Cursor::Default)
                 .absolute()
-                .left(px(x))
-                .top(px(y))
+                .left(move || px(origin()[0]))
+                .top(move || px(origin()[1]))
                 .w(px(w))
                 .h(px(h))
                 .rounded(px(14.))
@@ -201,8 +235,8 @@ impl Bar {
             {
                 let outer = view()
                     .absolute()
-                    .left(px(cell.x - x - 1.))
-                    .top(px(cell.y - y - 1.))
+                    .left(px(cell.x - 1.))
+                    .top(px(cell.y - 1.))
                     .w(px(cell.w))
                     .h(px(BTN_SIZE))
                     .items_center()
