@@ -46,7 +46,7 @@ frames when opening the menu and compare final bounds in both modes.
 - GTK uses overlay-layer windows on the matched monitor. A transparent
   backing surface catches outside presses on that output. Paint its clear
   buffer so the compositor maps it. The compositor owns visual effects.
-  Annotation briefly requests focus after popup dismissal.
+  The temporary editor takes exclusive keyboard input after popup dismissal.
 - Win32 uses owned topmost popups, a nonactivating layered badge and the
   nearest monitor's work area. The menu requests the NSH system backdrop.
 - AppKit attaches an NSPanel to the image and uses the screen's visible
@@ -79,12 +79,32 @@ swap the window dimensions. Flips and rotations reuse the model's
 pixel transforms. Grayscale and inversion keep the unfiltered pixels
 until both effects are disabled. Copy and save use the displayed image.
 
-Annotation mode mounts `ScreenshotSession::for_pin` on the same surface.
-The capture session supplies pointer handling, text input, undo, the
-annotation toolbar and the marked raster. The toolbar uses
-`Settings::pin_tool_row` plus apply and cancel. The host suspends window
-drag and zoom during an edit. Enter applies the rendered marks to the
-current pin, flattening any color effects. Escape discards the edit.
+## Temporary annotation layer
+
+Normal pins retain individual image-sized windows. On edit, sample the
+live window bounds in logical coordinates relative to its current display.
+Use the expanded size for a collapsed image. Hide only this owner while a
+temporary transparent surface covers the display. GTK keeps the owner
+mapped at zero opacity so the board can still find it. Use one exclusive
+overlay per board, a topmost Win32 popup on `rcMonitor`, or a clear
+borderless AppKit window on `NSScreen.frame`. Closing the board or toggling
+visibility releases the GTK editor before changing any owner.
+
+`ScreenshotSession::pin_layer` projects the image onto transparent RGBA.
+Place the toolbar against the image guide and allow gestures throughout
+the display. The pin tool row includes apply and cancel. Escape discards
+the draft. Enter commits to the original pixels at source resolution,
+flattening any active color filters. The union of the original image and
+mark bounds determines the new placement. Preserve offscreen pixels,
+and extend only with transparent padding and ink. Never sample the desktop.
+A preview or export exceeding 64 megapixels is rejected. On export failure
+retain the draft so the user can undo or cancel.
+
+Verify moving and shrinking a pin before drawing across the left edge at
+1x and 2x. Check the exported alpha in the margin both on and off the
+stroke. After cancellation compare both the owner and neighboring pins
+pixel for pixel with their pre-edit state.
+
 Transforms and committed edits refresh the existing history raster. A missing
 entry stays deleted. A failed write is reported and leaves the live pin usable.
 

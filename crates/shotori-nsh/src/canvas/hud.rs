@@ -30,6 +30,10 @@ impl Chrome {
             marquee: editor.marquee_bounds_local(name),
             ..Default::default()
         };
+        if let Some(anchor) = editor.pin_anchor() {
+            result.crop = Some(anchor);
+            result.handles = false;
+        }
         if let Some(corners) = editor.annotation_hover_bounds(name) {
             result.polygons.push(corners);
         }

@@ -8,7 +8,7 @@ use nsh_platform_macos::{
 use std::ffi::{CString, c_char, c_void};
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct Rect {
     x: f32,
     y: f32,
@@ -31,6 +31,9 @@ struct Event {
 
 unsafe extern "C" {
     fn shotori_begin();
+    fn shotori_edit_display(owner: *mut c_void, pin: *mut Rect, scale: *mut f32) -> Rect;
+    fn shotori_edit_open(owner: *mut c_void, view: *mut c_void, screen: Rect) -> *mut c_void;
+    fn shotori_edit_restore(owner: *mut c_void, screen: Rect, pin: Rect);
     fn shotori_panel_colors(colors: *mut u32) -> bool;
     fn shotori_panel_anchor(owner: *mut c_void, pin: *mut Rect) -> Rect;
     fn shotori_panel_open(
@@ -238,6 +241,39 @@ impl Window {
             height,
         }
     }
+    fn editor(&self, pin: &mut pins::Pin) -> Result<(Self, Rect)> {
+        use geometry::{Bounds, point, px, size};
+        let mtm = MainThreadMarker::new().context("AppKit requires the main thread")?;
+        let mut local = Rect::default();
+        let mut scale = 0.;
+        let screen = unsafe { shotori_edit_display(self.handle, &mut local, &mut scale) };
+        let anchor = Bounds::new(
+            point(px(local.x), px(local.y)),
+            size(px(local.width), px(local.height)),
+        );
+        let root = pin.begin_edit(anchor, size(px(screen.width), px(screen.height)), scale)?;
+        let view = AppView::new(mtm, Default::default());
+        let native = view.view();
+        let handle = unsafe {
+            shotori_edit_open(
+                self.handle,
+                Retained::as_ptr(&native).cast_mut().cast(),
+                screen,
+            )
+        };
+        if handle.is_null() {
+            pin.editing = None;
+            anyhow::bail!("cannot open pin editor");
+        }
+        view.load(App::Rust(root));
+        Ok((
+            Self {
+                handle,
+                view: Some(view),
+            },
+            screen,
+        ))
+    }
     fn panel(&self, at: Option<(f32, f32)>, panel: pins::popup::Panel) -> Result<Self> {
         let mtm = MainThreadMarker::new().context("AppKit requires the main thread")?;
         let view = AppView::new(mtm, Default::default());
@@ -264,6 +300,7 @@ pub fn pin(mut pin: pins::Pin) -> Result<()> {
     use pins::popup::{self, Badge};
     let (root, inbox, commands) = pin.attach();
     let notices = pin.subscribe();
+    let mut editor = None;
     let mut menu: Option<Window> = None;
     let mut badge: Option<Badge<Window>> = None;
     let (x, y) = pin.target.logical_pos;
@@ -294,6 +331,14 @@ pub fn pin(mut pin: pins::Pin) -> Result<()> {
                                 eprintln!("[shotori] pin menu: {e}");
                             }
                         }
+                    }
+                }
+                WindowChange::Edit => {
+                    badge = None;
+                    menu = None;
+                    match window.editor(&mut pin) {
+                        Ok(layer) => editor = Some(layer),
+                        Err(err) => eprintln!("[shotori] pin editor: {err:#}"),
                     }
                 }
                 WindowChange::Input => {}
@@ -349,18 +394,42 @@ pub fn pin(mut pin: pins::Pin) -> Result<()> {
             badge = None;
         }
         pin.pump_edit()?;
+        if pin.editing.is_none()
+            && let Some((layer, screen)) = editor.take()
+        {
+            let local = pin
+                .placement
+                .take()
+                .map(|b| Rect {
+                    x: b.left().into(),
+                    y: b.top().into(),
+                    width: b.size.width.into(),
+                    height: b.size.height.into(),
+                })
+                .unwrap_or_default();
+            unsafe { shotori_edit_restore(window.handle, screen, local) };
+            drop(layer);
+            continue;
+        }
+        if (e.slot == 1) != pin.editing.is_some() && e.kind != 0 {
+            continue;
+        }
         if pin.editing.is_some()
             && e.kind == 1
             && pin.edit_key(&e.key(), e.ctrl(), e.shift(), e.alt())?
         {
             continue;
         }
-        if pin.editing.is_some() {
+        if let Some(session) = pin.editing.as_mut() {
+            session.ctrl = e.ctrl();
+            session.shift = e.shift();
+            session.alt = e.alt();
             let pointer = match e.kind {
                 2 => Some(Input::Press),
                 3 => Some(Input::Motion),
                 4 => Some(Input::Release),
                 5 => Some(Input::Right),
+                6 => Some(Input::Wheel(e.delta)),
                 _ => None,
             };
             if let Some(event) = pointer
@@ -377,7 +446,7 @@ pub fn pin(mut pin: pins::Pin) -> Result<()> {
         }
         match e.kind {
             1 => {
-                if let Some(cmd) = pin.shortcut(&e.key(), e.ctrl(), e.shift(), e.alt(), (w, h)) {
+                if let Some(cmd) = pin.shortcut(&e.key(), e.ctrl(), e.shift(), e.alt()) {
                     commands.try_send(cmd)?;
                 }
             }

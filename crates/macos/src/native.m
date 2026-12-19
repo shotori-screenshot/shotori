@@ -138,6 +138,58 @@ void shotori_begin(void) {
     }
 }
 
+static void *openSurface(void *view, NSRect frame, int slot, int mode) {
+    ShotoriWindow *w = [[ShotoriWindow alloc] initWithContentRect:frame
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    w.slot = slot;
+    w.pin = mode == 1;
+    w.scrollGrip = mode == 4;
+    w.releasedWhenClosed = NO;
+    w.hasShadow = NO;
+    w.acceptsMouseMovedEvents = YES;
+    w.ignoresMouseEvents = mode == 2;
+    w.level = w.pin ? NSFloatingWindowLevel : NSScreenSaverWindowLevel;
+    w.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                           NSWindowCollectionBehaviorFullScreenAuxiliary;
+    if (view) w.contentView = (__bridge NSView *)view;
+    if (!view || w.pin || mode == 5) {
+        w.opaque = NO;
+        w.backgroundColor = NSColor.clearColor;
+    }
+    [w setFrame:frame display:NO];
+    [w makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+    return (__bridge_retained void *)w;
+}
+
+Rect shotori_edit_display(void *owner, Rect *pin, float *scale) {
+    NSWindow *w = (__bridge NSWindow *)owner;
+    NSScreen *screen = w.screen ?: NSScreen.mainScreen;
+    NSRect frame = screen.frame;
+    *scale = screen.backingScaleFactor;
+    *pin = (Rect){NSMinX(w.frame) - NSMinX(frame), NSMaxY(frame) - NSMaxY(w.frame),
+                  NSWidth(w.frame), NSHeight(w.frame)};
+    return (Rect){NSMinX(frame), NSMaxY(frame), NSWidth(frame), NSHeight(frame)};
+}
+
+void *shotori_edit_open(void *owner, void *view, Rect screen) {
+    @autoreleasepool {
+        NSRect frame = NSMakeRect(screen.x, screen.y - screen.height, screen.width, screen.height);
+        void *editor = openSurface(view, frame, 1, 5);
+        if (editor) [(__bridge NSWindow *)owner orderOut:nil];
+        return editor;
+    }
+}
+
+void shotori_edit_restore(void *owner, Rect screen, Rect pin) {
+    NSWindow *w = (__bridge NSWindow *)owner;
+    if (pin.width > 0) {
+        [w setFrame:NSMakeRect(screen.x + pin.x, screen.y - pin.y - pin.height,
+                              pin.width, pin.height) display:YES];
+    }
+    [w makeKeyAndOrderFront:nil];
+}
+
 void *shotori_open(void *view, const char *name, Rect local, int slot, int mode) {
     @autoreleasepool {
         NSScreen *screen = nil;
@@ -156,27 +208,7 @@ void *shotori_open(void *view, const char *name, Rect local, int slot, int mode)
             frame = NSMakeRect(NSMinX(frame) + local.x, NSMaxY(frame) - local.y - local.height,
                                local.width, local.height);
         }
-        ShotoriWindow *w = [[ShotoriWindow alloc] initWithContentRect:frame
-            styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
-        w.slot = slot;
-        w.pin = mode == 1;
-        w.scrollGrip = mode == 4;
-        w.releasedWhenClosed = NO;
-        w.hasShadow = NO;
-        w.acceptsMouseMovedEvents = YES;
-        w.ignoresMouseEvents = mode == 2;
-        w.level = w.pin ? NSFloatingWindowLevel : NSScreenSaverWindowLevel;
-        w.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
-                               NSWindowCollectionBehaviorFullScreenAuxiliary;
-        if (view) w.contentView = (__bridge NSView *)view;
-        else {
-            w.opaque = NO;
-            w.backgroundColor = NSColor.clearColor;
-        }
-        [w setFrame:frame display:NO];
-        [w makeKeyAndOrderFront:nil];
-        [NSApp activateIgnoringOtherApps:YES];
-        return (__bridge_retained void *)w;
+        return openSurface(view, frame, slot, mode);
     }
 }
 

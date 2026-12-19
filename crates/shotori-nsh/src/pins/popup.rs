@@ -20,8 +20,6 @@ pub struct Panel {
 #[derive(Clone)]
 struct Actions {
     tx: Sender<Command>,
-    width: f32,
-    height: f32,
     zoom: u32,
     opacity: u8,
     collapsed: bool,
@@ -53,8 +51,6 @@ pub fn menu(pin: &Pin, size: (f32, f32), tx: &Sender<Command>, unlock: bool) -> 
         .map_or(size.0, |saved| f32::from(saved.expanded_size.width));
     let data = Actions {
         tx: tx.clone(),
-        width: size.0,
-        height: size.1,
         zoom: (100. * width / f32::from(pin.rect.size.width).max(1.)).round() as u32,
         opacity: pin.opacity,
         collapsed: pin.collapsed.is_some(),
@@ -278,12 +274,7 @@ fn commands(a: Actions, c: Theme, animate: bool) -> impl IntoElement {
     };
     let mut strip = view().flex_row().justify_between();
     for (cmd, name, key, on) in [
-        (
-            Annotate(a.width, a.height),
-            "pencil",
-            "pin.menu.annotate",
-            false,
-        ),
+        (Annotate, "pencil", "pin.menu.annotate", false),
         (RotateLeft, "rotate-ccw", "pin.menu.rotate_ccw", false),
         (RotateRight, "cw", "pin.menu.rotate_cw", false),
         (FlipH, "flip-h", "pin.menu.flip_h", false),
@@ -395,8 +386,6 @@ mod tests {
         let (tx, rx) = async_channel::unbounded();
         let actions = Actions {
             tx,
-            width: 24.,
-            height: 15.,
             zoom: 5,
             opacity: 100,
             collapsed: false,

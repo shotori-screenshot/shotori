@@ -402,6 +402,7 @@ fn scroll_input(
     }
 }
 
+mod pin_edit;
 mod pin_popup;
 pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
     with_ole(|| {
@@ -420,6 +421,7 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
             view: AppView::new(
                 None,
                 AppOptions {
+                    transparent: true,
                     skip_taskbar: true,
                     ..Default::default()
                 },
@@ -437,6 +439,7 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
         let (root, inbox, commands) = pin.attach();
         let notices = pin.subscribe();
         let mut panels = pin_popup::Panels::default();
+        let mut editor = None;
         surface.view.load(App::Rust(root));
         let hwnd = surface.hwnd();
         let mut opacity = pin.opacity as i32;
@@ -481,6 +484,13 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
                             if let Err(e) = panels.menu(hwnd, at, &pin, &commands) {
                                 pin.menu = false;
                                 eprintln!("[shotori] pin menu: {e}");
+                            }
+                        }
+                        WindowChange::Edit => {
+                            panels = pin_popup::Panels::default();
+                            match pin_edit::open(hwnd, *r, &mut pin) {
+                                Ok(layer) => editor = Some(layer),
+                                Err(e) => eprintln!("[shotori] pin editor: {e:#}"),
                             }
                         }
                         WindowChange::Input => {}
@@ -554,20 +564,48 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
                     }
                 }
                 pin.pump_edit()?;
-                if pin.editing.is_some() && msg.hwnd == hwnd {
+                if pin.editing.is_none()
+                    && let Some(layer) = editor.take()
+                {
+                    let stale = msg.hwnd == layer.hwnd();
+                    pin_edit::restore(&mut surface, layer, &mut pin)?;
+                    if stale {
+                        continue;
+                    }
+                }
+                if let Some(layer) = editor.as_ref()
+                    && msg.hwnd == layer.hwnd()
+                {
+                    let hwnd = layer.hwnd();
+                    let scale = layer.scale;
+                    if msg.message == WM_CLOSE {
+                        pin.finish_edit(false)?;
+                        continue;
+                    }
+                    if let Some(session) = pin.editing.as_mut() {
+                        session.shift = GetKeyState(VK_SHIFT as i32) < 0;
+                        session.alt = GetKeyState(VK_MENU as i32) < 0;
+                        session.ctrl = GetKeyState(VK_CONTROL as i32) < 0;
+                    }
                     let input = match msg.message {
                         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => Some(Input::Press),
                         WM_LBUTTONUP => Some(Input::Release),
                         WM_MOUSEMOVE => Some(Input::Motion),
+                        WM_MOUSEWHEEL => {
+                            Some(Input::Wheel((msg.wParam >> 16) as i16 as f32 / 120.))
+                        }
                         WM_RBUTTONDOWN => Some(Input::Right),
                         _ => None,
                     };
                     if let Some(input) = input {
-                        let x = msg.lParam as i16 as f32 / scale;
-                        let y = (msg.lParam >> 16) as i16 as f32 / scale;
+                        // Wheel lParam is screen-local, button lParam is client-local.
+                        // MSG.pt is consistently in physical desktop coordinates.
+                        let x = (msg.pt.x - layer.bounds.left) as f32 / scale;
+                        let y = (msg.pt.y - layer.bounds.top) as f32 / scale;
                         if pin.pointer(input, x, y)? {
                             if matches!(input, Input::Press) {
                                 SetCapture(hwnd);
+                                ensure!(GetCapture() == hwnd, "pin pointer capture failed");
                             }
                             if matches!(input, Input::Release)
                                 && GetCapture() == hwnd
@@ -618,17 +656,11 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
                                 }
                                 _ => String::new(),
                             };
-                            let mut r = RECT::default();
-                            ensure!(GetWindowRect(hwnd, &mut r) != 0, "pin bounds unavailable");
                             if let Some(cmd) = pin.shortcut(
                                 &key,
                                 ctrl,
                                 GetKeyState(VK_SHIFT as i32) < 0,
                                 GetKeyState(VK_MENU as i32) < 0,
-                                (
-                                    (r.right - r.left) as f32 / scale,
-                                    (r.bottom - r.top) as f32 / scale,
-                                ),
                             ) {
                                 commands.try_send(cmd)?;
                                 continue;

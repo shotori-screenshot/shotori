@@ -474,6 +474,7 @@ impl PinDrag {
     }
 }
 
+mod pin_edit;
 mod pin_popup;
 type MountedPin = (
     gtk::Window,
@@ -482,6 +483,7 @@ type MountedPin = (
     Rc<RefCell<super::pins::Pin>>,
 );
 pub struct Board {
+    editor: pin_edit::Slot,
     closed: Rc<RefCell<std::collections::VecDeque<desktop::pin::PinSpec>>>,
     pins: Vec<MountedPin>,
     windows: Rc<RefCell<Vec<glib::WeakRef<gtk::Window>>>>,
@@ -504,6 +506,7 @@ impl Board {
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
         );
         Ok(Self {
+            editor: Default::default(),
             closed: Default::default(),
             pins: vec![],
             windows: Default::default(),
@@ -538,6 +541,7 @@ impl Board {
         win.init_layer_shell();
         win.set_monitor(Some(&monitor));
         win.set_namespace(Some("shotori-pin"));
+        win.add_css_class("shotori-pin-popup");
         win.set_layer(Layer::Top);
         win.set_exclusive_zone(-1);
         win.set_keyboard_mode(KeyboardMode::OnDemand);
@@ -558,20 +562,27 @@ impl Board {
         let closed = self.closed.clone();
         let (root, inbox, commands) = pin.attach();
         let panels = pin_popup::Panels::attach(&win, pin.subscribe(), &commands);
+        let editor = Rc::downgrade(&self.editor);
         let menu_tx = commands.downgrade();
         let menu_peers = self.windows.clone();
         let pin = Rc::new(RefCell::new(pin));
         let window = win.downgrade();
-        let state = pin.clone();
+        let owner = pin.clone();
         glib::MainContext::default().spawn_local(async move {
             while let Ok(cmd) = inbox.recv().await {
                 let Some(win) = window.upgrade() else {
                     break;
                 };
                 use super::pins::WindowChange::{Close, Reset, Swap};
-                let weak = Rc::downgrade(&state);
-                let mut state = state.borrow_mut();
+                let mut state = owner.borrow_mut();
                 match state.apply(cmd) {
+                    Ok(super::pins::WindowChange::Edit) => {
+                        drop(state);
+                        let Some(slot) = editor.upgrade() else { break };
+                        if let Err(err) = pin_edit::open(&slot, &win, &owner) {
+                            eprintln!("[shotori] pin editor: {err:#}");
+                        }
+                    }
                     Ok(super::pins::WindowChange::Menu(at)) => {
                         let Some(tx) = menu_tx.upgrade() else { break };
                         let unlock = menu_peers
@@ -629,43 +640,6 @@ impl Board {
                     Ok(Swap) => resize_pin(&win, &state, win.height(), win.width()),
                     Ok(super::pins::WindowChange::None) => {}
                     Err(e) => eprintln!("[shotori] pin: {e:#}"),
-                }
-                // Only subscribe while editing. Idle pins should never wake a frame timer.
-                if matches!(cmd, super::pins::Command::Annotate(..))
-                    && let Some(session) = state.editing.as_ref()
-                {
-                    // A dismissed layer-shell popup does not restore focus to
-                    // its owner. Request it for one round trip so the first
-                    // editing shortcut works before a click on the image.
-                    if !win.is_active() {
-                        win.set_keyboard_mode(KeyboardMode::Exclusive);
-                        let owner = win.downgrade();
-                        glib::timeout_add_local_once(
-                            std::time::Duration::from_millis(60),
-                            move || {
-                                if let Some(owner) = owner.upgrade() {
-                                    owner.set_keyboard_mode(KeyboardMode::OnDemand);
-                                }
-                            },
-                        );
-                    }
-                    let edits = session.inbox.clone();
-                    glib::MainContext::default().spawn_local(async move {
-                        while let Ok(action) = edits.recv().await {
-                            let Some(pin) = weak.upgrade() else { break };
-                            let mut pin = pin.borrow_mut();
-                            if pin
-                                .editing
-                                .as_ref()
-                                .is_none_or(|s| !s.inbox.same_channel(&edits))
-                            {
-                                break;
-                            }
-                            if let Err(e) = pin.edit_action(action) {
-                                eprintln!("[shotori] pin toolbar: {e:#}");
-                            }
-                        }
-                    });
                 }
             }
         });
@@ -802,29 +776,6 @@ impl Board {
             }
         });
         win.add_controller(click);
-        let state = pin.clone();
-        let cursor = zoom_pointer.clone();
-        let pointer = gtk::EventControllerLegacy::new();
-        pointer.set_propagation_phase(gtk::PropagationPhase::Capture);
-        pointer.connect_event(move |ctrl, e| {
-            let Some((event, x, y)) = pointer_input(ctrl, e, &cursor) else {
-                return glib::Propagation::Proceed;
-            };
-            let mut pin = state.borrow_mut();
-            let Some(session) = pin.editing.as_mut() else {
-                return glib::Propagation::Proceed;
-            };
-            modifiers(session, e);
-            match pin.pointer(event, x, y) {
-                Ok(false) => glib::Propagation::Proceed,
-                Ok(true) => glib::Propagation::Stop,
-                Err(err) => {
-                    eprintln!("[shotori] pin pointer: {err:#}");
-                    glib::Propagation::Stop
-                }
-            }
-        });
-        win.add_controller(pointer);
         let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
         let axes = RefCell::new((
             model::pin::ZoomAxis::default(),
@@ -885,31 +836,8 @@ impl Board {
         let state = pin.clone();
         let tx = commands.clone();
         keys.connect_key_pressed(move |_, key, _, mods| {
-            if let Some(win) = window.upgrade() {
-                let mut pin = state.borrow_mut();
-                if pin.editing.is_some() {
-                    use gdk::ModifierType as M;
-                    let name = match key {
-                        gdk::Key::Return | gdk::Key::KP_Enter => "enter".to_owned(),
-                        _ => key
-                            .name()
-                            .map(|n| n.to_ascii_lowercase())
-                            .unwrap_or_default(),
-                    };
-                    return match pin.edit_key(
-                        &name,
-                        mods.contains(M::CONTROL_MASK),
-                        mods.contains(M::SHIFT_MASK),
-                        mods.contains(M::ALT_MASK),
-                    ) {
-                        Ok(false) => glib::Propagation::Proceed,
-                        Ok(true) => glib::Propagation::Stop,
-                        Err(e) => {
-                            eprintln!("[shotori] pin key: {e:#}");
-                            glib::Propagation::Stop
-                        }
-                    };
-                }
+            if window.upgrade().is_some() {
+                let pin = state.borrow();
                 use gdk::ModifierType as M;
                 let name = key
                     .name()
@@ -920,7 +848,6 @@ impl Board {
                     mods.contains(M::CONTROL_MASK),
                     mods.contains(M::SHIFT_MASK),
                     mods.contains(M::ALT_MASK),
-                    (win.width() as f32, win.height() as f32),
                 ) else {
                     return glib::Propagation::Proceed;
                 };
@@ -942,12 +869,14 @@ impl Board {
         use desktop::pin::ControlCommand::*;
         match cmd {
             CloseAll => {
+                pin_edit::cancel(&self.editor);
                 for (win, ..) in &self.pins {
                     win.destroy();
                 }
                 self.pins.clear();
             }
             ToggleVisibility => {
+                pin_edit::cancel(&self.editor);
                 self.hidden = !self.hidden;
                 for (win, ..) in &self.pins {
                     win.set_visible(!self.hidden);

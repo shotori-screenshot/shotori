@@ -45,6 +45,10 @@ button using `pins::CHIP`. The pin's context menu and feedback badge use
 `pins/popup.rs` in separate native surfaces. Keep the badge input-free.
 Release menu input on dismissal and before dispatching a one-shot action.
 Leave Linux menu and badge effects to the compositor.
+`linux/pin_edit.rs` owns the board's temporary exclusive annotation layer.
+Keep the original pin mapped and invisible during edits. Use live margins
+and allocation for the anchor, and `ScreenshotSession::render_pin` for
+native-resolution export. Dismiss the layer before hiding or closing pins.
 Input regions and native window movement belong
 in the platform adapters. Scroll preview controls feed the existing capture
 worker through `PreviewCommand`. Use `model::placement::scroll_deck` for

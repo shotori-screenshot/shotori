@@ -312,9 +312,9 @@ impl Session {
                                 changed |= a.step_size_at(position, step > 0.);
                             }
                         });
-                    } else if self.editor.selection().is_selected() {
+                    } else if !self.controls.pin && self.editor.selection().is_selected() {
                         changed |= self.editor.zoom_selection(step as i32);
-                    } else {
+                    } else if !self.controls.pin {
                         changed |= self.editor.smart_step(step as i32);
                     }
                 }
@@ -393,7 +393,8 @@ impl Session {
                         self.paint()?;
                         return Ok(false);
                     }
-                    if settings::current().capture().double_click_copy
+                    if !self.controls.pin
+                        && settings::current().capture().double_click_copy
                         && matches!(
                             self.editor.annotations().tool(),
                             None | Some(ShapeKind::Select)

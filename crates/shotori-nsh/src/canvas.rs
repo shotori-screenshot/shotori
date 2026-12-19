@@ -37,7 +37,7 @@ pub fn root(frame: Arc<Capture>, rx: async_channel::Receiver<Scene>) -> Root {
 
 #[derive(Clone)]
 struct PinControls {
-    actions: async_channel::Sender<super::pins::Command>,
+    actions: Option<async_channel::Sender<super::pins::Command>>,
 }
 
 // Rust-only root props carry the original buffer across the engine boundary.
@@ -262,7 +262,7 @@ impl Component for Canvas {
 pub fn pin(
     frame: Arc<Capture>,
     rx: async_channel::Receiver<Scene>,
-    actions: async_channel::Sender<super::pins::Command>,
+    actions: Option<async_channel::Sender<super::pins::Command>>,
 ) -> Root {
     Root::new::<Canvas>(move || {
         Native(Frame(
@@ -322,6 +322,9 @@ fn pin_view(
             field.get().map(|f| f.render().into_element())
         }))
         .child(bar.view());
+    let Some(actions) = actions else {
+        return content.into_element();
+    };
     if model::settings::current().pin().show_border {
         content = content.border_1().border_color(rgba(c.pin_border));
     }
@@ -356,14 +359,16 @@ fn pin_view(
             })
         }));
     }
-    content.on_context_menu(move |ev: &nsh_core::ContextMenuEvent| {
-        if !editing.get() && !ghost.get() {
-            let at = ev.page_position;
-            if let Err(e) = actions.try_send(Menu(Some((at.x.0, at.y.0)))) {
-                eprintln!("[shotori] open pin menu: {e}");
+    content
+        .on_context_menu(move |ev: &nsh_core::ContextMenuEvent| {
+            if !editing.get() && !ghost.get() {
+                let at = ev.page_position;
+                if let Err(e) = actions.try_send(Menu(Some((at.x.0, at.y.0)))) {
+                    eprintln!("[shotori] open pin menu: {e}");
+                }
             }
-        }
-    })
+        })
+        .into_element()
 }
 
 #[derive(Clone, Default)]

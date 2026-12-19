@@ -8,8 +8,7 @@ use model::pin_history::{NewPinRecord, PinHistoryStore};
 use platform::capture::{DisplayGeometry, OutputIdentity};
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Command {
-    Annotate(f32, f32),
-
+    Annotate,
     Paste,
     Restore,
     Ocr,
@@ -36,6 +35,7 @@ pub(super) enum Command {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum WindowChange {
+    Edit,
     Menu(Option<(f32, f32)>),
     None,
     Resize(geometry::Size<Pixels>),
@@ -53,6 +53,7 @@ pub struct Pin {
     pub ghost: bool,
     history_id: Option<String>,
     pub editing: Option<Session>,
+    pub placement: Option<Bounds<Pixels>>,
     gray: bool,
     invert: bool,
     original: Option<Vec<u8>>,
@@ -133,6 +134,7 @@ impl Pin {
             ghost: false,
             history_id,
             editing: None,
+            placement: None,
             gray: false,
             invert: false,
             original: None,
@@ -187,7 +189,7 @@ impl Pin {
         self.updates = Some(tx);
         let (actions, inbox) = async_channel::unbounded();
         (
-            canvas::pin(self.frame.clone(), rx, actions.clone()),
+            canvas::pin(self.frame.clone(), rx, Some(actions.clone())),
             inbox,
             actions,
         )
@@ -231,14 +233,7 @@ impl Pin {
             eprintln!("[shotori] update pin history: {e:#}");
         }
     }
-    pub fn shortcut(
-        &self,
-        key: &str,
-        ctrl: bool,
-        shift: bool,
-        alt: bool,
-        size: (f32, f32),
-    ) -> Option<Command> {
+    pub fn shortcut(&self, key: &str, ctrl: bool, shift: bool, alt: bool) -> Option<Command> {
         use Command::*;
         if alt || self.menu || self.editing.is_some() {
             return None;
@@ -270,7 +265,7 @@ impl Pin {
             (_, _, "v") => FlipV,
             (_, _, "bracketleft" | "[") => Opacity(-10),
             (_, _, "bracketright" | "]") => Opacity(10),
-            (_, _, "a" | "space" | " ") => Annotate(size.0, size.1),
+            (_, _, "a" | "space" | " ") => Annotate,
             _ => return None,
         })
     }
@@ -318,7 +313,7 @@ impl Pin {
         use model::pin::*;
         if matches!(
             cmd,
-            Annotate(..) | Nudge(..) | Reset | Collapse | RotateLeft | RotateRight | Menu(Some(_))
+            Annotate | Nudge(..) | Reset | Collapse | RotateLeft | RotateRight | Menu(Some(_))
         ) {
             self.dismiss_badge();
         }
@@ -401,33 +396,8 @@ impl Pin {
                 self.refresh()?;
                 return Ok(WindowChange::Resize(size));
             }
-            Annotate(..) if self.collapsed.is_some() => {
-                let change = self.apply(Collapse)?;
-                if let WindowChange::Resize(size) = change {
-                    self.apply(Annotate(size.width.into(), size.height.into()))?;
-                }
-                return Ok(change);
-            }
-            Annotate(w, h) => {
-                let size = geometry::size(px(w.max(1.)), px(h.max(1.)));
-                let editor = ScreenshotSession::for_pin(
-                    self.frame.width,
-                    self.frame.height,
-                    self.frame.rgba.clone(),
-                    size,
-                    Default::default(),
-                );
-                let out = Output {
-                    name: "pin".into(),
-                    tx: self.updates.clone().context("pin not mounted")?,
-                    scale: self.frame.width as f32 / w.max(1.),
-                    bar: None,
-                };
-                let mut session = Session::with_outputs(editor, vec![out]);
-                session.controls.pin = true;
-                session.act("rectangle")?;
-                self.editing = Some(session);
-            }
+            Annotate if !self.ghost && self.editing.is_none() => return Ok(WindowChange::Edit),
+            Annotate => {}
             Copy => {
                 self.copy()?;
                 self.badge(i18n::t!("pin.hud.copied").into_owned());
@@ -500,6 +470,34 @@ impl Pin {
         }
         Ok(WindowChange::None)
     }
+    pub fn begin_edit(
+        &mut self,
+        mut rect: Bounds<Pixels>,
+        screen: geometry::Size<Pixels>,
+        density: f32,
+    ) -> Result<nsh_core::element::Root> {
+        ensure!(
+            self.editing.is_none() && !self.ghost,
+            "pin cannot be edited"
+        );
+        if let Some(saved) = self.collapsed {
+            rect.size = saved.expanded_size;
+        }
+        let (editor, preview) = ScreenshotSession::pin_layer(&self.frame, rect, screen, density)?;
+        let (tx, rx) = async_channel::bounded(1);
+        let out = Output {
+            name: "pin".into(),
+            tx,
+            scale: density,
+            bar: None,
+        };
+        let mut session = Session::with_outputs(editor, vec![out]);
+        session.controls.pin = true;
+        session.act("rectangle")?;
+        self.placement = None;
+        self.editing = Some(session);
+        Ok(canvas::pin(preview, rx, None))
+    }
     pub fn pointer(&mut self, input: Input, x: f32, y: f32) -> Result<bool> {
         self.pump_edit()?;
         let Some(session) = self.editing.as_mut() else {
@@ -507,6 +505,9 @@ impl Pin {
         };
         if session.route_control(0, &input, x, y) {
             return Ok(false);
+        }
+        if matches!(input, Input::Right) && settings::current().capture().right_click_cancel {
+            return self.edit_key("escape", false, false, false);
         }
         session.input(0, input, x, y)?;
         Ok(true)
@@ -566,36 +567,50 @@ impl Pin {
         }
         Ok(true)
     }
-    fn finish_edit(&mut self, commit: bool) -> Result<()> {
-        if let Some(mut session) = self.editing.take() {
-            session.finish_input(commit);
-            if commit && !session.editor.annotations().committed().is_empty() {
-                let (w, h, rgba) = session
-                    .editor
-                    .crop("pin")
-                    .context("pin annotation crop failed")?;
-                let previous = &self.frame;
-                self.frame = Arc::new(Capture {
-                    output_name: previous.output_name.clone(),
-                    identity: previous.identity,
-                    logical_pos: previous.logical_pos,
-                    scale: previous.scale,
-                    transform: previous.transform,
-                    logical_size: None,
-                    width: w,
-                    height: h,
-                    rgba,
-                });
-                self.original = None;
-                self.gray = false;
-                self.invert = false;
-            }
-            if commit {
-                self.persist(true);
-            }
-            self.refresh()?;
+    pub fn finish_edit(&mut self, commit: bool) -> Result<()> {
+        let Some(session) = self.editing.as_mut() else {
+            return Ok(());
+        };
+        session.finish_input(commit);
+        if commit && !session.editor.annotations().committed().is_empty() {
+            // Finish all fallible raster work before releasing the editable session.
+            let crop = match session.editor.render_pin(&self.frame) {
+                Ok(crop) => crop,
+                Err(err) => {
+                    eprintln!("[shotori] cannot apply pin annotations: {err:#}");
+                    return session.paint();
+                }
+            };
+            let old = session.editor.pin_anchor().context("missing pin anchor")?;
+            let zoom = f32::from(old.size.width) / f32::from(self.rect.size.width).max(1.);
+            let previous = &self.frame;
+            self.rect.origin = crop.bounds.origin
+                + point(
+                    px(self.target.logical_pos.0 as f32),
+                    px(self.target.logical_pos.1 as f32),
+                );
+            self.rect.size.width += (crop.bounds.size.width - old.size.width) / zoom;
+            self.rect.size.height += (crop.bounds.size.height - old.size.height) / zoom;
+            self.placement = Some(crop.bounds);
+            self.frame = Arc::new(Capture {
+                output_name: previous.output_name.clone(),
+                identity: previous.identity,
+                logical_pos: previous.logical_pos,
+                scale: previous.scale,
+                transform: previous.transform,
+                logical_size: None,
+                width: crop.width,
+                height: crop.height,
+                rgba: crop.rgba,
+            });
+            self.collapsed = None;
+            self.original = None;
+            self.gray = false;
+            self.invert = false;
+            self.persist(true);
         }
-        Ok(())
+        self.editing = None;
+        self.refresh()
     }
     pub fn copy(&self) -> Result<()> {
         copy(self.frame.width, self.frame.height, &self.frame.rgba)
@@ -694,7 +709,7 @@ mod tests {
         pin.history_id = None;
         let (_root, _commands, _tx) = pin.attach();
         for key in ["escape", "enter"] {
-            pin.apply(Command::Annotate(480., 300.))?;
+            let _layer = pin.begin_edit(pin.rect, geometry::size(px(1024.), px(768.)), 1.)?;
             pin.pointer(Input::Press, 70., 50.)?;
             pin.pointer(Input::Motion, 180., 110.)?;
             pin.pointer(Input::Release, 180., 110.)?;
@@ -703,6 +718,31 @@ mod tests {
             assert_eq!(pin.frame.rgba == pixels, key == "escape");
             assert_eq!((pin.frame.width, pin.frame.height), (480, 300));
         }
+        // A second edit after moving and shrinking to 50% must retain
+        // source resolution and preserve ink on the new transparent margin.
+        let anchor = Bounds::new(
+            point(px(200.), px(180.)),
+            geometry::size(px(240.), px(150.)),
+        );
+        let _layer = pin.begin_edit(anchor, geometry::size(px(1024.), px(768.)), 1.)?;
+        pin.pointer(Input::Press, 120., 200.)?;
+        pin.pointer(Input::Motion, 280., 260.)?;
+        pin.pointer(Input::Release, 280., 260.)?;
+        pin.edit_key("enter", false, false, false)?;
+        let placed = pin.placement.context("missing expanded placement")?;
+        assert_eq!(placed.left(), px(120.));
+        assert_eq!(placed.right(), anchor.right());
+        assert_eq!((pin.frame.width, pin.frame.height), (640, 300));
+        assert_eq!(pin.frame.rgba[3], 0);
+        assert!(
+            pin.frame
+                .rgba
+                .as_chunks::<2560>()
+                .0
+                .iter()
+                .any(|row| row[80 * 4 + 3] > 0)
+        );
+        assert_eq!(&pin.frame.rgba[160 * 4..161 * 4], &pixels[..4]);
         Ok(())
     }
     #[test]
@@ -761,10 +801,8 @@ mod tests {
         )?;
         pin.history_id = None;
         let (_root, _rx, _tx) = pin.attach();
-        let shortcut = |p: &Pin, key, shift| {
-            p.shortcut(key, false, shift, false, (120., 60.))
-                .context("unbound")
-        };
+        let shortcut =
+            |p: &Pin, key, shift| p.shortcut(key, false, shift, false).context("unbound");
         let cmd = shortcut(&pin, "t", false)?;
         assert_eq!(
             pin.apply(cmd)?,
