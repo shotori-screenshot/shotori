@@ -306,7 +306,12 @@ fn History() -> impl IntoElement {
         .content(history::body)
 }
 mod history;
+pub const OCR_SETUP_ARG: &str = "--ocr-setup";
+
+static SETUP_FINISHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn setup_ocr() -> Result<bool> {
+    SETUP_FINISHED.store(false, std::sync::atomic::Ordering::Relaxed);
     ensure!(
         launch(
             host::Root::of::<Setup>(),
@@ -315,7 +320,7 @@ pub fn setup_ocr() -> Result<bool> {
         ) == 0,
         "OCR window failed"
     );
-    Ok(!ocr_service::components_missing())
+    Ok(SETUP_FINISHED.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 #[component]
@@ -330,6 +335,16 @@ fn Setup() -> impl IntoElement {
         .content(|| {
             let c = theme::c();
             let status = signal(String::new());
+            let fraction = signal(0_f32);
+            let running = signal(false);
+            let model = settings::current().ocr_model().label();
+            let prompt = if !ocr_service::models_missing() {
+                i18n::t!("ocr.setup.engine").into_owned()
+            } else if ocr_service::runtime_present() {
+                i18n::t!("ocr.setup.models", model = model).into_owned()
+            } else {
+                i18n::t!("ocr.setup.both", model = model).into_owned()
+            };
             let job = Rc::new(RefCell::new(None::<Arc<ocr_service::DownloadProgress>>));
             let cancel = job.clone();
             let poll = job.clone();
@@ -339,18 +354,33 @@ fn Setup() -> impl IntoElement {
                     return;
                 };
                 if progress.is_running() {
+                    let idx = progress.file_idx.load(Ordering::Relaxed);
+                    if idx == 0 {
+                        return;
+                    }
+                    let bytes = progress.bytes.load(Ordering::Relaxed);
+                    let total = progress.total.load(Ordering::Relaxed);
+                    fraction.set(if total == 0 {
+                        0.
+                    } else {
+                        (bytes as f32 / total as f32).min(1.)
+                    });
                     status.set(
                         i18n::t!(
                             "ocr.setup.overall",
-                            idx = progress.file_idx.load(Ordering::Relaxed),
+                            idx = idx,
+                            name = progress.component_name(idx),
+                            mb = format!("{:.1}", bytes as f64 / 1_000_000.),
                             count = progress.file_count()
                         )
                         .into_owned(),
                     );
                 } else if progress.finished_ok() {
+                    SETUP_FINISHED.store(true, Ordering::Relaxed);
                     desktop::quit();
                 } else {
-                    status.set(progress.error().to_string());
+                    running.set(false);
+                    status.set(progress.error());
                     current.take();
                 }
             });
@@ -360,29 +390,36 @@ fn Setup() -> impl IntoElement {
                 .gap_3()
                 .bg(rgba(c.toolbar_bg))
                 .child(
-                    text(
-                        i18n::t!(
-                            "ocr.setup.confirm",
-                            model = settings::current().ocr_model().label()
-                        )
-                        .into_owned(),
-                    )
-                    .text_color(rgba(c.toolbar_text)),
+                    text(i18n::t!("ocr.setup.title").into_owned())
+                        .text_xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgba(c.toolbar_text)),
                 )
+                .child(text(prompt).text_color(rgba(c.toolbar_text)))
                 .child(
-                    text(
-                        i18n::t!(
-                            "ocr.setup.stored_at",
-                            dir = ocr_service::model_dir_display()
-                        )
-                        .into_owned(),
-                    )
-                    .text_color(rgba(c.toolbar_text)),
+                    text(i18n::t!("ocr.setup.privacy").into_owned())
+                        .text_sm()
+                        .text_color(rgba(c.toolbar_text)),
                 )
-                .child(text(move || status.get()).text_color(rgba(c.toolbar_text)))
+                .child(dynamic(move || {
+                    running.get().then(|| {
+                        nsh_base::progress()
+                            .value(move || fraction.get())
+                            .track_style(move |s| s.h(px(5.)).bg(rgba(c.toolbar_border)))
+                            .indicator_style(move |s| s.bg(rgba(c.accent)))
+                    })
+                }))
+                .child(
+                    scroll().flex_1().child(
+                        text(move || status.get())
+                            .text_sm()
+                            .text_color(rgba(c.toolbar_text)),
+                    ),
+                )
                 .child(
                     view()
                         .flex_row()
+                        .justify_end()
                         .gap_2()
                         .child(button(
                             i18n::t!("ocr.setup.cancel").into_owned(),
@@ -393,18 +430,30 @@ fn Setup() -> impl IntoElement {
                                 desktop::quit();
                             },
                         ))
-                        .child(button(
-                            i18n::t!("ocr.setup.download").into_owned(),
-                            move || {
-                                if job.borrow().is_none() {
-                                    let progress =
-                                        Arc::new(ocr_service::DownloadProgress::default());
-                                    ocr_service::spawn_download(progress.clone());
-                                    job.replace(Some(progress));
-                                    status.set(i18n::t!("ocr.setup.downloading").into_owned());
-                                }
-                            },
-                        )),
+                        .child(
+                            nsh_base::button()
+                                .px_3()
+                                .py_2()
+                                .rounded(px(7.))
+                                .bg(rgba(c.toolbar_selected))
+                                .disabled(move || running.get())
+                                .child(
+                                    text(i18n::t!("ocr.setup.download").into_owned())
+                                        .text_sm()
+                                        .text_color(rgba(c.toolbar_text)),
+                                )
+                                .on_press(move || {
+                                    if job.borrow().is_none() {
+                                        let progress =
+                                            Arc::new(ocr_service::DownloadProgress::default());
+                                        running.set(true);
+                                        fraction.set(0.);
+                                        ocr_service::spawn_download(progress.clone());
+                                        job.replace(Some(progress));
+                                        status.set(i18n::t!("ocr.setup.downloading").into_owned());
+                                    }
+                                }),
+                        ),
                 )
         })
 }

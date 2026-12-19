@@ -281,14 +281,20 @@ fn verify_cached_assets(dir: &Path, assets: &[ModelAssetSpec]) -> anyhow::Result
 }
 
 /// Cheap settings check. Verify the library and model hashes on the worker.
-pub fn set_ready(model: &str, assume_upright: bool) -> bool {
+pub fn runtime_present() -> bool {
+    runtime::present()
+}
+
+pub fn spawn_runtime_download(progress: std::sync::Arc<DownloadProgress>) {
+    spawn_download_assets(Vec::new(), progress);
+}
+
+pub fn models_cached(model: &str, assume_upright: bool) -> bool {
     let Ok(dir) = model_dir() else {
         return false;
     };
     let needed = assets_needed_for(model, assume_upright);
-    runtime::present()
-        && !needed.is_empty()
-        && needed.iter().all(|a| dir.join(a.filename).is_file())
+    !needed.is_empty() && needed.iter().all(|a| dir.join(a.filename).is_file())
 }
 
 /// Human-readable model cache path (shown in the setup dialog)
@@ -679,18 +685,18 @@ impl Engine {
             .count()
     }
 
+    pub fn models_missing(&self) -> bool {
+        self.custom.is_none() && !models_cached(self.model, self.upright)
+    }
+
     pub fn components_missing(&self) -> bool {
-        if self.custom.is_some() {
-            !runtime::present()
-        } else {
-            !set_ready(self.model, self.upright)
-        }
+        !runtime::present() || self.models_missing()
     }
 
     // Custom pipelines own all model files. Only the runtime can be installed.
     pub fn spawn_download(&self, progress: std::sync::Arc<DownloadProgress>) {
         if self.custom.is_some() {
-            spawn_download_assets(Vec::new(), progress);
+            spawn_runtime_download(progress);
         } else {
             spawn_download_for(self.model, self.upright, progress);
         }

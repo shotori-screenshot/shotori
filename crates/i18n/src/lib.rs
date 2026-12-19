@@ -178,7 +178,7 @@ mod tests {
         // the syntax: substituted in, no placeholder left behind.
         let _guard = LOCALE_LOCK.lock().unwrap();
         rust_i18n::set_locale("en");
-        let line = t!("ocr.setup.confirm", model = "PP-OCRv5").to_string();
+        let line = t!("ocr.setup.both", model = "PP-OCRv5").to_string();
         assert!(line.contains("PP-OCRv5"), "{line}");
         assert!(!line.contains('{'), "{line}");
     }

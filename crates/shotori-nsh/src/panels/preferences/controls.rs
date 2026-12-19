@@ -224,10 +224,17 @@ pub(super) fn models(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -> i
             .text_xs()
             .text_color(p.muted),
     );
-    for model in settings::OcrModel::ALL {
-        let id = model.id();
+    let runtime = signal(ocr_service::runtime_present());
+    list = list.child(
+        text(tr("settings.ocr_page.install_hint"))
+            .text_sm()
+            .text_color(p.muted),
+    );
+    for model in std::iter::once(None).chain(settings::OcrModel::ALL.map(Some)) {
+        let id = model.map_or("runtime", |m| m.id());
         let editor = e.clone();
-        let ready = signal(ocr_service::set_ready(model, upright));
+        let cached = signal(model.is_none_or(|m| ocr_service::models_cached(m, upright)));
+        let ready = move || cached.get() && runtime.get();
         let job = Rc::new(RefCell::new(None::<Arc<ocr_service::DownloadProgress>>));
         let polling = job.clone();
         let running = signal(false);
@@ -242,7 +249,8 @@ pub(super) fn models(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -> i
                     .set((progress.bytes.load(Ordering::Relaxed) as f32 / total as f32).min(1.));
             } else {
                 if progress.finished_ok() {
-                    ready.set(true)
+                    runtime.set(true);
+                    cached.set(true);
                 } else {
                     status.set(progress.error().to_string());
                 }
@@ -266,7 +274,7 @@ pub(super) fn models(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -> i
                 .flex_row()
                 .gap_2()
                 .items_center()
-                .child(
+                .child(if let Some(model) = model {
                     nsh_base::button()
                         .flex_1()
                         .on_press(move || {
@@ -280,18 +288,25 @@ pub(super) fn models(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -> i
                             text(format!("{} · {}", model.languages(), model.tier()))
                                 .text_xs()
                                 .text_color(p.muted),
-                        ),
-                )
+                        )
+                        .into_element()
+                } else {
+                    text(tr("settings.ocr_page.runtime"))
+                        .flex_1()
+                        .text_sm()
+                        .text_color(p.sidebar_text)
+                        .into_element()
+                })
                 .child(
                     nsh_base::button()
                         .px_3()
                         .py_2()
                         .rounded(px(8.))
                         .bg(p.pill_bg)
-                        .disabled(move || ready.get())
+                        .disabled(ready)
                         .child(
                             text(move || {
-                                tr(if ready.get() {
+                                tr(if ready() {
                                     "settings.ocr_page.ready"
                                 } else if running.get() {
                                     "settings.ocr_page.cancel_download"
@@ -308,7 +323,12 @@ pub(super) fn models(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -> i
                                 return;
                             }
                             let progress = Arc::new(ocr_service::DownloadProgress::default());
-                            ocr_service::spawn_download_for(model, upright, progress.clone());
+                            status.set(String::new());
+                            if let Some(model) = model {
+                                ocr_service::spawn_download_for(model, upright, progress.clone());
+                            } else {
+                                ocr_service::spawn_runtime_download(progress.clone());
+                            }
                             job.replace(Some(progress));
                             running.set(true);
                         }),
@@ -424,7 +444,7 @@ pub(super) fn ocr_config(e: &Editor, cfg: &Settings, p: &SettingsSurfaces) -> im
     let raw = cfg.ocr_custom_config();
     let status = match ocr_service::custom_config_status(raw, cfg.ocr_assume_upright()) {
         None => tr("settings.ocr_page.custom.off"),
-        Some(Ok(path)) => format!("{} · {}", path.display(), tr("settings.ocr_page.ready")),
+        Some(Ok(path)) => path.display().to_string(),
         Some(Err(reason)) => {
             i18n::t!("settings.ocr_page.custom.broken", reason = reason).into_owned()
         }

@@ -455,6 +455,12 @@ settings:
     title:
       en: OCR
       zh-CN: 文字识别
+    runtime:
+      en: ONNX Runtime · Local inference
+      zh-CN: ONNX Runtime · 本地推理引擎
+    install_hint:
+      en: Installing a model also installs the engine if missing. Custom models only need the engine.
+      zh-CN: 安装模型时会自动补齐引擎。使用自定义模型时，只需安装引擎。
     download_btn:
       en: Download
       zh-CN: 下载
@@ -1883,26 +1889,32 @@ ocr:
         zh-CN: 高精度 · 下载较大
   setup:
     title:
-      en: OCR needs models
-      zh-CN: OCR 需要模型
-    confirm:
-      en: "First use of the selected OCR model (%{model}): download it from ModelScope?"
-      zh-CN: 首次使用所选 OCR 模型（%{model}）：从 ModelScope 下载？
-    stored_at:
-      en: "Stored in %{dir} · one-time only."
-      zh-CN: "保存于 %{dir} · 仅此一次。"
+      en: Enable local OCR
+      zh-CN: 启用本地文字识别
+    engine:
+      en: Download ONNX Runtime from Microsoft on GitHub?
+      zh-CN: 从微软的 GitHub 发布页下载 ONNX Runtime 推理引擎？
+    models:
+      en: "Download the missing %{model} model files from ModelScope?"
+      zh-CN: "从 ModelScope 下载缺少的 %{model} 模型文件？"
+    both:
+      en: "Download ONNX Runtime from Microsoft on GitHub and the missing %{model} files from ModelScope?"
+      zh-CN: "从微软的 GitHub 发布页下载 ONNX Runtime 引擎，并从 ModelScope 下载缺少的 %{model} 模型文件？"
+    privacy:
+      en: Recognition runs offline after installation. Images stay on this device.
+      zh-CN: 安装后可离线识别，图片不会上传。
     download:
-      en: Download
-      zh-CN: 下载
+      en: Install
+      zh-CN: 下载并启用
     cancel:
       en: Cancel
       zh-CN: 取消
     downloading:
-      en: Downloading models…
-      zh-CN: 正在下载模型…
+      en: Checking components…
+      zh-CN: 正在检查组件…
     overall:
-      en: "%{idx}/%{count} files"
-      zh-CN: 第 %{idx}/%{count} 个文件
+      en: "%{idx}/%{count} · %{name} · %{mb} MB"
+      zh-CN: "%{idx}/%{count} · %{name} · %{mb} MB"
 tray:
   tooltip:
     en: Shotori — click to take a screenshot

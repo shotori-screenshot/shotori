@@ -1,7 +1,8 @@
 //! Application delivery for the OCR worker.
 pub use ::ocr::{
     DownloadProgress, cache_stats, clear_model_cache, custom_config_from, custom_config_status,
-    model_dir_display, normalize_recognized_text, open_model_dir,
+    model_dir_display, normalize_recognized_text, open_model_dir, runtime_present,
+    spawn_runtime_download,
 };
 use i18n::_rust_i18n_try_translate;
 use settings::OcrModel;
@@ -18,6 +19,9 @@ static ENGINE: LazyLock<::ocr::Engine> = LazyLock::new(|| {
     )
 });
 
+pub fn models_missing() -> bool {
+    ENGINE.models_missing()
+}
 pub fn components_missing() -> bool {
     ENGINE.components_missing()
 }
@@ -30,8 +34,8 @@ pub fn spawn_download(progress: Arc<DownloadProgress>) {
 pub fn spawn_download_for(model: OcrModel, upright: bool, progress: Arc<DownloadProgress>) {
     ::ocr::spawn_download_for(model.id(), upright, progress);
 }
-pub fn set_ready(model: OcrModel, upright: bool) -> bool {
-    ::ocr::set_ready(model.id(), upright)
+pub fn models_cached(model: OcrModel, upright: bool) -> bool {
+    ::ocr::models_cached(model.id(), upright)
 }
 pub fn template_config_toml(model: OcrModel) -> anyhow::Result<String> {
     ::ocr::template_config_toml(model.id())
