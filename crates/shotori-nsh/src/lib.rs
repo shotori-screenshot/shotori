@@ -250,22 +250,7 @@ impl Session {
                 loupe: editor.local_loupe(name),
                 eraser: editor.eraser_chrome(name),
                 rect,
-                hover: if selection.is_none() && bounds.is_some() {
-                    canvas::hover::Mode::Hover
-                } else if self.pressed.is_none()
-                    && !editor.blocked()
-                    && matches!(editor.selection(), model::selection::Selection::Idle)
-                    && editor
-                        .pointer_in(name)
-                        .zip(editor.overlay_size(name))
-                        .is_some_and(|(p, size)| {
-                            geometry::Bounds::new(geometry::Point::default(), size).contains(&p)
-                        })
-                {
-                    canvas::hover::Mode::Gap
-                } else {
-                    canvas::hover::Mode::Immediate
-                },
+                hover: selection.is_none() && bounds.is_some(),
                 bar: out.bar.clone(),
                 preview: self.preview.project(editor.local_bounds(name), origin),
             };
