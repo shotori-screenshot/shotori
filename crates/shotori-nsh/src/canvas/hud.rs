@@ -1,7 +1,7 @@
 //! Translate Shotori's overlay quads into NSH views. Keep global selection
 //! edges separate from the intersection used by each monitor's dim strips.
 use geometry::{Bounds as Rect, Pixels, Point as Pt};
-use nsh_core::{element::ImageSrc, prelude::*};
+use nsh_core::prelude::*;
 use ui::theme;
 
 #[derive(Default, Clone, PartialEq)]
@@ -148,58 +148,18 @@ fn dot(p: Pt<Pixels>, r: f32, color: u32, offset: f32) -> impl IntoElement {
         .rounded(px(r))
         .bg(rgba(color))
 }
-// The four dim strips leave a rectangular hole. Fill just its outside
-// corners, without uploading or compositing a second full-screen image.
+
 pub(super) fn hover_frame(rect: Signal<[f32; 4]>) -> impl IntoElement {
     let t = theme::c();
-    let dim = t.dim();
-    let radius = move || {
-        let [l, top, r, bottom] = rect.get();
-        px(6_f32.min((r - l) / 2.).min((bottom - top) / 2.))
-    };
-    let mut frame = view()
+    view()
         .absolute()
         .left(move || px(rect.get()[0]))
         .top(move || px(rect.get()[1]))
         .w(move || px(rect.get()[2] - rect.get()[0]))
-        .h(move || px(rect.get()[3] - rect.get()[1]));
-    for (i, (right, bottom)) in [(false, false), (true, false), (true, true), (false, true)]
-        .into_iter()
-        .enumerate()
-    {
-        let svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="6" height="6" viewBox="0 0 6 6"><path transform="rotate({} 3 3)" fill="#{:06x}" fill-opacity="{}" d="M0 0H6A6 6 0 0 0 0 6Z"/></svg>"##,
-            i * 90,
-            dim >> 8,
-            (dim & 255) as f32 / 255.
-        );
-        let corner = image(ImageSrc::svg_markup(&svg))
-            .absolute()
-            .w(radius)
-            .h(radius);
-        let corner = if right {
-            corner.right_0()
-        } else {
-            corner.left_0()
-        };
-        frame = frame.child(if bottom {
-            corner.bottom_0()
-        } else {
-            corner.top_0()
-        });
-    }
-    frame.child(
-        view()
-            .absolute()
-            .left_0()
-            .top_0()
-            .w_full()
-            .h_full()
-            .rounded(radius)
-            .border_2()
-            .border_color(rgba(t.accent))
-            .bg(rgba(theme::alpha(t.accent, 0x1a))),
-    )
+        .h(move || px(rect.get()[3] - rect.get()[1]))
+        .border_2()
+        .border_color(rgba(t.accent))
+        .bg(rgba(theme::alpha(t.accent, 0x1a)))
 }
 
 fn box_at(b: Rect<Pixels>) -> nsh_core::element::View {

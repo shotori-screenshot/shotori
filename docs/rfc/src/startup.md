@@ -37,9 +37,7 @@ native press → drag → output-local mask updates → release → toolbar → 
 Each NSH engine receives the frozen RGBA buffer by shared ownership. A
 single-slot channel per view replaces stale drag positions. Four dimming
 rectangles surround the intersection of the selection and that screen.
-The hover outline and four small inverse corner masks share that rectangle
-and a radius capped at half the shorter side. Each mask uses the theme's
-dim color and opacity. Committed crops keep square corners.
+The hover outline uses the same square corners as the dim strips and crop.
 Consecutive hover targets on one output interpolate all four edges together
 over 110 ms with cubic ease-out. A new target cancels the old frame task
 and starts at the displayed edges. First appearance, disappearance, presses
