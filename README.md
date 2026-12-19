@@ -5,43 +5,23 @@
 <h1 align="center">Shotori</h1>
 
 <p align="center">
-  A desktop screenshot tool built with Rust and <a href="https://github.com/longbridge/nsh">Native Shell (NSH)</a>.<br>Annotate a selection, pin it above your work, capture a scrolling page, or read text locally.
+  Capture a region, mark it up and copy it without leaving the screenshot editor.<br>Pin a reference, stitch a scrolling page or extract text offline.
 </p>
 
 <p align="center">
-  <a href="https://shotori.mengh04.top"><img src="https://img.shields.io/badge/Website_%26_Live_Demos-shotori.mengh04.top-ff6a00?style=flat-square" alt="Website"></a>
-  <a href="https://github.com/shotori-screenshot/shotori/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/shotori-screenshot/shotori/ci.yml?style=flat-square&label=CI" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square" alt="License: MIT"></a>
+  <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="https://shotori.mengh04.top/">Docs &amp; demos</a> ·
+  <a href="docs/settings.example.toml">Example settings</a> ·
+  <a href="https://github.com/shotori-screenshot/shotori/issues">Report a bug</a>
 </p>
-
-[简体中文](README.zh-CN.md) · [Documentation](https://shotori.mengh04.top/) · [Example settings](docs/settings.example.toml) · [Report a bug](https://github.com/shotori-screenshot/shotori/issues)
 
 ![Shotori NSH capture overlay with an arrow annotation, selection toolbar and color controls](assets/screenshots/shotori-en.png)
 
-## Capture and edit
+## Install
 
-Run `shotori` and drag to select a region. Press `A` to draw an arrow or `V` to select and move a mark. Click the active color again for the full palette. The default shortcuts below apply while the capture overlay is open.
+The editor shown above uses <a href="https://github.com/longbridge/nsh">Native Shell (NSH)</a>. Build from `main` to try it. [Linux v0.20.1](https://github.com/shotori-screenshot/shotori/releases/tag/v0.20.1) uses the previous interface.
 
-| Shortcut | Action |
-| --- | --- |
-| `Ctrl+C` / `Ctrl+S` | Copy the annotated image or save it to a file. |
-| `Ctrl+P` | Pin the selection in its own window. Drag to move it, scroll to zoom, or open the pin menu to annotate on a temporary full-screen canvas. |
-| `Ctrl+L` | Scroll the page yourself and watch the stitched preview grow. |
-| `Ctrl+O` / `Ctrl+Q` | Extract text or decode a QR code from the original pixels under the annotations. |
-
-Open `shotori settings` to rearrange the toolbar, change shortcuts, select a [theme](docs/theme.example.toml) or set a default save directory.
-
-## Get Shotori
-
-**This README describes `main`.** The [v0.20.1 Linux packages](https://github.com/shotori-screenshot/shotori/releases/tag/v0.20.1) predate the NSH migration. Use a build from `main` to try the interface shown above.
-
-| Platform | Current build | Desktop requirements |
-| --- | --- | --- |
-| Linux · Wayland | Build from source or use `paru -S shotori-git` on Arch Linux. [Tagged releases](https://github.com/shotori-screenshot/shotori/releases) also provide Debian packages and tarballs. | The compositor must support wlr-screencopy and layer-shell. X11 and GNOME Mutter are unsupported. |
-| Windows · experimental | Build with the MSVC toolchain and Windows SDK. | [Hardware testing](https://github.com/shotori-screenshot/shotori/issues/103) includes mixed DPI and taskbar coverage. |
-| macOS · experimental | [Apple Silicon test packages](docs/macos-build.md) are available from [manual Actions runs](https://github.com/shotori-screenshot/shotori/actions/workflows/macos-build.yml) for seven days. | macOS 14 or newer and Screen Recording permission. Test builds are ad-hoc signed and not notarized. |
-
-### Build from source
+**Linux · Wayland** requires wlr-screencopy and layer-shell. X11 and GNOME Mutter are unsupported. On Arch Linux, install with `paru -S shotori-git`.
 
 Install [native dependencies](CONTRIBUTING.md#getting-set-up) first. Linux builds need GTK 4.14+ and gtk4-layer-shell 1.x.
 
@@ -54,11 +34,34 @@ shotori
 
 On Linux, run `sh scripts/install-desktop.sh` from the checkout to install the launcher and icon for your user. A desktop portal provides the Save As dialog.
 
-## Local OCR and QR codes
+<details>
+<summary>Windows and macOS (experimental)</summary>
 
-On first use, Shotori asks before downloading missing components. It checks the ONNX Runtime archive and library from Microsoft and the selected PP-OCR model files from ModelScope against pinned SHA-256 digests. Once installed, recognition works offline. Images stay on your device. QR scanning and normal screenshots work without OCR.
+**Windows** — Build with the MSVC toolchain and Windows SDK. Mixed DPI and taskbar coverage still need [hardware testing](https://github.com/shotori-screenshot/shotori/issues/103).
 
-Use `shotori settings ocr` to install just the engine for a [custom model](docs/ocr-custom-model.md). For the CLI, pass `--download` to allow installation.
+**macOS** — [Apple Silicon test packages](docs/macos-build.md) are available from [manual Actions runs](https://github.com/shotori-screenshot/shotori/actions/workflows/macos-build.yml) for seven days. macOS 14 or newer and Screen Recording permission. Test builds are ad-hoc signed and not notarized.
+
+</details>
+
+## Your first capture
+
+Run `shotori` and drag to select a region. Press `A` to draw an arrow, then `Ctrl+C` to copy the image. Use `V` to move an annotation.
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+C` / `Ctrl+S` | Copy the annotated image or save it to a file. |
+| `Ctrl+P` | Pin the selection above other windows. Drag to move it or scroll to zoom. |
+| `Ctrl+L` | Scroll the page yourself and watch the stitched preview grow. |
+| `Ctrl+O` / `Ctrl+Q` | Extract text or decode a QR code from the original pixels under the annotations. |
+
+On first use, Shotori asks before downloading missing OCR components. Recognition then works offline and images stay on your device. Screenshots and QR scanning work without OCR.
+
+Open `shotori settings` to rearrange the toolbar, change shortcuts, select a [theme](docs/theme.example.toml) or set a default save directory.
+
+## More ways to use Shotori
+
+<details>
+<summary>Command-line examples</summary>
 
 ```sh
 shotori ocr invoice.png --download --stdout
@@ -71,7 +74,18 @@ shotori outputs --json
 
 Run `shotori --help` or `shotori gui --help` for more options.
 
-## Wayland shortcuts
+</details>
+
+<details>
+<summary>OCR downloads and custom models</summary>
+
+Shotori checks the ONNX Runtime archive and library from Microsoft and the selected PP-OCR model files from ModelScope against pinned SHA-256 digests.
+
+Use `shotori settings ocr` to install just the engine for a [custom model](docs/ocr-custom-model.md). For the CLI, pass `--download` to allow installation.
+
+</details>
+
+### Wayland shortcuts
 
 <details>
 <summary><strong>niri</strong> (<code>~/.config/niri/config.kdl</code>)</summary>
@@ -111,8 +125,6 @@ bindsym $mod+Print exec shotori gui --window --tool arrow
 ```
 </details>
 
-## Development
+---
 
-See the [contributing guide](CONTRIBUTING.md) and the [architecture book](docs/rfc/src/index.md). Run `cargo test --workspace` for the local test suite.
-
-[MIT License](LICENSE)
+[Releases](https://github.com/shotori-screenshot/shotori/releases) · [Contributing](CONTRIBUTING.md) · [Architecture](docs/rfc/src/index.md) · [MIT](LICENSE)
