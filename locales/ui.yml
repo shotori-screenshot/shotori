@@ -193,13 +193,37 @@ settings:
       en: Copy system info
       zh-CN: 复制环境信息
   advanced:
+    files:
+      en: Configuration files
+      zh-CN: 配置文件
+    preferences:
+      en: Application settings
+      zh-CN: 应用配置
+    palette:
+      en: Theme settings
+      zh-CN: 主题配置
+    open:
+      en: Open
+      zh-CN: 打开
+    copy_path:
+      en: Copy file path
+      zh-CN: 复制文件路径
     diag:
+      linux:
+        en: Linux
+        zh-CN: Linux
+      macos:
+        en: macOS
+        zh-CN: macOS
+      windows:
+        en: Windows
+        zh-CN: Windows
       display:
         en: "%{protocol} display"
         zh-CN: "%{protocol} 显示套接字"
       copy:
         en: Copy report
-        zh-CN: 复制诊断摘要
+        zh-CN: 复制摘要
       copied:
         en: Copied ✓
         zh-CN: 已复制 ✓
@@ -223,18 +247,21 @@ settings:
       zh-CN: 已重新加载 ✓
     group:
       storage:
-        en: Caches & local state
-        zh-CN: 缓存与本地状态
+        en: Storage & cache
+        zh-CN: 存储与缓存
       diagnostics:
-        en: Session & compositor diagnostics
-        zh-CN: 环境与合成器诊断
+        en: System diagnostics
+        zh-CN: 环境诊断
     notify_cache:
       title:
         en: Notification & clipboard preview cache
-        zh-CN: 通知与剪贴板临时缓存
+        zh-CN: 通知与剪贴板缓存
     cache_empty:
       en: Empty
       zh-CN: 空
+    cache_single:
+      en: "%{size} · 1 file"
+      zh-CN: "%{size} · 1 个文件"
     cache_stats:
       en: "%{size} · %{count} files"
       zh-CN: "%{size} · %{count} 个文件"
@@ -243,8 +270,8 @@ settings:
       zh-CN: 清理
     last_dir:
       title:
-        en: Remembered save-dialog folder
-        zh-CN: 保存弹窗记忆目录
+        en: Last save folder
+        zh-CN: 上次保存目录
       none:
         en: Not recorded yet
         zh-CN: 尚未记录
@@ -254,17 +281,17 @@ settings:
     ocr_cache:
       title:
         en: OCR model cache
-        zh-CN: OCR 模型缓存目录
+        zh-CN: OCR 模型缓存
     factory_reset:
       title:
-        en: Reset all settings & theme overrides
-        zh-CN: 重置全部设置与主题覆盖
+        en: Restore defaults
+        zh-CN: 恢复默认设置
       desc:
-        en: Restores every preference page, custom shortcut, toolbar layout and theme override to factory defaults
-        zh-CN: 将所有设置项、自定义快捷键、工具栏布局与主题覆盖恢复为初始默认状态
+        en: Reset preferences, shortcuts, toolbar layout and theme overrides.
+        zh-CN: 重置偏好设置、快捷键、工具栏布局和主题覆盖。
       arm:
         en: Reset all…
-        zh-CN: 恢复出厂设置…
+        zh-CN: 恢复…
       confirm:
         en: Confirm reset
         zh-CN: 确认重置

@@ -88,7 +88,13 @@ file dialogs. Cancelling a picker leaves the previous path alone.
 
 The model picker uses the existing per-model download worker and its
 cancellation flag. Advanced links to the configuration files for fields
-without a dedicated control. Diagnostics use the selected desktop backend.
+without a dedicated control. Path buttons show home-relative names and
+copy absolute paths. Open and reload remain separate actions. The storage
+bar shows the share of cached bytes for temporary files and OCR models,
+not free disk space. Empty categories disable cleanup. Check cancellation
+and confirmation against isolated cache directories. Diagnostics use the
+selected desktop backend. The NSH collapsible respects reduced motion and
+keeps the copy action available when closed.
 Reset requires confirmation and runs the normal merge in a scratch
 directory to preserve unknown settings before validation and writing.
 

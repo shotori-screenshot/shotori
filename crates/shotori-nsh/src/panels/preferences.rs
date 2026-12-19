@@ -762,30 +762,7 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces, title: &str) -> Res
                     })),
             );
         }
-        7 => {
-            for path in [&doc.path, &doc.theme_path] {
-                let path = path.clone();
-                body = body.child(button(path.display().to_string(), move || {
-                    open_path(path.clone())
-                }));
-            }
-            let editor = e.clone();
-            body = body.child(button(
-                tr("settings.advanced.reload"),
-                move || match Document::load().and_then(|d| {
-                    advanced::restore_environment(&d)?;
-                    Ok(d)
-                }) {
-                    Ok(d) => {
-                        editor.doc.replace(d);
-                        editor.revision.update(|n| *n += 1);
-                        editor.status.set(tr("settings.advanced.reloaded"));
-                    }
-                    Err(err) => editor.status.set(err.to_string()),
-                },
-            ));
-            body = body.child(advanced::system(e, p));
-        }
+        7 => body = body.child(advanced::system(e, &doc, p, animate)),
         _ => {}
     }
     Ok(body.into_element())
