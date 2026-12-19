@@ -143,10 +143,30 @@ pub(super) fn navigation(
             "info",
         ];
         let side = p.clone();
+        let editor = e.clone();
         nav.child(dynamic(move || {
-            let mut rows = view().flex_1().gap(px(4.));
             let q = query.get();
-            let i = current.get();
+            // Keep one indicator below every button. A shared-element overlay
+            // would cover labels on the way to a distant row.
+            let positions = signal([None::<f32>; 9]);
+            let selected = move || positions.get()[current.get()];
+            let animate = signal(false);
+            let indicator = view()
+                .absolute()
+                .left_0()
+                .top_0()
+                .w_full()
+                .h(px(36.))
+                .rounded(px(10.))
+                .bg(side.selected_card_bg)
+                .border_1()
+                .border_color(side.primary.opacity(0.45))
+                .opacity(move || if selected().is_some() { 1_f32 } else { 0. })
+                .translate_y(move || px(selected().unwrap_or_default()))
+                .transition_transform()
+                .duration(move || if animate.get() { 175_f32 } else { 0. })
+                .ease_out();
+            let mut rows = view().flex_1().gap(px(4.)).child(indicator);
             for (j, (key, _)) in sections.iter().enumerate() {
                 if !q.is_empty()
                     && !i18n::search_matches(&[key], &q)
@@ -163,28 +183,47 @@ pub(super) fn navigation(
                     rows = rows.child(view().flex_1())
                 }
                 let hover = side.pill_hover;
-                let mut b = nsh_base::button()
+                let owner = editor.clone();
+                let b = nsh_base::button()
                     .h(px(36.))
                     .rounded(px(10.))
-                    .px(px(9.))
+                    .px(px(10.))
                     .gap(px(10.))
                     .flex_row()
                     .items_center()
-                    .hover(move |s| s.bg(hover))
-                    .on_press(move || current.set(j))
+                    .hover(move |s| {
+                        s.bg(move || {
+                            if current.get() == j {
+                                hover.opacity(0.)
+                            } else {
+                                hover
+                            }
+                        })
+                    })
+                    .on_layout(move |frame: &Bounds<Points>| {
+                        let y = Some(frame.origin.y.0);
+                        if positions.get_untracked()[j] != y {
+                            // The bottom row must follow resizing without a second easing.
+                            animate.set(false);
+                            positions.update(|ys| ys[j] = y);
+                        }
+                    })
+                    .on_press(move || {
+                        let from = current.get_untracked();
+                        if from != j {
+                            animate.set(
+                                positions.get_untracked()[from].is_some() && owner.motion_enabled(),
+                            );
+                            current.set(j);
+                        }
+                    })
                     .child(
                         view()
                             .size(px(16.))
                             .flex_shrink_0()
                             .child(icon(names[j], 16.)),
                     );
-                if j == i {
-                    b = b
-                        .bg(side.selected_card_bg)
-                        .border_1()
-                        .border_color(side.primary.opacity(0.45));
-                }
-                b = b.overflow_hidden().child(
+                let b = b.overflow_hidden().child(
                     text(tr(key))
                         .whitespace_nowrap()
                         .flex_shrink_0()

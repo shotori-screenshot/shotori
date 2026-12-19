@@ -11,6 +11,15 @@ height and label opacity share one progress value. Reversing starts at
 the displayed width. A hidden search field leaves the focus order but
 keeps its query. The page stays mounted. Compare both directions and
 reopen the window to verify persistence. Reduced motion skips the frames.
+
+Section changes move a single selection background behind the buttons
+over 175 ms. The buttons report local positions so filtering and the
+bottom-aligned About row need no special offsets. If the selected row
+is filtered out, hide the background. The new page enters from eight
+points above or below over 150 ms. Initial mount, reselecting the same
+page and editing settings do not replay the entrance. Check rapid changes
+and reduced motion in a private compositor.
+
 The toolbar editor keeps its input tiles stationary during sorting. After
 four points of movement, the NSH responder freezes the original tile
 origin in page coordinates. Only the icon children move, so the next

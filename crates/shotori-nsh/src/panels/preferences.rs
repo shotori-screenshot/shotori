@@ -817,6 +817,7 @@ pub(super) fn body() -> impl IntoElement {
         status,
         revision,
     };
+    let previous = std::cell::Cell::new(current.get_untracked());
     let page_editor = e.clone();
     let nav = sidebar::navigation(e, current, query, sections);
     let palette = nsh_core::element::computed(move || {
@@ -838,17 +839,41 @@ pub(super) fn body() -> impl IntoElement {
                     // full palette or document refresh replaces just the body.
                     let i = current.get();
                     let editor = page_editor.clone();
-                    scroll()
+                    let from = previous.replace(i);
+                    view()
                         .flex_1()
-                        .child(view().items_center().px(px(32.)).child(dynamic(move || {
-                            revision.get();
-                            let p = surfaces();
-                            page_view(&editor, i, &p, sections[i].0).unwrap_or_else(|err| {
-                                text(err.to_string())
-                                    .text_color(p.sidebar_text)
-                                    .into_element()
-                            })
-                        })))
+                        .when(from != i && editor.motion_enabled(), |v| {
+                            let offset = if i > from { 8. } else { -8. };
+                            let enter = motion().entering(
+                                MotionSpec::new(KeyframeTiming::new(150.))
+                                    .track(
+                                        MotionChannel::TranslateY,
+                                        [Keyframe::new(offset), Keyframe::new(0.)],
+                                    )
+                                    .track(
+                                        MotionChannel::Opacity,
+                                        [Keyframe::new(0.65), Keyframe::new(1.)],
+                                    ),
+                            );
+                            v.bind_motion(&enter)
+                        })
+                        .child(
+                            scroll()
+                                .flex_1()
+                                .child(view().items_center().px(px(32.)).child(dynamic(
+                                    move || {
+                                        revision.get();
+                                        let p = surfaces();
+                                        page_view(&editor, i, &p, sections[i].0).unwrap_or_else(
+                                            |err| {
+                                                text(err.to_string())
+                                                    .text_color(p.sidebar_text)
+                                                    .into_element()
+                                            },
+                                        )
+                                    },
+                                ))),
+                        )
                 }))
                 .child(text(move || status.get()).text_color(move || palette.get().1)),
         )
