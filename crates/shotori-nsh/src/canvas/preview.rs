@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 type Area = Rect<Pixels>;
 
+#[derive(Clone)]
 struct Fill {
     color: u32,
     path: Path,
@@ -115,6 +116,7 @@ fn ink(shape: &Shape) -> Vec<Fill> {
     fills
 }
 
+#[derive(Clone)]
 enum Content {
     Ink(Vec<Fill>),
     Stroke {
@@ -123,8 +125,8 @@ enum Content {
         path: Path,
     },
     Pixels {
-        width: u32,
-        height: u32,
+        source: ImageSrc,
+        #[cfg(test)]
         rgba: Arc<Vec<u8>>,
     },
 }
@@ -136,12 +138,15 @@ struct Layer {
 
 impl Layer {
     fn pixels(bounds: Area, width: u32, height: u32, rgba: Vec<u8>) -> Arc<Self> {
+        // Each rgba() call allocates a fresh NSH image key. Recreating it
+        // on every motion can drop the image before its load completes.
+        let rgba = Arc::new(rgba);
         Arc::new(Self {
             bounds,
             content: Content::Pixels {
-                width,
-                height,
-                rgba: Arc::new(rgba),
+                source: ImageSrc::rgba(width, height, Buffer(rgba.clone())),
+                #[cfg(test)]
+                rgba,
             },
         })
     }
@@ -206,10 +211,27 @@ fn build(previous: &Cached, shapes: &[&Shape], scale: f32) -> Vec<Arc<Layer>> {
     for (index, &shape) in shapes.iter().enumerate() {
         if previous.scale == scale
             && previous.layers.len() == previous.shapes.len()
-            && previous.shapes.get(index) == Some(shape)
+            && let Some(old) = previous.shapes.get(index)
         {
-            layers.push(previous.layers[index].clone());
-            continue;
+            let layer = &previous.layers[index];
+            if old == shape {
+                layers.push(layer.clone());
+                continue;
+            }
+            if matches!(layer.content, Content::Pixels { .. }) {
+                let delta = shape.bounds.origin - old.bounds.origin;
+                let mut translated = old.clone();
+                translated.translate(delta);
+                if &translated == shape {
+                    let mut bounds = layer.bounds;
+                    bounds.origin += delta;
+                    layers.push(Arc::new(Layer {
+                        bounds,
+                        content: layer.content.clone(),
+                    }));
+                    continue;
+                }
+            }
         }
         // Cairo and Direct2D can stroke the sampled centerline directly.
         // Keep single dots and patterned lines on the shared outline path.
@@ -268,7 +290,9 @@ pub(crate) struct Cache {
 impl Cache {
     pub(crate) fn update(&mut self, editor: &ScreenshotSession, output: &str, scale: f32) {
         let a = editor.annotations();
-        if !editor.selection().is_selected() || a.visible().next().is_none() {
+        // Crop edits hide the toolbar but still have a live clipping rectangle.
+        let selection = editor.selection();
+        if !(selection.is_selected() || selection.is_editing()) || a.visible().next().is_none() {
             if !self.fixed.shapes.is_empty()
                 || !self.draft.shapes.is_empty()
                 || !self.backdrop.shapes.is_empty()
@@ -370,13 +394,9 @@ impl Group {
                             .h(px(hit.size.height.into())),
                     );
                 }
-                Content::Pixels {
-                    width,
-                    height,
-                    rgba,
-                } => {
+                Content::Pixels { source, .. } => {
                     plane = plane.child(
-                        image(ImageSrc::rgba(*width, *height, Buffer(rgba.clone())))
+                        image(source.clone())
                             .absolute()
                             .left(px((b.left() - clip.left()).into()))
                             .top(px((b.top() - clip.top()).into()))
@@ -440,6 +460,65 @@ mod tests {
                 a.end();
             }
         });
+    }
+
+    #[test]
+    fn crop_resize_and_move_keep_ink_clipped_to_live_bounds() {
+        let mut editor = session();
+        let mut cache = Cache::default();
+        draw(&mut editor, ShapeKind::Rectangle, true);
+        editor.edit_annotations(|a| {
+            a.toggle(ShapeKind::Rectangle);
+            a.deselect();
+        });
+        cache.update(&editor, "pin", 1.25);
+        let ink = cache.fixed.layers.clone();
+        for (start, end) in [((96., 72.), (78., 60.)), ((65., 30.), (73., 34.))] {
+            let p = point(px(end.0), px(end.1));
+            editor.pointer_down("pin", point(px(start.0), px(start.1)), false, false);
+            editor.pointer_move("pin", p, false);
+            assert!(editor.selection().is_editing());
+            cache.update(&editor, "pin", 1.25);
+            let clip = editor.local_bounds("pin");
+            let layers = cache.project(clip, editor.screen_origin("pin"));
+            let fixed = layers.0[1].as_ref().unwrap();
+            assert_eq!(Some(fixed.clip), clip);
+            assert!(Arc::ptr_eq(&fixed.layers, &ink));
+            editor.pointer_up("pin", p, false);
+        }
+    }
+
+    #[test]
+    fn text_drag_moves_the_same_image_until_content_changes() {
+        let mut editor = session();
+        let mut cache = Cache::default();
+        let area = Area::new(point(px(10.), px(12.)), size(px(52.), px(34.)));
+        editor.edit_annotations(|a| {
+            a.preview_text(area, "Hi".into());
+            a.finish_text_edit(true);
+            a.select_index(0);
+        });
+        cache.update(&editor, "pin", 1.25);
+        let layer = cache.fixed.layers[0].clone();
+        let Content::Pixels { source, .. } = &layer.content else {
+            panic!()
+        };
+        let start = area.center();
+        editor.pointer_down("pin", start, false, false);
+        let delta = point(px(11.), px(7.));
+        editor.pointer_move("pin", start + delta, false);
+        assert!(editor.is_body_moving());
+        cache.update(&editor, "pin", 1.25);
+        let moved = &cache.fixed.layers[0];
+        assert_eq!(moved.bounds.origin, layer.bounds.origin + delta);
+        assert!(matches!(&moved.content, Content::Pixels { source: next, .. } if next == source));
+        editor.pointer_up("pin", start + delta, false);
+        assert!(editor.begin_text_edit(0));
+        editor.preview_text(editor.annotations().committed()[0].bounds, "Bye".into());
+        cache.update(&editor, "pin", 1.25);
+        assert!(
+            matches!(&cache.fixed.layers[0].content, Content::Pixels { source: next, .. } if next != source)
+        );
     }
 
     #[test]

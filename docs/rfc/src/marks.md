@@ -154,6 +154,12 @@ A canvas resize can cause GTK to repeat a motion event. During a drag,
 Shift and Alt state so repeated events cannot advance pencil smoothing.
 Native antialiasing may differ from the exported pixels. Text and badges
 reuse the model's tightly bounded RGBA layers to preserve glyph shaping.
+Moving or resizing the crop hides the toolbar but keeps these layers and
+the vector paths clipped to the current crop. A fresh selection drag
+still hides the old marks. Each pixel layer owns one NSH image source.
+A pure translation at the same scale moves the text or badge bounds
+without changing the image key. Otherwise rapid pointer updates can
+replace the image before the native loader displays it.
 
 The frozen frame stays mounted. A separate image composites the ordered
 marks through the last filter, spotlight, multiply highlight or lens.
@@ -164,8 +170,8 @@ and the active draft have independent NSH signals. Moving the draft
 leaves the lower planes mounted. Removing the last mark clears all three.
 
 Copy and save use the original model rasterizer and never read the canvas.
-Run `cargo test -p shotori-nsh canvas::preview` for cache reuse, undo
-and export checks at fractional scale.
+Run `cargo test -p shotori-nsh canvas::preview` for live crop clipping,
+text drag image identity, cache reuse, undo and export checks at fractional scale.
 
 ## Filtering an existing image
 
