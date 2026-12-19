@@ -325,10 +325,16 @@ pub(super) fn items(a: &Annotations) -> Vec<Item> {
             "toolbar.swatch.white",
         ];
         for (i, (&color, key)) in a.palette().iter().zip(names).enumerate() {
+            let active = a.active_swatch_index() == Some(i);
+            let hint = if active {
+                "toolbar.edit_color"
+            } else {
+                "toolbar.color_label"
+            };
             let mut item = Item::button(
                 "",
-                i18n::t!("toolbar.color_label", name = i18n::t!(key)).to_string(),
-                a.active_swatch_index() == Some(i),
+                i18n::t!(hint, name = i18n::t!(key)).to_string(),
+                active,
                 Action::Edit(Swatch(i)),
             );
             item.width = 28.;

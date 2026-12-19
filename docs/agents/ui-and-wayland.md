@@ -74,7 +74,9 @@ capture views must leave those menus to their host.
 ## Themes and settings
 
 Keep color keys in `theme` and update [the example](../theme.example.toml).
-Brush swatches are annotation configuration. Preferences edit a draft,
+Brush swatches are annotation configuration. Keep inline edits in
+`bar/picker.rs` on the editor surface and route input through `Bar`.
+Only the active swatch opens the picker. Preferences edit a draft,
 validate the complete document and reject writes over concurrent edits.
 See [settings](../rfc/src/settings.md) and `panels.rs`.
 

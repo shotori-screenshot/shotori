@@ -13,7 +13,7 @@ pub(crate) fn shadow(y: f32, blur: f32, spread: f32, color: u32) -> BoxShadow {
     }
 }
 
-fn post(sender: &async_channel::Sender<Action>, a: Action) {
+pub(super) fn post(sender: &async_channel::Sender<Action>, a: Action) {
     if let Err(e) = sender.try_send(a) {
         eprintln!("[shotori] toolbar closed: {e}");
     }
@@ -207,6 +207,18 @@ impl Content {
         };
         for (index, &[w, h]) in self.sizes.iter().enumerate() {
             let origin = move || origins.with(|rows| rows.get(index).copied().unwrap_or_default());
+            if index + 1 == self.sizes.len()
+                && let Some((ix, color)) = self.picker
+            {
+                root = root.child(
+                    view()
+                        .child(picker::view_picker(ix, color, sender.clone(), w, h))
+                        .absolute()
+                        .left(move || px(origin()[0]))
+                        .top(move || px(origin()[1])),
+                );
+                continue;
+            }
             let panel = toolbar()
                 .cursor(Cursor::Default)
                 .absolute()

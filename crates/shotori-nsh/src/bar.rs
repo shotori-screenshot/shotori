@@ -27,6 +27,7 @@ pub fn kind(id: &str) -> Option<ShapeKind> {
 }
 
 mod options;
+mod picker;
 mod row;
 use model::placement::{BAR_PAD, BTN_GAP, BTN_SIZE, GRIP_W, ROW_GAP, ROW_H};
 use options::{Edit, Param};
@@ -41,6 +42,7 @@ pub(super) enum Action {
     Grip,
     Menu(&'static str),
     Edit(Edit),
+    Pick(usize, u32),
     Slider(Param, f32, f32),
     Fonts(Option<String>),
     NativeMenu(bool),
@@ -143,6 +145,7 @@ pub(super) struct State {
     pub(super) menu: Option<&'static str>,
 
     pub(super) native_menu: bool,
+    pub(super) picker: Option<usize>,
 }
 
 #[derive(Clone, Default)]
@@ -154,13 +157,17 @@ pub struct Bar {
 #[derive(Clone, Default)]
 struct Content {
     sizes: Vec<[f32; 2]>,
+    picker: Option<(usize, u32)>,
     cells: Vec<Cell>,
     actions: Vec<Action>,
     sender: Option<async_channel::Sender<Action>>,
 }
 impl PartialEq for Content {
     fn eq(&self, b: &Self) -> bool {
-        self.sizes == b.sizes && self.cells == b.cells && self.actions == b.actions
+        self.picker == b.picker
+            && self.sizes == b.sizes
+            && self.cells == b.cells
+            && self.actions == b.actions
     }
 }
 impl Bar {
@@ -342,6 +349,11 @@ impl Bar {
                 bar.push(it, 6. + dx, 6. + dy);
             }
         }
+        if let Some(ix) = state.picker
+            && a.active_swatch_index() == Some(ix)
+        {
+            bar.add_picker(ix, a.palette()[ix], screen);
+        }
         bar
     }
     fn panel(&mut self, x: f32, y: f32, w: f32, h: f32) {
@@ -386,7 +398,7 @@ impl Bar {
 }
 impl super::Session {
     pub(super) fn dismiss_controls(&mut self) -> bool {
-        self.controls.menu.take().is_some()
+        self.controls.picker.take().is_some() || self.controls.menu.take().is_some()
     }
     // Native grabs cross displays. Only hand a gesture to NSH when the
     // press began inside a control, even if the pointer later leaves it.
@@ -450,6 +462,7 @@ impl super::Session {
             self.controls.native_menu = open;
             return Ok(false);
         }
+        let picker = self.controls.picker.take();
         let last_menu = self.controls.menu.take();
         match action {
             Action::Pin(bounds, w, h, bytes) => {
@@ -469,6 +482,22 @@ impl super::Session {
             Action::Menu(id) => {
                 if last_menu != Some(id) {
                     self.controls.menu = Some(id);
+                }
+            }
+            Action::Edit(Edit::Swatch(ix))
+                if self.editor.annotations().active_swatch_index() == Some(ix) =>
+            {
+                self.controls.menu = last_menu;
+                self.controls.picker = (picker != Some(ix)).then_some(ix);
+            }
+            Action::Pick(ix, color) => {
+                if picker == Some(ix) && self.editor.annotations().active_swatch_index() == Some(ix)
+                {
+                    settings::set_annotation_color(ix, color);
+                    self.editor.edit_annotation_settings(|a| {
+                        a.set_palette(*settings::current().annotation_colors());
+                        a.set_color(ix);
+                    });
                 }
             }
             Action::Edit(edit) => self.editor.edit_annotation_settings(|a| edit.apply(a)),
@@ -497,6 +526,38 @@ pub(crate) mod render;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swatch_picker_opens_only_for_the_current_color_and_dismisses_first() -> anyhow::Result<()> {
+        for pin in [false, true] {
+            let (mut s, _screens) = crate::tests::selected_session()?;
+            s.controls.pin = pin;
+            s.act("rectangle")?;
+            let pick = Action::Edit(Edit::Swatch(1));
+            s.execute(pick.clone())?;
+            assert_eq!(s.editor.annotations().active_swatch_index(), Some(1));
+            assert_eq!(s.controls.picker, None);
+            s.execute(pick.clone())?;
+            assert_eq!(s.controls.picker, Some(1));
+            assert!(s.forward_key("a", false));
+            assert!(!s.forward_key("escape", false));
+            let bar = s.outputs[0].bar.as_ref().unwrap();
+            assert!(bar.content.picker.is_some());
+            let [x, y] = *bar.origins.last().unwrap();
+            assert!(bar.contains(x + 12., y + 12.));
+            assert!(!s.key("escape", false, false, false)?);
+            assert!(s.controls.picker.is_none());
+            assert!(s.editor.selection().is_selected());
+            s.execute(pick.clone())?;
+            s.input(0, crate::Input::Press, 100., 120.)?;
+            assert!(s.controls.picker.is_none());
+            assert!(s.pressed.is_none());
+            s.execute(pick.clone())?;
+            s.execute(pick)?;
+            assert!(s.controls.picker.is_none());
+        }
+        Ok(())
+    }
 
     #[test]
     fn system_menu_accepts_nested_choices_but_leaves_drag_controls_on_the_bar() {

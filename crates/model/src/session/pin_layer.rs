@@ -60,7 +60,13 @@ impl ScreenshotSession {
                 rgba[dest..dest + 4].copy_from_slice(&source.rgba[src + col..src + col + 4]);
             }
         }
-        let mut session = Self::for_pin(width, height, rgba, screen, Default::default());
+        let mut session = Self::for_pin(
+            width,
+            height,
+            rgba,
+            screen,
+            crate::settings::current().new_annotations(),
+        );
         session.pin_anchor = Some(anchor);
         let frame = session
             .screens

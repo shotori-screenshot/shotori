@@ -5,6 +5,17 @@ the line. Moving a cached picture of the line on top of the mosaic would
 expose pixels the user expected to stay covered. This example connects
 the gesture state, layer order and preview cache.
 
+## Inline brush colors
+
+In both editors, click an inactive swatch to select it. Click the active
+one to open the palette on the same surface. The panel participates in
+toolbar hit testing and retains its own keyboard input. Escape or an
+outside press dismisses it before the editor handles that gesture.
+A preset commits immediately. HSL and hex edits use a draft until Save.
+Commit opaque RGBA through the active palette and apply the slot to the
+current tool or selected mark. A new pin editor reads the configured board.
+Test `swatch_picker_opens_only_for_the_current_color_and_dismisses_first`.
+
 ## From a gesture to one history entry
 
 The NSH cursor uses the same selection edges and annotation handles as

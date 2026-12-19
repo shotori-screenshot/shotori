@@ -61,6 +61,7 @@ impl Field {
 impl Session {
     pub(super) fn forward_key(&self, key: &str, shift: bool) -> bool {
         self.controls.native_menu
+            || (self.controls.picker.is_some() && key != "escape")
             || (self.text.is_some() && key != "escape" && (key != "enter" || shift))
     }
     pub(super) fn field_hit(&self, index: usize, x: f32, y: f32) -> bool {

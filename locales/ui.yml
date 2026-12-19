@@ -1774,6 +1774,15 @@ toolbar:
     white:
       en: White
       zh-CN: 白色
+  edit_color:
+    en: "Edit color: %{name}"
+    zh-CN: "编辑颜色：%{name}"
+  color_grid:
+    en: Palette
+    zh-CN: 调色板
+  color_hsl:
+    en: HSL
+    zh-CN: HSL
   color_label:
     en: "Color: %{name}"
     zh-CN: "颜色：%{name}"

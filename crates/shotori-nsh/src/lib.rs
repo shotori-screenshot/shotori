@@ -268,6 +268,10 @@ impl Session {
             }
         }
         if matches!(event, Input::Right | Input::Press) {
+            if self.dismiss_controls() {
+                self.paint()?;
+                return Ok(false);
+            }
             self.finish_input(true);
         }
         let output = self.outputs.get(index).context("unknown press window")?;
@@ -329,10 +333,6 @@ impl Session {
                 self.editor.finish_or_exit_annotation();
             }
             Input::Press => {
-                if self.controls.menu.take().is_some() {
-                    self.paint()?;
-                    return Ok(false);
-                }
                 if output.bar.as_ref().is_some_and(|b| b.grip(x, y)) {
                     self.editor.toolbar_drag_begin(name, p);
                     return Ok(false);
@@ -810,7 +810,7 @@ mod tests {
         Session::prepare(frames, editor)
     }
 
-    fn selected_session() -> Result<(Session, Vec<Screen>)> {
+    pub(super) fn selected_session() -> Result<(Session, Vec<Screen>)> {
         let mut frame = screen(0, 10);
         frame.width = 800;
         frame.height = 600;

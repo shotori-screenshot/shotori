@@ -98,6 +98,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/settings/src/toolbar.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/bar.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/bar/options.rs` | [Painting and editing marks](marks.md) |
+| `crates/shotori-nsh/src/bar/picker.rs` | [Painting and editing marks](marks.md) |
 | `crates/shotori-nsh/src/bar/render.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/bar/row.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/canvas.rs` | [From command to window](startup.md) |
