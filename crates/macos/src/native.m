@@ -16,7 +16,7 @@ typedef struct {
     uint32_t pixels_w, pixels_h;
 } Screen;
 
-typedef struct { float x, y, width, height; } Rect;
+typedef struct { float x, y, width, height; } ShotoriRect;
 
 static bool identity(CGDirectDisplayID display, uint8_t *bytes) {
     CFUUIDRef uuid = CGDisplayCreateUUIDFromDisplayID(display);
@@ -56,7 +56,7 @@ size_t shotori_screens(Screen *screens, size_t capacity) {
 
 // Keep asynchronous results in ARC-owned storage. A timeout can race a
 // late callback, so only the waiting thread may touch the borrowed buffer.
-static int capture(Screen screen, Rect rect, uint32_t width, uint32_t height, uint8_t *rgba)
+static int capture(Screen screen, ShotoriRect rect, uint32_t width, uint32_t height, uint8_t *rgba)
     API_AVAILABLE(macos(14.0)) {
     if (!CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess()) return 1;
     dispatch_semaphore_t ready = dispatch_semaphore_create(0);
@@ -109,7 +109,7 @@ static int capture(Screen screen, Rect rect, uint32_t width, uint32_t height, ui
     return 0;
 }
 
-int shotori_capture(Screen screen, Rect rect, uint32_t width, uint32_t height, uint8_t *rgba) {
+int shotori_capture(Screen screen, ShotoriRect rect, uint32_t width, uint32_t height, uint8_t *rgba) {
     @autoreleasepool {
         if (@available(macOS 14.0, *)) return capture(screen, rect, width, height, rgba);
         return 2;
@@ -162,17 +162,17 @@ static void *openSurface(void *view, NSRect frame, int slot, int mode) {
     return (__bridge_retained void *)w;
 }
 
-Rect shotori_edit_display(void *owner, Rect *pin, float *scale) {
+ShotoriRect shotori_edit_display(void *owner, ShotoriRect *pin, float *scale) {
     NSWindow *w = (__bridge NSWindow *)owner;
     NSScreen *screen = w.screen ?: NSScreen.mainScreen;
     NSRect frame = screen.frame;
     *scale = screen.backingScaleFactor;
-    *pin = (Rect){NSMinX(w.frame) - NSMinX(frame), NSMaxY(frame) - NSMaxY(w.frame),
+    *pin = (ShotoriRect){NSMinX(w.frame) - NSMinX(frame), NSMaxY(frame) - NSMaxY(w.frame),
                   NSWidth(w.frame), NSHeight(w.frame)};
-    return (Rect){NSMinX(frame), NSMaxY(frame), NSWidth(frame), NSHeight(frame)};
+    return (ShotoriRect){NSMinX(frame), NSMaxY(frame), NSWidth(frame), NSHeight(frame)};
 }
 
-void *shotori_edit_open(void *owner, void *view, Rect screen) {
+void *shotori_edit_open(void *owner, void *view, ShotoriRect screen) {
     @autoreleasepool {
         NSRect frame = NSMakeRect(screen.x, screen.y - screen.height, screen.width, screen.height);
         void *editor = openSurface(view, frame, 1, 5);
@@ -181,7 +181,7 @@ void *shotori_edit_open(void *owner, void *view, Rect screen) {
     }
 }
 
-void shotori_edit_restore(void *owner, Rect screen, Rect pin) {
+void shotori_edit_restore(void *owner, ShotoriRect screen, ShotoriRect pin) {
     NSWindow *w = (__bridge NSWindow *)owner;
     if (pin.width > 0) {
         [w setFrame:NSMakeRect(screen.x + pin.x, screen.y - pin.y - pin.height,
@@ -190,7 +190,7 @@ void shotori_edit_restore(void *owner, Rect screen, Rect pin) {
     [w makeKeyAndOrderFront:nil];
 }
 
-void *shotori_open(void *view, const char *name, Rect local, int slot, int mode) {
+void *shotori_open(void *view, const char *name, ShotoriRect local, int slot, int mode) {
     @autoreleasepool {
         NSScreen *screen = nil;
         for (NSScreen *candidate in NSScreen.screens) {
@@ -219,14 +219,14 @@ static NSColor *scrollColor(uint32_t rgba) {
 
 // Keep the entire drawing surface click-through. Only the separate grip
 // window may own a drag, including when the pointer crosses the sample.
-void shotori_scroll_frame(void *base, void *grip, const Rect *edges, Rect chip,
+void shotori_scroll_frame(void *base, void *grip, const ShotoriRect *edges, ShotoriRect chip,
                           uint32_t accent, uint32_t foreground) {
     @autoreleasepool {
         NSWindow *frame = (__bridge NSWindow *)base;
         NSWindow *handle = (__bridge NSWindow *)grip;
         NSMutableArray *lines = [NSMutableArray array];
         for (int i = 0; i < 4; ++i) {
-            Rect r = edges[i];
+            ShotoriRect r = edges[i];
             if (r.width <= 0 || r.height <= 0) continue;
             NSRect b = NSMakeRect(r.x, NSHeight(frame.frame) - r.y - r.height, r.width, r.height);
             NSView *line = [[NSView alloc] initWithFrame:b];
@@ -284,15 +284,15 @@ bool shotori_panel_colors(uint32_t *colors) {
     }
 }
 
-Rect shotori_panel_anchor(void *owner, Rect *pin) {
+ShotoriRect shotori_panel_anchor(void *owner, ShotoriRect *pin) {
     NSWindow *w = (__bridge NSWindow *)owner;
     NSRect work = (w.screen ?: NSScreen.mainScreen).visibleFrame;
     NSRect f = w.frame;
-    *pin = (Rect){NSMinX(f)-NSMinX(work), NSMaxY(work)-NSMaxY(f), NSWidth(f), NSHeight(f)};
-    return (Rect){NSMinX(work),NSMaxY(work),NSWidth(work),NSHeight(work)};
+    *pin = (ShotoriRect){NSMinX(f)-NSMinX(work), NSMaxY(work)-NSMaxY(f), NSWidth(f), NSHeight(f)};
+    return (ShotoriRect){NSMinX(work),NSMaxY(work),NSWidth(work),NSHeight(work)};
 }
 
-void *shotori_panel_open(void *owner, void *view, Rect r, bool badge) {
+void *shotori_panel_open(void *owner, void *view, ShotoriRect r, bool badge) {
     @autoreleasepool {
         NSWindow *w = (__bridge NSWindow *)owner;
         NSRect bounds = NSMakeRect(r.x, r.y, r.width, r.height);
@@ -316,7 +316,7 @@ void *shotori_panel_open(void *owner, void *view, Rect r, bool badge) {
 bool shotori_panel_active(void *handle) {
     return [(__bridge NSWindow *)handle isKeyWindow];
 }
-void shotori_panel_move(void *handle, Rect r) {
+void shotori_panel_move(void *handle, ShotoriRect r) {
     [(__bridge NSWindow *)handle setFrame:NSMakeRect(r.x,r.y,r.width,r.height) display:YES];
 }
 
