@@ -12,6 +12,7 @@ pub(super) enum Command {
     Paste,
     Restore,
     Ocr,
+    SetupFinished,
     Qr,
     CopyClose,
     Collapse,
@@ -35,6 +36,7 @@ pub(super) enum Command {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum WindowChange {
+    Setup(bool),
     Edit,
     Menu(Option<(f32, f32)>),
     None,
@@ -49,6 +51,8 @@ pub(super) enum WindowChange {
 pub const CHIP: i32 = 18;
 pub struct Pin {
     pub menu: bool,
+    commands: Option<async_channel::WeakSender<Command>>,
+    setting_up: bool,
     pub collapsed: Option<model::pin::CollapsedPin>,
     pub ghost: bool,
     history_id: Option<String>,
@@ -140,6 +144,8 @@ impl Pin {
             original: None,
             member: Default::default(),
             updates: None,
+            commands: None,
+            setting_up: false,
             frame,
             rect,
             opacity,
@@ -188,6 +194,7 @@ impl Pin {
         let (tx, rx) = async_channel::bounded(1);
         self.updates = Some(tx);
         let (actions, inbox) = async_channel::unbounded();
+        self.commands = Some(actions.downgrade());
         (
             canvas::pin(
                 self.frame.clone(),
@@ -331,13 +338,53 @@ impl Pin {
             }
             Paste => launcher::launch_detached_args(&["pin", "--clipboard"]),
             Restore => launcher::launch_detached_args(&["pin", "--restore"]),
+            SetupFinished => {
+                self.setting_up = false;
+                return Ok(WindowChange::Setup(false));
+            }
+            Ocr if self.setting_up => return Ok(WindowChange::None),
             Ocr | Qr => {
+                let needs_setup = matches!(cmd, Ocr) && ocr_service::components_missing();
+                let resume = if needs_setup {
+                    Some(
+                        self.commands
+                            .as_ref()
+                            .context("missing pin command queue")?
+                            .clone(),
+                    )
+                } else {
+                    None
+                };
                 let frame = self.frame.clone();
                 std::thread::Builder::new()
                     .name("pin-recognition".into())
                     .spawn(move || {
                         let (w, h) = (frame.width, frame.height);
                         if matches!(cmd, Ocr) {
+                            if let Some(resume) = resume {
+                                // Retain the frame here. Only the setup request crosses processes.
+                                let setup = std::env::current_exe().and_then(|exe| {
+                                    std::process::Command::new(exe)
+                                        .arg(crate::panels::OCR_SETUP_ARG)
+                                        .status()
+                                });
+                                let Some(tx) = resume.upgrade() else { return };
+                                if tx.try_send(SetupFinished).is_err() {
+                                    return;
+                                }
+                                match setup {
+                                    Ok(status) if status.success() => {}
+                                    Ok(status) if status.code() == Some(2) => return,
+                                    other => {
+                                        ocr_service::deliver_text(
+                                            w,
+                                            h,
+                                            Err(anyhow::anyhow!("OCR setup failed: {other:?}")),
+                                        );
+                                        return;
+                                    }
+                                }
+                            }
                             ocr_service::deliver_text(
                                 w,
                                 h,
@@ -362,6 +409,11 @@ impl Pin {
                             eprintln!("[shotori] pin QR: {e:#}");
                         }
                     })?;
+                if needs_setup {
+                    self.setting_up = true;
+                    self.dismiss_badge();
+                    return Ok(WindowChange::Setup(true));
+                }
             }
             CopyClose => {
                 self.copy()?;

@@ -493,6 +493,7 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
                                 Err(e) => eprintln!("[shotori] pin editor: {e:#}"),
                             }
                         }
+                        WindowChange::Setup(active) => set_alpha(if active { 0 } else { opacity })?,
                         WindowChange::Input => {}
                         WindowChange::Alpha => {
                             opacity = pin.opacity.into();

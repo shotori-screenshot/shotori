@@ -43,6 +43,24 @@ fn main() {
         std::env::args_os().nth(1)
     }
 
+    // Pins already own a native event loop. Run setup on a fresh main thread.
+    if first_arg().as_deref() == Some(std::ffi::OsStr::new(shotori_nsh::panels::OCR_SETUP_ARG)) {
+        model::settings::init(false);
+        i18n::set(model::settings::current().language());
+        let (_, _, errors) = ui::theme::load::init(None, false);
+        for error in errors {
+            eprintln!("[shotori] theme: {error}");
+        }
+        std::process::exit(match shotori_nsh::panels::setup_ocr() {
+            Ok(true) => 0,
+            Ok(false) => 2,
+            Err(error) => {
+                eprintln!("[shotori] OCR setup: {error:#}");
+                1
+            }
+        });
+    }
+
     use ::system::{DialogBackend, System};
     if let Some(result) = System::dialog_helper(first_arg().as_deref()) {
         if let Err(error) = result {

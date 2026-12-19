@@ -18,6 +18,13 @@ clear action requires confirmation through NSH. A history card's context
 menu uses `reveal_path` on the original PNG. Failures go to the history
 status field. AppKit uses a floating window.
 
+An OCR request keeps the pin frame on its worker. When components are
+missing, a re-executed `--ocr-setup` process owns the confirmation window
+on its main thread. The owner temporarily yields input and hides behind
+the dialog, then restores its opacity on all exit paths. Only successful
+setup resumes recognition. Cancelling
+discards the request and leaves the pin open. No pixels cross into setup.
+
 ## Floating controls
 
 The image sends a context request in local logical coordinates.

@@ -630,6 +630,20 @@ impl Board {
                     Ok(super::pins::WindowChange::Alpha) => {
                         win.set_opacity(f64::from(state.opacity) / 100.)
                     }
+                    // An invisible GTK window would be pruned as closed. Keep
+                    // the layer mapped but let the setup dialog receive input.
+                    Ok(super::pins::WindowChange::Setup(active)) => {
+                        win.set_layer(if active { Layer::Bottom } else { Layer::Top });
+                        if active {
+                            win.set_opacity(0.);
+                            if let Some(surface) = win.surface() {
+                                surface.set_input_region(Some(&gtk::cairo::Region::create()));
+                            }
+                        } else {
+                            win.set_opacity(f64::from(state.opacity) / 100.);
+                            ghost_region(&win, state.ghost);
+                        }
+                    }
                     Ok(super::pins::WindowChange::Input) => ghost_region(&win, state.ghost),
                     Ok(Reset) => resize_pin(
                         &win,
