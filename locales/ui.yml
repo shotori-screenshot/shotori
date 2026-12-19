@@ -1280,8 +1280,8 @@ settings:
         en: Add buttons
         zh-CN: 添加按钮
     hint:
-      en: "Drag to reorder\nclick to hide\nshortcuts stay available"
-      zh-CN: "拖动排序\n点击隐藏\n快捷键不受影响"
+      en: "Drag to reorder. Click or drag to “Add buttons” to hide. Shortcuts stay available."
+      zh-CN: "拖动排序，点击或拖到「添加按钮」区域隐藏，快捷键仍然可用。"
     reset:
       en: Reset toolbar
       zh-CN: 重置工具栏

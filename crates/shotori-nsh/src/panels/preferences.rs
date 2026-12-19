@@ -26,6 +26,7 @@ struct Editor {
     doc: Doc,
     status: Signal<String>,
     revision: Signal<u32>,
+    palette_hover: Signal<bool>,
 }
 impl Editor {
     fn motion_enabled(&self) -> bool {
@@ -808,6 +809,7 @@ pub(super) fn body() -> impl IntoElement {
         doc,
         status,
         revision,
+        palette_hover: signal(false),
     };
     let previous = std::cell::Cell::new(current.get_untracked());
     let page_editor = e.clone();
@@ -832,6 +834,7 @@ pub(super) fn body() -> impl IntoElement {
                     let i = current.get();
                     let editor = page_editor.clone();
                     let from = previous.replace(i);
+                    editor.palette_hover.set(false);
                     let height = signal(0_f32);
                     view()
                         .flex_1()

@@ -31,15 +31,29 @@ windows can scroll. The links wrap independently of the diagnostic action,
 which shares the Advanced page's copy operation. Check both sidebar widths
 and both locales, including the Chinese website and documentation routes.
 
-The toolbar editor keeps its input tiles stationary during sorting. After
-four points of movement, the NSH responder freezes the original tile
-origin in page coordinates. Only the icon children move, so the next
-event cannot feed their visual offsets back into the drop calculation.
-The dragged item previews its destination immediately. Neighbors ease
-into their slots over 105 ms unless reduced motion is enabled. Release
-inside the row commits `Settings::apply_drop`. A cancelled grab or release
-outside the row discards the preview. Test both directions and the bounds
-with `reorder_preview_matches_commit_and_cancels_outside_the_row`.
+The toolbar editor claims a drag after four points of movement. Clicking
+a current tile or dropping it anywhere in the Add buttons area hides it.
+The remaining tiles close the gap as soon as the pointer leaves the strip.
+Clicking a palette tile appends it. Dragging a
+palette button or reusable separator into the strip reserves one extra slot and previews
+insertion at the nearest gap. Existing tiles reorder at tile boundaries.
+The responder stays on its original tile. A pointer-transparent root
+overlay keeps the icon under the original grab point, including outside
+the scroll viewport. Only the insertion gap snaps to a slot.
+Neighbors ease into place over 105 ms unless reduced motion is enabled.
+Hovering the palette or dragging across it reveals localized names beside
+the icons. Width and opacity ease in and out over 160 ms, or change
+immediately with reduced motion. The labels share the icon hit targets.
+The hover state survives a save so dropping a tool keeps the names open
+until the pointer leaves.
+
+The editor measures the horizontal viewport in page coordinates and
+tracks its scroll offset. Holding a drag within one tile of either edge
+scrolls until the content ends. Each offset change recomputes the slot
+even with a stationary pointer. Release inside the viewport commits
+`Settings::apply_drop`. Cancellation or release outside both regions discards the
+preview. Tests in `preferences/tools.rs` cover both reorder directions,
+palette insertion, edge scrolling and cancellation bounds.
 
 NSH handles switches,
 sliders, color pickers, shortcut focus and folder selection.
