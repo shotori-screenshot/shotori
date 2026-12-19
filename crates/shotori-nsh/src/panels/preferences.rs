@@ -295,36 +295,41 @@ fn control(
         .child(button(tr("common.save"), move || e.set(path, draft.get())))
         .into_element()
 }
+// NSH emits #RRGGBB for opaque colors. The settings serializer can also
+// emit #RRGGBBFF. Interpreting the shorter form as packed RGBA shifts RGB.
+fn swatch_color(raw: &toml::Value) -> Result<u32> {
+    let digits = raw
+        .as_str()
+        .and_then(|s| s.strip_prefix('#'))
+        .context("invalid toolbar color")?;
+    settings::color::opaque_hex(digits).map_err(anyhow::Error::msg)
+}
+
 fn color_button(value: u32, change: impl Fn(String) + 'static) -> impl IntoElement {
     use nsh_base::{
         ColorChannel, ColorPickerEvent, ColorSpace, color_area, color_field, color_picker,
         color_slider, popover,
     };
     let t = theme::c();
-    let color = signal(Hsla::from(rgba(value)));
-    popover()
-        .trigger(
-            view()
-                .size(px(26.))
-                .border_1()
-                .border_color(rgba(t.toolbar_border))
-                .rounded(px(13.))
-                .bg(move || color.get()),
-        )
-        .popup_style(move |s| s.p_3().bg(rgba(t.toolbar_bg)).rounded(px(12.)))
+    color_picker()
+        .default_value(Hsla::from(rgba(value)))
+        .on_change_end(move |event: &ColorPickerEvent| {
+            if let ColorPickerEvent::ChangeEnd(_, s) = event {
+                change(s.to_string());
+            }
+        })
         .child(
-            color_picker()
-                .default_value(Hsla::from(rgba(value)))
-                .on_change(move |event: &ColorPickerEvent| {
-                    if let ColorPickerEvent::Change(c, _) = event {
-                        color.set(*c)
-                    }
-                })
-                .on_change_end(move |event: &ColorPickerEvent| {
-                    if let ColorPickerEvent::ChangeEnd(_, s) = event {
-                        change(s.to_string())
-                    }
-                })
+            popover()
+                .trigger(
+                    view().pointer_events(PointerEvents::BoxOnly).child(
+                        nsh_base::color_swatch()
+                            .size(px(26.))
+                            .border_1()
+                            .border_color(rgba(t.toolbar_border))
+                            .rounded(px(13.)),
+                    ),
+                )
+                .popup_style(move |s| s.p_3().bg(rgba(t.toolbar_bg)).rounded(px(12.)))
                 .child(color_area().w(px(220.)).h(px(130.)).thumb_style(|s| {
                     s.size(px(12.))
                         .rounded(px(6.))
@@ -654,22 +659,17 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces, title: &str) -> Res
                 if let Some(values) = field(&all, "toolbar.colors").and_then(toml::Value::as_array)
                 {
                     for (n, c) in values.iter().enumerate() {
-                        let Some(v) = c
-                            .as_str()
-                            .and_then(|s| u32::from_str_radix(s.trim_start_matches('#'), 16).ok())
-                        else {
-                            continue;
-                        };
+                        let color = Hsla::from(rgba(swatch_color(c)?));
                         let editor = e.clone();
                         let index = n as i64;
                         colors = colors.child(
-                            nsh_base::button()
+                            nsh_base::color_swatch()
+                                .color(Some(color))
                                 .size(px(26.))
                                 .rounded(px(13.))
-                                .bg(rgba(v))
                                 .items_center()
                                 .justify_center()
-                                .on_press(move || {
+                                .on_press(move |_: &Hsla| {
                                     editor.set(path, index);
                                     if editor.status.get().is_empty() {
                                         selected.set(Some(index));
@@ -677,7 +677,15 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces, title: &str) -> Res
                                 })
                                 .child(when(
                                     move || selected.get() == Some(index),
-                                    || icon("check", 16.),
+                                    move || {
+                                        image(ImageSrc::svg_markup(
+                                            &ui::toolbar::glyph("check").replace(
+                                                "currentColor",
+                                                &color.readable_text().to_hex(),
+                                            ),
+                                        ))
+                                        .size(px(16.))
+                                    },
                                 )),
                         );
                     }

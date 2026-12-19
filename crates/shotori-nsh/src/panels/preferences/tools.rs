@@ -240,7 +240,7 @@ pub(super) fn swatches(e: &Editor, all: &toml::Table, p: &SettingsSurfaces) -> R
                 .flex_1(),
         );
     for (i, c) in colors.iter().enumerate() {
-        let value = u32::from_str_radix(c.as_str().context("color")?.trim_start_matches('#'), 16)?;
+        let value = swatch_color(c)?;
         let editor = e.clone();
         row = row.child(color_button(value, move |s| {
             editor.commit(
@@ -263,6 +263,16 @@ pub(super) fn swatches(e: &Editor, all: &toml::Table, p: &SettingsSurfaces) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn swatch_preview_accepts_picker_and_settings_hex_formats() {
+        for raw in ["#45a8ff", "#45A8FFFF"] {
+            assert_eq!(swatch_color(&toml::Value::from(raw)).unwrap(), 0x45a8ffff);
+        }
+        for raw in ["#45a8ff00", "bad"] {
+            assert!(swatch_color(&toml::Value::from(raw)).is_err());
+        }
+    }
+
     #[test]
     fn reorder_preview_matches_commit_and_cancels_outside_the_row() {
         for from in 0..5 {

@@ -111,7 +111,11 @@ alive while borrowing fields. Annotation palette changes use copy-on-write.
 Inline edits patch one slot in the current TOML document. A long-lived
 pin board must preserve changes saved by another window. A malformed
 document stays untouched and the session keeps the local color.
-The settings window has a working copy and writes through to the file.
+The settings window keeps a working copy. Its color swatch and popover share
+an NSH `ColorPicker` and commit through the document on change end.
+Read both the picker's six-digit RGB and the serializer's eight-digit
+opaque RGBA through `settings::color::opaque_hex` for every swatch.
+Default drawing and highlighter colors bind by slot, even for duplicate colors.
 Capture, export, toolbar, annotation, custom action and OCR modules keep
 their validation and defaults with the setting they own. Compare the
 result with `docs/settings.example.toml`.
