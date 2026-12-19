@@ -325,7 +325,18 @@ fn pin_view(
             .object_fit(ResizeMode::Stretch)
     }));
     if model::settings::current().pin().show_border {
-        content = content.border_1().border_color(rgba(c.pin_border));
+        // An in-flow border shrinks the image by two points and resamples
+        // every pixel at 100% zoom when entering or leaving the editor.
+        content = content.child(
+            view()
+                .absolute()
+                .left_0()
+                .top_0()
+                .w_full()
+                .h_full()
+                .border_1()
+                .border_color(rgba(c.pin_border)),
+        );
     }
     {
         let unlock = actions.clone();

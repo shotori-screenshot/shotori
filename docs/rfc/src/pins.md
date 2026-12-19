@@ -83,8 +83,10 @@ until both effects are disabled. Copy and save use the displayed image.
 
 Normal pins retain individual image-sized windows. Only the temporary
 editor mounts the annotation toolbar, stroke preview, eraser ring and text field.
-On edit, sample the
-live window bounds in logical coordinates relative to its current display.
+Paint the border over the image to keep its full allocation. At 100% zoom
+compare interior pixels before, during and after editing to detect resampling.
+On edit, sample the live window bounds relative to its current display
+in logical coordinates.
 Use the expanded size for a collapsed image. Hide only this owner while a
 temporary transparent surface covers the display. GTK keeps the owner
 mapped at zero opacity so the board can still find it. Use one exclusive
