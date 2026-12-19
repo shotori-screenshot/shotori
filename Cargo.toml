@@ -141,11 +141,9 @@ opt-level = 2
 [profile.test.package.cosmic-text]
 opt-level = 2
 
-# The symbol tables cost ~26 MiB of the 105 MiB binary and nothing ships
-# a debugger for it. `strip` runs once after linking (measured 0.1 s on
-# the 105 MiB file), so compile and link times are unchanged — unlike
-# `lto` / `codegen-units = 1`, which measured at +26% cold builds and
-# +50 s per incremental relink for a 5-9% size win.
+# Strip the distributed executable. The macOS debug package keeps its
+# matching dSYM separately. Earlier LTO and single-codegen-unit trials
+# slowed incremental relinks, so leave those options at their defaults.
 [profile.release]
 strip = "symbols"
 

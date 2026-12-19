@@ -3,11 +3,11 @@ name = "shotori"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-description = "Shotori — Wayland-native screenshot tool: select, annotate, pin, long-capture scrolling pages, with on-device OCR (Native Shell UI)"
+description = "Screenshot and annotation tool for Wayland, Windows and macOS with scrolling capture, floating pins and local OCR, built with Native Shell (NSH)"
 license.workspace = true
 homepage.workspace = true
 repository.workspace = true
-keywords = ["screenshot", "wayland", "nsh", "screencopy", "clipboard"]
+keywords = ["screenshot", "wayland", "nsh", "annotation", "ocr"]
 categories = ["graphics", "multimedia::images", "command-line-utilities"]
 
 [features]
@@ -21,7 +21,7 @@ system-onnxruntime = ["ocr/system-onnxruntime"]
 # Unit tests live in `src/` modules under the library target (`src/main.rs`
 # has no `#[test]`s and there are no doc-tests). Disabling the empty bin-test
 # and doctest targets avoids compiling `shotori` a second time as an `rlib`,
-# linking a duplicate ~100 MiB binary, and running `rustdoc` on zero tests.
+# linking a duplicate binary, and running `rustdoc` on zero tests.
 [lib]
 doctest = false
 

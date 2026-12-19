@@ -109,9 +109,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Built on Ubuntu 24.04 (GCC 13+ libstdc++): pyke's prebuilt ort-sys
-          # static libonnxruntime references GCC 13+ symbols (__cxa_call_terminate,
-          # basic_string::_M_replace_cold) that Ubuntu 22.04's GCC 11 lacks.
+          # Ubuntu 24.04 supplies GTK 4.14 for NSH and can still build
+          # older tags that linked a prebuilt ONNX Runtime with GCC 13.
           - runner: ubuntu-24.04
             arch: x86_64
             deb_arch: amd64
