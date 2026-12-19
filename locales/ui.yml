@@ -1780,6 +1780,9 @@ toolbar:
   color_grid:
     en: Palette
     zh-CN: 调色板
+  color_spectrum:
+    en: Spectrum
+    zh-CN: 色谱
   color_hsl:
     en: HSL
     zh-CN: HSL

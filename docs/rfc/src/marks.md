@@ -11,7 +11,12 @@ In both editors, click an inactive swatch to select it. Click the active
 one to open the palette on the same surface. The panel participates in
 toolbar hit testing and retains its own keyboard input. Escape or an
 outside press dismisses it before the editor handles that gesture.
-A preset commits immediately. HSL and hex edits use a draft until Save.
+One NSH `ColorPicker` holds the draft across `Tabs`. A preset
+`ColorSwatch` commits immediately. The spectrum uses `ColorArea` and a hue
+slider. HSL uses paired `ColorSlider` and numeric `ColorField` controls.
+Both pages share the hex editor and commit with Save. The system
+eyedropper appears only where the host reports support. Keep the toolbar
+button around its preview to preserve the larger hit target.
 Commit opaque RGBA through the active palette and apply the slot to the
 current tool or selected mark. A new pin editor reads the configured board.
 Test `swatch_picker_opens_only_for_the_current_color_and_dismisses_first`.

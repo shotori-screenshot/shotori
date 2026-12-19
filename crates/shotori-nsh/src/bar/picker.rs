@@ -3,7 +3,8 @@
 use super::render::{post, shadow};
 use super::*;
 use nsh_base::{
-    ColorChannel, ColorPickerEvent, ColorSpace, button, color_field, color_picker, color_slider,
+    ColorChannel, ColorPickerEvent, ColorSpace, button, color_area, color_eye_dropper, color_field,
+    color_picker, color_slider, color_swatch, tab, tabs,
 };
 use ui::theme;
 type Sender = async_channel::Sender<Action>;
@@ -35,30 +36,29 @@ impl Bar {
     }
 }
 
-fn grid(ix: usize, color: u32, tx: Sender, w: f32, h: f32) -> impl IntoElement {
+fn grid(ix: usize, tx: Sender, w: f32, h: f32) -> impl IntoElement {
     let t = theme::c();
     let step = ((w - 24.) / 11.).min((h - 60.) / 10.).max(1.);
     let tile = |value: u32| {
         let tx = tx.clone();
-        button()
-            .size(px(step))
-            .items_center()
-            .justify_center()
-            .accessibility_label(format!("#{:06X}", value >> 8))
-            .selected(value == color)
-            .on_press(move || post(&tx, Action::Pick(ix, value)))
-            .rounded(px(6.))
+        color_swatch()
+            .color(Some(Hsla::from(rgba(value))))
+            .size(px((step - 4.).max(1.)))
+            .m(px(2.))
+            .rounded(px(4.))
             .border_1()
-            .border_color(rgba(if value == color { t.accent } else { 0 }))
-            .hover(move |s| s.border_color(rgba(t.toolbar_text)))
-            .child(
-                view()
-                    .size(px((step - 4.).max(1.)))
-                    .rounded(px(4.))
-                    .bg(rgba(value))
-                    .border_1()
-                    .border_color(rgba(t.swatch_border)),
-            )
+            .border_color(rgba(t.swatch_border))
+            .selected_style(move |s| {
+                s.outline(px(1.))
+                    .outline_offset(px(1.))
+                    .outline_color(rgba(t.accent))
+            })
+            .hover(move |s| {
+                s.outline(px(1.))
+                    .outline_offset(px(1.))
+                    .outline_color(rgba(t.toolbar_text))
+            })
+            .on_press(move |_: &Hsla| post(&tx, Action::Pick(ix, value)))
     };
     let mut featured = view().flex_row().mb_1();
     for value in annotation::defaults::DEFAULT_ANNOTATION_COLORS
@@ -95,60 +95,96 @@ fn grid(ix: usize, color: u32, tx: Sender, w: f32, h: f32) -> impl IntoElement {
     col
 }
 
-fn custom(ix: usize, color: u32, tx: Sender, w: f32) -> impl IntoElement {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Grid,
+    Spectrum,
+    Hsl,
+}
+
+fn custom(ix: usize, tx: Sender, w: f32, draft: Signal<Hsla>, mode: Mode) -> impl IntoElement {
     let t = theme::c();
-    let initial = Hsla::from(rgba(color));
-    let draft = signal(initial);
+    let width = px((w - 30.).max(1.));
     let mut channels = view().gap(px(6.));
-    for channel in [
-        ColorChannel::Hue,
-        ColorChannel::Saturation,
-        ColorChannel::Lightness,
-    ] {
+    let sliders: &[_] = if mode == Mode::Spectrum {
         channels = channels.child(
-            color_slider()
-                .channel(channel)
-                .color_space(ColorSpace::Hsl)
-                .w(px((w - 30.).max(1.)))
-                .h(px(32.))
-                .justify_center()
-                .track_style(|s| s.h(px(14.)).rounded(px(7.)))
+            color_area()
+                .w(width)
+                .h(px(116.))
+                .panel_style(|s| s.rounded(px(8.)))
                 .thumb_style(|s| {
-                    s.size(px(16.))
-                        .rounded(px(8.))
+                    s.size(px(14.))
+                        .rounded(px(7.))
                         .border_2()
                         .border_color(rgb(0xffffff))
                 }),
         );
+        &[ColorChannel::Hue]
+    } else {
+        &[
+            ColorChannel::Hue,
+            ColorChannel::Saturation,
+            ColorChannel::Lightness,
+        ]
+    };
+    for &channel in sliders {
+        let space = if mode == Mode::Hsl {
+            ColorSpace::Hsl
+        } else {
+            ColorSpace::Hsb
+        };
+        let slider = color_slider()
+            .channel(channel)
+            .color_space(space)
+            .flex_1()
+            .h(px(32.))
+            .justify_center()
+            .track_style(|s| s.h(px(14.)).rounded(px(7.)))
+            .thumb_style(|s| {
+                s.size(px(16.))
+                    .rounded(px(8.))
+                    .border_2()
+                    .border_color(rgb(0xffffff))
+            });
+        let mut row = view()
+            .flex_row()
+            .w(width)
+            .gap_3()
+            .items_center()
+            .child(slider);
+        if mode == Mode::Hsl {
+            row = row.child(
+                color_field()
+                    .channel(channel)
+                    .color_space(space)
+                    .w(px(50.))
+                    .px_2()
+                    .h(px(30.))
+                    .rounded(px(6.))
+                    .bg(rgba(t.capsule_hover()))
+                    .text_color(rgba(t.toolbar_text)),
+            );
+        }
+        channels = channels.child(row);
     }
-    color_picker()
-        .default_value(initial)
-        .on_change(move |event: &ColorPickerEvent| {
-            if let ColorPickerEvent::Change(c, _) = event {
-                draft.set(*c)
-            }
-        })
-        .on_change_end(move |event: &ColorPickerEvent| {
-            if let ColorPickerEvent::ChangeEnd(c, _) = event {
-                draft.set(*c)
-            }
-        })
-        .child(channels)
+    channels
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .mt_3()
                 .gap_2()
+                .w(width)
+                .mt_2()
                 .child(
-                    view()
+                    color_swatch()
                         .size(px(26.))
                         .rounded(px(13.))
-                        .bg(move || draft.get()),
+                        .border_1()
+                        .border_color(rgba(t.swatch_border)),
                 )
                 .child(
                     color_field()
-                        .w(px(112.))
+                        .flex_1()
                         .h(px(32.))
                         .text_color(rgba(t.toolbar_text)),
                 )
@@ -171,28 +207,54 @@ fn custom(ix: usize, color: u32, tx: Sender, w: f32) -> impl IntoElement {
                         ),
                 ),
         )
+        .child(dynamic(move || {
+            (mode == Mode::Hsl && nsh_core::element::can_pick_screen_color()).then(|| {
+                let label = i18n::t!("common.pick_screen_color").into_owned();
+                color_eye_dropper()
+                    .accessibility_label(label.clone())
+                    .py_1()
+                    .child(text(label).text_sm().text_color(rgba(t.toolbar_text)))
+                    .into_element()
+            })
+        }))
 }
 
 pub(super) fn view_picker(ix: usize, color: u32, tx: Sender, w: f32, h: f32) -> impl IntoElement {
     let t = theme::c();
-    let hsl = signal(false);
-    let mut tabs = view().flex_row().w_full().gap_1();
-    for (mode, key) in [(false, "toolbar.color_grid"), (true, "toolbar.color_hsl")] {
-        tabs = tabs.child(
-            button()
+    let mode = signal(Mode::Grid);
+    let initial = Hsla::from(rgba(color));
+    let draft = signal(initial);
+    let animate = !reduce_motion() && !settings::current().capture().reduce_motion;
+    let mut list = tabs()
+        .orientation(Some(nsh_core::geometry::Axis::Horizontal))
+        .flex_row()
+        .w_full()
+        .gap_1()
+        .when(animate, |v| {
+            v.indicator_style(move |s| {
+                s.top_0()
+                    .bottom_0()
+                    .rounded(px(8.))
+                    .bg(rgba(t.capsule_hover()))
+            })
+        });
+    for (page, key) in [
+        (Mode::Grid, "toolbar.color_grid"),
+        (Mode::Spectrum, "toolbar.color_spectrum"),
+        (Mode::Hsl, "toolbar.color_hsl"),
+    ] {
+        list = list.child(
+            tab()
                 .flex_1()
                 .h(px(30.))
                 .rounded(px(8.))
                 .items_center()
                 .justify_center()
-                .bg(move || {
-                    rgba(if hsl.get() == mode {
-                        t.capsule_hover()
-                    } else {
-                        0
-                    })
+                .selected(move || mode.get() == page)
+                .when(!animate, |v| {
+                    v.selected_style(move |s| s.bg(rgba(t.capsule_hover())))
                 })
-                .on_press(move || hsl.set(mode))
+                .on_press(move || mode.set(page))
                 .child(
                     text(i18n::t!(key).into_owned())
                         .text_sm()
@@ -200,7 +262,14 @@ pub(super) fn view_picker(ix: usize, color: u32, tx: Sender, w: f32, h: f32) -> 
                 ),
         );
     }
-    view()
+    // A single picker keeps hue and uncommitted field edits across tab changes.
+    color_picker()
+        .default_value(initial)
+        .on_change(move |event: &ColorPickerEvent| {
+            if let ColorPickerEvent::Change(c, _) = event {
+                draft.set(*c)
+            }
+        })
         .w(px(w))
         .h(px(h))
         .p_2()
@@ -212,12 +281,9 @@ pub(super) fn view_picker(ix: usize, color: u32, tx: Sender, w: f32, h: f32) -> 
         .border_1()
         .border_color(rgba(t.capsule_border()))
         .shadow([shadow(4., 15., 0., 0x00000048)])
-        .child(tabs)
-        .child(dynamic(move || {
-            if hsl.get() {
-                custom(ix, color, tx.clone(), w).into_element()
-            } else {
-                grid(ix, color, tx.clone(), w, h).into_element()
-            }
+        .child(list)
+        .child(dynamic(move || match mode.get() {
+            Mode::Grid => grid(ix, tx.clone(), w, h).into_element(),
+            page => custom(ix, tx.clone(), w, draft, page).into_element(),
         }))
 }
