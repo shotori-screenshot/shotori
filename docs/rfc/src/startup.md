@@ -81,8 +81,16 @@ captures the pointer on press. The native adapter owns the grab and
 `Session::input` checks which output began the drag. There is no separate
 static preview during startup. AppKit routes events by the originating window slot and converts local y from bottom to top.
 
-`Session::paint` publishes a mask and a wrapped toolbar on the active
-selection output. `bar.rs` shares one grid between hit testing and layout.
+`Session::paint` publishes the selection chrome, tool row and contextual
+options on the active output. `canvas/hud.rs` clips the global edges.
+`bar/row.rs` budgets the inline and overflow tools at the output scale.
+`bar.rs` shares one grid between hit testing and `bar/render.rs`.
+A press inside an NSH control stays with that control through release.
+The native host retains cross-output canvas and toolbar grip drags.
+NSH Base buttons and sliders send commands back to the session.
+A slider preview refreshes the raster without remounting the thumb.
+The end event completes the size edit. Narrow and fractional layout
+cases are tested in `bar/row.rs`.
 The size label uses the global bounds and the highest participating scale.
 The loupe uses the local frozen frame and shared placement math.
 Marks use the model raster at export resolution. This can be expensive

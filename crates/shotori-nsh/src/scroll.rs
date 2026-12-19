@@ -1,5 +1,6 @@
 //! Keep the preview outside the sampled pixels and pass the wheel through.
 use super::*;
+use model::scroll_sheet::{Axis, Phase};
 use scroll_capture::{ScrollControls, ScrollEvent, ScrollSpec};
 
 pub struct Hud {
@@ -38,7 +39,9 @@ fn placement(r: model::session::ScrollRect, w: i32, h: i32) -> Option<(i32, i32,
 
 pub struct Controller {
     updates: async_channel::Sender<canvas::Update>,
-    label: String,
+    update: canvas::Update,
+    buttons: async_channel::Receiver<&'static str>,
+    phase: Phase,
 
     controls: ScrollControls,
     events: async_channel::Receiver<ScrollEvent>,
@@ -54,6 +57,17 @@ impl Controller {
             ("space", _) => {
                 self.paused = !self.paused;
                 self.controls.set_paused(self.paused);
+                self.notify();
+            }
+            ("axis", _) if !self.update.locked => {
+                self.controls.set_axis(if self.update.horizontal {
+                    Axis::Vertical
+                } else {
+                    Axis::Horizontal
+                });
+            }
+            ("follow", _) => {
+                self.controls.peek(None);
             }
             ("enter", _) | ("c", true) | ("s", true) | ("p", true) => {
                 self.action = match key {
@@ -66,7 +80,32 @@ impl Controller {
             _ => {}
         }
     }
+    fn notify(&mut self) {
+        self.update.paused = self.paused;
+        self.update.status = if self.paused {
+            i18n::t!("scroll.status.paused").into_owned()
+        } else {
+            match self.phase {
+                Phase::Following => i18n::t!("scroll.status.following").to_string(),
+                Phase::Waiting => i18n::t!("scroll.status.waiting").to_string(),
+                Phase::NoOverlap => i18n::t!("scroll.status.no_overlap").to_string(),
+                Phase::Unstable => i18n::t!("scroll.status.unstable").to_string(),
+                Phase::Stalled => i18n::t!("scroll.status.stalled").to_string(),
+                Phase::MaxLength => i18n::t!("scroll.status.max_length").to_string(),
+                Phase::LayoutShift => i18n::t!("scroll.status.layout_shift").to_string(),
+            }
+        };
+        // A newer preview replaces the pending one, including all HUD state.
+        if let Err(err) = self.updates.force_send(self.update.clone())
+            && !self.buttons.is_closed()
+        {
+            eprintln!("[shotori] preview closed: {err}");
+        }
+    }
     pub fn done(&mut self) -> bool {
+        while let Ok(key) = self.buttons.try_recv() {
+            self.key(key, true);
+        }
         loop {
             match self.events.try_recv() {
                 Ok(
@@ -78,30 +117,34 @@ impl Controller {
                     return true;
                 }
                 Ok(ScrollEvent::Started { width, height }) => {
-                    self.label = format!("{width} × {height}")
+                    self.update.label = format!("{width} × {height}")
                 }
-                Ok(ScrollEvent::Progress { total, .. }) => self.label = format!("{total} px"),
+                Ok(ScrollEvent::Progress { total, .. }) => {
+                    self.update.label = format!("{total} px")
+                }
                 Ok(ScrollEvent::Preview {
                     width,
                     height,
                     rgba,
                     ..
                 }) => {
-                    if self
-                        .updates
-                        .force_send(canvas::Update {
-                            label: self.label.clone(),
-                            image: Some((width, height, rgba)),
-                        })
-                        .is_err()
-                    {
+                    self.update.image = Some((width, height, rgba));
+                }
+                Ok(ScrollEvent::Axis { axis, locked }) => {
+                    self.update.horizontal = axis == Axis::Horizontal;
+                    self.update.locked = locked;
+                }
+                Ok(ScrollEvent::Phase(phase)) => self.phase = phase,
+                Ok(ScrollEvent::Viewport { peeking, .. }) => {
+                    if peeking == self.update.peeking {
                         continue;
                     }
+                    self.update.peeking = peeking;
                 }
-                Ok(_) => {}
                 Err(async_channel::TryRecvError::Empty) => return false,
                 Err(async_channel::TryRecvError::Closed) => return true,
             }
+            self.notify();
         }
     }
 }
@@ -115,6 +158,7 @@ pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
         .context("scroll display disconnected")?;
     let origin = output.logical_pos;
     let (tx, rx) = async_channel::bounded(1);
+    let (buttons, commands) = async_channel::unbounded();
     let hud = placement(
         rect,
         output.logical_size.0 as i32,
@@ -122,8 +166,8 @@ pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
     )
     .map(|(x, y, w, h)| {
         let (along, cross) = match spec.axis {
-            model::scroll_sheet::Axis::Vertical => (h - 44, w - 16),
-            model::scroll_sheet::Axis::Horizontal => (w - 16, h - 44),
+            model::scroll_sheet::Axis::Vertical => ((h - 94).max(1), w - 16),
+            model::scroll_sheet::Axis::Horizontal => (w - 16, (h - 94).max(1)),
         };
         spec.preview.set_box(
             along as u32,
@@ -140,7 +184,7 @@ pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
             #[cfg(windows)]
             scale: output.display_scale,
             rect: (x, y, w, h),
-            root: canvas::progress(rx),
+            root: canvas::progress(rx, buttons, w, h),
         }
     });
     let config = settings::current();
@@ -153,7 +197,9 @@ pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
     );
     let controller = Rc::new(RefCell::new(Controller {
         updates: tx,
-        label: String::new(),
+        phase: Phase::Waiting,
+        buttons: commands,
+        update: Default::default(),
         controls,
         events,
         action: "copy",

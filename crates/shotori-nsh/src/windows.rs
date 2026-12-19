@@ -160,6 +160,9 @@ fn host(mut session: Session, screens: Vec<Screen>) -> Result<()> {
             0 => return Ok(()),
             _ => {}
         }
+        if session.drain_actions()? {
+            return Ok(());
+        }
         if msg.hwnd.is_null() && msg.message == WM_TIMER && Some(msg.wParam) == timer {
             ensure!(
                 unsafe { KillTimer(null_mut(), msg.wParam) } != 0,
@@ -202,26 +205,14 @@ fn host(mut session: Session, screens: Vec<Screen>) -> Result<()> {
                         _ => String::new(),
                     };
                     let ctrl = unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
-                    if session.text.is_some()
-                        && !ctrl
-                        && !matches!(vk, VK_ESCAPE | VK_RETURN | VK_BACK)
-                    {
+                    if session.editing_key(&key, session.shift) {
                         unsafe {
                             TranslateMessage(&msg);
+                            DispatchMessageW(&msg);
                         }
-                    } else if session.key(&key, None, ctrl, session.shift, session.alt)? {
+                    } else if session.key(&key, ctrl, session.shift, session.alt)? {
                         return Ok(());
                     }
-                    continue;
-                }
-                WM_CHAR if session.text.is_some() => {
-                    session.key(
-                        "",
-                        char::from_u32(msg.wParam as u32),
-                        false,
-                        session.shift,
-                        false,
-                    )?;
                     continue;
                 }
                 WM_CLOSE => return Ok(()),
@@ -230,24 +221,8 @@ fn host(mut session: Session, screens: Vec<Screen>) -> Result<()> {
                     let event = match msg.message {
                         WM_RBUTTONDOWN => Input::Right,
                         WM_MOUSEWHEEL => Input::Wheel((msg.wParam >> 16) as i16 as f32 / 120.),
-                        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
-                            unsafe {
-                                SetCapture(msg.hwnd);
-                            }
-                            ensure!(
-                                unsafe { GetCapture() } == msg.hwnd,
-                                "pointer capture failed"
-                            );
-                            Input::Press
-                        }
-                        WM_LBUTTONUP => {
-                            if unsafe { GetCapture() } == msg.hwnd
-                                && unsafe { ReleaseCapture() } == 0
-                            {
-                                return Err(io::Error::last_os_error().into());
-                            }
-                            Input::Release
-                        }
+                        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => Input::Press,
+                        WM_LBUTTONUP => Input::Release,
                         _ => Input::Motion,
                     };
                     let press = &overlays[i];
@@ -266,6 +241,26 @@ fn host(mut session: Session, screens: Vec<Screen>) -> Result<()> {
                         + (at.origin.0 - press.origin.0) as f32;
                     let y = (msg.pt.y - at.bounds.top) as f32 / at.scale
                         + (at.origin.1 - press.origin.1) as f32;
+                    if session.route_control(i, &event, x, y) {
+                        unsafe {
+                            DispatchMessageW(&msg);
+                        }
+                        continue;
+                    }
+                    if matches!(event, Input::Press) {
+                        unsafe {
+                            SetCapture(msg.hwnd);
+                        }
+                        ensure!(
+                            unsafe { GetCapture() } == msg.hwnd,
+                            "pointer capture failed"
+                        );
+                    } else if matches!(event, Input::Release)
+                        && unsafe { GetCapture() } == msg.hwnd
+                        && unsafe { ReleaseCapture() } == 0
+                    {
+                        return Err(io::Error::last_os_error().into());
+                    }
                     if session.input(i, event, x, y)? {
                         return Ok(());
                     }
@@ -393,7 +388,7 @@ fn scroll_input(
     }
 }
 
-pub fn pin(pin: super::pins::Pin) -> Result<()> {
+pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
     with_ole(|| {
         let monitor = desktop::monitor_rects()?
             .remove(&pin.target.output_name)
@@ -424,9 +419,8 @@ pub fn pin(pin: super::pins::Pin) -> Result<()> {
             origin,
         };
         surface.place()?;
-        surface
-            .view
-            .load(App::Rust(super::canvas::pin(pin.frame.clone())));
+        let (root, inbox) = pin.attach();
+        surface.view.load(App::Rust(root));
         let hwnd = surface.hwnd();
         let mut opacity = pin.opacity as i32;
         let set_alpha = |percent: i32| -> Result<()> {
@@ -448,6 +442,7 @@ pub fn pin(pin: super::pins::Pin) -> Result<()> {
             }
             set_alpha(opacity)?;
             surface.view.show();
+            ensure!(SetTimer(hwnd, 0x107, 30, None) != 0, "pin timer failed");
             let mut msg = MSG::default();
             loop {
                 match GetMessageW(&mut msg, null_mut(), 0, 0) {
@@ -455,7 +450,73 @@ pub fn pin(pin: super::pins::Pin) -> Result<()> {
                     0 => return Ok(()),
                     _ => {}
                 }
-                if msg.hwnd == hwnd {
+                while let Ok(cmd) = inbox.try_recv() {
+                    use super::pins::WindowChange;
+                    match pin.apply(cmd)? {
+                        WindowChange::Close => return Ok(()),
+                        change @ (WindowChange::Swap | WindowChange::Reset) => {
+                            let r = &mut surface.bounds;
+                            ensure!(GetWindowRect(hwnd, r) != 0, "pin bounds unavailable");
+                            let (w, h) = if change == WindowChange::Swap {
+                                (r.bottom - r.top, r.right - r.left)
+                            } else {
+                                (
+                                    (f32::from(pin.rect.size.width) * scale).round() as i32,
+                                    (f32::from(pin.rect.size.height) * scale).round() as i32,
+                                )
+                            };
+                            r.right = r.left + w;
+                            r.bottom = r.top + h;
+                            surface.place()?;
+                        }
+                        WindowChange::None => {}
+                    }
+                }
+                pin.pump_edit()?;
+                if pin.editing.is_some() && msg.hwnd == hwnd {
+                    let input = match msg.message {
+                        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => Some(Input::Press),
+                        WM_LBUTTONUP => Some(Input::Release),
+                        WM_MOUSEMOVE => Some(Input::Motion),
+                        WM_RBUTTONDOWN => Some(Input::Right),
+                        _ => None,
+                    };
+                    if let Some(input) = input {
+                        let x = msg.lParam as i16 as f32 / scale;
+                        let y = (msg.lParam >> 16) as i16 as f32 / scale;
+                        if pin.pointer(input, x, y)? {
+                            if matches!(input, Input::Press) {
+                                SetCapture(hwnd);
+                            }
+                            if matches!(input, Input::Release)
+                                && GetCapture() == hwnd
+                                && ReleaseCapture() == 0
+                            {
+                                return Err(io::Error::last_os_error().into());
+                            }
+                            continue;
+                        }
+                    }
+                }
+                if pin.editing.is_some() && msg.message == WM_KEYDOWN {
+                    let key = match msg.wParam as u16 {
+                        VK_RETURN => "enter".into(),
+                        VK_ESCAPE => "escape".into(),
+                        VK_DELETE => "delete".into(),
+                        VK_BACK => "backspace".into(),
+                        65..=90 => (msg.wParam as u8 as char).to_ascii_lowercase().to_string(),
+                        _ => String::new(),
+                    };
+                    if pin.edit_key(
+                        &key,
+                        GetKeyState(VK_CONTROL as i32) < 0,
+                        GetKeyState(VK_SHIFT as i32) < 0,
+                        GetKeyState(VK_MENU as i32) < 0,
+                    )? {
+                        continue;
+                    }
+                }
+                if msg.hwnd == hwnd && !pin.menu && pin.editing.is_none() {
                     let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
                     match msg.message {
                         WM_CLOSE => return Ok(()),

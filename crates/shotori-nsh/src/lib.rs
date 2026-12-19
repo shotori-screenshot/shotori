@@ -6,13 +6,14 @@ use geometry::{Bounds, Pixels, point, px};
 use i18n::_rust_i18n_try_translate;
 use model::{
     session::{RasterSelection, ScreenshotSession},
-    settings::{self, ToolbarButton as Button},
+    settings,
 };
 use platform::capture::{Capture, DisplayTarget};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 mod bar;
 mod canvas;
+mod editing;
 mod pins;
 mod scroll;
 pub use pins::pin;
@@ -94,6 +95,9 @@ struct Output {
     bar: Option<bar::Bar>,
 }
 struct Session {
+    controls: bar::State,
+    inbox: async_channel::Receiver<bar::Action>,
+    dispatch: async_channel::Sender<bar::Action>,
     detectors: Option<std::sync::mpsc::Receiver<(String, model::regiondetect::RegionDetector)>>,
     editor: ScreenshotSession,
     outputs: Vec<Output>,
@@ -101,11 +105,13 @@ struct Session {
     wheel: f32,
     last_press: Option<(std::time::Instant, geometry::Point<Pixels>)>,
     exit: Rc<RefCell<Option<Exit>>>,
-    text: Option<(Bounds<Pixels>, String)>,
+    text: Option<editing::Editing>,
+    edit_id: u64,
     shift: bool,
     alt: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
 enum Input {
     Wheel(f32),
     Right,
@@ -143,24 +149,32 @@ impl Session {
             let root = canvas::root(frame.clone(), rx);
             screens.push(Screen { frame, root });
         }
-        Ok((
-            Self {
-                editor,
-                detectors: None,
-                outputs,
-                pressed: None,
-                wheel: 0.,
-                last_press: None,
-                exit: Rc::default(),
-                text: None,
-                shift: false,
-                alt: false,
-            },
-            screens,
-        ))
+        Ok((Self::with_outputs(editor, outputs), screens))
+    }
+    fn with_outputs(editor: ScreenshotSession, outputs: Vec<Output>) -> Self {
+        let (dispatch, inbox) = async_channel::unbounded();
+        Self {
+            editor,
+            dispatch,
+            inbox,
+            controls: Default::default(),
+            detectors: None,
+            outputs,
+            pressed: None,
+            wheel: 0.,
+            last_press: None,
+            exit: Rc::default(),
+            text: None,
+            edit_id: 0,
+            shift: false,
+            alt: false,
+        }
     }
 
     fn paint(&mut self) -> Result<()> {
+        self.publish(true)
+    }
+    fn publish(&mut self, refresh: bool) -> Result<()> {
         let editor = &self.editor;
         let a = editor.annotations();
         // A marked selection uses exactly the same raster and scale as export.
@@ -179,7 +193,9 @@ impl Session {
             .filter(|o| editor.local_bounds(&o.name).is_some())
             .map(|o| o.scale)
             .fold(0., f32::max);
-        for out in &mut self.outputs {
+        for index in 0..self.outputs.len() {
+            let field = self.field(&self.outputs[index].name);
+            let out = &mut self.outputs[index];
             let name = &out.name;
             let bounds = editor
                 .local_bounds(name)
@@ -194,16 +210,22 @@ impl Session {
                     ]
                 })
                 .unwrap_or_default();
-            out.bar = if self.pressed.is_none()
-                && editor.active_on(name)
-                && editor.selection().is_selected()
-            {
-                editor
-                    .overlay_size(name)
-                    .map(|size| bar::Bar::new(rect, size, a))
-            } else {
-                None
-            };
+            if refresh {
+                out.bar = editor
+                    .toolbar_bounds(name)
+                    .filter(|_| self.pressed.is_none())
+                    .and_then(|b| {
+                        let size = editor.overlay_size(name)?;
+                        Some(bar::Bar::new(
+                            b,
+                            [size.width.into(), size.height.into()],
+                            out.scale,
+                            a,
+                            &self.controls,
+                            self.dispatch.clone(),
+                        ))
+                    });
+            }
             let origin = editor.screen_origin(name);
             let label = editor
                 .selection()
@@ -218,6 +240,10 @@ impl Session {
                     )
                 });
             let scene = canvas::Scene {
+                pin: None,
+                annotating: self.controls.pin,
+                field,
+                chrome: canvas::hud::Chrome::collect(editor, name),
                 label,
                 crosshair: editor
                     .local_crosshair(name)
@@ -242,9 +268,23 @@ impl Session {
                 self.editor.set_region_detector(&name, detector);
             }
         }
+        if matches!(event, Input::Right | Input::Press) {
+            self.finish_input(true);
+        }
         let output = self.outputs.get(index).context("unknown press window")?;
         let name = &output.name;
         let p = point(px(x), px(y));
+        if self.editor.toolbar_drag_active() {
+            match event {
+                Input::Release => self.editor.toolbar_drag_end(),
+                Input::Right => self.editor.cancel_drag(),
+                _ => {
+                    self.editor.toolbar_drag_move(name, p);
+                }
+            }
+            self.paint()?;
+            return Ok(false);
+        }
         match event {
             Input::Wheel(delta) => {
                 if self.text.is_some() {
@@ -267,19 +307,19 @@ impl Session {
             }
             Input::Right => {
                 if settings::current().capture().right_click_cancel {
-                    return self.key("escape", None, false, false, false);
+                    return self.key("escape", false, false, false);
                 }
-                if self.text.take().is_some() {
-                    self.editor.finish_text_edit(true);
-                }
+
                 self.editor.finish_or_exit_annotation();
             }
             Input::Press => {
-                if self.text.take().is_some() {
-                    self.editor.finish_text_edit(true);
+                if self.controls.menu.take().is_some() {
+                    self.paint()?;
+                    return Ok(false);
                 }
-                if let Some(id) = output.bar.as_ref().and_then(|bar| bar.hit(x, y)) {
-                    return self.act(&id);
+                if output.bar.as_ref().is_some_and(|b| b.grip(x, y)) {
+                    self.editor.toolbar_drag_begin(name, p);
+                    return Ok(false);
                 }
                 let global = self.editor.to_global(name, p);
                 let now = std::time::Instant::now();
@@ -293,6 +333,45 @@ impl Session {
                     });
                 if double {
                     self.last_press = None;
+                    let a = self.editor.annotations();
+                    if matches!(a.tool(), None | Some(ShapeKind::Select | ShapeKind::Text))
+                        && let Some(ix) = a.hit_test(global)
+                        && let Some(shape) = a.shape(ix).filter(|s| s.kind == ShapeKind::Text)
+                        && let Some(bounds) = self.editor.text_bounds(
+                            name,
+                            shape.bounds.origin - self.editor.screen_origin(name),
+                            shape.size(),
+                        )
+                    {
+                        let value = shape.text.clone().unwrap_or_default();
+                        if self.editor.begin_text_edit(ix) {
+                            self.edit_id += 1;
+                            self.text = Some(editing::Editing {
+                                output: index,
+                                bounds,
+                                value,
+                                badge: None,
+                                id: self.edit_id,
+                            });
+                            self.paint()?;
+                            return Ok(false);
+                        }
+                    }
+                    if let Some((ix, _)) = self.editor.number_at_double_click(name, p)
+                        && let Some(before) = self.editor.annotations().shape(ix).cloned()
+                    {
+                        self.edit_id += 1;
+                        self.text = Some(editing::Editing {
+                            output: index,
+                            bounds: before.bounds,
+                            value: before.number.unwrap_or(1).to_string(),
+                            badge: Some((ix, before)),
+                            id: self.edit_id,
+                        });
+                        self.editor.set_blocked(true);
+                        self.paint()?;
+                        return Ok(false);
+                    }
                     if self.editor.straighten_at_double_click(name, p) {
                         self.paint()?;
                         return Ok(false);
@@ -322,7 +401,16 @@ impl Session {
                         self.editor
                             .text_bounds(name, p, self.editor.annotations().text_size())
                 {
-                    self.text = Some((bounds, String::new()));
+                    if self.editor.annotations().hit_test(global).is_none() {
+                        self.edit_id += 1;
+                        self.text = Some(editing::Editing {
+                            output: index,
+                            bounds,
+                            value: String::new(),
+                            badge: None,
+                            id: self.edit_id,
+                        });
+                    }
                 } else {
                     self.pressed = Some(index);
                     self.editor.pointer_down(name, p, self.alt, self.shift);
@@ -351,44 +439,16 @@ impl Session {
         Ok(false)
     }
 
-    fn key(
-        &mut self,
-        key: &str,
-        ch: Option<char>,
-        ctrl: bool,
-        shift: bool,
-        alt: bool,
-    ) -> Result<bool> {
+    fn key(&mut self, key: &str, ctrl: bool, shift: bool, alt: bool) -> Result<bool> {
+        if key == "escape" && self.dismiss_controls() {
+            self.paint()?;
+            return Ok(false);
+        }
         self.shift = shift;
         self.alt = alt;
-        if let Some((bounds, value)) = &mut self.text {
-            match key {
-                "escape" | "enter" if !shift => {
-                    self.text = None;
-                    self.editor.finish_text_edit(key == "enter");
-                    self.editor.finish_or_exit_annotation();
-                }
-                _ => {
-                    match key {
-                        "backspace" => {
-                            value.pop();
-                        }
-                        "enter" => value.push('\n'),
-                        "v" if ctrl => {
-                            if let clipboard::ClipboardData::Text(s) = clipboard::read_clipboard()?
-                            {
-                                value.push_str(&s)
-                            }
-                        }
-                        _ => {
-                            if let Some(c) = ch.filter(|c| !c.is_control() && !ctrl && !alt) {
-                                value.push(c);
-                            }
-                        }
-                    }
-                    self.editor.preview_text(*bounds, value.clone());
-                }
-            }
+        if self.text.is_some() {
+            self.finish_input(key == "enter");
+            self.editor.finish_or_exit_annotation();
             self.paint()?;
             return Ok(false);
         }
@@ -517,7 +577,7 @@ impl Session {
                     "top" => (0, -n, 0, 0),
                     _ => (0, 0, 0, n),
                 };
-                editor.step_selection_edges(l, t, r, b);
+                editor.step_selection_edges(l, r, t, b);
             }
             _ if !editor.selection().is_selected() => return Ok(false),
             "scroll" => {
@@ -666,8 +726,7 @@ mod tests {
         Session::prepare(frames, editor)
     }
 
-    #[test]
-    fn selection_survives_release_and_marks_roundtrip_through_history() -> Result<()> {
+    fn selected_session() -> Result<(Session, Vec<Screen>)> {
         let mut frame = screen(0, 10);
         frame.width = 800;
         frame.height = 600;
@@ -682,13 +741,71 @@ mod tests {
             assert!(!s.input(0, event, x, y)?);
         }
         assert!(s.outputs[0].bar.is_some());
+        Ok((s, _screens))
+    }
+    #[test]
+    fn text_input_preserves_selection_and_ignores_stale_changes() -> Result<()> {
+        let (mut s, _screens) = selected_session()?;
+        s.act("text")?;
+        s.input(0, Input::Press, 125., 120.)?;
+        let id = s.text.as_ref().unwrap().id;
+        assert!(s.editing_key("a", false));
+        assert!(!s.editing_key("enter", false));
+        s.change_text(id, "abc".into());
+        s.key("enter", false, false, false)?;
+        let shape = s.editor.annotations().shape(0).unwrap();
+        assert_eq!(shape.text.as_deref(), Some("abc"));
+        assert!(shape.bounds.size.width < px(200.));
+        s.act("undo")?;
+        assert!(s.editor.annotations().committed().is_empty());
+        if s.editor.annotations().tool() != Some(ShapeKind::Text) {
+            s.act("text")?;
+        }
+        s.input(0, Input::Press, 240., 165.)?;
+        s.change_text(id, "stale".into());
+        assert!(s.text.as_ref().unwrap().value.is_empty());
+        s.key("escape", false, false, false)?;
+        assert!(s.editor.annotations().committed().is_empty());
+        Ok(())
+    }
+    #[test]
+    fn badge_double_click_rejects_invalid_input_and_groups_undo() -> Result<()> {
+        let (mut s, _screens) = selected_session()?;
+        s.act("number")?;
+        s.input(0, Input::Press, 125., 120.)?;
+        s.input(0, Input::Release, 125., 120.)?;
+        if !s.editor.annotations().parks_click_select() {
+            s.act("select")?;
+        }
+        for value in ["0", "no", "42"] {
+            s.last_press = None;
+            for _ in 0..2 {
+                s.input(0, Input::Press, 125., 120.)?;
+                s.input(0, Input::Release, 125., 120.)?;
+            }
+            let id = s.text.as_ref().expect("badge edit").id;
+            s.change_text(id, "11".into());
+            s.change_text(id, value.into());
+            s.key("enter", false, false, false)?;
+            assert_eq!(
+                s.editor.annotations().shape(0).unwrap().number,
+                Some(if value == "42" { 42 } else { 1 })
+            );
+        }
+        s.act("undo")?;
+        assert_eq!(s.editor.annotations().shape(0).unwrap().number, Some(1));
+        Ok(())
+    }
+    #[test]
+    fn selection_survives_release_and_marks_roundtrip_through_history() -> Result<()> {
+        let (mut s, _screens) = selected_session()?;
         let plain = s.editor.crop("display-0").unwrap();
-        s.key("r", Some('r'), false, false, false)?;
+        s.key("r", false, false, false)?;
         assert_eq!(s.editor.annotations().tool(), Some(ShapeKind::Rectangle));
         let width = s.editor.annotations().size_of(ShapeKind::Rectangle);
-        s.key("]", Some(']'), false, false, false)?;
+        s.key("]", false, false, false)?;
         assert!(s.editor.annotations().size_of(ShapeKind::Rectangle) > width);
-        s.key("[", Some('['), false, false, false)?;
+        s.key("[", false, false, false)?;
         assert_eq!(s.editor.annotations().size_of(ShapeKind::Rectangle), width);
         s.input(0, Input::Press, 90., 90.)?;
         s.input(0, Input::Motion, 200., 200.)?;

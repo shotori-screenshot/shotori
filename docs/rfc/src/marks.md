@@ -103,9 +103,13 @@ and `cargo test --workspace all_angle_constraints_clip_length_without_changing_d
   becomes a disc. Reversals share coverage. `highlighter.rs` applies a
   translucent stroke once so a join does not get a second coat.
 - `text.rs` shapes text with cosmic-text and caches font and glyph work
-  per thread. The NSH session forwards characters to `preview_text` and
-  commits or cancels the mark with `finish_text_edit`. IME composition
-  remains incomplete.
+  per thread. An NSH input in `editing.rs` handles the caret, selection and
+  composition. Its glyphs are transparent during text edits. The model
+  paints the shaped preview. Keep the input mounted across updates to
+  preserve composition, and reject updates with stale edit IDs. Enter
+  commits and Escape cancels. Double-click a text mark or number to edit.
+  Invalid or zero badge values restore the original on commit. A valid
+  change records one undo operation. Verify IME behavior per native host.
 - `spotlight.rs` preserves the union of the cutouts. Two overlapping
   spotlights should leave the intersection undimmed. In `raster.rs`,
   a lens can sample the complete ordinary mark layer while excluding

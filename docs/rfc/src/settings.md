@@ -1,6 +1,19 @@
 # Settings, themes and input
 
-The NSH preferences window provides switches for common flags and a TOML editor for every section. Opening it expands
+The NSH preferences window uses the groups in `panels/schema.rs`.
+The schema separates a field's presentation page from its TOML section.
+For example, the motion switch on Appearance writes `capture.reduce_motion`.
+The sidebar, three-column theme previews and contrast-adjusted surfaces
+live in `panels/preferences.rs` and `panels/palette.rs`.
+The toolbar editor uses `Settings::apply_drop`. NSH handles switches,
+sliders, selects, color pickers, shortcut focus and folder selection.
+The model picker uses the existing per-model download worker and its
+cancellation flag. Advanced links to the configuration files for fields
+without a dedicated control. Diagnostics use the selected desktop backend.
+Reset requires confirmation and runs the normal merge in a scratch
+directory to preserve unknown settings before validation and writing.
+
+Opening the panel expands
 defaults in a temporary directory. Saving validates all sections and
 the theme, checks both originals for concurrent edits, then replaces the
 settings file and saves a changed theme separately. A failed theme write

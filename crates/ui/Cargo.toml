@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+actions.workspace = true
 geometry.workspace = true
 save_dialog.workspace = true
 annotation.workspace = true

@@ -207,11 +207,34 @@ static uint32_t scalar(NSString *text) {
     return ch;
 }
 
+// Keep one dequeued event alive until Rust has routed it to NSH or the canvas.
+static NSEvent *pendingInput;
+void shotori_resize(void *handle, float width, float height) {
+    NSWindow *w = (__bridge NSWindow *)handle;
+    NSRect f = w.frame;
+    if (width == 0) {
+        width = NSHeight(f);
+        height = NSWidth(f);
+    }
+    [w setFrame:NSMakeRect(NSMinX(f), NSMaxY(f) - height, width, height) display:YES];
+}
+void shotori_pin_drag(void *handle) {
+    NSWindow *w = (__bridge NSWindow *)handle;
+    if (pendingInput) [w performWindowDragWithEvent:pendingInput];
+    pendingInput = nil;
+}
+void shotori_forward(void) {
+    @autoreleasepool {
+        if (pendingInput) [NSApp sendEvent:pendingInput];
+        pendingInput = nil;
+    }
+}
 void shotori_next(ShotoriEvent *out) {
     @autoreleasepool {
         [NSApp updateWindows];
         NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny
             untilDate:[NSDate dateWithTimeIntervalSinceNow:0.025] inMode:NSDefaultRunLoopMode dequeue:YES];
+        pendingInput = e;
         if (!e) return;
         if ([e.window isKindOfClass:ShotoriWindow.class]) {
             ShotoriWindow *w = (ShotoriWindow *)e.window;
@@ -228,8 +251,7 @@ void shotori_next(ShotoriEvent *out) {
                     out->typed = scalar(e.characters);
                     return;
                 case NSEventTypeLeftMouseDown:
-                    if (w.pin) [w performWindowDragWithEvent:e];
-                    else out->kind = 2;
+                    out->kind = 2;
                     return;
                 case NSEventTypeMouseMoved:
                 case NSEventTypeLeftMouseDragged: out->kind = 3; return;

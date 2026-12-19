@@ -91,7 +91,11 @@ and Ctrl+Shift+Up twice should change the initial selection to
 ### Reviewing the settings window
 
 Launch `"$APP" settings capture` in the isolated environment above.
-Toggle a switch, save and check the file under `$XDG_CONFIG_HOME/shotori`.
+Toggle a switch and check the immediate write under `$XDG_CONFIG_HOME/shotori`.
+Check theme cards, sidebar collapse and shortcut recording. On a capture,
+drag a size slider, change a swatch and verify the exported mark. Type
+into a text annotation and compare the copied pixels after Enter.
+For a pin, right-click, rotate and check that the copied dimensions swap.
 Reopen the panel and confirm that the saved value persists. To test
 conflict handling, edit the temporary file while the panel is open.
 Verify that saving refuses to overwrite the concurrent change.

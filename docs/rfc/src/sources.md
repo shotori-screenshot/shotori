@@ -96,11 +96,23 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/settings/src/ocr.rs` | [Settings, themes and input](settings.md) |
 | `crates/settings/src/toolbar.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/bar.rs` | [From command to window](startup.md) |
+| `crates/shotori-nsh/src/bar/options.rs` | [Painting and editing marks](marks.md) |
+| `crates/shotori-nsh/src/bar/render.rs` | [From command to window](startup.md) |
+| `crates/shotori-nsh/src/bar/row.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/canvas.rs` | [From command to window](startup.md) |
+| `crates/shotori-nsh/src/canvas/hud.rs` | [From command to window](startup.md) |
+| `crates/shotori-nsh/src/editing.rs` | [Painting and editing marks](marks.md) |
 | `crates/shotori-nsh/src/lib.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/linux.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/macos.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/panels.rs` | [Settings, themes and input](settings.md) |
+| `crates/shotori-nsh/src/panels/history.rs` | [Keeping a pin on screen](pins.md) |
+| `crates/shotori-nsh/src/panels/palette.rs` | [Settings, themes and input](settings.md) |
+| `crates/shotori-nsh/src/panels/preferences.rs` | [Settings, themes and input](settings.md) |
+| `crates/shotori-nsh/src/panels/preferences/advanced.rs` | [Settings, themes and input](settings.md) |
+| `crates/shotori-nsh/src/panels/preferences/controls.rs` | [Settings, themes and input](settings.md) |
+| `crates/shotori-nsh/src/panels/preferences/tools.rs` | [Settings, themes and input](settings.md) |
+| `crates/shotori-nsh/src/panels/schema.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/pins.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/shotori-nsh/src/scroll.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/shotori-nsh/src/windows.rs` | [From command to window](startup.md) |

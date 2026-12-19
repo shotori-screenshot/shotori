@@ -8,6 +8,36 @@ use nsh_platform_linux::{
 };
 use std::{cell::RefCell, rc::Rc};
 
+fn pointer_input(e: &gdk::Event) -> Option<Input> {
+    Some(match e.event_type() {
+        gdk::EventType::ButtonPress
+            if e.downcast_ref::<gdk::ButtonEvent>()
+                .is_some_and(|b| b.button() == 3) =>
+        {
+            Input::Right
+        }
+        gdk::EventType::Scroll => {
+            let scroll = e.downcast_ref::<gdk::ScrollEvent>()?;
+            Input::Wheel(match scroll.direction() {
+                gdk::ScrollDirection::Up => 1.,
+                gdk::ScrollDirection::Down => -1.,
+                _ => -scroll.deltas().1 as f32,
+            })
+        }
+        gdk::EventType::MotionNotify => Input::Motion,
+        gdk::EventType::ButtonPress | gdk::EventType::ButtonRelease
+            if e.downcast_ref::<gdk::ButtonEvent>()
+                .is_some_and(|b| b.button() == 1) =>
+        {
+            if e.event_type() == gdk::EventType::ButtonPress {
+                Input::Press
+            } else {
+                Input::Release
+            }
+        }
+        _ => return None,
+    })
+}
 pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
     gtk::init()?;
     ensure!(
@@ -60,7 +90,6 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
         let keyboard = state.clone();
         let errors = failure.clone();
         keys.connect_key_pressed(move |_, key, _, mods| {
-            let ch = key.to_unicode();
             let name = match key {
                 gdk::Key::Return | gdk::Key::KP_Enter => "enter".into(),
                 gdk::Key::BackSpace => "backspace".into(),
@@ -77,9 +106,14 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
                     .unwrap_or_default(),
             };
             use gdk::ModifierType as M;
+            if keyboard
+                .borrow()
+                .editing_key(&name, mods.contains(M::SHIFT_MASK))
+            {
+                return glib::Propagation::Proceed;
+            }
             match keyboard.borrow_mut().key(
                 &name,
-                ch,
                 mods.contains(M::CONTROL_MASK),
                 mods.contains(M::SHIFT_MASK),
                 mods.contains(M::ALT_MASK),
@@ -100,40 +134,16 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
         let pointer = gtk::EventControllerLegacy::new();
         pointer.set_propagation_phase(gtk::PropagationPhase::Capture);
         pointer.connect_event(move |_, e| {
-            let event = match e.event_type() {
-                gdk::EventType::ButtonPress
-                    if e.downcast_ref::<gdk::ButtonEvent>()
-                        .is_some_and(|b| b.button() == 3) =>
-                {
-                    Input::Right
-                }
-                gdk::EventType::Scroll => {
-                    let Some(scroll) = e.downcast_ref::<gdk::ScrollEvent>() else {
-                        return glib::Propagation::Proceed;
-                    };
-                    Input::Wheel(match scroll.direction() {
-                        gdk::ScrollDirection::Up => 1.,
-                        gdk::ScrollDirection::Down => -1.,
-                        _ => -scroll.deltas().1 as f32,
-                    })
-                }
-                gdk::EventType::MotionNotify => Input::Motion,
-                gdk::EventType::ButtonPress | gdk::EventType::ButtonRelease
-                    if e.downcast_ref::<gdk::ButtonEvent>()
-                        .is_some_and(|b| b.button() == 1) =>
-                {
-                    if e.event_type() == gdk::EventType::ButtonPress {
-                        Input::Press
-                    } else {
-                        Input::Release
-                    }
-                }
-                _ => return glib::Propagation::Proceed,
+            let Some(event) = pointer_input(e) else {
+                return glib::Propagation::Proceed;
             };
             if let Some((x, y)) = e.position() {
                 let mut state = state.borrow_mut();
                 state.alt = e.modifier_state().contains(gdk::ModifierType::ALT_MASK);
                 state.shift = e.modifier_state().contains(gdk::ModifierType::SHIFT_MASK);
+                if state.route_control(index, &event, x as f32, y as f32) {
+                    return glib::Propagation::Proceed;
+                }
                 match state.input(index, event, x as f32, y as f32) {
                     Ok(false) => {}
                     Ok(true) => quit.quit(),
@@ -143,7 +153,11 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
                     }
                 }
             }
-            glib::Propagation::Stop
+            if e.event_type() == gdk::EventType::MotionNotify {
+                glib::Propagation::Proceed
+            } else {
+                glib::Propagation::Stop
+            }
         });
         win.add_controller(pointer);
         windows.push((win, app));
@@ -166,10 +180,35 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
             }
         });
     }
+    let events = state.borrow().inbox.clone();
+    let session = Rc::downgrade(&state);
+    let quit = main.clone();
+    let errors = failure.clone();
+    let watcher = glib::MainContext::default().spawn_local(async move {
+        while let Ok(action) = events.recv().await {
+            let Some(session) = session.upgrade() else {
+                break;
+            };
+            let mut session = session.borrow_mut();
+            match session.execute(action) {
+                Ok(true) => {
+                    quit.quit();
+                    break;
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    errors.replace(Some(e));
+                    quit.quit();
+                    break;
+                }
+            }
+        }
+    });
     for (win, _) in &windows {
         win.present();
     }
     main.run();
+    watcher.abort();
     for (win, app) in windows {
         win.destroy();
         app.stop();
@@ -256,7 +295,9 @@ pub fn scroll(
     win.add_controller(keys);
     win.present();
     let surface = win.surface().context("scroll input surface unavailable")?;
-    surface.set_input_region(Some(&gtk::cairo::Region::create()));
+    if view.is_none() {
+        surface.set_input_region(Some(&gtk::cairo::Region::create()));
+    }
     let main = glib::MainLoop::new(None, false);
     let stop = main.clone();
     glib::timeout_add_local(std::time::Duration::from_millis(25), move || {
@@ -325,11 +366,65 @@ impl Board {
         win.set_opacity(f64::from(pin.opacity) / 100.);
         let app = AppView::new(Default::default());
         win.set_child(Some(&app.widget()));
-        app.load(App::Rust(super::canvas::pin(pin.frame.clone())));
+        let mut pin = pin;
+        let (root, inbox) = pin.attach();
+        let pin = Rc::new(RefCell::new(pin));
+        let window = win.downgrade();
+        let state = pin.clone();
+        glib::MainContext::default().spawn_local(async move {
+            while let Ok(cmd) = inbox.recv().await {
+                let Some(win) = window.upgrade() else {
+                    break;
+                };
+                use super::pins::WindowChange::{Close, Reset, Swap};
+                let weak = Rc::downgrade(&state);
+                let mut state = state.borrow_mut();
+                match state.apply(cmd) {
+                    Ok(Close) => {
+                        win.close();
+                        break;
+                    }
+                    Ok(Reset) => win.set_default_size(
+                        f32::from(state.rect.size.width).round() as i32,
+                        f32::from(state.rect.size.height).round() as i32,
+                    ),
+                    Ok(Swap) => win.set_default_size(win.height(), win.width()),
+                    Ok(super::pins::WindowChange::None) => {}
+                    Err(e) => eprintln!("[shotori] pin: {e:#}"),
+                }
+                // Only subscribe while editing. Idle pins should never wake a frame timer.
+                if matches!(cmd, super::pins::Command::Annotate(..))
+                    && let Some(session) = state.editing.as_ref()
+                {
+                    let edits = session.inbox.clone();
+                    glib::MainContext::default().spawn_local(async move {
+                        while let Ok(action) = edits.recv().await {
+                            let Some(pin) = weak.upgrade() else { break };
+                            let mut pin = pin.borrow_mut();
+                            if pin
+                                .editing
+                                .as_ref()
+                                .is_none_or(|s| !s.inbox.same_channel(&edits))
+                            {
+                                break;
+                            }
+                            if let Err(e) = pin.edit_action(action) {
+                                eprintln!("[shotori] pin toolbar: {e:#}");
+                            }
+                        }
+                    });
+                }
+            }
+        });
+        app.load(App::Rust(root));
         let drag = gtk::GestureDrag::new();
         drag.set_propagation_phase(gtk::PropagationPhase::Capture);
         let window = win.downgrade();
+        let state = pin.clone();
         drag.connect_drag_update(move |_, dx, dy| {
+            if state.borrow().menu || state.borrow().editing.is_some() {
+                return;
+            }
             // GTK reports offsets relative to the moving surface.
             if let Some(win) = window.upgrade() {
                 win.set_margin(Edge::Left, win.margin(Edge::Left) + dx.round() as i32);
@@ -337,9 +432,37 @@ impl Board {
             }
         });
         win.add_controller(drag);
+        let state = pin.clone();
+        let pointer = gtk::EventControllerLegacy::new();
+        pointer.set_propagation_phase(gtk::PropagationPhase::Capture);
+        pointer.connect_event(move |_, e| {
+            let Some(event) = pointer_input(e) else {
+                return glib::Propagation::Proceed;
+            };
+            let Some((x, y)) = e.position() else {
+                return glib::Propagation::Proceed;
+            };
+            if state.borrow().editing.is_none() {
+                return glib::Propagation::Proceed;
+            }
+            match state.borrow_mut().pointer(event, x as f32, y as f32) {
+                Ok(false) => glib::Propagation::Proceed,
+                Ok(true) => glib::Propagation::Stop,
+                Err(err) => {
+                    eprintln!("[shotori] pin pointer: {err:#}");
+                    glib::Propagation::Stop
+                }
+            }
+        });
+        win.add_controller(pointer);
         let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
         let window = win.downgrade();
+        let state = pin.clone();
         scroll.connect_scroll(move |ctrl, _, dy| {
+            let pin = state.borrow();
+            if pin.menu || pin.editing.is_some() {
+                return glib::Propagation::Proceed;
+            }
             if let Some(win) = window.upgrade() {
                 use gdk::ModifierType as M;
                 let mods = ctrl.current_event_state();
@@ -359,7 +482,8 @@ impl Board {
                     let width = (f64::from(win.width()) * factor).clamp(16., 8192.);
                     win.set_default_size(
                         width.round() as i32,
-                        (width * f64::from(h / w)).round() as i32,
+                        (width * (f64::from(pin.frame.height) / f64::from(pin.frame.width))).round()
+                            as i32,
                     );
                 }
             }
@@ -367,9 +491,37 @@ impl Board {
         });
         win.add_controller(scroll);
         let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let window = win.downgrade();
         keys.connect_key_pressed(move |_, key, _, mods| {
             if let Some(win) = window.upgrade() {
+                let mut pin = pin.borrow_mut();
+                if pin.editing.is_some() {
+                    use gdk::ModifierType as M;
+                    let name = match key {
+                        gdk::Key::Return | gdk::Key::KP_Enter => "enter".to_owned(),
+                        _ => key
+                            .name()
+                            .map(|n| n.to_ascii_lowercase())
+                            .unwrap_or_default(),
+                    };
+                    return match pin.edit_key(
+                        &name,
+                        mods.contains(M::CONTROL_MASK),
+                        mods.contains(M::SHIFT_MASK),
+                        mods.contains(M::ALT_MASK),
+                    ) {
+                        Ok(false) => glib::Propagation::Proceed,
+                        Ok(true) => glib::Propagation::Stop,
+                        Err(e) => {
+                            eprintln!("[shotori] pin key: {e:#}");
+                            glib::Propagation::Stop
+                        }
+                    };
+                }
+                if pin.menu {
+                    return glib::Propagation::Proceed;
+                }
                 match key {
                     gdk::Key::Escape => win.close(),
                     gdk::Key::c if mods.contains(gdk::ModifierType::CONTROL_MASK) => {

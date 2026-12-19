@@ -211,13 +211,15 @@ The NSH host tries a side strip, then a strip above or below the
 selection, with an eight logical pixel gap. The preview channel replaces
 old slices. A full-screen sample has no preview. GTK needs a painted
 transparent child to commit a buffer and obtain keyboard focus even here.
-An empty input region passes the wheel through. Windows uses a transparent
+Only the invisible keyboard fallback has an empty input region. The visible preview accepts clicks outside the sampled rectangle. Windows uses a transparent
 keyboard popup and a separate topmost NSH preview when space permits.
 
 Space pauses or resumes. Enter and Ctrl+C copy, Ctrl+S saves, Ctrl+P pins,
 and Escape cancels. On partial failure the host copies the partial image
-and reports the reason. The NSH host keeps the configured
-axis and initial region. Test placement with `preview_never_overlaps_the_sample`.
+and reports the reason. The preview carries the latest image, phase, pause state and axis lock
+together. Its NSH toolbar uses the same pause, cancel and finish commands
+as the keyboard. The axis can change until the first accepted frame.
+The sample rectangle stays fixed. Test placement with `preview_never_overlaps_the_sample`.
 
 ## Limits and preview
 

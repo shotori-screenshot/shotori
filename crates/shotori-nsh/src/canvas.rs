@@ -1,4 +1,5 @@
 //! Native Shell paints one immutable RGBA image and four reactive dimming strips.
+pub(super) mod hud;
 use nsh_core::{
     element::{AnyValue, ImageSrc, NoEvent, PropError, PropSpec, Root, TsTypes},
     prelude::*,
@@ -8,6 +9,10 @@ use std::sync::Arc;
 
 #[derive(Clone, Default)]
 pub struct Scene {
+    pub pin: Option<Arc<Capture>>,
+    pub annotating: bool,
+    pub(super) field: Option<super::editing::Field>,
+    pub(super) chrome: hud::Chrome,
     pub label: Option<String>,
     pub crosshair: Option<[f32; 2]>,
     pub loupe: Option<model::session::Loupe>,
@@ -32,16 +37,19 @@ impl AsRef<[u8]> for Buffer {
 }
 
 pub fn root(frame: Arc<Capture>, rx: async_channel::Receiver<Scene>) -> Root {
-    Root::new::<Canvas>(move || Native(Frame(Some((frame.clone(), rx.clone())), false)))
+    Root::new::<Canvas>(move || Native(Frame(Some((frame.clone(), rx.clone())), None)))
 }
 
 // Rust-only root props carry the original buffer across the engine boundary.
 // No image encoding, script bindings or global frame registry are needed.
 #[derive(Clone, Default)]
-struct Frame(Option<(Arc<Capture>, async_channel::Receiver<Scene>)>, bool);
+struct Frame(
+    Option<(Arc<Capture>, async_channel::Receiver<Scene>)>,
+    Option<async_channel::Sender<super::pins::Command>>,
+);
 impl PartialEq for Frame {
     fn eq(&self, other: &Self) -> bool {
-        if self.1 != other.1 {
+        if self.1.is_some() != other.1.is_some() {
             return false;
         }
         match (&self.0, &other.0) {
@@ -82,10 +90,11 @@ impl Component for Canvas {
         };
         let (w, h) = frame.logical_size_f32();
         let src = ImageSrc::rgba(frame.width, frame.height, Buffer(frame));
-        if props.1 {
-            return container.child(image(src).w_full().h_full().object_fit(ResizeMode::Stretch));
+        if let Some(actions) = props.1 {
+            return container.child(pin_view(src, rx, actions));
         }
         platform::boot_mark("overlay first render");
+        let chrome = signal(hud::Chrome::default());
         let label = signal(None::<String>);
         let crosshair = signal(None::<[f32; 2]>);
         let loupe = signal(None::<model::session::Loupe>);
@@ -93,16 +102,21 @@ impl Component for Canvas {
         let source = src.clone();
         let c = ui::theme::c();
         let rect = signal([0f32; 4]);
+        let field = signal(None::<super::editing::Field>);
         let bar = signal(None::<super::bar::Bar>);
         let layer = signal(None::<(ImageSrc, [f32; 4])>);
         spawn(async move {
             while let Ok(next) = rx.recv().await {
+                field.set(next.field);
+                chrome.set(next.chrome);
                 label.set(next.label);
                 crosshair.set(next.crosshair);
                 loupe.set(next.loupe);
                 eraser.set(next.eraser);
                 rect.set(next.rect);
-                bar.set(next.bar);
+                if bar.get() != next.bar {
+                    bar.set(next.bar);
+                }
                 layer.set(next.preview.map(|p| {
                     let b = p.bounds;
                     let box_ = [
@@ -157,19 +171,7 @@ impl Component for Canvas {
                     .h(move || px(rect.get()[3] - rect.get()[1]))
                     .left(move || px(rect.get()[2])),
             )
-            .child(dynamic(move || {
-                let [l, t, r, b] = rect.get();
-                (r > l && b > t).then(|| {
-                    view()
-                        .absolute()
-                        .left(px(l))
-                        .top(px(t))
-                        .w(px(r - l))
-                        .h(px(b - t))
-                        .border_1()
-                        .border_color(rgba(ui::theme::c().accent))
-                })
-            }))
+            .child(dynamic(move || chrome.get().render().into_element()))
             .child(dynamic(move || {
                 crosshair.get().map(|[x, y]| {
                     view()
@@ -206,22 +208,21 @@ impl Component for Canvas {
                         .h(px(2. * ring.radius))
                         .rounded(px(ring.radius))
                         .border_1()
-                        .border_color(rgba(c.accent))
+                        .border_color(rgba(0xcc202020))
+                        .child(
+                            view()
+                                .w_full()
+                                .h_full()
+                                .rounded(px(ring.radius))
+                                .border_1()
+                                .border_color(rgba(0xffffffff)),
+                        )
                 })
             }))
             .child(dynamic(move || {
-                label.get().map(|value| {
-                    let [l, t, _, _] = rect.get();
-                    view()
-                        .absolute()
-                        .left(px(l.min((w - 160.).max(0.))))
-                        .top(px(if t >= 30. { t - 29. } else { t + 4. }))
-                        .bg(rgba(c.chip_bg))
-                        .rounded(px(5.))
-                        .px_2()
-                        .py_1()
-                        .child(text(value).text_sm().text_color(rgba(c.hint_text)))
-                })
+                label
+                    .get()
+                    .map(|value| hud::selection_label(value, rect.get(), w, h))
             }))
             .child(dynamic(move || {
                 loupe.get().map(|lens| {
@@ -272,22 +273,156 @@ impl Component for Canvas {
                 })
             }))
             .child(dynamic(move || {
+                field.get().map(|f| f.render().into_element())
+            }))
+            .child(dynamic(move || {
                 bar.get().map(|b| b.render().into_element())
             }))
     }
 }
 
-pub fn pin(frame: Arc<Capture>) -> Root {
-    let (_, rx) = async_channel::bounded(1);
-    Root::new::<Canvas>(move || Native(Frame(Some((frame.clone(), rx.clone())), true)))
+pub fn pin(
+    frame: Arc<Capture>,
+    rx: async_channel::Receiver<Scene>,
+    actions: async_channel::Sender<super::pins::Command>,
+) -> Root {
+    Root::new::<Canvas>(move || {
+        Native(Frame(
+            Some((frame.clone(), rx.clone())),
+            Some(actions.clone()),
+        ))
+    })
+}
+fn pin_view(
+    src: ImageSrc,
+    rx: async_channel::Receiver<Scene>,
+    actions: async_channel::Sender<super::pins::Command>,
+) -> impl IntoElement {
+    use super::pins::Command::*;
+    use nsh_base::{ContextMenuEvents, context_menu, menu_item};
+    let c = ui::theme::c();
+    let frame = signal(src);
+    let size = signal((0f32, 0f32));
+    let editing = signal(false);
+    let bar = signal(None::<super::bar::Bar>);
+    let field = signal(None::<super::editing::Field>);
+    let preview = signal(None::<ImageSrc>);
+    let chrome = signal(hud::Chrome::default());
+    spawn(async move {
+        while let Ok(scene) = rx.recv().await {
+            if let Some(f) = scene.pin {
+                frame.set(ImageSrc::rgba(f.width, f.height, Buffer(f)));
+            }
+            editing.set(scene.annotating);
+            chrome.set(scene.chrome);
+            field.set(scene.field);
+            bar.set(scene.bar);
+            preview.set(
+                scene
+                    .preview
+                    .map(|p| ImageSrc::rgba(p.width, p.height, Crop(p))),
+            );
+        }
+    });
+
+    let mut content = view()
+        .flex_1()
+        .on_layout(move |b: &Bounds<Points>| size.set((b.size.width.0, b.size.height.0)))
+        .child(dynamic(move || {
+            image(preview.get().unwrap_or_else(|| frame.get()))
+                .w_full()
+                .h_full()
+                .object_fit(ResizeMode::Stretch)
+        }))
+        .child(dynamic(move || chrome.get().render().into_element()))
+        .child(dynamic(move || {
+            field.get().map(|f| f.render().into_element())
+        }))
+        .child(dynamic(move || {
+            bar.get().map(|b| b.render().into_element())
+        }));
+    if model::settings::current().pin().show_border {
+        content = content.border_1().border_color(rgba(c.pin_border));
+    }
+    let notify = actions.clone();
+    let mut menu = context_menu()
+        .disabled(move || editing.get())
+        .flex_1()
+        .trigger(content)
+        .popup_style(move |s| {
+            s.p_1()
+                .rounded(px(12.))
+                .bg(rgba(c.toolbar_bg))
+                .border_1()
+                .border_color(rgba(c.toolbar_border))
+        })
+        .on_open_change(move |event: &ContextMenuEvents| {
+            if let ContextMenuEvents::OpenChange(open, _) = event
+                && let Err(e) = notify.try_send(Menu(*open))
+            {
+                eprintln!("[shotori] pin menu: {e}")
+            }
+        });
+    let mut list = view().w(px(174.));
+    for (cmd, key) in [
+        (Annotate(0., 0.), "pin.menu.annotate"),
+        (Copy, "toolbar.copy"),
+        (Save, "toolbar.save"),
+        (RotateLeft, "pin.menu.rotate_ccw"),
+        (RotateRight, "pin.menu.rotate_cw"),
+        (FlipH, "pin.menu.flip_h"),
+        (FlipV, "pin.menu.flip_v"),
+        (Gray, "pin.menu.grayscale"),
+        (Invert, "pin.menu.invert"),
+        (Reset, "pin.menu.reset_zoom"),
+        (History, "pin.menu.history"),
+        (Close, "common.close"),
+    ] {
+        let tx = actions.clone();
+        let label = i18n::t!(key).into_owned();
+        list = list.child(
+            menu_item()
+                .accessibility_label(label.clone())
+                .px_2()
+                .h(px(28.))
+                .justify_center()
+                .rounded(px(6.))
+                .hover(move |s| s.bg(rgba(c.toolbar_hover)))
+                .child(text(label).text_sm().text_color(rgba(c.toolbar_text)))
+                .on_select(move || {
+                    let cmd = if matches!(cmd, Annotate(..)) {
+                        let (w, h) = size.get();
+                        Annotate(w, h)
+                    } else {
+                        cmd
+                    };
+                    if let Err(e) = tx.try_send(cmd) {
+                        eprintln!("[shotori] pin command: {e}")
+                    }
+                }),
+        );
+    }
+    menu = menu.child(scroll().max_h(px(310.)).child(list));
+    menu
 }
 
+#[derive(Clone, Default)]
 pub struct Update {
+    pub paused: bool,
+    pub horizontal: bool,
+    pub locked: bool,
+    pub peeking: bool,
+    pub status: String,
     pub image: Option<(u32, u32, Arc<Vec<u8>>)>,
     pub label: String,
 }
 #[derive(Clone, Default)]
-struct Subscriber(Option<async_channel::Receiver<Update>>);
+struct Subscriber(
+    Option<async_channel::Receiver<Update>>,
+    Option<async_channel::Sender<&'static str>>,
+    i32,
+    i32,
+);
 impl PartialEq for Subscriber {
     fn eq(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
@@ -298,8 +433,13 @@ impl PartialEq for Subscriber {
     }
 }
 
-pub fn progress(rx: async_channel::Receiver<Update>) -> Root {
-    Root::new::<Progress>(move || Native(Subscriber(Some(rx.clone()))))
+pub fn progress(
+    rx: async_channel::Receiver<Update>,
+    tx: async_channel::Sender<&'static str>,
+    w: i32,
+    h: i32,
+) -> Root {
+    Root::new::<Progress>(move || Native(Subscriber(Some(rx.clone()), Some(tx.clone()), w, h)))
 }
 struct Progress;
 struct Sample(Arc<Vec<u8>>);
@@ -311,34 +451,117 @@ impl AsRef<[u8]> for Sample {
 impl Component for Progress {
     type Props = Native<Subscriber>;
     type Event = NoEvent;
-    fn view(Native(Subscriber(rx)): Self::Props, _: Scope<NoEvent>) -> impl IntoElement {
+    fn view(Native(Subscriber(rx, tx, w, h)): Self::Props, _: Scope<NoEvent>) -> impl IntoElement {
         let c = ui::theme::c();
         let label = signal(String::new());
+        let status = signal(String::new());
+        let buttons = signal((false, false, false, false));
         let sample = signal(None::<ImageSrc>);
         if let Some(rx) = rx {
             spawn(async move {
                 while let Ok(update) = rx.recv().await {
                     label.set(update.label);
+                    status.set(update.status);
+                    buttons.set((
+                        update.paused,
+                        update.horizontal,
+                        update.locked,
+                        update.peeking,
+                    ));
                     if let Some((w, h, bytes)) = update.image {
                         sample.set(Some(ImageSrc::rgba(w, h, Sample(bytes))));
                     }
                 }
             });
         }
-        view()
+        let mut panel = view()
             .flex_1()
-            .p_2()
-            .gap_2()
+            .p(px(6.))
+            .gap(px(4.))
+            .rounded(px(12.))
             .bg(rgba(c.toolbar_bg))
-            .child(
+            .border_1()
+            .border_color(rgba(c.toolbar_border));
+        if h >= 110 {
+            panel = panel.child(
                 text(move || label.get())
-                    .text_sm()
-                    .text_color(rgba(c.toolbar_text)),
-            )
+                    .text_color(rgba(c.toolbar_text))
+                    .text_sm(),
+            );
+        }
+        if h >= 142 {
+            panel = panel.child(
+                text(move || status.get())
+                    .text_color(rgba(c.hint_text))
+                    .text_xs(),
+            );
+        }
+        panel
             .child(dynamic(move || {
                 sample
                     .get()
                     .map(|src| image(src).flex_1().w_full().object_fit(ResizeMode::Contain))
+            }))
+            .child(dynamic(move || {
+                let (pause, horizontal, locked, peeking) = buttons.get();
+                let mut row = nsh_base::toolbar().flex_row().flex_wrap().justify_center();
+                let Some(tx) = &tx else { return row };
+                for (cmd, icon, key) in [
+                    if pause {
+                        ("space", "play", "scroll.action.resume")
+                    } else {
+                        ("space", "pause", "scroll.action.pause")
+                    },
+                    if horizontal {
+                        ("axis", "arrow-down", "scroll.action.axis_vertical")
+                    } else {
+                        ("axis", "arrow-right", "scroll.action.axis_horizontal")
+                    },
+                    ("follow", "eye", "scroll.action.follow"),
+                    ("p", "pin", "toolbar.pin"),
+                    ("s", "save", "toolbar.save"),
+                    ("c", "copy", "toolbar.copy"),
+                    ("escape", "x", "scroll.action.cancel"),
+                ] {
+                    if (cmd == "axis" && locked) || (cmd == "follow" && !peeking) {
+                        continue;
+                    }
+                    let send = tx.clone();
+                    let label = i18n::t!(key).into_owned();
+                    let side = if w < 180 {
+                        24.
+                    } else {
+                        ((w - 16) as f32 / 7.).min(30.)
+                    };
+                    row = row.child(
+                        nsh_base::button()
+                            .size(px(side))
+                            .rounded(px(6.))
+                            .items_center()
+                            .justify_center()
+                            .hover(move |s| s.bg(rgba(c.toolbar_hover)))
+                            .accessibility_label(label.clone())
+                            .tooltip(
+                                view()
+                                    .p_2()
+                                    .bg(rgba(c.toolbar_bg))
+                                    .child(text(label).text_color(rgba(c.toolbar_text))),
+                            )
+                            .child(
+                                image(ImageSrc::svg_markup(&ui::toolbar::glyph(icon).replace(
+                                    "currentColor",
+                                    &format!("#{:06x}", c.toolbar_text >> 8),
+                                )))
+                                .size(px(16.)),
+                            )
+                            .on_press(move || {
+                                if let Err(e) = send.try_send(cmd) {
+                                    eprintln!("[shotori] scroll command: {e}")
+                                }
+                            }),
+                    );
+                }
+                row
             }))
     }
 }

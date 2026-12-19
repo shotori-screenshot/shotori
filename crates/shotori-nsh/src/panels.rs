@@ -21,13 +21,15 @@ use std::{
 };
 use ui::theme::{self, load};
 
-fn launch(root: host::Root, title: String) -> i32 {
+mod palette;
+mod preferences;
+fn launch(root: host::Root, title: String, size: (i32, i32)) -> i32 {
     let code = host::run_app(
         host::AppSource::Rust(root),
         host::AppOptions {
             title,
             app_id: format!("top.mengh04.{}.panels", platform::APP_ID),
-            size: (960, 680),
+            size,
             ..Default::default()
         },
     );
@@ -40,25 +42,27 @@ pub fn run_preferences(page: Option<SettingsPage>) -> i32 {
     launch(
         host::Root::of::<Preferences>(),
         i18n::t!("settings.title").into_owned(),
+        (1120, 780),
     )
 }
 pub fn run_history() -> i32 {
     launch(
         host::Root::of::<History>(),
         i18n::t!("pin.history.title").into_owned(),
+        (940, 640),
     )
 }
 
 fn button(label: String, action: impl Fn() + 'static) -> impl IntoElement {
     let c = theme::c();
-    view()
+    nsh_base::button()
         .px_3()
         .py_2()
         .rounded(px(7.))
         .bg(rgba(c.toolbar_hover))
         .items_center()
         .child(text(label).text_sm().text_color(rgba(c.toolbar_text)))
-        .on_press(move |_: &()| action())
+        .on_press(action)
 }
 
 fn read(path: &Path) -> Result<Option<String>> {
@@ -98,89 +102,17 @@ fn field<'a>(table: &'a toml::Table, key: &str) -> Option<&'a toml::Value> {
     }
 }
 
-fn quick_settings(index: usize) -> &'static [(&'static str, &'static str)] {
-    match index {
-        1 => &[
-            ("smart_region", "settings.general.smart_region.title"),
-            ("capture.crosshair", "settings.capture.crosshair.title"),
-            (
-                "capture.double_click_copy",
-                "settings.capture.double_click_copy.title",
-            ),
-            ("capture.window_snap", "settings.capture.window_snap.title"),
-            (
-                "capture.disable_transparency",
-                "settings.capture.disable_transparency.title",
-            ),
-            (
-                "capture.keep_open_after_copy",
-                "settings.capture.keep_open_after_copy.title",
-            ),
-            (
-                "capture.keep_open_after_save",
-                "settings.capture.keep_open_after_save.title",
-            ),
-            (
-                "capture.right_click_cancel",
-                "settings.capture.right_click_cancel.title",
-            ),
-        ],
-        2 => &[
-            (
-                "annotation_auto_select",
-                "settings.general.annotation_auto_select.title",
-            ),
-            (
-                "annotation.smooth_pencil",
-                "settings.annotation.smooth_pencil.title",
-            ),
-            (
-                "annotation.renumber_on_delete",
-                "settings.general.renumber_on_delete.title",
-            ),
-            (
-                "annotation.number_fill",
-                "settings.annotation.number_fill.title",
-            ),
-        ],
-        3 => &[
-            ("export.auto_save", "settings.export.auto_save.title"),
-            (
-                "export.remember_last_dir",
-                "settings.export.remember_last_dir.title",
-            ),
-            ("export.copy_on_save", "settings.export.copy_on_save.title"),
-            ("export.save_on_copy", "settings.export.save_on_copy.title"),
-            (
-                "export.clipboard_file_uri",
-                "settings.export.clipboard_file_uri.title",
-            ),
-        ],
-        4 => &[
-            ("notify.enabled", "settings.notify.enabled.title"),
-            (
-                "notify.show_thumbnail",
-                "settings.notify.show_thumbnail.title",
-            ),
-        ],
-        6 => &[
-            ("ocr.assume_upright", "settings.ocr_page.upright.title"),
-            ("ocr.join_lines", "settings.ocr_page.join_lines.title"),
-        ],
-        _ => &[],
-    }
-}
-
+mod schema;
 impl Document {
-    fn set_flag(&mut self, index: usize, key: &str, enabled: bool) -> Result<()> {
+    fn set_value(&mut self, index: usize, key: &str, value: toml::Value) -> Result<()> {
         let mut table = toml::from_str::<toml::Table>(&self.sections[index])?;
         let slot = match key.split_once('.') {
             Some((group, name)) => table.get_mut(group).and_then(|t| t.get_mut(name)),
             None => table.get_mut(key),
         }
         .context("missing setting")?;
-        ensure!(slot.is_bool(), "expected a flag");
-        *slot = toml::Value::Boolean(enabled);
+        ensure!(slot.type_str() == value.type_str(), "setting type mismatch");
+        *slot = value;
         self.sections[index] = toml::to_string_pretty(&table)?;
         Ok(())
     }
@@ -273,307 +205,24 @@ fn Preferences() -> impl IntoElement {
     nsh_core::element::desktop::window()
         .id("main")
         .title(i18n::t!("settings.title").into_owned())
-        .default_size(nsh_core::Size::new(px(960.), px(680.)))
-        .content(preferences_body)
+        .default_size(nsh_core::Size::new(px(1120.), px(780.)))
+        .content(preferences::body)
 }
-fn preferences_body() -> impl IntoElement {
-    let c = theme::c();
-    let base = view()
-        .flex_1()
-        .flex_row()
-        .bg(rgba(c.toolbar_bg))
-        .p_4()
-        .gap_4();
-    let doc = match Document::load() {
-        Ok(v) => Rc::new(RefCell::new(v)),
-        Err(err) => return base.child(text(err.to_string()).text_color(rgba(c.toolbar_text))),
-    };
-    let sections = [
-        ("settings.preferences.appearance", SettingsPage::Appearance),
-        ("settings.preferences.capture", SettingsPage::Capture),
-        ("settings.preferences.annotation", SettingsPage::Annotation),
-        ("settings.preferences.export", SettingsPage::Export),
-        ("settings.preferences.desktop", SettingsPage::Desktop),
-        ("native_shell.keys", SettingsPage::Keys),
-        ("native_shell.ocr", SettingsPage::Ocr),
-        ("settings.preferences.advanced", SettingsPage::Advanced),
-        ("settings.about.nav", SettingsPage::About),
-    ];
-    let current = signal(
-        sections
-            .iter()
-            .position(|(_, v)| Some(v) == INITIAL.get())
-            .unwrap_or(0),
-    );
-    let status = signal(String::new());
-    let mut nav = view().w(px(215.)).gap_2().child(
-        text(i18n::t!("settings.title").into_owned())
-            .text_xl()
-            .text_color(rgba(c.toolbar_text)),
-    );
-    for (i, (key, _)) in sections.iter().enumerate() {
-        nav = nav.child(
-            view()
-                .p_3()
-                .rounded(px(8.))
-                .bg(move || {
-                    rgba(if current.get() == i {
-                        c.toolbar_selected
-                    } else {
-                        c.toolbar_bg
-                    })
-                })
-                .child(text(i18n::t!(*key).into_owned()).text_color(rgba(c.toolbar_text)))
-                .on_press(move |_: &()| current.set(i)),
-        );
-    }
-    let advanced = signal(false);
-    let edit = doc.clone();
-    let page = dynamic(move || {
-        let index = current.get();
-        let mut panel = view().flex_1().gap_3().child(
-            text(i18n::t!(sections[index].0).into_owned())
-                .text_xl()
-                .text_color(rgba(c.toolbar_text)),
-        );
-        if index == 8 {
-            return panel.child(
-                text(format!(
-                    "Shotori {}\n{}",
-                    env!("CARGO_PKG_VERSION"),
-                    i18n::t!("settings.about.tagline")
-                ))
-                .text_color(rgba(c.toolbar_text)),
-            );
-        }
-        let basic = quick_settings(index);
-        if !basic.is_empty() {
-            let raw = advanced.get();
-            panel = panel.child(button(
-                if raw {
-                    i18n::t!("native_shell.controls")
-                } else {
-                    i18n::t!("native_shell.source")
-                }
-                .into_owned(),
-                move || advanced.set(!raw),
-            ));
-            if !raw {
-                let source = edit.borrow().sections[index].clone();
-                let table = match toml::from_str::<toml::Table>(&source) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        return panel.child(text(e.to_string()).text_color(rgba(c.toolbar_text)));
-                    }
-                };
-                let mut list = view().gap_2();
-                for &(path, key) in basic {
-                    let Some(value) = field(&table, path).and_then(toml::Value::as_bool) else {
-                        continue;
-                    };
-                    let active = signal(value);
-                    let doc = edit.clone();
-                    list = list.child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap_3()
-                            .p_3()
-                            .rounded(px(8.))
-                            .bg(rgba(c.toolbar_hover))
-                            .child(
-                                text(i18n::t!(key).into_owned())
-                                    .flex_1()
-                                    .text_color(rgba(c.toolbar_text)),
-                            )
-                            .child(
-                                view()
-                                    .w(px(42.))
-                                    .h(px(24.))
-                                    .rounded(px(12.))
-                                    .bg(move || {
-                                        rgba(if active.get() { c.accent } else { c.toolbar_bg })
-                                    })
-                                    .child(
-                                        view()
-                                            .absolute()
-                                            .left(move || px(if active.get() { 21. } else { 3. }))
-                                            .top(px(3.))
-                                            .w(px(18.))
-                                            .h(px(18.))
-                                            .rounded(px(9.))
-                                            .bg(rgba(c.toolbar_text)),
-                                    ),
-                            )
-                            .on_press(move |_: &()| {
-                                let enabled = !active.get();
-                                match doc.borrow_mut().set_flag(index, path, enabled) {
-                                    Ok(()) => {
-                                        active.set(enabled);
-                                        status.set(String::new());
-                                    }
-                                    Err(err) => status.set(err.to_string()),
-                                }
-                            }),
-                    );
-                }
-                return panel.child(scroll().flex_1().child(list));
-            }
-        }
-        let draft = edit.clone();
-        panel = panel
-            .child(
-                text(i18n::t!("native_shell.editing").into_owned())
-                    .text_sm()
-                    .text_color(rgba(c.toolbar_text)),
-            )
-            .child(
-                input()
-                    .multiline(true)
-                    .flex_1()
-                    .p_3()
-                    .rounded(px(8.))
-                    .bg(rgba(c.toolbar_hover))
-                    .text_color(rgba(c.toolbar_text))
-                    .default_value(edit.borrow().sections[index].clone())
-                    .on_change(move |value: &str| {
-                        draft.borrow_mut().sections[index] = value.to_owned()
-                    }),
-            );
-        if index == 0 {
-            let draft = edit.clone();
-            panel = panel
-                .child(
-                    text(i18n::t!("native_shell.theme").into_owned())
-                        .text_color(rgba(c.toolbar_text)),
-                )
-                .child(
-                    input()
-                        .multiline(true)
-                        .flex_1()
-                        .p_3()
-                        .rounded(px(8.))
-                        .bg(rgba(c.toolbar_hover))
-                        .text_color(rgba(c.toolbar_text))
-                        .default_value(edit.borrow().palette.clone())
-                        .on_change(move |value: &str| {
-                            draft.borrow_mut().palette = value.to_owned()
-                        }),
-                );
-        }
-        panel
-    });
-    base.child(nav).child(
-        view()
-            .flex_1()
-            .gap_3()
-            .child(page)
-            .child(text(move || status.get()).text_color(rgba(c.toolbar_text)))
-            .child(button(i18n::t!("common.save").into_owned(), move || {
-                status.set(match doc.borrow_mut().save() {
-                    Ok(()) => i18n::t!("native_shell.saved").into_owned(),
-                    Err(e) => e.to_string(),
-                });
-            })),
-    )
-}
-
 #[component]
 fn History() -> impl IntoElement {
     nsh_core::element::desktop::window()
         .id("main")
         .title(i18n::t!("pin.history.title").into_owned())
-        .default_size(nsh_core::Size::new(px(960.), px(680.)))
-        .content(history_body)
+        .default_size(nsh_core::Size::new(px(940.), px(640.)))
+        .content(history::body)
 }
-fn history_body() -> impl IntoElement {
-    let c = theme::c();
-    let reload = signal(0usize);
-    let error = signal(String::new());
-    let body = dynamic(move || {
-        let _revision = reload.get();
-        let mut list = view().gap_2();
-        let store = match PinHistoryStore::default_store() {
-            Ok(s) => Rc::new(s),
-            Err(e) => return list.child(text(e.to_string()).text_color(rgba(c.toolbar_text))),
-        };
-        let entries = store.entries();
-        if entries.is_empty() {
-            return list.child(
-                text(i18n::t!("pin.history.empty_body").into_owned())
-                    .text_color(rgba(c.toolbar_text)),
-            );
-        }
-        for item in entries {
-            let id = item.id.clone();
-            let store = store.clone();
-            list = list.child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap_3()
-                    .p_3()
-                    .rounded(px(8.))
-                    .bg(rgba(c.toolbar_hover))
-                    .child(
-                        text(format!(
-                            "{}   {} × {}   {}",
-                            item.formatted_timestamp(),
-                            item.width,
-                            item.height,
-                            item.label.unwrap_or_default()
-                        ))
-                        .flex_1()
-                        .text_color(rgba(c.toolbar_text)),
-                    )
-                    .child(button(i18n::t!("common.pin").into_owned(), move || {
-                        launcher::launch_detached_args(&["pin", "--restore-id", &id])
-                    }))
-                    .child(button(
-                        i18n::t!("native_shell.remove").into_owned(),
-                        move || match store.remove(&item.id) {
-                            Ok(_) => reload.update(|n| *n += 1),
-                            Err(e) => error.set(e.to_string()),
-                        },
-                    )),
-            );
-        }
-        list
-    });
-    view()
-        .flex_1()
-        .p_4()
-        .gap_3()
-        .bg(rgba(c.toolbar_bg))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap_3()
-                .child(
-                    text(i18n::t!("pin.history.title").into_owned())
-                        .flex_1()
-                        .text_xl()
-                        .text_color(rgba(c.toolbar_text)),
-                )
-                .child(button(
-                    i18n::t!("pin.history.pin_clipboard").into_owned(),
-                    || launcher::launch_detached_args(&["pin", "--clipboard"]),
-                ))
-                .child(button(
-                    i18n::t!("pin.history.refresh").into_owned(),
-                    move || reload.update(|n| *n += 1),
-                )),
-        )
-        .child(text(move || error.get()).text_color(rgba(c.toolbar_text)))
-        .child(scroll().flex_1().child(body))
-}
-
+mod history;
 pub fn setup_ocr() -> Result<bool> {
     ensure!(
         launch(
             host::Root::of::<Setup>(),
-            i18n::t!("ocr.setup.title").into_owned()
+            i18n::t!("ocr.setup.title").into_owned(),
+            (540, 280)
         ) == 0,
         "OCR window failed"
     );
@@ -680,10 +329,16 @@ mod tests {
         let theme = dir.path().join("theme.toml");
         let mut doc = Document::open(path.clone(), theme.clone())?;
         assert!(!path.exists());
-        for i in [1, 2, 3, 4, 6] {
-            for &(path, label) in quick_settings(i) {
+        for group in schema::GROUPS {
+            for &(path, label, _) in group.rows {
                 assert_ne!(i18n::t!(label).as_ref(), label);
-                doc.set_flag(i, path, false)?;
+                if path == "follow_system" {
+                    continue;
+                }
+                let i = page(path.split('.').next().unwrap());
+                let t: toml::Table = toml::from_str(&doc.sections[i])?;
+                let value = field(&t, path).unwrap_or_else(|| panic!("{path}"));
+                doc.set_value(i, path, value.clone())?;
             }
         }
         doc.sections[7].push_str("\n[unknown]\nvalue = 42\n");

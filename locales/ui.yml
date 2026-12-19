@@ -30,12 +30,18 @@ save:
       en: Check the destination folder and available disk space.
       zh-CN: 请检查目标文件夹和磁盘剩余空间。
 common:
+  cancel:
+    en: Cancel
+    zh-CN: 取消
   save:
     en: Save
     zh-CN: 保存
   pin:
     en: Pin
     zh-CN: 贴图
+  close:
+    en: Close
+    zh-CN: 关闭
 settings:
   search_terms:
     shortcut_group:
@@ -60,6 +66,12 @@ settings:
     advanced:
       en: Advanced
       zh-CN: 高级
+    custom_colors:
+      en: Customize colors
+      zh-CN: 自定义配色
+    search:
+      en: Search settings
+      zh-CN: 搜索设置
   title:
     en: Shotori Settings
     zh-CN: Shotori 设置
@@ -97,18 +109,37 @@ settings:
       system:
         en: System language
         zh-CN: 跟随系统语言
+      label:
+        en: Language
+        zh-CN: 语言
     smart_region:
       title:
         en: Smart region selection
         zh-CN: 智能选区
+      body:
+        en: Highlight detected regions on hover and select them with a click
+        zh-CN: 悬停高亮区域，点击选中
     renumber_on_delete:
       title:
         en: Renumber after deleting a badge
         zh-CN: 删除序号后递补编号
+      body:
+        en: Decrease higher badge values by one after deleting a badge
+        zh-CN: 删除序号时，将更大的编号减一
     annotation_auto_select:
       title:
         en: Auto-select after drawing
         zh-CN: 绘制后自动选中
+      body:
+        en: A placed mark selects itself, ready to move, resize or wheel-tune
+        zh-CN: 标注画完自动选中，可直接拖动、缩放或滚轮微调
+    text_wrap:
+      title:
+        en: Text wrapping
+        zh-CN: 文字换行模式
+      body:
+        en: Applies to text created in the next capture
+        zh-CN: 下一次截图中新建的文字使用此设置
   about:
     nav:
       en: About
@@ -116,15 +147,234 @@ settings:
     tagline:
       en: Screenshots, annotations, pins, scrolling capture, QR codes and local OCR
       zh-CN: 截图、标注、悬浮贴图、长截图、二维码扫描与本地文字识别
+    license:
+      en: Released under the MIT License
+      zh-CN: 以 MIT 许可证开源发布
+    tech_ocr:
+      en: 100% offline text & QR recognition via RapidOCR (PP-OCR) and rqrr
+      zh-CN: 基于 RapidOCR（PP-OCR）与 rqrr 的纯本地文字与二维码识别
+    tech_themes:
+      en: Built-in community palettes — Catppuccin · Dracula · Gruvbox · Nord · Rosé Pine · Tokyo Night · Solarized · GitHub
+      zh-CN: "内置社区配色：Catppuccin · Dracula · Gruvbox · Nord · Rosé Pine · Tokyo Night · Solarized · GitHub"
+    website:
+      en: Website
+      zh-CN: 官方网站
+    docs:
+      en: Documentation
+      zh-CN: 使用文档
+    repository:
+      en: Source repository
+      zh-CN: 源码仓库
+    issues:
+      en: Report an issue
+      zh-CN: 问题反馈
+    copy_info:
+      en: Copy system info
+      zh-CN: 复制环境信息
   advanced:
     diag:
       display:
         en: "%{protocol} display"
         zh-CN: "%{protocol} 显示套接字"
+      copy:
+        en: Copy report
+        zh-CN: 复制诊断摘要
+      copied:
+        en: Copied ✓
+        zh-CN: 已复制 ✓
+      desktop:
+        en: Desktop session
+        zh-CN: 当前桌面会话
+      snap_backend:
+        en: Window-snap IPC backend
+        zh-CN: 窗口吸附 IPC 后端
+      snap_unavailable:
+        en: Not detected (pixel smart-region remains active)
+        zh-CN: 未检测到（像素级智能选区仍正常生效）
+      unset:
+        en: Not set
+        zh-CN: 未设置
+    reload:
+      en: Reload from disk
+      zh-CN: 从磁盘重新加载
+    reloaded:
+      en: Reloaded ✓
+      zh-CN: 已重新加载 ✓
+    group:
+      storage:
+        en: Caches & local state
+        zh-CN: 缓存与本地状态
+      diagnostics:
+        en: Session & compositor diagnostics
+        zh-CN: 环境与合成器诊断
+    notify_cache:
+      title:
+        en: Notification & clipboard preview cache
+        zh-CN: 通知与剪贴板临时缓存
+    cache_empty:
+      en: Empty
+      zh-CN: 空
+    cache_stats:
+      en: "%{size} · %{count} files"
+      zh-CN: "%{size} · %{count} 个文件"
+    clear_cache:
+      en: Clear
+      zh-CN: 清理
+    last_dir:
+      title:
+        en: Remembered save-dialog folder
+        zh-CN: 保存弹窗记忆目录
+      none:
+        en: Not recorded yet
+        zh-CN: 尚未记录
+      clear:
+        en: Forget
+        zh-CN: 清除记录
+    ocr_cache:
+      title:
+        en: OCR model cache
+        zh-CN: OCR 模型缓存目录
+    factory_reset:
+      title:
+        en: Reset all settings & theme overrides
+        zh-CN: 重置全部设置与主题覆盖
+      desc:
+        en: Restores every preference page, custom shortcut, toolbar layout and theme override to factory defaults
+        zh-CN: 将所有设置项、自定义快捷键、工具栏布局与主题覆盖恢复为初始默认状态
+      arm:
+        en: Reset all…
+        zh-CN: 恢复出厂设置…
+      confirm:
+        en: Confirm reset
+        zh-CN: 确认重置
+      cancel:
+        en: Cancel
+        zh-CN: 取消
   keys_page:
     canvas_override:
       en: "Press %{keys} again to override the canvas shortcut"
       zh-CN: "再次按下 %{keys} 以覆盖画布快捷键"
+    copy:
+      en: Copy to clipboard
+      zh-CN: 复制到剪贴板
+    save:
+      en: Save to file
+      zh-CN: 保存为文件
+    pin:
+      en: Pin to screen
+      zh-CN: 贴图
+    ocr:
+      en: OCR text
+      zh-CN: OCR 识别文字
+    qr:
+      en: Scan QR code
+      zh-CN: 扫描二维码
+    scroll:
+      en: Long screenshot
+      zh-CN: 长截图
+    select_screen:
+      en: Select entire screen
+      zh-CN: 选定整屏
+    expand_left:
+      en: Grow selection leftward (left edge)
+      zh-CN: 向左扩大选区（左边界）
+    shrink_left:
+      en: Shrink selection from the left (left edge)
+      zh-CN: 从左侧收缩选区（左边界）
+    expand_right:
+      en: Grow selection rightward (right edge)
+      zh-CN: 向右扩大选区（右边界）
+    shrink_right:
+      en: Shrink selection from the right (right edge)
+      zh-CN: 从右侧收缩选区（右边界）
+    expand_top:
+      en: Grow selection upward (top edge)
+      zh-CN: 向上扩大选区（上边界）
+    shrink_top:
+      en: Shrink selection from the top (top edge)
+      zh-CN: 从上方收缩选区（上边界）
+    expand_bottom:
+      en: Grow selection downward (bottom edge)
+      zh-CN: 向下扩大选区（下边界）
+    shrink_bottom:
+      en: Shrink selection from the bottom (bottom edge)
+      zh-CN: 从下方收缩选区（下边界）
+    settings:
+      en: Open settings
+      zh-CN: 打开设置
+    tool_select:
+      en: Select / move tool
+      zh-CN: 选择与移动工具
+    tool_rectangle:
+      en: Rectangle tool
+      zh-CN: 矩形工具
+    tool_ellipse:
+      en: Ellipse tool
+      zh-CN: 椭圆工具
+    tool_line:
+      en: Line tool
+      zh-CN: 直线工具
+    tool_polyline:
+      en: Polyline tool
+      zh-CN: 折线工具
+    tool_arrow:
+      en: Arrow tool
+      zh-CN: 箭头工具
+    tool_number:
+      en: Sequence badge tool
+      zh-CN: 序号标注工具
+    tool_pencil:
+      en: Pencil tool
+      zh-CN: 铅笔工具
+    tool_highlighter:
+      en: Highlighter tool
+      zh-CN: 荧光笔工具
+    tool_mosaic:
+      en: Mosaic / blur tool
+      zh-CN: 马赛克 / 模糊工具
+    tool_magnifier:
+      en: Magnifier tool
+      zh-CN: 放大镜工具
+    tool_spotlight:
+      en: Spotlight tool
+      zh-CN: 聚光灯工具
+    tool_eraser:
+      en: Eraser tool
+      zh-CN: 橡皮擦工具
+    tool_text:
+      en: Text tool
+      zh-CN: 文字工具
+    undo:
+      en: Undo annotation
+      zh-CN: 撤销标注
+    redo:
+      en: Redo annotation
+      zh-CN: 重做标注
+    delete:
+      en: Delete selected annotation
+      zh-CN: 删除选中标注
+    clear:
+      en: Clear all annotations
+      zh-CN: 清空全部标注
+    group:
+      custom:
+        en: Custom actions
+        zh-CN: 自定义动作
+    title:
+      en: Shortcuts
+      zh-CN: 快捷键
+    record:
+      en: Press shortcut
+      zh-CN: 按下新的快捷键
+    reserved:
+      en: Esc and Enter are reserved
+      zh-CN: Esc 与 Enter 为保留键
+    conflict:
+      en: Already used by “%{action}”
+      zh-CN: 已被「%{action}」占用
+    reset_single:
+      en: Reset to default shortcut
+      zh-CN: 恢复默认快捷键
   ocr_page:
     custom:
       "off":
@@ -143,10 +393,35 @@ settings:
       title:
         en: "Skip orientation detection"
         zh-CN: 跳过方向检测
+      body:
+        en: Faster for upright text; turn off for rotated text
+        zh-CN: 识别更快，旋转文字请关闭
     join_lines:
       title:
         en: Join recognized lines with spaces
         zh-CN: 将多行识别结果合并为单段
+      body:
+        en: Replace line breaks with spaces before copying recognized text
+        zh-CN: 复制识别结果前将换行符替换为空格，适合粘贴段落文本
+    group:
+      models:
+        en: Recognition model
+        zh-CN: 识别模型选择
+      behavior:
+        en: Recognition & formatting
+        zh-CN: 识别与排版行为
+    title:
+      en: OCR
+      zh-CN: 文字识别
+    download_btn:
+      en: Download
+      zh-CN: 下载
+    cancel_download:
+      en: Cancel
+      zh-CN: 取消
+    ready:
+      en: Ready
+      zh-CN: 已就绪
   appearance:
     colors:
       dim_color:
@@ -188,6 +463,39 @@ settings:
       swatch_border:
         en: Swatch border
         zh-CN: 色块边框
+    group:
+      interface:
+        en: Language & motion
+        zh-CN: 语言与界面动效
+    reduce_motion:
+      title:
+        en: Reduce motion
+        zh-CN: 减少动态效果
+      body:
+        en: Skip non-essential chrome animations such as loupe fade and OSD orbit
+        zh-CN: 跳过放大镜淡入、识别动画等非必要的界面过渡效果
+    follow_system:
+      title:
+        en: Follow system appearance
+        zh-CN: 跟随系统外观
+      body:
+        en: Use the light palette on light desktops and the dark palette on dark ones. Overlays, toolbar and pins re-skin when the desktop switches
+        zh-CN: 在浅色桌面使用浅色配色，深色桌面使用深色配色；桌面切换时截图界面、工具栏和贴图会同步换肤
+    base_palette:
+      en: Base palette
+      zh-CN: 基础配色
+    light_appearance:
+      en: Light appearance
+      zh-CN: 浅色外观
+    dark_appearance:
+      en: Dark appearance
+      zh-CN: 深色外观
+    shotori_light:
+      en: Shotori Light
+      zh-CN: Shotori Light
+    shotori_dark:
+      en: Shotori Dark
+      zh-CN: Shotori Dark
   capture:
     size_label:
       logical:
@@ -216,30 +524,87 @@ settings:
       title:
         en: Window snapping
         zh-CN: 窗口自动吸附
+      body:
+        en: Detect open windows on niri, sway and Hyprland for one-click region selection
+        zh-CN: 在 niri、sway 与 Hyprland 下检测窗口轮廓，支持悬停高亮与单击选中
     disable_transparency:
       title:
         en: Disable transparency & blur
         zh-CN: 截图时关闭窗口透明与模糊
+      body:
+        en: Temporarily turn off translucent or blurred window backgrounds while capturing the screen, then restore them immediately. Built-in auto mode supports Hyprland, niri and KDE KWin; when Long screenshot is set to Custom commands, those commands are reused here.
+        zh-CN: 抓取屏幕画面时临时关闭窗口透明与背景模糊，截取完成后立即恢复。内置自动模式支持 Hyprland、niri 与 KDE KWin；若下方「长截图」选择了「自定义命令」，将复用其中的开始与恢复命令。
     crosshair:
       title:
         en: Alignment crosshairs
         zh-CN: 全屏十字参考线
+      body:
+        en: Draw full-screen guide lines through the pointer before a selection is finalized
+        zh-CN: 框选完成前显示穿过指针的全屏对齐参考线
     keep_open_after_copy:
       title:
         en: Stay open after copying
         zh-CN: 复制后保留截图界面
+      body:
+        en: Keep the overlay open after Copy so you can also save, pin or run OCR
+        zh-CN: 复制到剪贴板后不退出截图，方便继续保存、贴图或识别文字
     keep_open_after_save:
       title:
         en: Stay open after direct save
         zh-CN: 直接保存后保留截图界面
+      body:
+        en: Applies when saving directly to the default folder without a file dialog
+        zh-CN: 开启「直接保存到默认目录」时，保存后不关闭截图界面
     double_click_copy:
       title:
         en: Double-click inside selection to copy
         zh-CN: 双击选区内部立即复制
+      body:
+        en: Double-clicking empty space inside the selected area copies the screenshot and finishes
+        zh-CN: 未选中画笔工具时，双击选区空白区域立即复制截图并完成
     right_click_cancel:
       title:
         en: Right-click to cancel or exit
         zh-CN: 右键逐级取消或退出截图
+      body:
+        en: Acts like Escape — exits active annotation tools first, then closes the overlay
+        zh-CN: 与 Esc 相同：优先退出当前标注工具或拖拽，空闲时关闭截图界面
+    group:
+      hud:
+        en: Selection & HUD
+        zh-CN: 选区与辅助显示
+      behavior:
+        en: After action
+        zh-CN: 操作后行为
+      scroll:
+        en: Long screenshot
+        zh-CN: 长截图
+    size_label_row:
+      title:
+        en: Size badge readout
+        zh-CN: 选区尺寸标签
+    loupe:
+      title:
+        en: Magnifier loupe
+        zh-CN: 角落放大镜
+      body:
+        en: Show a pixel-grid loupe while dragging corners or handles
+        zh-CN: 拖动选区四角或控制点时显示像素级放大镜
+    loupe_on_select:
+      title:
+        en: Show loupe while selecting
+        zh-CN: 框选时显示放大镜
+      body:
+        en: Also display the magnifier loupe while aiming and dragging a selection, not only when resizing corners or handles
+        zh-CN: 在瞄准和初始框选区域时也显示角落放大镜，而不仅限于完成后拖动选区四角或控制点
+    loupe_zoom:
+      title:
+        en: Loupe zoom
+        zh-CN: 放大镜倍率
+    loupe_size_row:
+      title:
+        en: Loupe size
+        zh-CN: 放大镜尺寸
   scroll:
     axis:
       vertical:
@@ -258,6 +623,24 @@ settings:
       disabled:
         en: "Off"
         zh-CN: 关闭
+    default_axis:
+      title:
+        en: Default scroll direction
+        zh-CN: 默认滚动方向
+    max_length:
+      title:
+        en: Maximum stitched length
+        zh-CN: 最大拼接长度
+      body:
+        en: Logical pixel cap before long capture stops automatically
+        zh-CN: 达到该逻辑像素长度上限时自动停止长截图
+    transparency:
+      title:
+        en: Disable transparency & blur
+        zh-CN: 长截图时关闭透明与模糊
+      body:
+        en: Temporarily turn off translucent or blurred window backgrounds during scroll capture so stationary wallpaper pixels do not interfere with stitching. Built-in auto mode supports Hyprland, niri and KDE KWin.
+        zh-CN: 长截图期间临时关闭窗口透明与背景模糊，避免静止壁纸像素干扰拼接。自动模式内置支持 Hyprland、niri 与 KDE KWin。
   annotation:
     number_format:
       decimal:
@@ -273,10 +656,122 @@ settings:
       title:
         en: Smooth freehand pencil strokes
         zh-CN: 平滑铅笔笔迹
+      body:
+        en: Soften hand jitter on freehand strokes by default
+        zh-CN: 默认对自由手绘线条进行平滑去抖处理
     number_fill:
       title:
         en: Fill sequence badges
         zh-CN: 填充序号徽章
+      body:
+        en: Start sequence badges as solid circles instead of hollow rings
+        zh-CN: 默认使用实心圆标而非空心圆环
+    group:
+      behavior:
+        en: Editing behavior
+        zh-CN: 编辑行为
+      colors:
+        en: Palette & default colors
+        zh-CN: 调色板与默认颜色
+      shapes:
+        en: Shapes, lines & arrows
+        zh-CN: 几何形状、线条与箭头
+      highlighter:
+        en: Highlighter
+        zh-CN: 荧光笔
+      text_badge:
+        en: Text & sequence badges
+        zh-CN: 文字与序号圆标
+      effects:
+        en: Privacy, spotlight & magnifier
+        zh-CN: 隐私遮挡、聚光灯与放大镜
+    default_color:
+      title:
+        en: Default drawing color
+        zh-CN: 默认标注颜色
+    highlighter_color:
+      title:
+        en: Default highlighter color
+        zh-CN: 默认荧光笔颜色
+    stroke_width:
+      title:
+        en: Stroke width
+        zh-CN: 线条与形状粗细
+    arrow_style:
+      title:
+        en: Arrow style
+        zh-CN: 默认箭头样式
+    highlighter_width:
+      title:
+        en: Highlighter brush width
+        zh-CN: 荧光笔宽度
+    highlighter_blend:
+      title:
+        en: Highlighter blend mode
+        zh-CN: 荧光笔混合模式
+    text_size:
+      title:
+        en: Text size
+        zh-CN: 默认文字字号
+    number_size:
+      title:
+        en: Sequence badge size
+        zh-CN: 序号圆标大小
+    number_format_row:
+      title:
+        en: Sequence badge format
+        zh-CN: 序号编码格式
+    mosaic_strength:
+      title:
+        en: Mosaic & blur strength
+        zh-CN: 马赛克与模糊强度
+    eraser_size:
+      title:
+        en: Eraser diameter
+        zh-CN: 橡皮擦直径
+    spotlight_opacity:
+      title:
+        en: Spotlight backdrop opacity
+        zh-CN: 聚光灯背景暗度
+    spotlight_ellipse:
+      title:
+        en: Elliptical spotlight cutout
+        zh-CN: 聚光灯默认使用椭圆高亮区
+    magnifier_zoom:
+      title:
+        en: Magnifier lens zoom
+        zh-CN: 放大镜标注倍率
+    magnifier_ellipse:
+      title:
+        en: Circular magnifier lens
+        zh-CN: 放大镜默认使用圆形镜片
+    magnifier_shadow:
+      title:
+        en: Magnifier lens drop shadow
+        zh-CN: 放大镜默认显示投影
+    geometry_radius:
+      title:
+        en: Rectangle corner radius
+        zh-CN: 矩形默认圆角
+    geometry_fill:
+      title:
+        en: Fill rectangles & ellipses by default
+        zh-CN: 默认实心填充矩形与椭圆
+    text_bold:
+      title:
+        en: Bold text by default
+        zh-CN: 文字默认使用粗体
+    text_outline:
+      title:
+        en: High-contrast white text outline
+        zh-CN: 文字默认添加白色描边
+      body:
+        en: Keeps colored text legible across both dark and light screenshot backgrounds
+        zh-CN: 在深色或浅色截图背景上都能保持彩色标注文字清晰易读
+    palette:
+      title:
+        en: Swatch palette
+        zh-CN: 标注调色板
   export:
     format:
       png:
@@ -302,26 +797,76 @@ settings:
       pick_title:
         en: Choose default screenshot folder
         zh-CN: 选择默认截图保存目录
+      title:
+        en: Default save folder
+        zh-CN: 默认保存目录
+      browse:
+        en: Choose folder…
+        zh-CN: 选择文件夹…
     auto_save:
       title:
         en: Save directly to default folder
         zh-CN: 点击保存时直接存入默认目录
+      body:
+        en: Skip the file dialog when clicking Save or pressing the save shortcut
+        zh-CN: 点击保存按钮或按保存快捷键时跳过文件选择弹窗，直接写入默认目录
     remember_last_dir:
       title:
         en: Remember last dialog folder
         zh-CN: 记住上次弹窗选择的目录
+      body:
+        en: When the save dialog opens, start in the folder chosen last time instead of the default folder
+        zh-CN: 使用文件保存弹窗时，默认打开上一次保存所选的目录
     copy_on_save:
       title:
         en: Also copy to clipboard when saving
         zh-CN: 保存文件时同时复制到剪贴板
+      body:
+        en: Put the saved screenshot on the clipboard automatically
+        zh-CN: 每次将截图保存为文件时，自动复制一份到剪贴板
     save_on_copy:
       title:
         en: Auto-save backup when copying
         zh-CN: 复制截图时自动保存备份文件
+      body:
+        en: Silently save a copy to the default folder whenever copying to the clipboard
+        zh-CN: 每次复制到剪贴板时，同时在后台静默保存一份到默认目录
     clipboard_file_uri:
       title:
         en: Include file URI when copying images
         zh-CN: 复制图片时附加文件 URI（兼容旧版应用）
+      body:
+        en: Save copied images to a private temp file and offer text/uri-list so older apps can paste large screenshots
+        zh-CN: 将复制的截图写入私有临时文件并提供 text/uri-list，方便旧版应用粘贴大图
+    group:
+      location:
+        en: Destination & workflow
+        zh-CN: 保存位置与流程
+      naming:
+        en: Filename
+        zh-CN: 文件命名
+      encoding:
+        en: Format & quality
+        zh-CN: 图片格式与压缩
+    filename_template:
+      title:
+        en: Filename template
+        zh-CN: 文件名模板
+    format_row:
+      title:
+        en: Image format
+        zh-CN: 默认图片格式
+      body:
+        en: Clipboard and stdout exports always use lossless PNG
+        zh-CN: 剪贴板与标准输出始终使用无损 PNG
+    png_compression_row:
+      title:
+        en: PNG compression
+        zh-CN: PNG 压缩级别
+    jpeg_quality:
+      title:
+        en: JPEG quality
+        zh-CN: JPEG 质量
   custom_actions:
     input:
       file:
@@ -374,10 +919,42 @@ settings:
       title:
         en: Enable desktop notifications
         zh-CN: 启用桌面通知
+      body:
+        en: Show toast banners for completed actions and errors
+        zh-CN: 在操作完成或发生错误时显示系统通知横幅
     show_thumbnail:
       title:
         en: Include image preview
         zh-CN: 在通知中显示缩略图
+    group:
+      en: Notifications
+      zh-CN: 桌面通知
+    events:
+      copy:
+        en: Copy image
+        zh-CN: 复制图片
+      save:
+        en: Save file
+        zh-CN: 保存文件
+      ocr:
+        en: Copy OCR
+        zh-CN: OCR 识字
+      qr:
+        en: Scan QR
+        zh-CN: 二维码扫码
+    timeout_secs:
+      title:
+        en: Notification timeout
+        zh-CN: 通知停留时间
+    test_btn:
+      en: Send test toast
+      zh-CN: 发送测试通知
+    test_title:
+      en: Shotori notification test
+      zh-CN: Shotori 桌面通知测试
+    test_body:
+      en: "Desktop notifications are active (%{secs} s timeout)."
+      zh-CN: "桌面气泡通知工作正常（停留时间 %{secs} 秒）。"
   pin:
     double_click:
       none:
@@ -424,8 +1001,80 @@ settings:
       disabled:
         en: Disabled
         zh-CN: 关闭滚轮调透明度
+    group:
+      en: Floating pins
+      zh-CN: 悬浮贴图
+    opacity:
+      title:
+        en: Initial opacity
+        zh-CN: 贴图初始不透明度
+    double_click_row:
+      title:
+        en: Double-click action
+        zh-CN: 双击贴图动作
+    zoom_modifier_row:
+      title:
+        en: Wheel zoom shortcut
+        zh-CN: 滚轮缩放触发方式
+    opacity_modifier_row:
+      title:
+        en: Wheel opacity shortcut
+        zh-CN: 滚轮透明度触发方式
+    zoom_step:
+      title:
+        en: Zoom step per wheel notch
+        zh-CN: 每次滚轮缩放步进
+    max_history:
+      title:
+        en: Saved pin history limit
+        zh-CN: 历史贴图保留上限
+    snap_to_edge:
+      title:
+        en: Snap to screen edges
+        zh-CN: 贴近屏幕边缘自动吸附
+      body:
+        en: Magnetically align pins within 10 px of an output edge while dragging
+        zh-CN: 拖动贴图靠近屏幕边缘 10 px 内时自动对齐吸附
+    snap_to_pins:
+      title:
+        en: Snap to other pins
+        zh-CN: 贴图间磁吸对齐
+      body:
+        en: Align dragged pins flush against or level with neighboring pins (hold Alt to bypass)
+        zh-CN: 拖动贴图靠近其他贴图时自动对齐拼接（按住 Alt 临时跳过吸附）
+    show_border:
+      title:
+        en: Show border frame
+        zh-CN: 显示贴图边框
+    shadow:
+      title:
+        en: Drop shadow
+        zh-CN: 显示贴图阴影
+    open_history_btn:
+      en: Pin history…
+      zh-CN: 历史贴图…
+  toolbar_page:
+    group:
+      current:
+        en: Current toolbar
+        zh-CN: 当前工具栏
+      palette:
+        en: Add buttons
+        zh-CN: 添加按钮
+    hint:
+      en: "Drag to reorder\nclick to hide\nshortcuts stay available"
+      zh-CN: "拖动排序\n点击隐藏\n快捷键不受影响"
+    reset:
+      en: Reset toolbar
+      zh-CN: 重置工具栏
+    separator:
+      en: Separator
+      zh-CN: 分隔线
 pin:
   history:
+    confirm_clear:
+      en: Delete all saved pins
+      zh-CN: 确认删除全部贴图记录
     title:
       en: Pin History
       zh-CN: 历史贴图
@@ -438,6 +1087,49 @@ pin:
     empty_body:
       en: Pinned screenshots and clipboard notes are cached here automatically so you can restore them anytime.
       zh-CN: 每次生成的悬浮贴图与剪贴板贴图都会自动缓存在此，方便随时找回重贴。
+    subtitle:
+      en: "%{count} saved pin(s)"
+      zh-CN: "共缓存 %{count} 张历史贴图"
+    open_folder:
+      en: Open folder
+      zh-CN: 打开目录
+    clear_all:
+      en: Clear all
+      zh-CN: 清空全部
+    empty_title:
+      en: No pin history yet
+      zh-CN: 暂无历史贴图
+  menu:
+    finish_annotation:
+      en: Apply annotations
+      zh-CN: 应用标注
+    reset_zoom:
+      en: Reset zoom
+      zh-CN: 重置缩放
+    rotate_cw:
+      en: Rotate 90° clockwise
+      zh-CN: 顺时针旋转 90°
+    rotate_ccw:
+      en: Rotate 90° counter-clockwise
+      zh-CN: 逆时针旋转 90°
+    flip_h:
+      en: Flip horizontally
+      zh-CN: 水平翻转
+    flip_v:
+      en: Flip vertically
+      zh-CN: 垂直翻转
+    grayscale:
+      en: Grayscale
+      zh-CN: 灰度模式
+    invert:
+      en: Invert colors
+      zh-CN: 反色模式
+    history:
+      en: Pin history…
+      zh-CN: 历史贴图…
+    annotate:
+      en: Annotate pin
+      zh-CN: 二次标注
 scroll:
   notify:
     running:
@@ -486,6 +1178,50 @@ scroll:
     start_error:
       en: "Could not start long screenshot capture: %{error}"
       zh-CN: "无法启动长截图捕获：%{error}"
+  status:
+    following:
+      en: Capturing
+      zh-CN: 捕获中
+    waiting:
+      en: Waiting for scroll
+      zh-CN: 等待滚动
+    layout_shift:
+      en: "Layout moved sideways · capture retained"
+      zh-CN: "页面横向变化 · 已保留截图"
+    no_overlap:
+      en: "Scroll slower · lost overlap"
+      zh-CN: "滚慢一点 · 重叠丢失"
+    unstable:
+      en: Can’t line up
+      zh-CN: 画面对不上
+    stalled:
+      en: "Can’t advance · scroll back slightly"
+      zh-CN: "无法推进 · 往回轻滚一点恢复"
+    max_length:
+      en: "Length limit reached · Enter to finish"
+      zh-CN: "已达长度上限 · 按 Enter 完成"
+    paused:
+      en: Paused
+      zh-CN: 已暂停
+  action:
+    follow:
+      en: Back to live
+      zh-CN: 回到实时
+    axis_horizontal:
+      en: Switch to horizontal
+      zh-CN: 切换为横向
+    axis_vertical:
+      en: Switch to vertical
+      zh-CN: 切换为纵向
+    pause:
+      en: Pause
+      zh-CN: 暂停
+    resume:
+      en: Resume
+      zh-CN: 继续
+    cancel:
+      en: Cancel
+      zh-CN: 取消
 toolbar:
   highlighter_multiply:
     en: Multiply
@@ -517,6 +1253,313 @@ toolbar:
   filter_blur:
     en: Blur
     zh-CN: 模糊
+  more:
+    en: More
+    zh-CN: 更多
+  text_size:
+    en: Text size
+    zh-CN: 字号
+  text_bold:
+    en: Bold
+    zh-CN: 粗体
+  text_italic:
+    en: Italic
+    zh-CN: 斜体
+  text_outline:
+    en: Text outline
+    zh-CN: 文字描边
+  text_background:
+    en: Text background
+    zh-CN: 文字背景
+  text_padding:
+    en: Padding
+    zh-CN: 内边距
+  text_font:
+    en: Font
+    zh-CN: 字体
+  text_font_default:
+    en: System font
+    zh-CN: 系统字体
+  wrap_word:
+    en: Wrap words
+    zh-CN: 按词换行
+  wrap_character:
+    en: Wrap characters
+    zh-CN: 按字符换行
+  wrap_none:
+    en: No wrapping
+    zh-CN: 不自动换行
+  line_start:
+    en: Start arrow
+    zh-CN: 起点箭头
+  line_end:
+    en: End arrow
+    zh-CN: 终点箭头
+  endpoint_none:
+    en: No arrow
+    zh-CN: 无箭头
+  endpoint_open:
+    en: Open arrow
+    zh-CN: 开放箭头
+  endpoint_triangle:
+    en: Filled arrowhead
+    zh-CN: 实心箭头头部
+  endpoint_bar:
+    en: Bar
+    zh-CN: 端点横杠
+  endpoint_dot:
+    en: Circle
+    zh-CN: 实心圆点
+  line_caps:
+    en: Line caps
+    zh-CN: 端点样式
+  line_joins:
+    en: Line joins
+    zh-CN: 连接样式
+  highlighter_area:
+    en: Highlighter area
+    zh-CN: 荧光笔绘制方式
+  highlighter_blend:
+    en: Highlighter blend
+    zh-CN: 荧光笔混合方式
+  spotlight:
+    en: Spotlight
+    zh-CN: 聚光灯
+  region_shape:
+    en: Region shape
+    zh-CN: 区域形状
+  spotlight_opacity:
+    en: Background opacity
+    zh-CN: 背景不透明度
+  spotlight_outline:
+    en: Spotlight outline
+    zh-CN: 聚光灯描边
+  spotlight_outline_width:
+    en: Outline width
+    zh-CN: 描边宽度
+  magnifier:
+    en: Magnifier
+    zh-CN: 放大镜
+  lens_rectangle:
+    en: Rectangle
+    zh-CN: 矩形
+  lens_ellipse:
+    en: Ellipse
+    zh-CN: 椭圆
+  lens_smooth:
+    en: Antialiasing
+    zh-CN: 抗锯齿
+  lens_shadow:
+    en: Magnifier shadow
+    zh-CN: 放大镜阴影
+  lens_annotations:
+    en: Include annotations
+    zh-CN: 显示标注
+  line_style:
+    en: Line style
+    zh-CN: 线条类型
+  line_solid:
+    en: Solid
+    zh-CN: 实线
+  line_dashed:
+    en: Dashed
+    zh-CN: 虚线
+  line_dotted:
+    en: Dotted
+    zh-CN: 点线
+  line_dash_dot:
+    en: Dash-dot
+    zh-CN: 点划线
+  line_dash_dot_dot:
+    en: Dash-dot-dot
+    zh-CN: 双点划线
+  pencil_smooth:
+    en: Smooth pencil strokes
+    zh-CN: 平滑笔迹
+  pencil_angle:
+    en: Pencil angle while holding Shift
+    zh-CN: Shift 直线角度
+  angle_free:
+    en: Free angle
+    zh-CN: 自由角度
+  angle_45:
+    en: Snap to 45°
+    zh-CN: 对齐 45°
+  angle_30:
+    en: Snap to 30°
+    zh-CN: 对齐 30°
+  angle_15:
+    en: Snap to 15°
+    zh-CN: 对齐 15°
+  angle_10:
+    en: Snap to 10°
+    zh-CN: 对齐 10°
+  angle_5:
+    en: Snap to 5°
+    zh-CN: 对齐 5°
+  geometry_fill:
+    en: Fill shape
+    zh-CN: 填充形状
+  geometry_outline:
+    en: Outline only
+    zh-CN: 仅描边
+  geometry_translucent:
+    en: Translucent fill
+    zh-CN: 半透明填充
+  geometry_solid:
+    en: Solid fill
+    zh-CN: 实心填充
+  line_width:
+    en: Stroke width
+    zh-CN: 线条粗细
+  corner_radius:
+    en: Corner radius
+    zh-CN: 圆角半径
+  number_fill:
+    en: Fill badge
+    zh-CN: 填充徽章
+  number_format:
+    en: Sequence format
+    zh-CN: 序列号类型
+  number_decimal:
+    en: Numbers
+    zh-CN: 数字
+  number_alphabetic:
+    en: Letters
+    zh-CN: 字母
+  number_roman:
+    en: Roman numerals
+    zh-CN: 罗马数字
+  number_decrease:
+    en: Decrease sequence value
+    zh-CN: 减少序号
+  number_increase:
+    en: Increase sequence value
+    zh-CN: 增加序号
+  arrow_style:
+    en: Arrow type
+    zh-CN: 箭头类型
+  connector_center:
+    en: Center line
+    zh-CN: 中心连线
+  connector_center_dot:
+    en: Center line with dot
+    zh-CN: 中心实心点连线
+  connector_border:
+    en: Border connection
+    zh-CN: 边框连线
+  connector_none:
+    en: No connection
+    zh-CN: 无连接线
+  lens_connector:
+    en: Connector
+    zh-CN: 连接线
+  select:
+    en: Select
+    zh-CN: 选择
+  rectangle:
+    en: Rectangle
+    zh-CN: 矩形
+  ellipse:
+    en: Ellipse
+    zh-CN: 椭圆
+  line:
+    en: Line
+    zh-CN: 直线
+  polyline:
+    en: Polyline
+    zh-CN: 折线
+  arrow:
+    en: Arrow
+    zh-CN: 箭头
+  number:
+    en: Sequence number
+    zh-CN: 序号标注
+  pencil:
+    en: Pencil
+    zh-CN: 铅笔
+  highlighter:
+    en: Highlighter
+    zh-CN: 荧光笔
+  mosaic:
+    en: Mosaic / Blur
+    zh-CN: 马赛克 / 模糊
+  filter_mosaic:
+    en: Mosaic
+    zh-CN: 马赛克
+  filter_rectangle:
+    en: Rectangle
+    zh-CN: 矩形
+  filter_ellipse:
+    en: Ellipse
+    zh-CN: 椭圆
+  filter_brush:
+    en: Brush
+    zh-CN: 画笔
+  filter_strength:
+    en: Strength
+    zh-CN: 强度
+  filter_diameter:
+    en: Brush size
+    zh-CN: 画笔大小
+  eraser:
+    en: Eraser
+    zh-CN: 橡皮擦
+  swatch:
+    red:
+      en: Red
+      zh-CN: 红色
+    orange:
+      en: Orange
+      zh-CN: 橙色
+    yellow:
+      en: Yellow
+      zh-CN: 黄色
+    green:
+      en: Green
+      zh-CN: 绿色
+    blue:
+      en: Blue
+      zh-CN: 蓝色
+    black:
+      en: Black
+      zh-CN: 黑色
+    white:
+      en: White
+      zh-CN: 白色
+  color_label:
+    en: "Color: %{name}"
+    zh-CN: "颜色：%{name}"
+  text:
+    en: Text
+    zh-CN: 文字
+  clear:
+    en: Clear annotations
+    zh-CN: 清除标注
+  ocr:
+    en: Recognize text
+    zh-CN: 识别文字
+  qr:
+    en: Scan QR code
+    zh-CN: 扫描二维码
+  pin:
+    en: Pin to screen
+    zh-CN: 贴图
+  scroll:
+    en: Long screenshot (scroll)
+    zh-CN: 长截图（滚动）
+  save:
+    en: Save
+    zh-CN: 保存
+  copy:
+    en: Copy
+    zh-CN: 复制
+  settings:
+    en: Settings
+    zh-CN: 设置
+  cancel:
+    en: Close screenshot
+    zh-CN: 关闭截图
 ocr:
   model:
     ppocrv6-tiny:
@@ -737,30 +1780,9 @@ notify:
         en: "%{name} failed"
         zh-CN: "%{name} 执行失败"
 native_shell:
-  keys:
-    en: Keyboard shortcuts
-    zh-CN: 快捷键
-  ocr:
-    en: Text recognition
-    zh-CN: 文字识别
-  saved:
-    en: Saved. Changes apply to new captures.
-    zh-CN: 已保存，下次截图时生效。
-  editing:
-    en: Edit values in TOML. Save applies all sections.
-    zh-CN: 使用 TOML 编辑配置，保存时将应用所有分区的更改。
   changed:
     en: Settings changed on disk. Reopen this window before saving.
     zh-CN: 配置文件已被其他程序更改，请重新打开设置窗口。
-  theme:
-    en: Theme
-    zh-CN: 主题
   remove:
     en: Remove
     zh-CN: 移除
-  controls:
-    en: Show common settings
-    zh-CN: 显示常用选项
-  source:
-    en: Edit all options in TOML
-    zh-CN: 使用 TOML 编辑全部选项

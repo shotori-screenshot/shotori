@@ -7,7 +7,10 @@ The default `shotori` executable via `shotori-nsh` embeds Rust NSH views in nati
 See [Native Shell capture](../rfc/src/startup.md#native-shell-capture).
 Linux workspace builds require GTK 4.14+ and gtk4-layer-shell 1.x development
 files. Keep the native input adapters in `crates/shotori-nsh/src/{linux,windows,macos}.rs`
-and the shared view in `canvas.rs`.
+and the shared view in `canvas.rs`. Use NSH Base controls and style their
+parts from the active palette. Keep model geometry for the HUD and grip.
+Route control gestures through `Session::route_control` and native text
+input through `editing.rs`. Forward presses, motion and releases together.
 
 ## Native surfaces and input
 

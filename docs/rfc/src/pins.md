@@ -5,7 +5,24 @@ history. Drag to move, scroll to resize and hold Ctrl while scrolling to
 change opacity. Ctrl+C copies, Ctrl+S saves and Escape closes the pin.
 The Linux board polls for additions, restore, visibility and close requests.
 Windows opens a topmost popup per process. History lists saved entries and
-supports restore and removal. AppKit uses a floating window. The NSH pin host does not yet expose transforms, ghost mode or editing.
+uses 272-point cards, with a sequential worker decoding previews at up to
+320 pixels per side. Copy, save and restore read the original item. The
+clear action requires confirmation. AppKit uses a floating window.
+The NSH context menu dispatches commands to the owning native window.
+While the menu is open the host leaves clicks with NSH. Quarter turns
+swap the window dimensions. Flips and rotations reuse the model's
+pixel transforms. Grayscale and inversion keep the unfiltered pixels
+until both effects are disabled. Copy and save use the displayed image.
+
+Annotation mode mounts `ScreenshotSession::for_pin` on the same surface.
+The capture session supplies pointer handling, text input, undo, the
+annotation toolbar and the marked raster. The toolbar uses
+`Settings::pin_tool_row` plus apply and cancel. The host suspends window
+drag and zoom during an edit. Enter applies the rendered marks to the
+current pin, flattening any color effects. Escape discards the edit.
+The saved history entry retains its original pixels. Click-through
+mode is still missing. Test transform reversibility and apply/cancel
+with `cargo test -p shotori-nsh pins::tests`.
 
 Pinning preserves the [crop](export.md) and its logical bounds. An image
 loaded from a file needs output geometry but does not need another screen

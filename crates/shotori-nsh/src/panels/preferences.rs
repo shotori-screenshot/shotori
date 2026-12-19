@@ -1,0 +1,884 @@
+mod advanced;
+mod controls;
+mod tools;
+use super::palette::*;
+use super::schema::GROUPS;
+use super::*;
+use nsh_base::{SelectEntry, SelectItem, SliderValue};
+use nsh_core::element::ImageSrc;
+use ui::labels::Label;
+type Doc = Rc<RefCell<Document>>;
+fn tr(k: &str) -> String {
+    i18n::t!(k).into_owned()
+}
+pub(super) fn icon(name: &str, size: f32) -> impl IntoElement {
+    image(ImageSrc::svg_markup(&ui::toolbar::glyph(name).replace(
+        "currentColor",
+        &format!("#{:06x}", theme::c().toolbar_text >> 8),
+    )))
+    .size(px(size))
+}
+#[derive(Clone)]
+struct Editor {
+    doc: Doc,
+    status: Signal<String>,
+    revision: Signal<u32>,
+}
+impl Editor {
+    fn commit(&self, change: impl FnOnce(&mut Document) -> Result<()>, refresh: bool) {
+        let mut d = self.doc.borrow_mut();
+        let previous = (d.sections.clone(), d.palette.clone());
+        let result = change(&mut d).and_then(|()| d.save());
+        if let Err(e) = result {
+            (d.sections, d.palette) = previous;
+            drop(d);
+            self.status.set(e.to_string());
+            return;
+        }
+        drop(d);
+        self.status.set(String::new());
+        if refresh {
+            self.revision.update(|n| *n += 1);
+        }
+    }
+    fn set(&self, path: &str, value: impl Into<toml::Value>) {
+        let v = value.into();
+        let lang = if path == "language" {
+            v.as_str().and_then(i18n::Language::from_id)
+        } else {
+            None
+        };
+        self.commit(
+            |d| d.set_value(page(path.split('.').next().unwrap_or(path)), path, v),
+            false,
+        );
+        if self.status.get().is_empty() {
+            if let Some(l) = lang {
+                i18n::set(l)
+            }
+            if lang.is_some() || path == "sidebar_collapsed" {
+                self.revision.update(|n| *n += 1);
+            }
+        }
+    }
+    fn theme(&self, f: impl FnOnce(&mut load::ThemeFile)) {
+        self.commit(
+            |d| {
+                let mut t = toml::from_str(&d.palette)?;
+                f(&mut t);
+                d.palette = toml::to_string(&t)?;
+                Ok(())
+            },
+            false,
+        );
+        if self.status.get().is_empty()
+            && let Ok(t) = toml::from_str(&self.doc.borrow().palette)
+        {
+            let errors = theme::reinstall(&t);
+            self.status.set(errors.join("\n"));
+            self.revision.update(|n| *n += 1);
+        }
+    }
+}
+fn choices(path: &str) -> Vec<SelectItem> {
+    use settings::*;
+    macro_rules! options {
+        ($ty:ident) => {
+            $ty::ALL
+                .into_iter()
+                .map(|v| SelectItem::new(v.id(), v.label().to_string()))
+                .collect()
+        };
+    }
+    match path {
+        "language" => options!(Language),
+        "capture.size_label" => options!(SizeLabelMode),
+        "capture.loupe_size" => options!(LoupeSize),
+        "scroll.default_axis" => options!(ScrollAxisSetting),
+        "scroll.transparency_mode" => options!(ScrollTransparencyMode),
+        "pin.double_click" => options!(PinDoubleClick),
+        "pin.zoom_modifier" => options!(PinZoomModifier),
+        "pin.opacity_modifier" => options!(PinOpacityModifier),
+        "export.format" => options!(ExportFormat),
+        "export.png_compression" => options!(PngCompression),
+
+        "annotation.arrow_style" => ARROW_STYLES
+            .into_iter()
+            .map(|v| {
+                SelectItem::new(
+                    arrow_style_id(v),
+                    ui::labels::arrow_style_label(v).into_owned(),
+                )
+            })
+            .collect(),
+        "annotation.number_format" => NUMBER_FORMATS
+            .into_iter()
+            .map(|v| {
+                SelectItem::new(
+                    number_format_id(v),
+                    ui::labels::number_format_label(v).into_owned(),
+                )
+            })
+            .collect(),
+        "annotation.highlighter_blend" => HIGHLIGHT_BLENDS
+            .into_iter()
+            .map(|v| {
+                SelectItem::new(
+                    highlight_blend_id(v),
+                    ui::labels::highlight_blend_label(v).into_owned(),
+                )
+            })
+            .collect(),
+        "annotation.text_wrap" => [
+            ("word", "toolbar.wrap_word"),
+            ("character", "toolbar.wrap_character"),
+            ("none", "toolbar.wrap_none"),
+        ]
+        .map(|(v, k)| SelectItem::new(v, tr(k)))
+        .to_vec(),
+        _ => vec![],
+    }
+}
+fn range(path: &str) -> (i32, i32) {
+    match path {
+        "capture.loupe_zoom" => (2, 8),
+        "scroll.max_length" => (2000, 100000),
+        "annotation.stroke_width" => (1, 20),
+        "annotation.geometry_radius" => (0, 48),
+        "annotation.highlighter_width" => (8, 60),
+        "annotation.text_size" => (12, 72),
+        "annotation.number_size" => (16, 64),
+        "annotation.mosaic_strength" => (4, 48),
+        "annotation.eraser_size" => (8, 96),
+        "annotation.magnifier_zoom" => (1, 8),
+        "export.jpeg_quality" => (1, 100),
+        "notify.timeout_secs" => (2, 30),
+        "pin.opacity" => (20, 100),
+        "pin.zoom_step" => (5, 50),
+        "pin.max_history" => (0, 200),
+        _ => (0, 100),
+    }
+}
+fn control(
+    e: Editor,
+    path: &'static str,
+    label: String,
+    v: &toml::Value,
+    p: &SettingsSurfaces,
+) -> AnyElement {
+    let fg = p.sidebar_text;
+    let muted = p.muted;
+    let primary = p.primary;
+    let bg = p.pill_bg;
+    let hover = p.pill_hover;
+    if let Some(b) = v.as_bool() {
+        let active = signal(b);
+        return nsh_base::switch()
+            .accessibility_label(label)
+            .checked(move || active.get())
+            .track_style(move |s| {
+                s.w(px(36.)).h(px(20.)).p(px(2.)).rounded(px(10.)).bg(if b {
+                    primary
+                } else {
+                    fg.opacity(0.18)
+                })
+            })
+            .thumb_style(move |s| {
+                s.size(px(16.))
+                    .rounded(px(8.))
+                    .bg(fg)
+                    .ml(px(if b { 16. } else { 0. }))
+            })
+            .on_change(move |v: &bool| {
+                if path == "follow_system" {
+                    e.theme(|t| t.follow_system = *v)
+                } else {
+                    e.set(path, *v);
+                    if e.status.get().is_empty() {
+                        active.set(*v);
+                        e.revision.update(|n| *n += 1);
+                    }
+                }
+            })
+            .into_element();
+    }
+    if let Some(n) = v.as_integer() {
+        let (min, max) = range(path);
+        let val = signal(n);
+        return view()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .child(
+                nsh_base::slider()
+                    .min(min as f64)
+                    .max(max as f64)
+                    .step(1.)
+                    .default_value(SliderValue::Single(n as f64))
+                    .accessibility_label(label)
+                    .track_style(|s| s.w(px(156.)).h(px(24.)).justify_center())
+                    .indicator_style(move |s| s.h(px(4.)).rounded(px(2.)).bg(muted.opacity(0.25)))
+                    .range_style(move |s| s.bg(primary).rounded(px(2.)))
+                    .thumb_style(move |s| s.size(px(14.)).rounded(px(7.)).bg(primary))
+                    .on_change(move |v: &SliderValue| val.set(v.start() as i64))
+                    .on_change_end(move |v: &SliderValue| e.set(path, v.start() as i64)),
+            )
+            .child(
+                text(move || val.get().to_string())
+                    .w(px(44.))
+                    .text_color(fg),
+            )
+            .into_element();
+    }
+    let raw = v.as_str().unwrap_or_default().to_owned();
+    let items = choices(path);
+    if !items.is_empty() {
+        let selected = signal(
+            items
+                .iter()
+                .find(|it| it.value.as_ref() == raw)
+                .map(|it| it.title.to_string())
+                .unwrap_or_else(|| raw.clone()),
+        );
+        let opts = items.clone();
+        return nsh_base::select()
+            .items(items)
+            .default_value(raw)
+            .accessibility_label(label)
+            .trigger(
+                view()
+                    .w(px(224.))
+                    .h(px(32.))
+                    .rounded(px(8.))
+                    .bg(bg)
+                    .px_3()
+                    .flex_row()
+                    .items_center()
+                    .child(
+                        text(move || selected.get())
+                            .text_sm()
+                            .text_color(fg)
+                            .flex_1(),
+                    )
+                    .child(icon("chevron-down", 14.)),
+            )
+            .popup_style(move |s| s.bg(bg).rounded(px(10.)).p_1().w(px(224.)))
+            .render_item(move |it: &SelectEntry| {
+                view()
+                    .px_2()
+                    .py_2()
+                    .rounded(px(6.))
+                    .hover(move |s| s.bg(hover))
+                    .child(text(it.title.clone()).text_sm().text_color(fg))
+            })
+            .on_change(move |v: &Option<SharedString>| {
+                if let Some(id) = v
+                    && let Some(it) = opts.iter().find(|it| it.value == *id)
+                {
+                    e.set(path, id.to_string());
+                    if e.status.get().is_empty() {
+                        selected.set(it.title.to_string());
+                    }
+                }
+            })
+            .into_element();
+    }
+    let draft = signal(raw.clone());
+    view()
+        .flex_row()
+        .gap_2()
+        .child(
+            input()
+                .default_value(raw)
+                .w(px(230.))
+                .p_2()
+                .bg(bg)
+                .rounded(px(8.))
+                .text_color(fg)
+                .on_change(move |v: &str| draft.set(v.to_owned())),
+        )
+        .child(button(tr("common.save"), move || e.set(path, draft.get())))
+        .into_element()
+}
+fn color_button(value: u32, change: impl Fn(String) + 'static) -> impl IntoElement {
+    use nsh_base::{
+        ColorChannel, ColorPickerEvent, ColorSpace, color_area, color_field, color_picker,
+        color_slider, popover,
+    };
+    let t = theme::c();
+    let color = signal(Hsla::from(rgba(value)));
+    popover()
+        .trigger(
+            view()
+                .size(px(26.))
+                .border_1()
+                .border_color(rgba(t.toolbar_border))
+                .rounded(px(13.))
+                .bg(move || color.get()),
+        )
+        .popup_style(move |s| s.p_3().bg(rgba(t.toolbar_bg)).rounded(px(12.)))
+        .child(
+            color_picker()
+                .default_value(Hsla::from(rgba(value)))
+                .on_change(move |event: &ColorPickerEvent| {
+                    if let ColorPickerEvent::Change(c, _) = event {
+                        color.set(*c)
+                    }
+                })
+                .on_change_end(move |event: &ColorPickerEvent| {
+                    if let ColorPickerEvent::ChangeEnd(_, s) = event {
+                        change(s.to_string())
+                    }
+                })
+                .child(color_area().w(px(220.)).h(px(130.)).thumb_style(|s| {
+                    s.size(px(12.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(rgb(0xffffff))
+                }))
+                .child(
+                    color_slider()
+                        .channel(ColorChannel::Hue)
+                        .color_space(ColorSpace::Hsb)
+                        .w(px(220.))
+                        .h(px(26.))
+                        .justify_center()
+                        .track_style(|s| s.h(px(12.)))
+                        .thumb_style(|s| {
+                            s.size(px(14.))
+                                .rounded(px(7.))
+                                .border_1()
+                                .border_color(rgb(0xffffff))
+                        }),
+                )
+                .child(color_field().text_color(rgba(t.toolbar_text)).h(px(30.))),
+        )
+}
+fn gallery(e: &Editor, t: &load::ThemeFile, p: &SettingsSurfaces) -> impl IntoElement {
+    let mut list = view().gap(px(10.));
+    let halves: &[Option<load::Half>] = if t.follow_system {
+        &[Some(load::Half::Light), Some(load::Half::Dark)]
+    } else {
+        &[None]
+    };
+    for &half in halves {
+        let selected = if let Some(h) = half {
+            let key = match h {
+                load::Half::Light => "settings.appearance.light_appearance",
+                load::Half::Dark => "settings.appearance.dark_appearance",
+            };
+            list = list.child(text(tr(key)).text_sm().text_color(p.sidebar_text));
+            t.half_base(h)
+        } else {
+            t.base.as_deref().unwrap_or("shotori-dark")
+        };
+        let selected = match selected {
+            "shotori" | "auto" => "shotori-dark",
+            v => v,
+        };
+        let mut choices = vec![
+            ("shotori-light", tr("settings.appearance.shotori_light")),
+            ("shotori-dark", tr("settings.appearance.shotori_dark")),
+        ];
+        choices.extend(
+            load::BUILT_INS
+                .iter()
+                .map(|it| (it.name, it.display.to_owned())),
+        );
+        for chunk in choices.chunks(3) {
+            let mut row = view().flex_row().gap(px(10.));
+            for &(name, ref display) in chunk {
+                let Ok(t) = load::built_in(name) else {
+                    continue;
+                };
+                let active = name == selected;
+                let editor = e.clone();
+                let hover = p.pill_hover;
+                let mut card = nsh_base::button()
+                    .flex_1()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.))
+                    .h(px(58.))
+                    .px_3()
+                    .rounded(px(14.))
+                    .border_1()
+                    .border_color(if active { p.primary } else { p.hairline })
+                    .bg(if active {
+                        p.selected_card_bg
+                    } else {
+                        p.card_bg
+                    })
+                    .hover(move |s| s.bg(hover))
+                    .shadow(if active {
+                        p.selected_shadow.clone()
+                    } else {
+                        p.card_shadow.clone()
+                    })
+                    .on_press(move || {
+                        editor.theme(|file| {
+                            if let Some(h) = half {
+                                file.set_half_base(h, Some(name.into()))
+                            } else {
+                                file.base = Some(name.into())
+                            }
+                        })
+                    })
+                    .child(
+                        view()
+                            .w(px(44.))
+                            .h(px(34.))
+                            .rounded(px(8.))
+                            .bg(rgba(t.toolbar_bg | 255))
+                            .border_1()
+                            .border_color(p.hairline)
+                            .flex_row()
+                            .items_center()
+                            .overflow_hidden()
+                            .child(view().w(px(9.)).h_full().bg(rgba(t.chip_bg | 255)))
+                            .child(
+                                view()
+                                    .flex_1()
+                                    .items_center()
+                                    .child(icon_t(t.toolbar_text))
+                                    .child(view().w(px(14.)).h(px(2.5)).bg(rgba(t.accent))),
+                            ),
+                    )
+                    .child(
+                        text(display.clone())
+                            .text_color(p.sidebar_text)
+                            .text_sm()
+                            .flex_1(),
+                    );
+                if active {
+                    card = card.child(
+                        view()
+                            .size(px(20.))
+                            .bg(p.primary)
+                            .rounded(px(10.))
+                            .items_center()
+                            .justify_center()
+                            .child(icon("check", 14.)),
+                    )
+                }
+                row = row.child(card);
+            }
+            list = list.child(row);
+        }
+    }
+    let mut custom = view().gap_3().p_4().rounded(px(16.)).bg(p.card_bg);
+    for key in theme::ColorKey::ALL {
+        let editor = e.clone();
+        let reset = e.clone();
+        custom = custom.child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .child(
+                    text(key.label().into_owned())
+                        .text_color(p.sidebar_text)
+                        .text_sm()
+                        .flex_1(),
+                )
+                .child(color_button(key.get(&theme::c()), move |s| {
+                    editor.theme(|t| t.set_color(key, Some(s)))
+                }))
+                .child(
+                    nsh_base::button()
+                        .child(icon("rotate-ccw", 16.))
+                        .on_press(move || reset.theme(|t| t.set_color(key, None))),
+                ),
+        );
+    }
+    list.child(text(tr("settings.preferences.custom_colors")).text_color(p.muted))
+        .child(custom)
+}
+fn icon_t(color: u32) -> impl IntoElement {
+    image(ImageSrc::svg_markup(
+        &ui::toolbar::glyph("type").replace("currentColor", &format!("#{:06x}", color >> 8)),
+    ))
+    .size(px(14.))
+}
+fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces, title: &str) -> Result<AnyElement> {
+    let mut body = view()
+        .w_full()
+        .max_w(px(840.))
+        .gap(px(20.))
+        .py(px(40.))
+        .child(
+            text(tr(title))
+                .text_size(px(26.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.sidebar_text),
+        );
+    let doc = e.doc.borrow();
+    let t: load::ThemeFile = toml::from_str(&doc.palette)?;
+    let mut all = toml::Table::new();
+    for part in &doc.sections {
+        all.extend(toml::from_str::<toml::Table>(part)?);
+    }
+    if index == 1 {
+        body = body.child(tools::layout(e, &all, p)?);
+    }
+    if index == 2 {
+        body = body.child(tools::swatches(e, &all, p)?);
+    }
+    if index == 3 {
+        body = body.child(controls::directory(e, &all, p));
+    }
+    if index == 6 {
+        body = body.child(controls::models(e, &all, p));
+    }
+    for group in GROUPS
+        .iter()
+        .filter(|g| g.page == index && g.heading != "settings.ocr_page.group.models")
+    {
+        let mut card = view()
+            .rounded(px(16.))
+            .bg(p.card_bg)
+            .shadow(p.card_shadow.clone())
+            .px(px(18.))
+            .border_1()
+            .border_color(p.hairline);
+        for (i, &(path, key, hint)) in group.rows.iter().enumerate() {
+            let label = tr(key);
+            let mut row = view()
+                .h(px(55.))
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .flex_shrink_0();
+            if i != 0 {
+                row = row.border_t_1().border_color(p.divider);
+            }
+            row = row.child(text(label.clone()).text_sm().text_color(p.sidebar_text));
+            if !hint.is_empty() {
+                row = row.child(
+                    view().child(icon("info", 14.)).tooltip(
+                        view()
+                            .max_w(px(340.))
+                            .bg(p.well_bg)
+                            .rounded(px(8.))
+                            .p_2()
+                            .child(text(tr(hint)).text_sm().text_color(p.sidebar_text)),
+                    ),
+                );
+            }
+            let follow = toml::Value::Boolean(t.follow_system);
+            let value = if path == "follow_system" {
+                &follow
+            } else {
+                field(&all, path).context(path)?
+            };
+            row = row.child(view().flex_1());
+            if index == 5 {
+                row = row.child(controls::shortcut(
+                    e.clone(),
+                    path,
+                    value.as_str().unwrap_or_default(),
+                    p,
+                ));
+            } else if path.ends_with("_color_index") {
+                let mut colors = view().flex_row().gap_2();
+                if let Some(values) = field(&all, "toolbar.colors").and_then(toml::Value::as_array)
+                {
+                    for (n, c) in values.iter().enumerate() {
+                        let Some(v) = c
+                            .as_str()
+                            .and_then(|s| u32::from_str_radix(s.trim_start_matches('#'), 16).ok())
+                        else {
+                            continue;
+                        };
+                        let editor = e.clone();
+                        let active = value.as_integer() == Some(n as i64);
+                        colors = colors.child(
+                            nsh_base::button()
+                                .size(px(26.))
+                                .rounded(px(13.))
+                                .bg(rgba(v))
+                                .items_center()
+                                .justify_center()
+                                .on_press(move || {
+                                    editor.set(path, n as i64);
+                                    editor.revision.update(|v| *v += 1)
+                                })
+                                .child(if active {
+                                    view().child(icon("check", 16.))
+                                } else {
+                                    view()
+                                }),
+                        );
+                    }
+                }
+                row = row.child(colors);
+            } else {
+                row = row.child(control(e.clone(), path, label, value, p));
+            }
+            card = card.child(row);
+        }
+        body = body.child(
+            view()
+                .gap_2()
+                .child(text(tr(group.heading)).text_xs().text_color(p.muted))
+                .child(card),
+        );
+    }
+    match index {
+        0 => {
+            body = body
+                .child(
+                    text(tr("settings.appearance.base_palette"))
+                        .text_color(p.muted)
+                        .text_xs(),
+                )
+                .child(gallery(e, &t, p))
+        }
+        4 => {
+            let secs = field(&all, "notify.timeout_secs")
+                .and_then(toml::Value::as_integer)
+                .unwrap_or(10) as u8;
+            body = body.child(
+                view()
+                    .flex_row()
+                    .gap_2()
+                    .child(button(tr("settings.notify.test_btn"), move || {
+                        notification::send_test(
+                            &tr("settings.notify.test_title"),
+                            &i18n::t!("settings.notify.test_body", secs = secs),
+                            secs,
+                        )
+                    }))
+                    .child(button(tr("settings.pin.open_history_btn"), || {
+                        launcher::launch_detached_args(&["pin", "--history"])
+                    })),
+            );
+        }
+        7 => {
+            for path in [&doc.path, &doc.theme_path] {
+                let path = path.clone();
+                body = body.child(button(path.display().to_string(), move || {
+                    launcher::open_external(path.clone())
+                }));
+            }
+            let editor = e.clone();
+            body = body.child(button(
+                tr("settings.advanced.reload"),
+                move || match Document::load().and_then(|d| {
+                    advanced::restore_environment(&d)?;
+                    Ok(d)
+                }) {
+                    Ok(d) => {
+                        editor.doc.replace(d);
+                        editor.revision.update(|n| *n += 1);
+                        editor.status.set(tr("settings.advanced.reloaded"));
+                    }
+                    Err(err) => editor.status.set(err.to_string()),
+                },
+            ));
+            body = body.child(advanced::system(e, p));
+        }
+        8 => {
+            body = body
+                .child(
+                    image(ImageSrc::svg_markup(include_str!(
+                        "../../../../assets/app/shotori.svg"
+                    )))
+                    .size(px(84.)),
+                )
+                .child(
+                    text(format!("Shotori {}", env!("CARGO_PKG_VERSION")))
+                        .text_xl()
+                        .text_color(p.sidebar_text),
+                );
+            for key in [
+                "settings.about.tagline",
+                "settings.about.tech_ocr",
+                "settings.about.tech_themes",
+                "settings.about.license",
+            ] {
+                body = body.child(text(tr(key)).text_color(p.muted));
+            }
+            body = body.child(advanced::links(e));
+        }
+        _ => {}
+    }
+    Ok(body.into_element())
+}
+pub(super) fn body() -> impl IntoElement {
+    let doc = match Document::load() {
+        Ok(d) => Rc::new(RefCell::new(d)),
+        Err(e) => {
+            return view().child(text(e.to_string()).text_color(rgba(theme::c().toolbar_text)));
+        }
+    };
+    let sections = [
+        ("settings.preferences.appearance", SettingsPage::Appearance),
+        ("settings.preferences.capture", SettingsPage::Capture),
+        ("settings.preferences.annotation", SettingsPage::Annotation),
+        ("settings.preferences.export", SettingsPage::Export),
+        ("settings.preferences.desktop", SettingsPage::Desktop),
+        ("settings.keys_page.title", SettingsPage::Keys),
+        ("settings.ocr_page.title", SettingsPage::Ocr),
+        ("settings.preferences.advanced", SettingsPage::Advanced),
+        ("settings.about.nav", SettingsPage::About),
+    ];
+    let current = signal(
+        sections
+            .iter()
+            .position(|(_, v)| Some(v) == INITIAL.get())
+            .unwrap_or(0),
+    );
+    let status = signal(String::new());
+    let revision = signal(0u32);
+    let query = signal(String::new());
+    let e = Editor {
+        doc,
+        status,
+        revision,
+    };
+    view().flex_1().child(dynamic(move || {
+        revision.get();
+        let p = surfaces();
+        let collapsed = toml::from_str::<toml::Table>(&e.doc.borrow().sections[0])
+            .ok()
+            .and_then(|v| v.get("sidebar_collapsed")?.as_bool())
+            .unwrap_or(false);
+        let editor = e.clone();
+        let mut brand = view().h(px(36.)).flex_row().items_center().gap_2();
+        if !collapsed {
+            brand = brand
+                .child(
+                    image(ImageSrc::svg_markup(include_str!(
+                        "../../../../assets/app/shotori.svg"
+                    )))
+                    .size(px(20.)),
+                )
+                .child(
+                    text("Shotori")
+                        .text_color(p.sidebar_text)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .flex_1(),
+                )
+        }
+        let mut nav = view()
+            .w(px(if collapsed { 60. } else { 232. }))
+            .flex_shrink_0()
+            .bg(p.sidebar_bg)
+            .shadow(p.card_shadow.clone())
+            .rounded(px(18.))
+            .border_1()
+            .border_color(p.hairline)
+            .p(px(11.))
+            .gap(px(4.))
+            .child(
+                brand.child(
+                    nsh_base::button()
+                        .size(px(34.))
+                        .items_center()
+                        .justify_center()
+                        .child(icon("panel-left", 16.))
+                        .on_press(move || editor.set("sidebar_collapsed", !collapsed)),
+                ),
+            );
+        if !collapsed {
+            nav = nav.child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .px_2()
+                    .mb_2()
+                    .rounded(px(9.))
+                    .bg(p.well_bg)
+                    .child(icon("search", 14.))
+                    .child(
+                        input()
+                            .flex_1()
+                            .h(px(28.))
+                            .text_color(p.sidebar_text)
+                            .placeholder(tr("settings.preferences.search"))
+                            .default_value(query.get())
+                            .on_change(move |s: &str| query.set(s.to_owned())),
+                    ),
+            );
+        }
+        let names = [
+            "palette",
+            "scan",
+            "pencil",
+            "save",
+            "bell",
+            "keyboard",
+            "scan-text",
+            "sliders-horizontal",
+            "info",
+        ];
+        let side = p.clone();
+        nav = nav.child(dynamic(move || {
+            let mut rows = view().flex_1().gap(px(4.));
+            let q = query.get();
+            let i = current.get();
+            for (j, (key, _)) in sections.iter().enumerate() {
+                if !q.is_empty()
+                    && !i18n::search_matches(&[key], &q)
+                    && !GROUPS.iter().any(|g| {
+                        g.page == j
+                            && g.rows
+                                .iter()
+                                .any(|(_, k, _)| i18n::search_matches(&[k], &q))
+                    })
+                {
+                    continue;
+                }
+                if j == 8 {
+                    rows = rows.child(view().flex_1())
+                }
+                let hover = side.pill_hover;
+                let mut b = nsh_base::button()
+                    .h(px(36.))
+                    .rounded(px(10.))
+                    .px(px(9.))
+                    .gap(px(10.))
+                    .flex_row()
+                    .items_center()
+                    .hover(move |s| s.bg(hover))
+                    .on_press(move || current.set(j))
+                    .child(icon(names[j], 16.));
+                if j == i {
+                    b = b
+                        .bg(side.selected_card_bg)
+                        .border_1()
+                        .border_color(side.primary.opacity(0.45));
+                }
+                if !collapsed {
+                    b = b.child(text(tr(key)).text_sm().text_color(side.sidebar_text))
+                }
+                rows = rows.child(b);
+            }
+            rows
+        }));
+        let ed = e.clone();
+        let fg = p.sidebar_text;
+        view()
+            .flex_row()
+            .flex_1()
+            .bg(p.canvas_bg)
+            .p(px(12.))
+            .child(nav)
+            .child(
+                view()
+                    .flex_1()
+                    .child(dynamic(move || {
+                        let i = current.get();
+                        let body = page_view(&ed, i, &p, sections[i].0).unwrap_or_else(|err| {
+                            text(err.to_string()).text_color(fg).into_element()
+                        });
+                        scroll()
+                            .flex_1()
+                            .child(view().items_center().px(px(32.)).child(body))
+                    }))
+                    .child(text(move || status.get()).text_color(fg)),
+            )
+    }))
+}

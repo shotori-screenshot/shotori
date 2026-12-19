@@ -39,7 +39,10 @@ unsafe extern "C" {
         mode: i32,
     ) -> *mut c_void;
     fn shotori_close(window: *mut c_void);
+    fn shotori_resize(handle: *mut c_void, width: f32, height: f32);
     fn shotori_adjust(window: *mut c_void, opacity: f32, zoom: f32);
+    fn shotori_forward();
+    fn shotori_pin_drag(handle: *mut c_void);
     fn shotori_next(event: *mut Event);
 }
 
@@ -145,6 +148,9 @@ pub fn run(mut session: Session, screens: Vec<Screen>) -> Result<()> {
             }
         }
         let e = Event::next();
+        if session.drain_actions()? {
+            return Ok(());
+        }
         if e.kind == 0 {
             continue;
         }
@@ -152,13 +158,11 @@ pub fn run(mut session: Session, screens: Vec<Screen>) -> Result<()> {
         session.alt = e.alt();
         let input = match e.kind {
             1 => {
-                if session.key(
-                    &e.key(),
-                    char::from_u32(e.typed),
-                    e.ctrl(),
-                    e.shift(),
-                    e.alt(),
-                )? {
+                if session.editing_key(&e.key(), e.shift()) {
+                    unsafe { shotori_forward() };
+                    continue;
+                }
+                if session.key(&e.key(), e.ctrl(), e.shift(), e.alt())? {
                     return Ok(());
                 }
                 continue;
@@ -170,13 +174,18 @@ pub fn run(mut session: Session, screens: Vec<Screen>) -> Result<()> {
             6 => Input::Wheel(e.delta),
             _ => continue,
         };
+        if session.route_control(e.slot as usize, &input, e.x, e.y) {
+            unsafe { shotori_forward() };
+            continue;
+        }
         if session.input(e.slot as usize, input, e.x, e.y)? {
             return Ok(());
         }
     }
 }
 
-pub fn pin(pin: pins::Pin) -> Result<()> {
+pub fn pin(mut pin: pins::Pin) -> Result<()> {
+    let (root, inbox) = pin.attach();
     let (x, y) = pin.target.logical_pos;
     let rect = Rect {
         x: f32::from(pin.rect.left()) - x as f32,
@@ -184,17 +193,53 @@ pub fn pin(pin: pins::Pin) -> Result<()> {
         width: pin.rect.size.width.into(),
         height: pin.rect.size.height.into(),
     };
-    let window = Window::open(
-        Some(&pin.target.output_name),
-        rect,
-        0,
-        1,
-        Some(canvas::pin(pin.frame.clone())),
-    )?;
+    let window = Window::open(Some(&pin.target.output_name), rect, 0, 1, Some(root))?;
     let mut opacity = f32::from(pin.opacity) / 100.;
     unsafe { shotori_adjust(window.handle, opacity, 1.) };
     loop {
         let e = Event::next();
+        while let Ok(cmd) = inbox.try_recv() {
+            use pins::WindowChange;
+            match pin.apply(cmd)? {
+                WindowChange::Close => return Ok(()),
+                WindowChange::Reset => unsafe {
+                    shotori_resize(
+                        window.handle,
+                        pin.rect.size.width.into(),
+                        pin.rect.size.height.into(),
+                    )
+                },
+                WindowChange::Swap => unsafe { shotori_resize(window.handle, 0., 0.) },
+                WindowChange::None => {}
+            }
+        }
+        pin.pump_edit()?;
+        if pin.editing.is_some()
+            && e.kind == 1
+            && pin.edit_key(&e.key(), e.ctrl(), e.shift(), e.alt())?
+        {
+            continue;
+        }
+        if pin.editing.is_some() {
+            let pointer = match e.kind {
+                2 => Some(Input::Press),
+                3 => Some(Input::Motion),
+                4 => Some(Input::Release),
+                5 => Some(Input::Right),
+                _ => None,
+            };
+            if let Some(event) = pointer
+                && pin.pointer(event, e.x, e.y)?
+            {
+                continue;
+            }
+        }
+        if pin.menu || pin.editing.is_some() || e.kind == 5 {
+            if e.kind != 0 {
+                unsafe { shotori_forward() }
+            }
+            continue;
+        }
         match e.kind {
             1 => match e.key().as_str() {
                 "escape" => return Ok(()),
@@ -202,6 +247,7 @@ pub fn pin(pin: pins::Pin) -> Result<()> {
                 "s" if e.ctrl() => pin.save(),
                 _ => {}
             },
+            2 => unsafe { shotori_pin_drag(window.handle) },
             6 => {
                 let Some(action) = pins::wheel(e.ctrl(), e.shift(), e.alt()) else {
                     continue;
@@ -235,7 +281,7 @@ pub fn scroll(
                 height: h as f32,
             },
             0,
-            2,
+            0,
             Some(hud.root),
         )?
     } else {
@@ -256,6 +302,8 @@ pub fn scroll(
         let e = Event::next();
         if e.kind == 1 {
             state.borrow_mut().key(&e.key(), e.ctrl());
+        } else if e.kind != 0 {
+            unsafe { shotori_forward() };
         }
     }
     Ok(())

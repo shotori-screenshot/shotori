@@ -117,7 +117,7 @@ function boundary must know which of the three spaces its numbers inhabit:
      load warning — never fail `Settings::load`.
    - `Settings::save` must preserve unknown TOML keys/sections written by
      newer binaries (round-trip test in `crates/settings/src/lib.rs`).
-3. Verify the TOML editor round trip and add common switches in `panels.rs`
+3. Verify the settings round trip and add control metadata in `panels/schema.rs`
    with localized strings in `locales/ui.yml`.
 4. Document the key and valid values in
    [`docs/settings.example.toml`](../settings.example.toml).
