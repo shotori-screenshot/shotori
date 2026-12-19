@@ -4,6 +4,8 @@ The NSH host reads a prepared scene and records new pins in the shared
 history. Drag to move, scroll to resize and hold Ctrl while scrolling to
 change opacity. Ctrl+C copies, Ctrl+S saves and Escape closes the pin.
 The Linux board polls for additions, restore, visibility and close requests.
+Replacing the executable leaves the existing board in charge of new
+images until it exits. Close all pins before comparing installed builds.
 Windows opens a topmost popup per process. History lists saved entries and
 uses 272-point cards, with a sequential worker decoding previews at up to
 320 pixels per side. Copy, save and restore read the original item. The
@@ -27,6 +29,11 @@ pin with an eight-point gap, then falls below or inside the output. The
 badge has no input region, does not inherit image opacity and remains
 readable at 5% zoom. Only the menu takes keyboard input. Escape, an outside
 press or owner teardown closes it.
+
+NSH scales a newly mounted menu or badge from 97% to full size over
+110 or 85 ms respectively. Menu hover colors transition over 75 ms.
+System or app reduced motion bypasses these effects. Check consecutive
+frames when opening the menu and compare final bounds in both modes.
 
 - GTK uses overlay-layer windows on the matched monitor. A transparent
   backing surface catches outside presses on that output. Paint its clear

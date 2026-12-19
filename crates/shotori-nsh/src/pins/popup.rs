@@ -178,6 +178,18 @@ impl Component for Popup {
         };
         #[cfg(windows)]
         let panel = panel.windows_backdrop(Some(nsh_core::WindowsBackdrop::default()));
+        let animate = !reduce_motion() && !model::settings::current().capture().reduce_motion;
+        let panel = if animate {
+            let enter = motion().entering(
+                MotionSpec::new(KeyframeTiming::new(if notice { 85. } else { 110. })).track(
+                    MotionChannel::Scale,
+                    [Keyframe::new(0.97), Keyframe::new(1.)],
+                ),
+            );
+            panel.bind_motion(&enter)
+        } else {
+            panel
+        };
         match contents {
             Contents::Empty => panel,
             Contents::Notice(label, rx) => {
@@ -194,7 +206,7 @@ impl Component for Popup {
                 )
             }
             Contents::Commands(actions) => {
-                panel.child(scroll().flex_1().child(commands(actions, c)))
+                panel.child(scroll().flex_1().child(commands(actions, c, animate)))
             }
         }
     }
@@ -227,7 +239,7 @@ fn glyph(name: &str, color: u32) -> impl IntoElement {
     .size(px(16.))
 }
 
-fn commands(a: Actions, c: Theme) -> impl IntoElement {
+fn commands(a: Actions, c: Theme, animate: bool) -> impl IntoElement {
     let fg = rgba(c.toolbar_text);
     let hover = rgba(c.toolbar_hover);
     let opacity = signal(a.opacity);
@@ -237,6 +249,9 @@ fn commands(a: Actions, c: Theme) -> impl IntoElement {
             .rounded(px(6.))
             .items_center()
             .justify_center()
+            .when(animate, |v| {
+                v.transition_colors().duration(75_f32).ease_out()
+            })
             .hover(move |v| v.bg(hover))
     };
     let tool = |cmd: Command, name: &str, key: &str, active: bool| {
