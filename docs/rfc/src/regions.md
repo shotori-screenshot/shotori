@@ -54,7 +54,14 @@ windows -> pick: fallback
 coordinates. For example, niri tiles lacking workspace-view positions
 cannot supply usable tile bounds. Clip visible geometry to the owning
 output. `crates/model/src/session/smart.rs` bridges the desktop and each detector's
-physical pixel grid. Late detector results arrive by output name.
+physical pixel grid. A late detector refreshes only the output under the
+pointer. Results from another screen preserve the manual wheel level.
+Hover and press share a target resolver. Press freezes the highlighted
+bounds (or resolves once if there is no applicable highlight). Release
+uses that snapshot, even when it was a miss. A real drag still wins.
+
+The session tests in `crates/model/src/session.rs` cover delivery before
+and during press, a miss, and wheel selection across output updates.
 
 `RegionDetector::region_at` considers rectangles containing the point.
 Let A be a candidate's area in image pixels and q its dimensionless

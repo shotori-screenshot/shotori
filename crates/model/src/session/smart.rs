@@ -51,21 +51,21 @@ impl ScreenshotSession {
     }
 
     /// Install a screen's detector (delivered by the background
-    /// analysis in `main`). The compositor snap rects are injected as
+    /// analysis in the NSH host). The compositor snap rects are injected as
     /// window candidates so the wheel hierarchy can step out to whole
     /// windows even where pixel detection found nothing. Refreshes the
-    /// hover under the (possibly stationary) pointer.
+    /// hover under the stationary pointer and reports whether it needs repainting.
     pub fn set_region_detector(
         &mut self,
         name: &str,
         mut detector: crate::regiondetect::RegionDetector,
-    ) {
+    ) -> bool {
         let Some(ix) = self
             .screens
             .iter()
             .position(|s| s.capture.output_name == name)
         else {
-            return;
+            return false;
         };
         let screen_bounds = self.screens[ix].bounds();
         let capture = self.screens[ix].capture.clone();
@@ -92,22 +92,15 @@ impl ScreenshotSession {
             .collect();
         detector.add_window_rects(&windows);
         self.screens[ix].detector = Some(Arc::new(detector));
-        self.cursor_screen = None; // re-pin on the next query
-        // The outline may light up under a pointer that has not moved
-        // since the analysis landed (mark-shot refreshes on arrival
-        // too — without this the first hover waits for motion). Only
-        // while the session is still in its selection phase.
-        if let Some(global) = self.pointer_global
-            && !self.blocked
-            && !self.selection.is_dragging()
-            && !self.selection.is_selected()
-            && !self.selection.is_editing()
-            && !self.annotations.enabled()
-            && let Some(bounds) = self.smart_region_at(global)
-            && Some(bounds) != self.hovered
-        {
-            self.hovered = Some(bounds);
+        // Results from a second output must not reset a wheel level on the first.
+        if self.cursor_screen == Some(ix) {
+            self.cursor_screen = None;
         }
+        let Some(global) = self.pointer_global else {
+            return false;
+        };
+        self.screen_index_at(global) == Some(ix)
+            && self.hover_at(name, global - screen_bounds.origin)
     }
 
     /// Query the smart layer at a global logical point: the hovered

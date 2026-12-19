@@ -262,9 +262,9 @@ pub struct ScreenshotSession {
     crosshair_enabled: bool,
     loupe_enabled: bool,
     loupe_on_select_enabled: bool,
-    /// Press point of the ongoing interaction (global). The click-snap
-    /// hit-tests the PRESS position, not wherever a jittery release lands
-    press: Option<Point<Pixels>>,
+    /// Snapshot the preview at press. Neither release jitter nor a detector
+    /// arriving during the gesture may replace it, including a miss.
+    press_snap: Option<Bounds<Pixels>>,
     annotations: annotation::Annotations,
     /// Optional CLI `--tool` armed as soon as the first finalized selection lands.
     pending_tool: Option<annotation::ShapeKind>,
@@ -317,7 +317,7 @@ impl ScreenshotSession {
             crosshair_enabled: cfg.capture().crosshair,
             loupe_enabled: cfg.capture().loupe,
             loupe_on_select_enabled: cfg.capture().loupe_on_select,
-            press: None,
+            press_snap: None,
             // Placement behavior (auto-select on draw) comes from the
             // persisted settings, read once per capture — the overlay
             // session is rebuilt for every screenshot, there is no
@@ -547,7 +547,10 @@ impl ScreenshotSession {
             return;
         }
         let global = local + self.screen_origin(name);
-        self.press = Some(global);
+        self.press_snap = self
+            .hovered
+            .filter(|b| b.contains(&global))
+            .or_else(|| self.snap_target(global));
         self.hovered = None; // the outline steps aside for the real interaction
         self.finish_nudge();
         if let Some(before) = self.selection_snapshot() {
@@ -647,26 +650,26 @@ impl ScreenshotSession {
         // smart region or a compositor window sits under the PRESS
         // point, select its rect instead (smart selection / window
         // snapping). A real drag still wins: freehand beats snap.
-        if !self.selection.is_dragging()
-            && !self.selection.is_selected()
-            && let Some(press) = self.press
-        {
-            let snapped = self.smart_region_at(press).or_else(|| {
-                crate::windowsnap::hit_test(&self.snaps, press)
-                    .map(|hit| crate::windowsnap::bounds(&self.snaps[hit]))
-            });
-            if let Some(bounds) = snapped {
+        if !self.selection.is_dragging() && !self.selection.is_selected() {
+            if let Some(bounds) = self.press_snap {
                 self.selection = Selection::Selected { bounds };
             }
             self.smart_cursor.reset();
         }
-        self.press = None;
+        self.press_snap = None;
         // A fresh drag can finish over the seam on another output — the
         // chrome host must follow the selection there, exactly like an
         // edit-release does (see `follow_selection_host`).
         self.follow_selection_host();
         self.commit_selection_gesture();
         self.apply_pending_tool();
+    }
+
+    fn snap_target(&mut self, global: Point<Pixels>) -> Option<Bounds<Pixels>> {
+        self.smart_region_at(global).or_else(|| {
+            crate::windowsnap::hit_test(&self.snaps, global)
+                .map(|hit| crate::windowsnap::bounds(&self.snaps[hit]))
+        })
     }
 
     /// Track the region under the cursor for the hover outline. Returns
@@ -689,10 +692,7 @@ impl ScreenshotSession {
             return false;
         }
         let global = local + self.screen_origin(name);
-        let next = self.smart_region_at(global).or_else(|| {
-            crate::windowsnap::hit_test(&self.snaps, global)
-                .map(|hit| crate::windowsnap::bounds(&self.snaps[hit]))
-        });
+        let next = self.snap_target(global);
         if next == self.hovered {
             return false;
         }
@@ -727,7 +727,7 @@ impl ScreenshotSession {
         if self.cancel_selection_gesture() {
             return;
         }
-        self.press = None;
+        self.press_snap = None;
         self.hovered = None;
         self.smart_cursor.reset();
         self.selection.cancel_drag();
@@ -1848,25 +1848,81 @@ mod tests {
     /// physical. One detected UI region at logical (20,30)-(100,70)
     /// (physical 40,60-200,140) plus a snap window at (0,0)-(100,80)
     /// that `set_region_detector` injects as a parent candidate.
-    fn smart_session() -> ScreenshotSession {
-        use crate::regiondetect::{IntRect, RegionCandidate, RegionDetector, Sources};
-        let mut s = ScreenshotSession::new(
+    fn waiting_session() -> ScreenshotSession {
+        ScreenshotSession::new(
             vec![screen("right", (0, 0), 2., [0, 255, 0, 255])],
             vec![snap(0., 0., 100., 80.)],
-        );
-        s.set_region_detector(
-            "right",
-            RegionDetector::from_candidates(
-                200,
-                200,
-                vec![RegionCandidate::synthetic(
-                    IntRect::new(40, 60, 200, 140),
-                    0.9,
-                    Sources::CONTOUR,
-                )],
-            ),
-        );
+        )
+    }
+
+    fn detector() -> crate::regiondetect::RegionDetector {
+        use crate::regiondetect::{IntRect, RegionCandidate, RegionDetector, Sources};
+        RegionDetector::from_candidates(
+            200,
+            200,
+            vec![RegionCandidate::synthetic(
+                IntRect::new(40, 60, 200, 140),
+                0.9,
+                Sources::CONTOUR,
+            )],
+        )
+    }
+
+    fn smart_session() -> ScreenshotSession {
+        let mut s = waiting_session();
+        s.set_region_detector("right", detector());
         s
+    }
+
+    #[test]
+    fn detector_before_press_refines_the_stationary_preview() {
+        let mut s = waiting_session();
+        let p = point(px(50.), px(50.));
+        s.pointer_move("right", p, false);
+        assert!(s.hover_at("right", p));
+        let window = s.hover_bounds("right").unwrap();
+        assert!(s.set_region_detector("right", detector()));
+        let region = s.hover_bounds("right").unwrap();
+        assert_ne!(region, window);
+        s.begin("right", p);
+        s.end("right", p);
+        assert_eq!(s.selection().bounds(), Some(region));
+    }
+
+    #[test]
+    fn detector_during_press_cannot_replace_a_window_or_a_miss() {
+        for mut s in [
+            waiting_session(),
+            ScreenshotSession::new(vec![screen("right", (0, 0), 2., [0, 255, 0, 255])], vec![]),
+        ] {
+            let p = point(px(50.), px(50.));
+            s.pointer_move("right", p, false);
+            s.hover_at("right", p);
+            let shown = s.hover_bounds("right");
+            s.begin("right", p);
+            assert!(!s.set_region_detector("right", detector()));
+            s.end("right", p);
+            assert_eq!(s.selection().bounds(), shown);
+        }
+    }
+
+    #[test]
+    fn another_outputs_detector_preserves_the_manual_window_level() {
+        let mut s = ScreenshotSession::new(
+            vec![
+                screen("right", (0, 0), 2., [0, 255, 0, 255]),
+                screen("left", (-100, 0), 2., [0, 0, 0, 255]),
+            ],
+            vec![snap(0., 0., 100., 80.)],
+        );
+        let p = point(px(50.), px(50.));
+        s.pointer_move("right", p, false);
+        assert!(s.set_region_detector("right", detector()));
+        assert!(s.smart_step(1));
+        let shown = s.hover_bounds("right");
+        assert!(!s.set_region_detector("left", detector()));
+        assert!(!s.hover_at("right", p));
+        assert_eq!(s.hover_bounds("right"), shown);
     }
 
     #[test]
