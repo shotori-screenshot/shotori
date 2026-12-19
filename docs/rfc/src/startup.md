@@ -88,13 +88,13 @@ options on the active output. `canvas/hud.rs` clips the global edges.
 A press inside an NSH control stays with that control through release.
 The native host retains cross-output canvas and toolbar grip drags.
 NSH Base buttons and sliders send commands back to the session.
-A slider preview refreshes the raster without remounting the thumb.
+Dragging a slider updates the mark without remounting the thumb.
 The end event completes the size edit. Narrow and fractional layout
 cases are tested in `bar/row.rs`.
 The size label uses the global bounds and the highest participating scale.
 The loupe uses the local frozen frame and shared placement math.
-Marks use the model raster at export resolution. This can be expensive
-during continuous drawing on a large selection. Press Enter to copy or
+[NSH preview layers](marks.md#native-preview-layers) share the frozen frame
+and clip drawing to each output. Export rasterizes the model independently. Press Enter to copy or
 Escape to unwind the current tool or selection. The editor returns a
 deferred action after GTK destroys and synchronizes the windows or Win32
 destroys its popups. The last Win32 window posts a quit message that the

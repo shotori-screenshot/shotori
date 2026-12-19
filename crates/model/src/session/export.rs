@@ -76,6 +76,21 @@ impl ScreenshotSession {
         self.crop_impl(output, false)
     }
 
+    /// Composite only through the last mark that reads the backdrop.
+    /// Later source-over marks stay separate in the native preview.
+    pub fn preview_backdrop(&self, output: &str, count: usize) -> Option<RasterSelection> {
+        let mut crop = self.original_selection(output)?;
+        annotation::Annotations::rasterize_shapes(
+            self.annotations.visible().take(count),
+            &mut crop.rgba,
+            crop.width,
+            crop.height,
+            crop.bounds.origin,
+            crop.scale,
+        );
+        Some(crop)
+    }
+
     /// Export without annotations — also the `full` subcommand's path.
     pub fn crop_original(&self, output: &str) -> Option<(u32, u32, Vec<u8>)> {
         self.original_selection(output)

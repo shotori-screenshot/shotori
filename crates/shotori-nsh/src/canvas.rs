@@ -1,5 +1,6 @@
 //! Native Shell paints one immutable RGBA image and four reactive dimming strips.
 pub(super) mod hud;
+pub(super) mod preview;
 use nsh_core::{
     element::{AnyValue, ImageSrc, NoEvent, PropError, PropSpec, Root, TsTypes},
     prelude::*,
@@ -20,16 +21,9 @@ pub struct Scene {
     pub eraser: Option<model::session::EraserChrome>,
     pub rect: [f32; 4],
     pub bar: Option<super::bar::Bar>,
-    pub preview: Option<Arc<model::session::RasterSelection>>,
-    pub origin: [f32; 2],
+    pub(super) preview: preview::Layers,
 }
 
-struct Crop(Arc<model::session::RasterSelection>);
-impl AsRef<[u8]> for Crop {
-    fn as_ref(&self) -> &[u8] {
-        &self.0.rgba
-    }
-}
 struct Buffer(Arc<Capture>);
 impl AsRef<[u8]> for Buffer {
     fn as_ref(&self) -> &[u8] {
@@ -111,7 +105,7 @@ impl Component for Canvas {
         let rect = signal([0f32; 4]);
         let field = signal(None::<super::editing::Field>);
         let bar = signal(None::<super::bar::Bar>);
-        let layer = signal(None::<(ImageSrc, [f32; 4])>);
+        let layers = preview::Mounted::new();
         spawn(async move {
             while let Ok(next) = rx.recv().await {
                 field.set(next.field);
@@ -124,33 +118,14 @@ impl Component for Canvas {
                 if bar.get() != next.bar {
                     bar.set(next.bar);
                 }
-                layer.set(next.preview.map(|p| {
-                    let b = p.bounds;
-                    let box_ = [
-                        f32::from(b.left()) - next.origin[0],
-                        f32::from(b.top()) - next.origin[1],
-                        b.size.width.into(),
-                        b.size.height.into(),
-                    ];
-                    (ImageSrc::rgba(p.width, p.height, Crop(p)), box_)
-                }));
+                layers.update(next.preview);
             }
         });
         let shade = || view().absolute().bg(rgba(ui::theme::c().dim()));
         container
             .cursor(move || chrome.get().cursor)
             .child(image(src).w_full().h_full().object_fit(ResizeMode::Stretch))
-            .child(dynamic(move || {
-                layer.get().map(|(img, [x, y, w, h])| {
-                    image(img)
-                        .absolute()
-                        .left(px(x))
-                        .top(px(y))
-                        .w(px(w))
-                        .h(px(h))
-                        .object_fit(ResizeMode::Stretch)
-                })
-            }))
+            .child(layers.render())
             .child(
                 shade()
                     .top_0()
@@ -333,7 +308,7 @@ fn pin_view(
     let editing = signal(false);
     let bar = signal(None::<super::bar::Bar>);
     let field = signal(None::<super::editing::Field>);
-    let preview = signal(None::<ImageSrc>);
+    let layers = preview::Mounted::new();
     let chrome = signal(hud::Chrome::default());
     spawn(async move {
         while let Ok(scene) = rx.recv().await {
@@ -345,11 +320,7 @@ fn pin_view(
             chrome.set(scene.chrome);
             field.set(scene.field);
             bar.set(scene.bar);
-            preview.set(
-                scene
-                    .preview
-                    .map(|p| ImageSrc::rgba(p.width, p.height, Crop(p))),
-            );
+            layers.update(scene.preview);
         }
     });
 
@@ -364,11 +335,12 @@ fn pin_view(
         .flex_1()
         .on_layout(move |b: &Bounds<Points>| size.set((b.size.width.0, b.size.height.0)))
         .child(dynamic(move || {
-            image(preview.get().unwrap_or_else(|| frame.get()))
+            image(frame.get())
                 .w_full()
                 .h_full()
                 .object_fit(ResizeMode::Stretch)
         }))
+        .child(layers.render())
         .child(dynamic(move || chrome.get().render().into_element()))
         .child(dynamic(move || {
             field.get().map(|f| f.render().into_element())

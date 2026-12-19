@@ -96,6 +96,7 @@ struct Output {
     bar: Option<bar::Bar>,
 }
 struct Session {
+    preview: canvas::preview::Cache,
     controls: bar::State,
     inbox: async_channel::Receiver<bar::Action>,
     dispatch: async_channel::Sender<bar::Action>,
@@ -103,6 +104,7 @@ struct Session {
     editor: ScreenshotSession,
     outputs: Vec<Output>,
     pressed: Option<usize>,
+    last_drag: Option<(geometry::Point<Pixels>, bool, bool)>,
     wheel: f32,
     last_press: Option<(std::time::Instant, geometry::Point<Pixels>)>,
     exit: Rc<RefCell<Option<Exit>>>,
@@ -160,9 +162,11 @@ impl Session {
             dispatch,
             inbox,
             controls: Default::default(),
+            preview: Default::default(),
             detectors: None,
             outputs,
             pressed: None,
+            last_drag: None,
             wheel: 0.,
             last_press: None,
             exit: Rc::default(),
@@ -179,15 +183,6 @@ impl Session {
     }
     fn publish(&mut self, refresh: bool) -> Result<()> {
         let editor = &self.editor;
-        let a = editor.annotations();
-        // A marked selection uses exactly the same raster and scale as export.
-        // Keep the immutable background on the engine while there are no marks.
-        let marked = !a.committed().is_empty() || a.draft_shape().is_some();
-        let preview = if marked && editor.selection().is_selected() {
-            editor.crop_for_pin(&self.outputs[0].name).map(Arc::new)
-        } else {
-            None
-        };
         // The host only paints its intersection, but the chip describes the
         // whole export, including higher-density neighbors.
         let export_scale = self
@@ -196,6 +191,8 @@ impl Session {
             .filter(|o| editor.local_bounds(&o.name).is_some())
             .map(|o| o.scale)
             .fold(0., f32::max);
+        self.preview
+            .update(editor, &self.outputs[0].name, export_scale);
         for index in 0..self.outputs.len() {
             let field = self.field(&self.outputs[index].name);
             let out = &mut self.outputs[index];
@@ -223,7 +220,7 @@ impl Session {
                             b,
                             [size.width.into(), size.height.into()],
                             out.scale,
-                            a,
+                            editor.annotations(),
                             &self.controls,
                             self.dispatch.clone(),
                         ))
@@ -256,8 +253,7 @@ impl Session {
                 eraser: editor.eraser_chrome(name),
                 rect,
                 bar: out.bar.clone(),
-                preview: preview.clone(),
-                origin: [origin.x.into(), origin.y.into()],
+                preview: self.preview.project(editor.local_bounds(name), origin),
             };
             out.tx
                 .force_send(scene)
@@ -429,6 +425,7 @@ impl Session {
                         });
                     }
                 } else {
+                    self.last_drag = None;
                     self.pressed = Some(index);
                     self.editor.pointer_down(name, p, self.alt, self.shift);
                 }
@@ -447,6 +444,13 @@ impl Session {
             }
             _ if self.pressed != Some(index) => return Ok(false),
             Input::Motion => {
+                // GTK may synthesize another motion when the canvas under the
+                // pointer changes size. Feeding it into the smoothing filter
+                // twice moves the ink even though the pointer stood still.
+                let sample = (p, self.shift, self.alt);
+                if self.last_drag.replace(sample) == Some(sample) {
+                    return Ok(false);
+                }
                 self.editor.pointer_move_with(name, p, self.shift, self.alt);
             }
             Input::Release => {
@@ -872,6 +876,26 @@ mod tests {
         assert_eq!(s.editor.annotations().shape(0).unwrap().number, Some(1));
         Ok(())
     }
+    #[test]
+    fn resizing_the_canvas_under_a_pencil_does_not_resample_stationary_ink() -> Result<()> {
+        let stroke = |repeat: usize| -> Result<_> {
+            let (mut session, _screens) = selected_session()?;
+            session.act("pencil")?;
+            session.input(0, Input::Press, 100., 100.)?;
+            for (x, y) in [(130., 126.), (220., 145.), (290., 235.)] {
+                for _ in 0..repeat {
+                    session.input(0, Input::Motion, x, y)?;
+                }
+            }
+            session.input(0, Input::Release, 290., 235.)?;
+            let shape = session.editor.annotations().shape(0).unwrap();
+            assert_eq!(shape.kind, ShapeKind::Pencil);
+            Ok(shape.points.clone())
+        };
+        assert_eq!(stroke(1)?, stroke(2)?);
+        Ok(())
+    }
+
     #[test]
     fn selection_survives_release_and_marks_roundtrip_through_history() -> Result<()> {
         let (mut s, _screens) = selected_session()?;

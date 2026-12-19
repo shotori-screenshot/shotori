@@ -116,7 +116,9 @@ tracked in [`docs/annotation-parity.md`](../annotation-parity.md):
 
 ## Export snapshots
 
-The NSH session renders a marked selection via `crop_for_pin`.
+The NSH session projects paths, text sprites and a sampled backdrop in
+`canvas/preview.rs`. Keep drafts separate from committed ink. Preserve
+the full sampling order for lenses that include annotations.
 Copy, save and pin include marks. Recognition calls `original_selection`
 to preserve the original image. The model also supports detached
 `crop_job` snapshots. Keep in-flight buffers immutable when editing.

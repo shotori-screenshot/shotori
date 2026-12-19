@@ -14,12 +14,19 @@ input through `editing.rs`. Forward presses, motion and releases together.
 
 ## Native surfaces and input
 
+NSH 0.10.1 supplies AppView and Canvas. The Linux host assigns the
+Wayland surface role with gtk4-layer-shell before mapping the window.
 Use GTK layer-shell only for Linux capture and floating views. Match
 each monitor by connector, anchor capture to all four edges and include
 reserved panel space. Windows uses a borderless topmost popup and
 verifies its screen-space client bounds. AppKit uses a key-capable
 borderless window and converts the global top edge into Cocoa coordinates.
 All hosts must release overlays before a file picker starts.
+
+Resizing a Canvas under the pointer can trigger another GTK motion at
+the same coordinates. Keep the drag sample check in `Session::input`
+so pencil smoothing advances only once. Preserve modifier changes and
+always deliver the release.
 
 Use `Session::input` for gestures. The press window can deliver negative
 or out-of-range positions until release. Keep the pointer desktop-global

@@ -1,5 +1,9 @@
 # What happens when a preview finishes late?
 
+This chapter describes the model's optional worker API. The NSH host
+uses [native preview layers](marks.md#native-preview-layers) and computes
+its sampled background synchronously.
+
 Start a 560 by 560 blur on a 1× display. While the first preview renders,
 move the pointer eight times, release at 540 by 540 and immediately copy.
 Three images may matter at that instant. The screen may still show an

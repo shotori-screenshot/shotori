@@ -176,6 +176,17 @@ impl Shape {
         self.parameters.size()
     }
 
+    /// Closed contours used by coverage and native preview. Overlapping
+    /// polygons within a stroke form one coat, including retraced ink.
+    pub fn ink_polygons(&self) -> Vec<Vec<Point<Pixels>>> {
+        line::shape_geometry(self)
+    }
+
+    /// The translucent interior excludes the solid border's footprint.
+    pub fn wash_polygons(&self) -> Vec<Vec<Point<Pixels>>> {
+        geometry::translucent_fill_polygons(self)
+    }
+
     pub fn line_paths(&self, offset: Point<Pixels>) -> Vec<Path> {
         line::paths(self, offset)
     }

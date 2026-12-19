@@ -121,6 +121,32 @@ and `cargo test --workspace all_angle_constraints_clip_length_without_changing_d
   a lens can sample the complete ordinary mark layer while excluding
   other lenses. This avoids a cycle when two lenses see each other.
 
+## Native preview layers
+
+Capture and pin editing share `shotori-nsh/src/canvas/preview.rs`.
+The session projects one global scene onto each output. Each NSH Canvas
+covers the intersection of the mark's padded bounds, the output and the
+selection. Its Painter translates global logical coordinates into that
+rectangle. Solid pencil strokes use round caps and joins. Other paths use
+rectangle strips, an even-odd ellipse ring or the export engine's polygons.
+A canvas resize can cause GTK to repeat a motion event. During a drag,
+`Session::input` suppresses consecutive identical positions with the same
+Shift and Alt state so repeated events cannot advance pencil smoothing.
+Native antialiasing may differ from the exported pixels. Text and badges
+reuse the model's tightly bounded RGBA layers to preserve glyph shaping.
+
+The frozen frame stays mounted. A separate image composites the ordered
+marks through the last filter, spotlight, multiply highlight or lens.
+A lens that samples annotations needs the entire stack, including later
+marks. Changing that sampled stack, the selection bounds or scale can
+therefore still cost a synchronous full crop. Ordinary marks above it
+and the active draft have independent NSH signals. Moving the draft
+leaves the lower planes mounted. Removing the last mark clears all three.
+
+Copy and save use the original model rasterizer and never read the canvas.
+Run `cargo test -p shotori-nsh canvas::preview` for cache reuse, undo
+and export checks at fractional scale.
+
 ## Filtering an existing image
 
 `filter.rs` scales the tool strength to pixels, rounds and floors the

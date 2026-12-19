@@ -1,0 +1,509 @@
+//! Keep the capture immutable. NSH replays paths in logical coordinates,
+//! with separate lifetimes for sampled pixels, committed ink and the draft.
+use annotation::{Annotations, GeometryFill, LineStyle, Shape, ShapeKind};
+use geometry::{Bounds as Rect, Pixels, Point as Pt};
+use model::session::ScreenshotSession;
+use nsh_core::{
+    canvas::{FillRule, LineCap, LineJoin, Num::Const, Path, PathOp},
+    element::ImageSrc,
+    prelude::*,
+};
+use std::sync::Arc;
+
+type Area = Rect<Pixels>;
+
+struct Fill {
+    color: u32,
+    path: Path,
+    rule: FillRule,
+}
+
+impl Fill {
+    fn polygons(color: u32, polygons: Vec<Vec<Pt<Pixels>>>) -> Self {
+        let mut ops = Vec::new();
+        for mut polygon in polygons {
+            if polygon.len() < 3 {
+                continue;
+            }
+            // The raster engine unions coverage before blending. Normalize
+            // winding so reversed segments cannot punch holes in the same coat.
+            let twice_area: f64 = polygon
+                .iter()
+                .zip(polygon.iter().cycle().skip(1))
+                .map(|(a, b)| {
+                    f64::from(f32::from(a.x)) * f64::from(f32::from(b.y))
+                        - f64::from(f32::from(a.y)) * f64::from(f32::from(b.x))
+                })
+                .sum();
+            if twice_area < 0. {
+                polygon.reverse();
+            }
+            ops.push(PathOp::MoveTo(
+                Const(polygon[0].x.into()),
+                Const(polygon[0].y.into()),
+            ));
+            ops.extend(
+                polygon[1..]
+                    .iter()
+                    .map(|p| PathOp::LineTo(Const(p.x.into()), Const(p.y.into()))),
+            );
+            ops.push(PathOp::Close);
+        }
+        Self {
+            color,
+            path: ops.into(),
+            rule: FillRule::NonZero,
+        }
+    }
+}
+
+fn ink(shape: &Shape) -> Vec<Fill> {
+    let color = shape.color;
+    let b = shape.bounds;
+    if !shape.has_custom_geometry() {
+        match shape.kind {
+            ShapeKind::Rectangle => {
+                let ops = shape.strokes().map(|r| {
+                    PathOp::Rect(
+                        [r.left(), r.top(), r.size.width, r.size.height].map(|v| Const(v.into())),
+                    )
+                });
+                return vec![Fill {
+                    color,
+                    path: ops.into(),
+                    rule: FillRule::NonZero,
+                }];
+            }
+            ShapeKind::Ellipse => {
+                let (x, y) = (f32::from(b.center().x), f32::from(b.center().y));
+                let mut ops = Vec::new();
+                for inset in [0., shape.size()] {
+                    let rx = f32::from(b.size.width) * 0.5 - inset;
+                    let ry = f32::from(b.size.height) * 0.5 - inset;
+                    if rx <= 0. || ry <= 0. {
+                        break;
+                    }
+                    ops.push(PathOp::MoveTo(Const(x + rx), Const(y)));
+                    ops.push(PathOp::Ellipse {
+                        geometry: [x, y, rx, ry, 0.].map(Const),
+                        start: Const(0.),
+                        end: Const(std::f32::consts::TAU),
+                        ccw: false,
+                    });
+                    ops.push(PathOp::Close);
+                }
+                return vec![Fill {
+                    color,
+                    path: ops.into(),
+                    rule: FillRule::EvenOdd,
+                }];
+            }
+            _ => {}
+        }
+    }
+    let tint = |opacity: u32| (color & !255) | (((color & 255) * opacity + 127) / 255);
+    let mut fills = Vec::new();
+    if shape.geometry_fill_mode() == GeometryFill::Translucent {
+        fills.push(Fill::polygons(tint(52), shape.wash_polygons()));
+    }
+    let color = if shape.kind == ShapeKind::Highlighter {
+        tint(96)
+    } else {
+        color
+    };
+    fills.push(Fill::polygons(color, shape.ink_polygons()));
+    fills
+}
+
+enum Content {
+    Ink(Vec<Fill>),
+    Stroke {
+        color: u32,
+        width: f32,
+        path: Path,
+    },
+    Pixels {
+        width: u32,
+        height: u32,
+        rgba: Arc<Vec<u8>>,
+    },
+}
+
+struct Layer {
+    bounds: Area,
+    content: Content,
+}
+
+impl Layer {
+    fn pixels(bounds: Area, width: u32, height: u32, rgba: Vec<u8>) -> Arc<Self> {
+        Arc::new(Self {
+            bounds,
+            content: Content::Pixels {
+                width,
+                height,
+                rgba: Arc::new(rgba),
+            },
+        })
+    }
+
+    fn draw(&self, origin: Pt<Pixels>) -> Painter {
+        let mut painter = Painter::new().translate(-f32::from(origin.x), -f32::from(origin.y));
+        if let Content::Stroke { color, width, path } = &self.content {
+            return painter
+                .stroke_color(rgba(*color))
+                .line_width(*width)
+                .line_cap(LineCap::Round)
+                .line_join(LineJoin::Round)
+                .stroke_path(path);
+        }
+        if let Content::Ink(fills) = &self.content {
+            for fill in fills {
+                painter = painter
+                    .fill_color(rgba(fill.color))
+                    .fill_path(&fill.path, fill.rule);
+            }
+        }
+        painter
+    }
+}
+
+struct Buffer(Arc<Vec<u8>>);
+impl AsRef<[u8]> for Buffer {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_slice()
+    }
+}
+
+#[derive(Default)]
+struct Cached {
+    shapes: Vec<Shape>,
+    scale: f32,
+    area: Option<Area>,
+    layers: Arc<Vec<Arc<Layer>>>,
+}
+
+impl Cached {
+    fn update(
+        &mut self,
+        shapes: &[&Shape],
+        scale: f32,
+        area: Option<Area>,
+        make: impl FnOnce(&Self) -> Vec<Arc<Layer>>,
+    ) {
+        if self.scale == scale && self.area == area && self.shapes.iter().eq(shapes.iter().copied())
+        {
+            return;
+        }
+        self.layers = Arc::new(make(self));
+        self.shapes = shapes.iter().copied().cloned().collect();
+        self.scale = scale;
+        self.area = area;
+    }
+}
+
+fn build(previous: &Cached, shapes: &[&Shape], scale: f32) -> Vec<Arc<Layer>> {
+    let mut layers = Vec::new();
+    for (index, &shape) in shapes.iter().enumerate() {
+        if previous.scale == scale
+            && previous.layers.len() == previous.shapes.len()
+            && previous.shapes.get(index) == Some(shape)
+        {
+            layers.push(previous.layers[index].clone());
+            continue;
+        }
+        // Cairo and Direct2D can stroke the sampled centerline directly.
+        // Keep single dots and patterned lines on the shared outline path.
+        if shape.kind == ShapeKind::Pencil
+            && shape.line_style() == LineStyle::Solid
+            && let [first, rest @ ..] = shape.points.as_slice()
+            && rest.iter().any(|p| p != first)
+        {
+            let mut ops = Vec::with_capacity(shape.points.len());
+            ops.push(PathOp::MoveTo(Const(first.x.into()), Const(first.y.into())));
+            let mut bounds = Area::new(*first, Default::default());
+            for &p in rest {
+                bounds = bounds.union(&Area::new(p, Default::default()));
+                ops.push(PathOp::LineTo(Const(p.x.into()), Const(p.y.into())));
+            }
+            let pad = geometry::px(shape.size() / 2. + 1.);
+            let bounds = bounds.dilate(pad);
+            layers.push(Arc::new(Layer {
+                bounds,
+                content: Content::Stroke {
+                    color: shape.color,
+                    width: shape.size(),
+                    path: ops.into(),
+                },
+            }));
+            continue;
+        }
+        // Preserve the export engine's font shaping, outlines and badge
+        // shadows without allocating a selection-sized image for them.
+        if matches!(shape.kind, ShapeKind::Number | ShapeKind::Text) {
+            if let Some(sprite) = Annotations::bake_source_over_layer(&[shape], scale) {
+                layers.push(Layer::pixels(
+                    sprite.bounds,
+                    sprite.width,
+                    sprite.height,
+                    sprite.rgba,
+                ));
+            }
+        } else {
+            layers.push(Arc::new(Layer {
+                bounds: shape.raster_dirty_bounds(),
+                content: Content::Ink(ink(shape)),
+            }));
+        }
+    }
+    layers
+}
+
+#[derive(Default)]
+pub(crate) struct Cache {
+    backdrop: Cached,
+    fixed: Cached,
+    draft: Cached,
+}
+
+impl Cache {
+    pub(crate) fn update(&mut self, editor: &ScreenshotSession, output: &str, scale: f32) {
+        let a = editor.annotations();
+        if !editor.selection().is_selected() || a.visible().next().is_none() {
+            if !self.fixed.shapes.is_empty()
+                || !self.draft.shapes.is_empty()
+                || !self.backdrop.shapes.is_empty()
+            {
+                *self = Self::default();
+            }
+            return;
+        }
+        let visible: Vec<_> = a.visible().collect();
+        // A lens may sample even marks created after it. Other effects
+        // read only the preceding layers, so ink above them remains live.
+        let split = if visible.iter().any(|s| s.lens_samples_annotations()) {
+            visible.len()
+        } else {
+            visible
+                .iter()
+                .rposition(|s| !s.is_source_over_layerable())
+                .map_or(0, |i| i + 1)
+        };
+        let (sampled, rest) = visible.split_at(split);
+        self.backdrop
+            .update(sampled, scale, editor.selection().bounds(), |_| {
+                if sampled.is_empty() {
+                    return vec![];
+                }
+                editor
+                    .preview_backdrop(output, split)
+                    .map(|r| Layer::pixels(r.bounds, r.width, r.height, r.rgba))
+                    .into_iter()
+                    .collect()
+            });
+        let (fixed, draft) = rest.split_at(a.committed().len().saturating_sub(split));
+        self.fixed
+            .update(fixed, scale, None, |old| build(old, fixed, scale));
+        self.draft
+            .update(draft, scale, None, |old| build(old, draft, scale));
+    }
+    pub(crate) fn project(&self, clip: Option<Area>, origin: Pt<Pixels>) -> Layers {
+        let group = |cache: &Cached| {
+            clip.filter(|_| !cache.layers.is_empty()).map(|clip| Group {
+                clip,
+                origin,
+                layers: cache.layers.clone(),
+            })
+        };
+        Layers([
+            group(&self.backdrop),
+            group(&self.fixed),
+            group(&self.draft),
+        ])
+    }
+}
+
+#[derive(Default, Clone)]
+pub(crate) struct Layers([Option<Group>; 3]);
+
+#[derive(Clone)]
+struct Group {
+    clip: Area,
+    origin: Pt<Pixels>,
+    layers: Arc<Vec<Arc<Layer>>>,
+}
+
+impl PartialEq for Group {
+    fn eq(&self, other: &Self) -> bool {
+        self.clip == other.clip
+            && self.origin == other.origin
+            && Arc::ptr_eq(&self.layers, &other.layers)
+    }
+}
+
+impl Group {
+    fn render(&self) -> impl IntoElement {
+        let mut clip = self.clip;
+        clip.origin += self.origin;
+        let mut plane = view()
+            .absolute()
+            .left(px(self.clip.left().into()))
+            .top(px(self.clip.top().into()))
+            .w(px(clip.size.width.into()))
+            .h(px(clip.size.height.into()))
+            .overflow_hidden();
+        for layer in self.layers.iter() {
+            let b = layer.bounds;
+            let hit = b.intersect(&clip);
+            if f32::from(hit.size.width) <= 0. || f32::from(hit.size.height) <= 0. {
+                continue;
+            }
+            match &layer.content {
+                Content::Ink(_) | Content::Stroke { .. } => {
+                    // Bound the native canvas to the dirty extent on this
+                    // monitor. A full-screen Cairo surface is costly to replay.
+                    plane = plane.child(
+                        canvas(layer.draw(hit.origin))
+                            .absolute()
+                            .left(px((hit.left() - clip.left()).into()))
+                            .top(px((hit.top() - clip.top()).into()))
+                            .w(px(hit.size.width.into()))
+                            .h(px(hit.size.height.into())),
+                    );
+                }
+                Content::Pixels {
+                    width,
+                    height,
+                    rgba,
+                } => {
+                    plane = plane.child(
+                        image(ImageSrc::rgba(*width, *height, Buffer(rgba.clone())))
+                            .absolute()
+                            .left(px((b.left() - clip.left()).into()))
+                            .top(px((b.top() - clip.top()).into()))
+                            .w(px(b.size.width.into()))
+                            .h(px(b.size.height.into()))
+                            .object_fit(ResizeMode::Stretch),
+                    );
+                }
+            }
+        }
+        plane
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Mounted([Signal<Option<Group>>; 3]);
+impl Mounted {
+    pub(super) fn new() -> Self {
+        Self(std::array::from_fn(|_| signal(None)))
+    }
+    pub(super) fn update(self, layers: Layers) {
+        for (slot, next) in self.0.into_iter().zip(layers.0) {
+            if slot.get() != next {
+                slot.set(next);
+            }
+        }
+    }
+    pub(super) fn render(self) -> impl IntoElement {
+        let mut stack = view().absolute().top_0().left_0().w_full().h_full();
+        for slot in self.0 {
+            stack = stack.child(dynamic(move || {
+                slot.get().map(|group| group.render().into_element())
+            }));
+        }
+        stack
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use geometry::{point, px, size};
+
+    fn session() -> ScreenshotSession {
+        ScreenshotSession::for_pin(
+            120,
+            90,
+            vec![255; 120 * 90 * 4],
+            size(px(96.), px(72.)),
+            Default::default(),
+        )
+    }
+
+    fn draw(editor: &mut ScreenshotSession, kind: ShapeKind, commit: bool) {
+        let area = editor.selection().bounds().unwrap();
+        editor.edit_annotations(|a| {
+            a.toggle(kind);
+            a.begin(point(px(8.), px(12.)), area, false);
+            a.drag_to(point(px(56.), px(48.)), area, false);
+            if commit {
+                a.end();
+            }
+        });
+    }
+
+    #[test]
+    fn changing_draft_reuses_fixed_paths_and_leaves_export_intact() {
+        let mut editor = session();
+        let mut cache = Cache::default();
+        draw(&mut editor, ShapeKind::Ellipse, true);
+        cache.update(&editor, "pin", 1.25);
+        let fixed = cache.fixed.layers.clone();
+        let Content::Ink(fills) = &fixed[0].content else {
+            panic!("expected a vector ellipse")
+        };
+        assert_eq!(fills[0].rule, FillRule::EvenOdd);
+        draw(&mut editor, ShapeKind::Pencil, false);
+        let area = editor.selection().bounds().unwrap();
+        for x in [60., 70.] {
+            editor.edit_annotations(|a| {
+                a.drag_to(point(px(x), px(30.)), area, false);
+            });
+            let export = editor.crop("pin").unwrap();
+            cache.update(&editor, "pin", 1.25);
+            assert!(cache.backdrop.layers.is_empty());
+            assert!(Arc::ptr_eq(&fixed, &cache.fixed.layers));
+            assert!(matches!(
+                cache.draft.layers[0].content,
+                Content::Stroke { .. }
+            ));
+            assert_eq!(editor.crop("pin").unwrap(), export);
+        }
+        editor.edit_annotations(|a| a.end());
+        cache.update(&editor, "pin", 1.25);
+        assert!(cache.draft.layers.is_empty());
+        assert_eq!(cache.fixed.layers.len(), 2);
+        assert!(Arc::ptr_eq(&fixed[0], &cache.fixed.layers[0]));
+    }
+
+    #[test]
+    fn mosaic_samples_lower_marks_and_reuses_pixels_under_new_ink() {
+        let mut editor = session();
+        let mut cache = Cache::default();
+        draw(&mut editor, ShapeKind::Rectangle, true);
+        draw(&mut editor, ShapeKind::Mosaic, true);
+        cache.update(&editor, "pin", 1.25);
+        let backdrop = cache.backdrop.layers.clone();
+        let Content::Pixels { rgba, .. } = &backdrop[0].content else {
+            panic!("expected sampled pixels")
+        };
+        assert_eq!(rgba.as_slice(), editor.crop("pin").unwrap().2);
+        assert!(cache.fixed.layers.is_empty());
+        draw(&mut editor, ShapeKind::Arrow, true);
+        cache.update(&editor, "pin", 1.25);
+        assert!(Arc::ptr_eq(&backdrop, &cache.backdrop.layers));
+        assert_eq!(cache.fixed.layers.len(), 1);
+        editor.edit_annotations(|a| {
+            a.undo();
+            a.undo();
+        });
+        cache.update(&editor, "pin", 1.25);
+        assert!(cache.backdrop.layers.is_empty());
+        assert_eq!(cache.fixed.shapes[0].kind, ShapeKind::Rectangle);
+        editor.edit_annotations(|a| {
+            a.undo();
+        });
+        cache.update(&editor, "pin", 1.25);
+        assert!(cache.fixed.layers.is_empty());
+    }
+}

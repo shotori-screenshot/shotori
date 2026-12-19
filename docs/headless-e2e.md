@@ -177,3 +177,23 @@ Use private Sway for window stacking, grabs, pixel output and keyboard focus.
 - `crates/scrollprobe` — frame-sequence driver for the long-capture matcher.
 - `crates/ui/src/e2e.rs` — deterministic `SHOTORI_DEBUG_*` scene/action backdoors for
   fast single-shot headless snapshots.
+
+## NSH drawing and export comparison
+
+Use two release builds in separate runs of the private compositor above.
+Set one 1440×900 output to a solid background. With `vptr keep 1440 900`,
+drag from (60,70) to (1370,807), press R and let the toolbar settle.
+Press at (220,193). For i from 1 through 220 move to (220+5i,193+2i)
+and send a 6 ms sleep after each move. Release, wait 200 ms and press
+Enter. Compare the PNG from `wl-paste -t image/png` across builds.
+
+Measure process CPU time by subtracting fields 14 and 15 of
+`/proc/$pid/stat` at drag start from their last observed values before
+exit, then dividing the sum by `getconf CLK_TCK`. Report the median of
+three runs. This includes copy and excludes compositor CPU time. Fixed
+input delays make wall time unsuitable for inferring frame rate.
+
+For pencil parity use individual moves spaced by 180 ms. Compare the
+exported PNG separately from a compositor screenshot. Resizing a canvas
+under a stationary cursor can otherwise feed duplicate samples to the
+smoothing filter even with identical Wayland motion events.
