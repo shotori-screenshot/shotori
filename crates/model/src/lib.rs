@@ -1,7 +1,7 @@
 //! # Model: pure logic and state — no elements, no Wayland wire code
 //!
 //! The testable heart of shotori. Everything here is a plain function or
-//! a state machine over `gpui_kit` geometry types:
+//! a state machine over `geometry` geometry types:
 //! - [`selection`]: the Idle → Dragging → Selected lifecycle
 //! - [`session`]: state shared by every per-output overlay (multi-monitor
 //!   selections, hover tracking, click-snapping, cropping)

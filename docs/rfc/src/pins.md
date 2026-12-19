@@ -1,10 +1,82 @@
 # Keeping a pin on screen
 
+The NSH host reads a prepared scene and records new pins in the shared
+history. Drag to move, scroll to resize and hold Ctrl while scrolling to
+change opacity. Ctrl+C copies, Ctrl+S saves and Escape closes the pin.
+The Linux board polls for additions, restore, visibility and close requests.
+Windows opens a topmost popup per process. History lists saved entries and
+uses 272-point cards, with a sequential worker decoding previews at up to
+320 pixels per side. Copy, save and restore read the original item. The
+clear action requires confirmation through NSH. A history card's context
+menu uses `reveal_path` on the original PNG. Failures go to the history
+status field. AppKit uses a floating window.
+The pin's `on_context_menu` handler calls NSH's `desktop::popup_menu`.
+The platform presents the localized items in a GTK PopoverMenu, a Win32
+popup menu or an AppKit NSMenu. The menu can extend beyond the pin.
+Editing and click-through mode suppress the popup. While it is open the
+host suspends pin shortcuts, dragging and zoom. Await the popup's close
+notification even when no item was chosen so Escape and outside clicks
+restore input. Verify by dismissing the menu, dragging the pin and
+opening the menu again to start annotation.
+
+Quarter turns
+swap the window dimensions. Flips and rotations reuse the model's
+pixel transforms. Grayscale and inversion keep the unfiltered pixels
+until both effects are disabled. Copy and save use the displayed image.
+
+Annotation mode mounts `ScreenshotSession::for_pin` on the same surface.
+The capture session supplies pointer handling, text input, undo, the
+annotation toolbar and the marked raster. The toolbar uses
+`Settings::pin_tool_row` plus apply and cancel. The host suspends window
+drag and zoom during an edit. Enter applies the rendered marks to the
+current pin, flattening any color effects. Escape discards the edit.
+Transforms and committed edits refresh the existing history raster. A missing
+entry stays deleted. A failed write is reported and leaves the live pin usable.
+
+The shared shortcut map and system context menu dispatch the same commands.
+R and Shift+R rotate in opposite directions, H and V flip, G and I toggle
+effects, brackets change opacity by ten points, and the arrow keys move by
+one logical pixel or ten with Shift. A or Space opens annotation mode.
+The wheel uses the configured step and the pointer as the zoom anchor.
+Wayland axis events carry no position. GTK tracks the pointer in logical
+output coordinates on entry, motion and drag release, ignoring synthetic
+motion during layout. Without a known pointer it uses the pin center.
+Successive ticks use the last requested size because allocation can lag.
+Each axis projects the same image fraction onto the rounded new extent
+until the pointer or geometry changes. The model test checks off-center
+round trips, repositioning, fractional coordinates and degenerate sizes.
+For a compositor check, zoom twice near a corner, reverse both steps,
+then drag and zoom again without moving after release.
+A separate one-slot channel carries feedback without evicting a pending
+frame. A generation check prevents the 1.2 second timer for a previous
+message from hiding a newer badge.
+Ctrl+O and Ctrl+Q run recognition on worker threads. T shows a center-cropped
+thumbnail while keeping the full raster and zoom. A quarter turn while
+collapsed swaps the saved dimensions. Double-click uses the pin preference.
+
+L leaves an 18-unit unlock button over the image. GTK installs a surface
+input region limited to the button. The Windows message timer updates
+the transparent layered-window style at the button boundary. AppKit
+uses the same test for `ignoresMouseEvents`. Only the Linux board accepts
+`pin --unlock` from a second process. It keeps up to 24 closed snapshots
+for Ctrl+Shift+T, then searches disk history for an entry that is not open.
+On Linux, record the layer surface's left and top margins when a drag
+begins. GTK reports the total logical offset since that press. Add each
+rounded offset to the recorded margins, including the final offset on
+release. Adding it to the current margins makes the distance depend on
+event frequency. The model then handles output and sibling snapping
+unless Alt is held. No display scale conversion is needed.
+
+For a headless check, start at (185,203) and move the pointer by (45,20),
+(90,40) and (135,60) relative to the press. The final origin should be
+(320,263), even if the compositor merges the intermediate events.
+
+Test transform reversibility, thumbnail geometry, shortcuts and apply/cancel
+with `cargo test -p shotori-nsh pins::tests`.
+
 Pinning preserves the [crop](export.md) and its logical bounds. An image
 loaded from a file needs output geometry but does not need another screen
-capture. One scene can span multiple output-pinned surfaces. A ghost pin
-excludes its body from the input region so the application below can
-receive the pointer.
+capture.
 
 In `crates/shotori/src/commands.rs`, file, clipboard and history pins convert `OutputInfo`
 to `DisplayGeometry`. A capture pin takes the same geometry from each
@@ -13,17 +85,9 @@ The [display matcher](capture.md) needs just the output name from either
 type. A 1920-pixel panel with a logical width of 1280 yields a display
 scale of 1.5 even when the native integer hint is 2.
 
-`open_board` in `crates/pin/src/lib.rs` requests the [Pin role](startup.md)
-once per registered output. All windows share a single board. If a
-window fails to open, close the ones already created for that board.
-In `crates/pin/src/render.rs`, intersect each visible pin with the output and
-subtract the output origin before publishing the local input region.
-A ghost contributes its chip alone. The annotation bar contributes
-its own clipped rectangle. Pass these rectangles to `surface::restrict_input` as pins move. An empty
-list must make the entire surface transparent to pointer events.
-
-On Windows a board is local to one process. A separate invocation
-opens another board. Remote controls require a shared transport.
+In `crates/shotori-nsh/src/pins.rs`, reject malformed buffers, pick the
+display with the largest intersection, then clamp the initial rectangle
+to its bounds. Use the native name to place the view on that monitor.
 
 ## Ownership and recovery
 
@@ -48,7 +112,7 @@ Missing payloads are skipped. A corrupt manifest warns and yields an
 empty history. The regular history window can restore a snapshot without
 replaying the annotations that created it.
 
-## Magnetism, visibility and transforms
+## Model operations used by the native controls
 
 `crates/model/src/pin.rs::snap_pin_origin` uses a 10-unit radius for output edges
 and 8 for neighboring pins. The tighter sibling tolerance leaves more

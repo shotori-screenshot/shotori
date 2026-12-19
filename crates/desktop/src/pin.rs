@@ -1,6 +1,6 @@
 //! Keep the scene independent of native session ownership.
 mod scene;
-use gpui_kit::{Bounds, point, px, size};
+use geometry::{Bounds, point, px, size};
 use platform::{
     driver::Platform,
     ipc::{Channel, Listener, Stream},
@@ -255,7 +255,7 @@ mod tests {
     use super::{
         ControlCommand, Incoming, PinSpec, Prepared, read_incoming, write_control, write_spec,
     };
-    use gpui_kit::{Bounds, point, px, size};
+    use geometry::{Bounds, point, px, size};
     use std::io::Cursor;
 
     fn spec() -> PinSpec {

@@ -35,9 +35,10 @@ mod select;
 pub use number::NumberCache;
 pub use select::ShapeHover;
 
+use ::geometry::{Bounds, Pixels, Point, point, px, size};
 pub use chrome::HandleRole;
 use chrome::ellipse_contour;
-use gpui_kit::{Bounds, Path, PathBuilder, Pixels, Point, point, px, size};
+use lyon_tessellation::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShapeKind {
@@ -175,6 +176,17 @@ impl Shape {
         self.parameters.size()
     }
 
+    /// Closed contours used by coverage and native preview. Overlapping
+    /// polygons within a stroke form one coat, including retraced ink.
+    pub fn ink_polygons(&self) -> Vec<Vec<Point<Pixels>>> {
+        line::shape_geometry(self)
+    }
+
+    /// The translucent interior excludes the solid border's footprint.
+    pub fn wash_polygons(&self) -> Vec<Vec<Point<Pixels>>> {
+        geometry::translucent_fill_polygons(self)
+    }
+
     pub fn line_paths(&self, offset: Point<Pixels>) -> Vec<Path> {
         line::paths(self, offset)
     }
@@ -203,12 +215,12 @@ impl Shape {
             return None;
         }
         let center = self.bounds.origin + offset + point(px(rx), px(ry));
-        let mut path = PathBuilder::fill();
+        let mut path = Path::builder();
         ellipse_contour(&mut path, center, rx, ry, 1.);
         if rx > self.size() && ry > self.size() {
             ellipse_contour(&mut path, center, rx - self.size(), ry - self.size(), -1.);
         }
-        path.build().ok()
+        Some(path.build())
     }
 
     /// Inward strokes keep both preview and export within the rectangle.
@@ -951,13 +963,13 @@ pub fn arrow_preview_geometry(style: ArrowStyle) -> Vec<Vec<Point<Pixels>>> {
 #[cfg(test)]
 mod tests {
     use super::{Annotations, ShapeHover, ShapeKind};
-    use gpui_kit::{Bounds, point, px, size};
+    use ::geometry::{Bounds, point, px, size};
 
-    fn selection() -> Bounds<gpui_kit::Pixels> {
+    fn selection() -> Bounds<::geometry::Pixels> {
         Bounds::new(point(px(-20.), px(0.)), size(px(100.), px(100.)))
     }
     /// The click-select path: probe + select, as pointer_up drives it.
-    fn click(a: &mut Annotations, p: gpui_kit::Point<gpui_kit::Pixels>) -> bool {
+    fn click(a: &mut Annotations, p: ::geometry::Point<::geometry::Pixels>) -> bool {
         let hit = a.hit_test(p);
         hit.is_some_and(|ix| a.select_index(ix))
     }
@@ -971,7 +983,7 @@ mod tests {
     fn text_edit_transaction_preserves_layers_cancel_and_history() {
         let mut a = super::Annotations::default();
         a.toggle(super::ShapeKind::Text);
-        let bounds = gpui_kit::Bounds::new(point(px(10.), px(10.)), size(px(200.), px(80.)));
+        let bounds = ::geometry::Bounds::new(point(px(10.), px(10.)), size(px(200.), px(80.)));
         a.add_text(bounds, "original".into());
         let original = a.committed()[0].clone();
         a.add_text(bounds, "later layer".into());

@@ -3,7 +3,7 @@
 //! in the overlay) so both preview paths render identical chrome and
 //! future geometry editing (issue #5 phase C) grows on the same
 //! anchors. Pure geometry — no state.
-use gpui_kit::{Bounds, PathBuilder, Pixels, Point, point, px, size};
+use ::geometry::{Bounds, Pixels, Point, point, px, size};
 
 use super::{Shape, ShapeKind};
 
@@ -385,7 +385,7 @@ fn ink_aabb(shape: &Shape) -> Bounds<Pixels> {
 /// fill or stroke mode). `direction` flips the winding to cut holes.
 /// Shared by the export ring ([`Shape::ellipse_path`]).
 pub(super) fn ellipse_contour(
-    builder: &mut PathBuilder,
+    builder: &mut lyon_tessellation::path::path::Builder,
     center: Point<Pixels>,
     rx: f32,
     ry: f32,
@@ -393,15 +393,17 @@ pub(super) fn ellipse_contour(
 ) {
     let step = direction * std::f32::consts::TAU / 8.;
     let k = 4. / 3. * (step / 4.).tan();
-    let at = |x, y| center + point(px(rx * x), px(ry * y));
-    builder.move_to(at(1., 0.));
+    let at = |x, y| {
+        lyon_tessellation::math::point(f32::from(center.x) + rx * x, f32::from(center.y) + ry * y)
+    };
+    builder.begin(at(1., 0.));
     for i in 0..8 {
         let (s0, c0) = (i as f32 * step).sin_cos();
         let (s1, c1) = ((i + 1) as f32 * step).sin_cos();
         builder.cubic_bezier_to(
-            at(c1, s1),
             at(c0 - k * s0, s0 + k * c0),
             at(c1 + k * s1, s1 - k * c1),
+            at(c1, s1),
         );
     }
     builder.close();

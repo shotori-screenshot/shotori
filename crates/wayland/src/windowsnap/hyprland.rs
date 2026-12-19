@@ -237,8 +237,6 @@ fn collect(clients: &Value, monitors: &Value) -> Vec<SnapRect> {
 
 #[cfg(test)]
 mod tests {
-    // Deliberately not `use super::*` (gpui test-macro shadowing; see
-    // selection.rs)
     use super::{collect, focused_monitor};
     use serde_json::Value;
 

@@ -1,9 +1,13 @@
 # Clipboard, files and helpers
 
-`crates/editor/src/overlay/exits.rs::with_crop` blocks competing actions while a crop
-job runs. The session is shared by all overlays. Closing the triggering
-output during the job must not leave another overlay permanently blocked.
-[Recognition](recognition.md) requests the original pixels. Copy and save
+The resident tray installs an NSH menu and uses explicit quit mode while
+the instance lock is held. The launcher only starts and reaps detached
+commands. Standalone NSH panels open external files and links through
+their own host. Menu entries launch isolated commands. Interactive
+exports run in the NSH session for copy and direct save, or in
+`shotori::commands::deliver` after the windows have been removed.
+
+All overlays share one session. [Recognition](recognition.md) requests the original pixels. Copy and save
 normally include the user's marks.
 
 ## Copy and paste

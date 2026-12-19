@@ -1,7 +1,7 @@
 //! System-font shaping, fallback and rasterization for multilingual annotations.
 use super::Shape;
+use ::geometry::{Pixels, Point};
 use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache};
-use gpui_kit::{Pixels, Point};
 use std::cell::RefCell;
 
 thread_local! {
@@ -176,9 +176,9 @@ impl super::Annotations {
                 .layout_runs()
                 .map(|r| r.line_top + r.line_height)
                 .fold(after.size() * 1.35, f32::max);
-            after.bounds.size = gpui_kit::size(
-                gpui_kit::px(width + style.inset() * 2.),
-                gpui_kit::px(height + style.inset() * 2.),
+            after.bounds.size = ::geometry::size(
+                ::geometry::px(width + style.inset() * 2.),
+                ::geometry::px(height + style.inset() * 2.),
             );
             if resize_bounds.is_some_and(|area| {
                 let limit_area = area.union(&before.ink_bounds());
@@ -564,7 +564,7 @@ pub fn render_text_card(
 mod tests {
     use super::*;
     use crate::ShapeKind;
-    use gpui_kit::{Bounds, point, px, size};
+    use ::geometry::{Bounds, point, px, size};
 
     #[test]
     fn editing_text_commits_complete_style_and_undo_restores_it() {

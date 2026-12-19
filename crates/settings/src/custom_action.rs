@@ -1,7 +1,7 @@
 //! User-defined custom toolbar actions (`[[custom_actions]]` in `settings.toml`
 //! plus drop-in manifests under `<config_dir>/actions/`).
 //!
-//! Pure configuration and discovery logic — zero Wayland/GPUI or process
+//! Pure configuration and discovery logic — zero Wayland/UI or process
 //! execution here (execution lives in `custom_action`).
 
 use std::collections::{BTreeMap, BTreeSet};

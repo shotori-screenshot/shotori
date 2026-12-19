@@ -5,7 +5,7 @@
 //! [`super::history::HistoryEntry::Remove`] step per gesture.
 
 use super::{Annotations, ShapeKind};
-use gpui_kit::{Pixels, Point};
+use ::geometry::{Pixels, Point};
 
 /// A brush object-eraser gesture in flight (issues #14, #41).
 /// `last` is the previous sample; the segment to the next one is
@@ -46,7 +46,7 @@ impl Annotations {
 mod tests {
     use super::*;
     use crate::LensOption;
-    use gpui_kit::{Bounds, point, px, size};
+    use ::geometry::{Bounds, point, px, size};
 
     fn selection() -> Bounds<Pixels> {
         Bounds::new(point(px(0.), px(0.)), size(px(240.), px(180.)))

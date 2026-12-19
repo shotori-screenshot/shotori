@@ -1,6 +1,6 @@
 //! # Desktop notifications: fire-and-forget via a detached child process
 //!
-//! Why a child process: shotori calls `cx.quit()` right after saving / OCR.
+//! Why a child process: Shotori can exit right after saving / OCR.
 //! A plain background thread would be killed mid-send when the process
 //! exits; a detached child (`shotori --notify <summary> <body> [image] [open path]`,
 //! same pattern as the Linux clipboard daemon) outlives the parent and always

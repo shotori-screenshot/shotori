@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use super::{Screen, ScreenshotSession};
-use gpui_kit::*;
+use ::geometry::*;
 
 impl ScreenshotSession {
     // ── Smart regions (pixel-based candidates) ─────────────────────

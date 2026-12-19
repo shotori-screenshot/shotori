@@ -1,15 +1,14 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/geometry",
     "crates/actions",
     "crates/annotation",
     "crates/cli",
     "crates/clipboard",
     "crates/custom_action",
     "crates/desktop",
-    "crates/editor",
     "crates/fs",
-    "crates/gpui_tray_compat",
     "crates/i18n",
     "crates/image_codec",
     "crates/launcher",
@@ -18,7 +17,6 @@ members = [
     "crates/notification",
     "crates/ocr",
     "crates/ocr_service",
-    "crates/pin",
     "crates/pixels",
     "crates/platform",
     "crates/qr",
@@ -27,8 +25,8 @@ members = [
     "crates/scroll_capture",
     "crates/scrollprobe",
     "crates/settings",
-    "crates/settings_ui",
     "crates/shotori",
+    "crates/shotori-nsh",
     "crates/stitch",
     "crates/system",
     "crates/theme",
@@ -49,13 +47,13 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+geometry = { path = "crates/geometry" }
 actions = { path = "crates/actions" }
 annotation = { path = "crates/annotation" }
 cli = { path = "crates/cli" }
 clipboard = { path = "crates/clipboard" }
 custom_action = { path = "crates/custom_action" }
 desktop = { path = "crates/desktop" }
-editor = { path = "crates/editor" }
 fs = { path = "crates/fs" }
 i18n = { path = "crates/i18n" }
 image_codec = { path = "crates/image_codec" }
@@ -66,7 +64,6 @@ model = { path = "crates/model" }
 notification = { path = "crates/notification" }
 ocr = { path = "crates/ocr" }
 ocr_service = { path = "crates/ocr_service" }
-pin = { path = "crates/pin" }
 pixels = { path = "crates/pixels" }
 platform = { path = "crates/platform" }
 qr = { path = "crates/qr" }
@@ -74,7 +71,6 @@ region_detect = { path = "crates/region_detect" }
 save_dialog = { path = "crates/save_dialog" }
 scroll_capture = { path = "crates/scroll_capture" }
 settings = { path = "crates/settings" }
-settings_ui = { path = "crates/settings_ui" }
 stitch = { path = "crates/stitch" }
 system = { path = "crates/system" }
 theme = { path = "crates/theme" }
@@ -87,7 +83,6 @@ serde = { version = "1.0.229", features = ["derive"] }
 toml = "1"
 chrono = "0.4"
 rust-i18n = "4"
-unicode-segmentation = "1"
 clap = { version = "4.6.8", features = ["derive"] }
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 png = "0.18"
@@ -95,25 +90,22 @@ cosmic-text = "0.19.0"
 ab_glyph = "0.2.32"
 anyhow = "1.0"
 async-channel = "2"
-# The upstream GPUI 0.3 feature kept its historical name in Kit 1.0.
-gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-pre"] }
 image = { version = "0.25", default-features = false }
 memmap2 = "0.9"
 niri-ipc = "26.4.0"
 rustix = "1.1"
 serde_json = "1"
 tempfile = "3"
-uuid = { version = "1", default-features = false, features = ["v5"] }
+uuid = { version = "1", default-features = false }
 wayland-client = "0.31"
 wayland-protocols = "0.32.13"
 wayland-protocols-wlr = "0.3"
-xkbcommon = { version = "0.8", default-features = false }
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
 
 # Pixel-heavy tests (ScrollSheet stitching, blur/mosaic/lens rasterization)
 # and pure-Rust font/blur leaf crates need LLVM loop vectorization (`opt-level = 2`),
 # whereas `[profile.test] opt-level = 3` forced a separate `-O3` build of all
-# 400+ dependencies (`gpui`, `wgpu`, `naga`, `zbus`, ...) and >3.5 min rebuilds.
+# external dependencies and >3.5 min rebuilds.
 # Keeping `[profile.test.package."*"]` at `opt-level = 0` shares cached
 # dependency artifacts with `cargo build` while keeping the test run under ~5 s.
 [profile.test]
@@ -157,6 +149,3 @@ opt-level = 2
 [profile.release]
 strip = "symbols"
 
-[patch.crates-io]
-# Remove once gpui-tray accepts gpui 0.3 directly.
-gpui-pre = { path = "crates/gpui_tray_compat" }

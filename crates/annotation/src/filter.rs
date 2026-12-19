@@ -1,6 +1,6 @@
 //! Pixel filters with rectangular or brush masks, applied in annotation order.
 use super::{Shape, ShapeKind};
-use gpui_kit::{Pixels, Point};
+use ::geometry::{Pixels, Point};
 
 pub(super) fn rasterize(
     shape: &Shape,
@@ -42,9 +42,9 @@ pub(super) fn rasterize(
     }
     let (width, height) = (right - left, bottom - top);
     let local_origin = origin
-        + gpui_kit::point(
-            gpui_kit::px(left as f32 / scale),
-            gpui_kit::px(top as f32 / scale),
+        + ::geometry::point(
+            ::geometry::px(left as f32 / scale),
+            ::geometry::px(top as f32 / scale),
         );
     let mut filtered = Vec::with_capacity((width * height * 4) as usize);
     for y in top..bottom {
@@ -52,11 +52,11 @@ pub(super) fn rasterize(
         filtered.extend_from_slice(&rgba[start..start + (width * 4) as usize]);
     }
     let mut region = shape.clone();
-    region.bounds = gpui_kit::Bounds::new(
+    region.bounds = ::geometry::Bounds::new(
         local_origin,
-        gpui_kit::size(
-            gpui_kit::px(width as f32 / scale),
-            gpui_kit::px(height as f32 / scale),
+        ::geometry::size(
+            ::geometry::px(width as f32 / scale),
+            ::geometry::px(height as f32 / scale),
         ),
     );
     rasterize_rect(&region, &mut filtered, width, height, local_origin, scale);
@@ -114,9 +114,9 @@ fn rasterize_ellipse(
     }
     let (width, height) = (right - left, bottom - top);
     let local_origin = origin
-        + gpui_kit::point(
-            gpui_kit::px(left as f32 / scale),
-            gpui_kit::px(top as f32 / scale),
+        + ::geometry::point(
+            ::geometry::px(left as f32 / scale),
+            ::geometry::px(top as f32 / scale),
         );
     let mut filtered = Vec::with_capacity((width * height * 4) as usize);
     for y in top..bottom {
@@ -124,11 +124,11 @@ fn rasterize_ellipse(
         filtered.extend_from_slice(&rgba[start..start + (width * 4) as usize]);
     }
     let mut region = shape.clone();
-    region.bounds = gpui_kit::Bounds::new(
+    region.bounds = ::geometry::Bounds::new(
         local_origin,
-        gpui_kit::size(
-            gpui_kit::px(width as f32 / scale),
-            gpui_kit::px(height as f32 / scale),
+        ::geometry::size(
+            ::geometry::px(width as f32 / scale),
+            ::geometry::px(height as f32 / scale),
         ),
     );
     rasterize_rect(&region, &mut filtered, width, height, local_origin, scale);
@@ -305,7 +305,7 @@ fn rasterize_rect(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::{Bounds, point, px, size};
+    use ::geometry::{Bounds, point, px, size};
     fn shape(kind: ShapeKind) -> Shape {
         Shape {
             kind,

@@ -8,10 +8,9 @@ reasoning lives in code comments next to the logic it guards.
 
 ## Project Overview
 
-Shotori is a Wayland-native screenshot tool built with
-[gpui-kit](https://crates.io/crates/gpui-kit) and on-device OCR
-(PP-OCRv5/v6 via `rapidocr-core`). It freezes every screen (one
-layer-shell overlay per output), supports rich in-canvas annotations,
+Shotori is a screenshot tool built with Native Shell (NSH) and on-device
+OCR (PP-OCRv5/v6 via `rapidocr-core`). It freezes each screen into a
+native overlay, supports in-canvas annotations,
 and routes a selection to six exits: **clipboard**, **save** (portal
 dialog or direct save), **OCR**, **QR scan**, **pin** (floating
 always-on-top crop), and **long-capture** (`scroll`).
@@ -31,7 +30,7 @@ Load **only** the docs relevant to your task:
 | Wayland screencopy, pixel formats, window snap IPC, exits & daemons | [`docs/agents/platform-and-exits.md`](docs/agents/platform-and-exits.md) |
 | Overlays, pins, settings window, Wayland layer-shell, themes, i18n | [`docs/agents/ui-and-wayland.md`](docs/agents/ui-and-wayland.md) · [`docs/theme.example.toml`](docs/theme.example.toml) |
 | Canvas annotations, toolbar options, rasterizer, undo/selection/focus | [`docs/agents/annotations.md`](docs/agents/annotations.md) · [`docs/annotation-parity.md`](docs/annotation-parity.md) |
-| Unit tests, `#[gpui_kit::test]`, headless pixel review, `SHOTORI_DEBUG_*`, perf | [`docs/agents/testing-and-verification.md`](docs/agents/testing-and-verification.md) · [`docs/headless-e2e.md`](docs/headless-e2e.md) |
+| Unit tests, native session tests, headless pixel review, `SHOTORI_DEBUG_*`, perf | [`docs/agents/testing-and-verification.md`](docs/agents/testing-and-verification.md) · [`docs/headless-e2e.md`](docs/headless-e2e.md) |
 | Long-screenshot stitching, foreground matcher, scroll preview | [`docs/long-capture.md`](docs/long-capture.md) |
 | Custom ONNX / `rapidocr-core` model pipelines | [`docs/ocr-custom-model.md`](docs/ocr-custom-model.md) |
 | Parallel `jj` workspaces, CodeGraph, CI gate, config/doc sync | [`docs/agents/workflow.md`](docs/agents/workflow.md) · [`docs/settings.example.toml`](docs/settings.example.toml) |
@@ -57,38 +56,27 @@ cargo run --release --features perf -- --perf              # E2E latency & RSS h
 CI (`.github/workflows/ci.yml`) runs the standalone backend check, `fmt` + both `clippy` +
 `test` commands above — run these checks locally before finishing a task.
 Fresh Linux machines need `pkg-config libfontconfig1-dev libfreetype-dev
-libxkbcommon-dev libwayland-dev`.
+libxkbcommon-dev libwayland-dev`, GTK 4.14+ and gtk4-layer-shell 1.x.
 
 ## Architecture Invariants
 
-- **Strict dependency DAG**: `editor → ui → model → platform`.
+- **Strict dependency DAG**: `shotori-nsh → ui → model → platform`.
   Keep backend selection in `desktop`, protocol code in `wayland` and
   live region coordination in `scroll_capture`.
 - **Pure logic**: keep state machines, placement math, smart regions and
   stitching in their model or algorithm crates with compositor-free tests.
-- **Debug backdoors stay isolated**: `crates/editor/src/e2e.rs` and
-  `crates/ui/src/e2e.rs` own `SHOTORI_DEBUG_*` entry points.
+- **Debug backdoors stay isolated**: `crates/ui/src/e2e.rs` owns `SHOTORI_DEBUG_*` entry points.
 
 ### Windows & the Wayland compositor
 
-- **Overlays always use bare `cx.open_window` with `LayerShellOptions` —
-  never `base::Root` / `component::Root`.** `Root`'s `WindowState` paints
-  a themed background over layer-shell windows and its border calls
-  `set_client_inset(20)`, growing the surface ("the Root/CSD poisoning
-  case"). Only the regular `shotori settings` toplevel wraps in `Root`.
-- **Pin every layer-shell window to its output via `display_id`.**
-  Without it the compositor picks an output and mixed-DPI multi-monitor
-  setups land overlays on the wrong screen ("the 240Hz invisibility case").
-- **`cx.displays()` is always empty during synchronous startup** (zed
-  #46378). Open windows from a spawned async task after the first
-  event-loop pass.
-- **A portal dialog cannot coexist with overlays.** Layer-shell surfaces
-  with exclusive keyboard sit above regular toplevels; unmap overlays
-  before opening `rfd` save/file dialogs.
-- **`cx.quit()` does not unmap Wayland surfaces.** Requests may sit
-  unflushed in the socket buffer. When surfaces or handoffs must flush
-  cleanly (save dialog, tray): use `QuitMode::Explicit`, remove every
-  window, then quit from a ~150 ms timer.
+- **Use native output identity.** Match GTK connectors, Win32 device names
+  and CoreGraphics UUIDs directly. Legacy Wayland origins can all be zero.
+- **Cover the physical monitor.** Anchor GTK layer-shell overlays on all
+  edges with zone −1. Check Win32 client corners against the full monitor
+  after DPI changes. Keep AppKit window calls on the main thread.
+- **Close all overlays before launching a picker.** Exclusive keyboard
+  input can otherwise hide a portal dialog behind the capture.
+
 - **Implicit grab delivers the entire gesture — including release — to
   the press window**, with out-of-bounds local coordinates after a
   cross-screen drag. Handle pointer gestures in window-level listeners,
@@ -102,40 +90,18 @@ libxkbcommon-dev libwayland-dev`.
 
 - **`window.scale_factor()` misreports across monitors.** Always compute
   crop/raster scale as `captured_physical_width / window_logical_width`.
-- **Match gpui displays by `wl_output` name UUID, never by `bounds()`.**
-  `gpui_platform_linux` does not bind `zxdg_output_v1` and derives `bounds()`
-  from deprecated `wl_output::Event::Geometry` (which many compositors
-  report as `(0, 0)` for every output), storing outputs in a randomized
-  `HashMap`. Instead, match `display.uuid()` against
-  `Uuid::new_v5(&Uuid::NAMESPACE_DNS, output_name.as_bytes())`
-  (`crates/desktop/src/display.rs`).
 - **Round each edge independently** (`round_px`); never compute opposite
   edges as `round(l) + round(w)` ("the 1px white-line bleed bug").
-- **`RenderImage` expects BGRA** (Vulkan); PNG/annotation buffers use
-  RGBA. Route every `RenderImage` conversion through `crates/annotation/src/render_image.rs`
-  (re-exported at `crates/ui/src/image_util.rs`) — never hand-swap channels elsewhere.
+- **Keep RGBA8 throughout** from normalized capture to NSH and export.
 - **Single geometry source per concept.** Visual layout, cursor regions,
   and hit-test rects must read the same constants (e.g.
   `crates/model/src/placement.rs` and `session.toolbar_bounds()`), never layout side
   effects ("the grip/cursor alignment trap").
 
-### gpui API & runtime pitfalls
+### Runtime pitfalls
 
-- **`dispatch_action` stops at the end of the window's focus path** — it
-  does not bubble to `App::on_action`. Handle actions on the window view.
-- **`handle.update()` on the window currently handling an action is a
-  no-op** (gpui temporarily removes the window from its map); mutate via
-  the handler's own `window` reference.
-- **`window_handle.update` yields `AnyView`** — mutate concrete view
-  state from async tasks via `entity.update`.
-- **`#[cfg]` cannot hang mid-method-chain.** Absorb platform branches
-  via `.children(Option)` or a precomputed `Option<AnyElement>`.
-- **Runtime keystrokes go through `actions::parse_keystroke` and
-  `KeyBinding::load`.** `gpui-pre` 0.3.10 restricted `Keystroke::parse`
-  and `KeyBinding::new` to `'static` literals without `secondary-` OS
-  resolution; never `Box::leak` runtime strings to fake `'static`.
-- **Never panic on gpui's background executor.** Fallible lazy init (OCR
-  engine) returns `Result` and leaves `OnceLock` unset so retries work.
+- Keep runtime keystroke parsing in `actions` and dispatch in the NSH session.
+- Fallible OCR engine initialization must leave `OnceLock` unset for retry.
 - **`reqwest::blocking` panics inside async executors** — run model
   downloads on a dedicated OS thread (`std::thread::spawn`).
 - **Outliving work runs as re-exec'd child processes** (`--notify`,
@@ -145,8 +111,7 @@ libxkbcommon-dev libwayland-dev`.
 
 ### Dependencies
 
-- Keep `image` locked to the exact minor version `gpui` builds
-  `RenderImage` from.
+- Keep `geometry` independent of any toolkit and free of dependencies.
 - Keep `reqwest` on `0.12` (matches `rapidocr-core`; `0.13` duplicates
   the entire HTTP/TLS dependency tree).
 
@@ -159,7 +124,7 @@ libxkbcommon-dev libwayland-dev`.
 - **No god files**: when a file mixes a shell with pages or a core type
   with large vocabularies (~1000+ lines of non-test code), split into
   `foo.rs` + `foo/*.rs` children and keep external paths stable with
-  `pub use` (`editor`, `settings_ui`, `settings`, `annotation`).
+  `pub use` (`shotori-nsh`, `settings`, `annotation`).
 - **Comments explain *why*, not *what*** — preserve war stories,
   measured numbers, and rejected alternatives next to the code.
 - **Zero runtime panics / silent drops**: no `unwrap()`/`expect()` on
@@ -176,7 +141,7 @@ libxkbcommon-dev libwayland-dev`.
   `target/headless/` with isolated `HOME`/`XDG_*` dirs
   ([`docs/headless-e2e.md`](docs/headless-e2e.md)).
 - Use pure `#[test]` for model/geometry/config logic,
-  `#[gpui_kit::test]` for widget focus/menus/events without a compositor,
+  native session tests for widget focus/menus/events without a compositor,
   and `SHOTORI_DEBUG_*` backdoors for headless pixel verification. Full
   tier guide and env var table:
   [`docs/agents/testing-and-verification.md`](docs/agents/testing-and-verification.md).

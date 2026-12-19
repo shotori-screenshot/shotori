@@ -23,7 +23,7 @@
 //! vptr down | up          # press / release the left button
 //! vptr scroll N           # N lines (negative scrolls up)
 //!
-//! # keyboard & interactive session (raw protocol mode; chord in gpui syntax):
+//! # keyboard & interactive session (raw protocol mode; chord in Shotori syntax):
 //! vptr key CHORD          # one-shot injection (attaches a keyboard,
 //!                         # sends, detaches)
 //! vptr keep [W H]         # hold a PERSISTENT virtual pointer+keyboard and
@@ -320,7 +320,7 @@ fn main() {
     queue.roundtrip(&mut app).expect("roundtrip");
 }
 
-/// Inject one chord (gpui keystroke syntax: `ctrl-shift-f1`) through a
+/// Inject one chord (Shotori keystroke syntax: `ctrl-shift-f1`) through a
 /// virtual keyboard: press the modifiers, press+release the key,
 /// release the modifiers. The keymap is a system-include XKB string —
 /// the COMPOSITOR parses it with its own libxkbcommon and system xkb
@@ -855,7 +855,7 @@ fn inject_chord(
 }
 
 /// `ctrl-shift-f1` → ([ctrl code, shift code], f1 code). Modifier
-/// names match gpui's keystroke prefixes; the last segment is the key.
+/// names match Shotori's keystroke prefixes; the last segment is the key.
 /// Codes come out as evdev numbers (+8 into keymap space at the call
 /// site) so the injection path can't re-fail on a name.
 fn parse_chord(chord: &str) -> Option<(Vec<u32>, u32, u32)> {

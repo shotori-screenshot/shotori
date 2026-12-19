@@ -2,7 +2,7 @@
 
 use super::history::HistoryEntry;
 use super::{Annotations, Shape, ShapeKind};
-use gpui_kit::{Bounds, Pixels, Point, point, px};
+use ::geometry::{Bounds, Pixels, Point, point, px};
 
 /// Z-order operations on the currently selected marks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -261,7 +261,7 @@ fn clamp_offset(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::size;
+    use geometry::size;
 
     fn area() -> Bounds<Pixels> {
         Bounds::new(point(px(0.), px(0.)), size(px(300.), px(240.)))

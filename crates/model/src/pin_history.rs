@@ -18,8 +18,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use ::geometry::{Bounds, Pixels, point, px, size};
 use anyhow::Context as _;
-use gpui_kit::{Bounds, Pixels, point, px, size};
 use serde::{Deserialize, Serialize};
 
 const INDEX_FILE: &str = "index.json";
@@ -406,7 +406,7 @@ fn write_atomic(dest: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{NewPinRecord, PinHistoryStore};
-    use gpui_kit::{Bounds, point, px, size};
+    use ::geometry::{Bounds, point, px, size};
 
     fn sample_rgba(w: u32, h: u32, r: u8) -> Vec<u8> {
         (0..(w * h)).flat_map(|_| [r, 40, 90, 255]).collect()

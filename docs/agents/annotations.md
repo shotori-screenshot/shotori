@@ -2,17 +2,17 @@
 
 Read alongside [`docs/annotation-parity.md`](../annotation-parity.md)
 before editing `crates/annotation/src/*`, `crates/model/src/session/annotations.rs`,
-`crates/ui/src/toolbar/*`, or `crates/editor/src/overlay/text_edit.rs`.
+`crates/ui/src/toolbar.rs`, or `crates/shotori-nsh/src/lib.rs`.
 
 ## 1. Module Map & Responsibilities
 
 `crates/annotation/src/lib.rs` is a private crate module tree coordinated through
 `ScreenshotSession` (`crates/model/src/session/annotations.rs`) and rendered by
-`Overlay` + `crates/model/src/export.rs`:
+`crates/shotori-nsh/src/canvas.rs` and `crates/model/src/export.rs`:
 
 | Module | Owns |
 | --- | --- |
-| `crates/annotation/src/defaults.rs` | Tool defaults and factory swatches. `Settings::new_annotations` seeds each session. A pin refreshes its palette on entry to annotation mode. |
+| `crates/annotation/src/defaults.rs` | Tool defaults and factory swatches. `Settings::new_annotations` seeds each session. |
 | `crates/annotation/src/lib.rs` | `ShapeKind`, `Shape`, `SizeSpec` / `size_spec`, `Annotations` container, active tool state |
 | `crates/annotation/src/parameters.rs` | `ShapeParameters`, `ArrowStyle`, `LineStyle`, `LineEnds`, `EndMarker`, `FilterArea`, `NumberFormat` |
 | `crates/annotation/src/geometry.rs` | Bounds math, rotation (`ROTATION_HANDLE`), corner/sector/arc handles, square/circle & angle constraints |
@@ -29,7 +29,7 @@ before editing `crates/annotation/src/*`, `crates/model/src/session/annotations.
 | `crates/annotation/src/magnifier.rs` | Rectangular loupe source + destination lens, `1..=8` zoom, 4 `LensConnector` styles, shadow, antialiasing, annotation-sampling toggle |
 | `crates/annotation/src/eraser.rs` | Whole-object brush (`Eraser`) mark erasure bound to mark visibility/history |
 | `crates/annotation/src/raster.rs` | Authoritative CPU RGBA8 pixel compositor shared by canvas caches and exported images, plus `BakedLayer` dual-matte sprite extraction for zero-reupload GPU drag planes |
-| `crates/ui/src/toolbar/*_options.rs` | Secondary toolbar row controls (`annot_options`, `geometry_options`, `line_options`, `number_options`, `spotlight_options`, `text_options`) |
+| `crates/shotori-nsh/src/bar.rs` | Tool grid, hit testing, size adjustments and swatches |
 
 ## 2. Core Data & Geometry Invariants
 
@@ -50,7 +50,7 @@ before editing `crates/annotation/src/*`, `crates/model/src/session/annotations.
     the raster layer on release.
 - **Unified `SizeSpec` (`size_spec`)**: slider bounds and mouse-wheel
   stepping read the exact same `(min, max)` range per `ShapeKind`. Never
-  hardcode separate min/max constants in `crates/ui/src/toolbar/`.
+  hardcode separate min/max constants in `crates/shotori-nsh/src/bar.rs`.
 - **Crop containment**: moving or nudging selected marks (single or
   multi-selection) clamps the group inside the active crop bounds while
   preserving relative spacing between grouped marks.
@@ -116,8 +116,9 @@ tracked in [`docs/annotation-parity.md`](../annotation-parity.md):
 
 ## Export snapshots
 
-Overlay copy, save, pin, OCR and QR use `ScreenshotSession::crop_job`.
-Capture the selection geometry and visible marks before dispatch. A matching
-preview shares its committed pixels until the worker consumes them. Use
-`Arc::make_mut` for subsequent edits to keep in-flight exports immutable.
-Only the triggering window performs the final UI handoff.
+The NSH session projects paths, text sprites and a sampled backdrop in
+`canvas/preview.rs`. Keep drafts separate from committed ink. Preserve
+the full sampling order for lenses that include annotations.
+Copy, save and pin include marks. Recognition calls `original_selection`
+to preserve the original image. The model also supports detached
+`crop_job` snapshots. Keep in-flight buffers immutable when editing.

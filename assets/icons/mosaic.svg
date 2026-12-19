@@ -9,7 +9,7 @@
   aria-label="mosaic"
 >
   <!-- A borderless 3×3 checkerboard within Lucide's optical bounds.
-       Empty cells stay transparent: GPUI tints SVG masks
+       Empty cells stay transparent: the host tints SVG masks
        with the toolbar foreground, so painted white cells would become
        solid too. This preserves contrast on either theme and on hover. -->
   <path

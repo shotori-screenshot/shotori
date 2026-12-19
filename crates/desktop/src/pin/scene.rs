@@ -1,7 +1,7 @@
 //! A pin can join an existing scene or elect the current process as owner.
 //! Only the scene can acknowledge a request after applying it.
 use async_channel::Receiver;
-use gpui_kit::{Bounds, Pixels};
+use geometry::{Bounds, Pixels};
 
 pub struct PinSpec {
     pub w: u32,
@@ -49,7 +49,7 @@ pub struct Scene {
 }
 
 impl Prepared {
-    /// Start listening only after GPUI initializes. Local-only platforms
+    /// Start listening only after the UI initializes. Local-only platforms
     /// can still open a board without a resident command channel.
     pub fn into_scene(self) -> anyhow::Result<Option<Scene>> {
         match self {

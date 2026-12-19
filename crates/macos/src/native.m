@@ -1,8 +1,8 @@
-// The C ABI mirrors macos.rs. All AppKit window calls run on GPUI's main
+// The C ABI mirrors macos.rs. All AppKit window calls run on the main
 // thread. Capture also runs in CLI processes without an NSApplication.
 #import <AppKit/AppKit.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
-#import <objc/runtime.h>
+#import <dispatch/dispatch.h>
 #import <unistd.h>
 #import <stdbool.h>
 #import <math.h>
@@ -115,72 +115,172 @@ int shotori_capture(Screen screen, Rect rect, uint32_t width, uint32_t height, u
     }
 }
 
-bool shotori_surface(void *view, bool overlay, int placement, float x, float y) {
-    NSWindow *window = ((__bridge NSView *)view).window;
-    NSScreen *screen = window.screen;
-    if (!screen) return false;
-    NSRect frame = window.frame;
-    window.styleMask = NSWindowStyleMaskBorderless;
-    window.hasShadow = NO;
-    // GPUI uses an NSPanel for floating windows. Pins must survive
-    // switching back to the application underneath.
-    window.hidesOnDeactivate = NO;
-    window.level = overlay ? NSPopUpMenuWindowLevel : NSFloatingWindowLevel;
-    window.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
-                                NSWindowCollectionBehaviorFullScreenAuxiliary;
-    if (placement == 0) {
-        frame = screen.frame;
-    } else {
-        NSRect area = placement == 1 ? screen.frame : screen.visibleFrame;
-        frame.origin.x = placement == 1 ? NSMinX(area) + x : NSMidX(area) - NSWidth(frame) / 2;
-        frame.origin.y = NSMaxY(area) - y - NSHeight(frame);
+// NSH embeds a plain NSView. A borderless NSWindow cannot receive the
+// keyboard by default, including Escape in a full-display capture.
+@interface ShotoriWindow : NSWindow
+@property NSInteger slot;
+@property BOOL pin;
+@end
+@implementation ShotoriWindow
+- (BOOL)canBecomeKeyWindow { return YES; }
+@end
+
+void shotori_begin(void) {
+    @autoreleasepool {
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            [NSApplication sharedApplication];
+            [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+            [NSApp finishLaunching];
+        });
     }
-    [window setFrame:frame display:NO];
-    return true;
 }
 
-// AppKit ignores mouse events per window. Re-evaluate while outside our
-// controls too, since a click-through window receives no mouseMoved events.
-static char timerKey, regionsKey;
-static void updateInput(NSWindow *window) {
-    NSArray *regions = objc_getAssociatedObject(window, &regionsKey);
-    NSPoint p = window.mouseLocationOutsideOfEventStream;
-    p.y = NSHeight(window.frame) - p.y;
-    for (NSValue *value in regions) {
-        if (NSPointInRect(p, value.rectValue)) {
-            window.ignoresMouseEvents = NO;
-            return;
+void *shotori_open(void *view, const char *name, Rect local, int slot, int mode) {
+    @autoreleasepool {
+        NSScreen *screen = nil;
+        for (NSScreen *candidate in NSScreen.screens) {
+            uint8_t bytes[16];
+            if (!identity([candidate.deviceDescription[@"NSScreenNumber"] unsignedIntValue], bytes)) continue;
+            NSString *uuid = [[NSUUID alloc] initWithUUIDBytes:bytes].UUIDString;
+            if (!name || [uuid caseInsensitiveCompare:@(name)] == NSOrderedSame) {
+                screen = candidate;
+                break;
+            }
         }
+        if (!screen) return NULL;
+        NSRect frame = screen.frame;
+        if (mode != 0) {
+            frame = NSMakeRect(NSMinX(frame) + local.x, NSMaxY(frame) - local.y - local.height,
+                               local.width, local.height);
+        }
+        ShotoriWindow *w = [[ShotoriWindow alloc] initWithContentRect:frame
+            styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+        w.slot = slot;
+        w.pin = mode == 1;
+        w.releasedWhenClosed = NO;
+        w.hasShadow = NO;
+        w.acceptsMouseMovedEvents = YES;
+        w.ignoresMouseEvents = mode == 2;
+        w.level = w.pin ? NSFloatingWindowLevel : NSScreenSaverWindowLevel;
+        w.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                               NSWindowCollectionBehaviorFullScreenAuxiliary;
+        if (view) w.contentView = (__bridge NSView *)view;
+        else {
+            w.opaque = NO;
+            w.backgroundColor = NSColor.clearColor;
+        }
+        [w setFrame:frame display:NO];
+        [w makeKeyAndOrderFront:nil];
+        [NSApp activateIgnoringOtherApps:YES];
+        return (__bridge_retained void *)w;
     }
-    window.ignoresMouseEvents = YES;
 }
 
-bool shotori_regions(void *view, const Rect *rects, size_t count) {
-    NSWindow *window = ((__bridge NSView *)view).window;
-    if (!window) return false;
-    NSMutableArray *regions = [NSMutableArray arrayWithCapacity:count];
-    for (size_t i = 0; i < count; i++) {
-        Rect r = rects[i];
-        [regions addObject:[NSValue valueWithRect:NSMakeRect(r.x, r.y, r.width, r.height)]];
+void shotori_close(void *handle) {
+    @autoreleasepool {
+        NSWindow *w = (__bridge_transfer NSWindow *)handle;
+        [w close];
     }
-    objc_setAssociatedObject(window, &regionsKey, regions, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    NSTimer *timer = objc_getAssociatedObject(window, &timerKey);
-    if (!count) {
-        [timer invalidate];
-        objc_setAssociatedObject(window, &timerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        window.ignoresMouseEvents = YES;
-    } else if (!timer) {
-        __weak NSWindow *weakWindow = window;
-        timer = [NSTimer timerWithTimeInterval:1.0 / 60 repeats:YES block:^(NSTimer *sender) {
-            NSWindow *live = weakWindow;
-            if (!live) [sender invalidate];
-            else if (!NSEvent.pressedMouseButtons) updateInput(live);
-        }];
-        objc_setAssociatedObject(window, &timerKey, timer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+}
+
+void shotori_adjust(void *handle, float opacity, float zoom) {
+    NSWindow *w = (__bridge NSWindow *)handle;
+    w.alphaValue = opacity;
+    if (zoom == 1) return;
+    NSRect f = w.frame;
+    CGFloat width = MAX(1, f.size.width * zoom);
+    CGFloat height = MAX(1, width * f.size.height / f.size.width);
+    NSPoint cursor = NSEvent.mouseLocation;
+    CGFloat x = cursor.x - (cursor.x - NSMinX(f)) * zoom;
+    CGFloat y = cursor.y - (cursor.y - NSMinY(f)) * zoom;
+    [w setFrame:NSMakeRect(x, y, width, height) display:YES];
+}
+
+typedef struct {
+    int slot, kind, modifiers;
+    float x, y, delta;
+    uint32_t key, typed;
+} ShotoriEvent;
+
+static uint32_t scalar(NSString *text) {
+    uint32_t ch = 0;
+    [text getBytes:&ch maxLength:4 usedLength:NULL encoding:NSUTF32LittleEndianStringEncoding
+           options:0 range:NSMakeRange(0, text.length) remainingRange:NULL];
+    return ch;
+}
+
+// Keep one dequeued event alive until Rust has routed it to NSH or the canvas.
+static NSEvent *pendingInput;
+void shotori_pin_state(void *handle, float *width, float *height, bool ghost, float side) {
+    NSWindow *w = (__bridge NSWindow *)handle;
+    NSRect f = w.frame;
+    *width = NSWidth(f);
+    *height = NSHeight(f);
+    NSRect chip = NSMakeRect(NSMaxX(f) - side, NSMaxY(f) - side, side, side);
+    w.ignoresMouseEvents = ghost && !NSPointInRect(NSEvent.mouseLocation, chip);
+}
+void shotori_nudge(void *handle, int dx, int dy) {
+    NSWindow *w = (__bridge NSWindow *)handle;
+    [w setFrameOrigin:NSMakePoint(NSMinX(w.frame)+dx, NSMinY(w.frame)-dy)];
+}
+void shotori_resize(void *handle, float width, float height) {
+    NSWindow *w = (__bridge NSWindow *)handle;
+    NSRect f = w.frame;
+    if (width == 0) {
+        width = NSHeight(f);
+        height = NSWidth(f);
     }
-    if (!NSEvent.pressedMouseButtons) updateInput(window);
-    return true;
+    [w setFrame:NSMakeRect(NSMinX(f), NSMaxY(f) - height, width, height) display:YES];
+}
+void shotori_pin_drag(void *handle) {
+    NSWindow *w = (__bridge NSWindow *)handle;
+    if (pendingInput) [w performWindowDragWithEvent:pendingInput];
+    pendingInput = nil;
+}
+void shotori_forward(void) {
+    @autoreleasepool {
+        if (pendingInput) [NSApp sendEvent:pendingInput];
+        pendingInput = nil;
+    }
+}
+void shotori_next(ShotoriEvent *out) {
+    @autoreleasepool {
+        [NSApp updateWindows];
+        NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny
+            untilDate:[NSDate dateWithTimeIntervalSinceNow:0.025] inMode:NSDefaultRunLoopMode dequeue:YES];
+        pendingInput = e;
+        if (!e) return;
+        if ([e.window isKindOfClass:ShotoriWindow.class]) {
+            ShotoriWindow *w = (ShotoriWindow *)e.window;
+            out->slot = (int)w.slot;
+            out->x = e.locationInWindow.x;
+            out->y = NSHeight(w.frame) - e.locationInWindow.y;
+            NSEventModifierFlags m = e.modifierFlags;
+            out->modifiers = (m & (NSEventModifierFlagCommand | NSEventModifierFlagControl) ? 1 : 0)
+                          | (m & NSEventModifierFlagShift ? 2 : 0) | (m & NSEventModifierFlagOption ? 4 : 0);
+            switch (e.type) {
+                case NSEventTypeKeyDown:
+                    out->kind = 1;
+                    out->key = scalar([e charactersByApplyingModifiers:0]);
+                    out->typed = scalar(e.characters);
+                    return;
+                case NSEventTypeLeftMouseDown:
+                    out->delta = e.clickCount; out->kind = 2;
+                    return;
+                case NSEventTypeMouseMoved:
+                case NSEventTypeLeftMouseDragged: out->kind = 3; return;
+                case NSEventTypeLeftMouseUp: out->kind = 4; return;
+                case NSEventTypeRightMouseDown: out->kind = 5; return;
+                case NSEventTypeScrollWheel:
+                    out->kind = 6;
+                    out->delta = e.scrollingDeltaY / (e.hasPreciseScrollingDeltas ? 32 : 1);
+                    return;
+                default: break;
+            }
+        }
+        [NSApp sendEvent:e];
+    }
 }
 
 bool shotori_copy(const uint8_t *bytes, size_t len, bool image) {

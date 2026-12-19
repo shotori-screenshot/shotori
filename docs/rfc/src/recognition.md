@@ -1,15 +1,9 @@
 # Reading text and QR codes
 
 A rectangle drawn through a QR finder pattern would make the code harder
-to read. Both `ocr_selection` and `qr_selection` in
-`crates/editor/src/overlay/exits.rs` request an unmarked crop. Keep that snapshot
+to read. The OCR and QR branches of `Session::act` in
+`crates/shotori-nsh/src/lib.rs` request an unmarked crop. Keep that snapshot
 while handing control to the setup dialog or background worker.
-
-`crates/editor/src/ocr_osd.rs` shares the [Progress role](startup.md) with background
-custom actions. The chip uses the triggering display and leaves keyboard
-focus with the user's application. Its top margin is 14 logical pixels
-below any reserved panel space. A failure to open this window is logged
-and leaves the background task running.
 
 ## OCR is a pipeline with a cache
 
@@ -20,7 +14,7 @@ dictionary paths must belong to the same pipeline. See the repository's
 `docs/ocr-custom-model.md` for the TOML fields.
 
 Warm-up can load existing files. Missing assets require the explicit
-setup flow in `crates/editor/src/ocr_setup.rs`. Blocking downloads run on a dedicated
+setup flow in `crates/shotori-nsh/src/panels.rs`. Blocking downloads run on a dedicated
 thread. A cross-process lock serializes repair and download. Install
 verified files atomically. Cache a successfully initialized engine only.
 For example, cancelling halfway through setup must allow a later retry

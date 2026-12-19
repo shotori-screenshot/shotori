@@ -104,7 +104,7 @@ pub(super) enum ShapeParameters {
         fill: bool,
         format: NumberFormat,
         arrow: ArrowStyle,
-        tip: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+        tip: Option<::geometry::Point<::geometry::Pixels>>,
     },
     Filter {
         strength: f32,
@@ -498,7 +498,7 @@ impl Annotations {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::{Bounds, point, px, size};
+    use ::geometry::{Bounds, point, px, size};
 
     #[test]
     fn arrow_choices_keep_selection_history_and_future_defaults() {

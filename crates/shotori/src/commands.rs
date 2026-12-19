@@ -14,7 +14,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use gpui_kit::*;
+use desktop::pin;
+use geometry::*;
 
 use cli::{
     FullArgs, OcrArgs, OutputsArgs, PinArgs, PointSpec, QrArgs, RegionSpec, SelectionTarget,
@@ -527,7 +528,7 @@ fn download_ocr_models_cli() -> anyhow::Result<()> {
 /// `--toggle-hide`, `--close-all`).
 pub fn run_pin(args: &PinArgs) -> i32 {
     if args.history {
-        return pin::pin_history::run();
+        return shotori_nsh::panels::run_history();
     }
     if args.unlock {
         return match pin::send_control(pin::ControlCommand::UnlockAll) {
@@ -588,47 +589,100 @@ pub fn run_pin(args: &PinArgs) -> i32 {
             return 1;
         }
     };
-    let (pw, ph) = (spec.w, spec.h);
-    let prepared = match pin::prepare(spec) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("[shotori] pin: {e:#}");
-            return 1;
+    run_pin_spec(spec, layout)
+}
+
+fn run_pin_spec(spec: pin::PinSpec, layout: Vec<DisplayGeometry>) -> i32 {
+    match shotori_nsh::pin(spec, layout) {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("[shotori] pin: {error:#}");
+            1
         }
-    };
-
-    if matches!(prepared, pin::Prepared::Forwarded) {
-        eprintln!("[shotori] pinned {pw}x{ph}");
-        return 0;
     }
+}
 
-    let exit_code = Arc::new(std::sync::atomic::AtomicI32::new(0));
-    let exit_out = exit_code.clone();
-    application()
-        .with_assets(ui::toolbar::ToolbarSource)
-        .run(move |cx| {
-            cx.set_app_identity(::platform::APP_ID, "Shotori");
-            gpui_kit::base::init(cx);
-            gpui_kit::component::init(cx);
-            actions::bind_keys(cx, model::settings::current().keys())
-                .into_iter()
-                .for_each(|id| eprintln!("[shotori] keys: {id} could not be bound"));
-
-            let exit_code = exit_out.clone();
-            cx.spawn(async move |cx| {
-                let targets = desktop::display::await_display_ids(layout, cx).await;
-                cx.update(|cx| desktop::display::install_layout(cx, targets));
-                if let Err(e) = pin::open(prepared, cx).await {
-                    eprintln!("[shotori] pin failed: {e:#}");
-                    exit_code.store(1, Ordering::Relaxed);
-                    cx.update(|cx| cx.quit());
-                } else {
-                    eprintln!("[shotori] pinned {pw}x{ph}");
+/// Deliver after all capture surfaces have been dismissed, including the
+/// exclusive keyboard grab that would otherwise block a portal dialog.
+pub fn deliver(exit: shotori_nsh::Exit) -> anyhow::Result<()> {
+    let open_pin = |spec| -> anyhow::Result<()> {
+        let layout = capture::probe_outputs()?
+            .into_iter()
+            .map(DisplayGeometry::from)
+            .collect();
+        anyhow::ensure!(run_pin_spec(spec, layout) == 0, "pin failed");
+        Ok(())
+    };
+    let (action, output, crop, annotated) = match exit {
+        shotori_nsh::Exit::Scroll(spec) => {
+            if let Some(pin) = shotori_nsh::scroll(spec)? {
+                open_pin(pin)?;
+            }
+            return Ok(());
+        }
+        shotori_nsh::Exit::Pin(pin) => return open_pin(pin),
+        shotori_nsh::Exit::Image {
+            action,
+            output,
+            crop,
+            annotated,
+        } => (action, output, crop, annotated),
+    };
+    let (w, h, rgba, bounds) = (crop.width, crop.height, crop.rgba, crop.bounds);
+    let pin_image = |width, height, data| open_pin(pin::PinSpec::new(width, height, data, bounds));
+    match action.as_str() {
+        "copy" => shotori_nsh::copy(w, h, &rgba)?,
+        "save" => {
+            if save_dialog::auto_save() {
+                anyhow::ensure!(
+                    save_dialog::save_direct_and_notify(w, h, &rgba),
+                    "save failed"
+                );
+            } else {
+                save_dialog::stash(w, h, rgba);
+            }
+        }
+        "pin" => pin_image(w, h, rgba)?,
+        "ocr" => {
+            if !ocr_service::models_missing() || shotori_nsh::panels::setup_ocr()? {
+                ocr_service::deliver_text(w, h, ocr_service::run_ocr(&rgba, w, h));
+            }
+        }
+        "qr" => {
+            let text = qr::join_payloads(&qr::scan_qr(&rgba, w, h)?);
+            anyhow::ensure!(
+                deliver_cli_text(CliTextKind::Qr, &text, true, None, false, false) == 0,
+                "QR delivery failed"
+            );
+        }
+        _ => {
+            let config = model::settings::current();
+            let action = config
+                .custom_action(action.trim_start_matches("custom:"))
+                .context("unknown custom action")?;
+            let payload = custom_action::ActionPayload {
+                width: w,
+                height: h,
+                rgba,
+                bounds_logical: bounds,
+                output_name: output,
+                annotated,
+            };
+            match custom_action::execute(action, payload) {
+                custom_action::ActionOutcome::Done => {}
+                custom_action::ActionOutcome::PinImage {
+                    width,
+                    height,
+                    rgba,
+                } => pin_image(width, height, rgba)?,
+                custom_action::ActionOutcome::Failed { title, reason } => {
+                    notification::send(&title, &reason);
+                    anyhow::bail!("{reason}");
                 }
-            })
-            .detach();
-        });
-    exit_code.load(Ordering::Relaxed)
+            }
+        }
+    }
+    Ok(())
 }
 
 fn select_target_output_info<'a>(
@@ -891,7 +945,7 @@ mod tests {
     use cli::{PointSpec, RegionSpec, SelectionTarget};
     use desktop::capture::{Capture, OutputInfo, Transform};
     use desktop::windowsnap::{CompositorSnapshot, SnapRect};
-    use gpui_kit::{Bounds, point, px, size};
+    use geometry::{Bounds, point, px, size};
     use model::session::ScreenshotSession;
     use std::sync::Arc;
 

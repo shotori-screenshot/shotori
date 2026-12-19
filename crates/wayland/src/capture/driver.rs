@@ -1,37 +1,12 @@
-//! Wayland one-shot capture and metadata discovery. Keep all requests on
-//! a dedicated connection independent of GPUI's event loop.
-
-//! **Matching algorithm (one rule only — resist adding complexity)**:
-//! `gpui_platform_linux` binds `wl_output` up to v4 and exposes the compositor's
-//! `wl_output::Event::Name` through `PlatformDisplay::uuid` as
-//! `Uuid::new_v5(&Uuid::NAMESPACE_DNS, name.as_bytes())`. Our capture
-//! connection binds the same `wl_output` v4 global and receives the exact
-//! same `output_name`. Matching on that UUID is geometry-independent and
-//! scale-independent.
-//!
-//! Why NOT geometry matching: `gpui_platform_linux` does not bind `zxdg_output_v1`
-//! and derives `display.bounds().origin` solely from deprecated
-//! `wl_output::Event::Geometry`, where many Wayland compositors (Hyprland,
-//! wlroots/KWin configs, etc.) report `(0, 0)` for every output. Because
-//! GPUI stores outputs in a `HashMap`, origin-based matching randomly
-//! assigned `(0, 0)` captures to the wrong monitor while leaving non-zero
-//! `xdg_output` captures unmatched (`None`), causing monitors to duplicate,
-//! swap, or stay un-dimmed (issue #63).
-//!
-
+//! Match native connector names across capture and GTK connections.
+//! Legacy wl_output geometry can report (0, 0) for every monitor (#63).
 use super::{BackendError, Capture, DesktopBackend, OutputInfo, wayland};
 use crate::wayland_wait;
 use platform::capture::OutputIdentity;
-use uuid::Uuid;
 
 pub struct Wayland;
 
 impl DesktopBackend for Wayland {
-    // gpui_platform_linux derives WaylandDisplay::uuid from the connector name.
-    fn display_uuid(&self, name: &str) -> Option<Uuid> {
-        (!name.is_empty()).then(|| Uuid::new_v5(&Uuid::NAMESPACE_DNS, name.as_bytes()))
-    }
-
     fn outputs(&self) -> anyhow::Result<Vec<OutputInfo>> {
         probe_outputs()
     }
@@ -196,14 +171,5 @@ mod tests {
         let (alias, identity) = output_name(String::new(), 0);
         assert_eq!(identity, OutputIdentity::SessionOnly);
         assert_eq!(output_name(alias, 1).1, OutputIdentity::Native);
-    }
-
-    #[test]
-    fn connector_identity_matches_gpui_dns_namespace() {
-        assert_eq!(Wayland.display_uuid(""), None);
-        assert_eq!(
-            Wayland.display_uuid("DP-1"),
-            Some(Uuid::from_u128(0x09e7b298aad0546da4deadcb9106fd7d))
-        );
     }
 }

@@ -8,9 +8,7 @@ pub mod ipc;
 #[cfg(any(test, feature = "test-support"))]
 pub mod mock;
 
-pub mod preview;
 pub mod scroll;
-pub mod surface;
 pub mod system;
 pub mod windowsnap;
 

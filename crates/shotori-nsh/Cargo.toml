@@ -1,0 +1,48 @@
+[package]
+name = "shotori-nsh"
+version.workspace = true
+homepage.workspace = true
+repository.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+geometry.workspace = true
+anyhow.workspace = true
+platform.workspace = true
+pixels.workspace = true
+desktop.workspace = true
+clipboard.workspace = true
+notification.workspace = true
+ocr_service.workspace = true
+qr.workspace = true
+chrono.workspace = true
+custom_action.workspace = true
+save_dialog.workspace = true
+actions.workspace = true
+cli.workspace = true
+toml.workspace = true
+tempfile.workspace = true
+fs.workspace = true
+annotation.workspace = true
+ui.workspace = true
+launcher.workspace = true
+i18n.workspace = true
+rust-i18n.workspace = true
+scroll_capture.workspace = true
+model.workspace = true
+async-channel.workspace = true
+nsh-core = { version = "=0.10.1", default-features = false }
+nsh-base = { version = "=0.10.1", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk4-layer-shell = "0.9"
+nsh-platform-linux = { version = "=0.10.1", default-features = false, features = ["svg"] }
+
+[target.'cfg(windows)'.dependencies]
+nsh-platform-windows = { version = "=0.10.1", default-features = false, features = ["svg"] }
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Ole", "Win32_System_Com", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nsh-platform-macos = { version = "=0.10.1", default-features = false, features = ["svg"] }

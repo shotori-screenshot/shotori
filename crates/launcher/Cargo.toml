@@ -6,8 +6,4 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-notification.workspace = true
 platform.workspace = true
-system.workspace = true
-i18n.workspace = true
-rust-i18n.workspace = true

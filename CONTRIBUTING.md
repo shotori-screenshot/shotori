@@ -58,15 +58,14 @@ change per commit.
 ## Finding your way around
 
 - [`AGENTS.md`](AGENTS.md) and [`docs/agents/README.md`](docs/agents/README.md)
-  — engineering invariants, Wayland/gpui traps, and subsystem specs for
+  — engineering invariants, Wayland/NSH traps, and subsystem specs for
   contributors and coding agents alike.
 - The [workspace map](docs/agents/architecture.md) describes dependency
   directions and the roles of the crates. Run `cargo test -p annotation`
-  for canvas tests or `cargo test -p editor` for overlay interactions.
+  for canvas tests or `cargo test -p shotori-nsh` for overlay interactions.
 - Keep compositor-free state in `model`. Register shared shortcuts in
   `actions`. Window handlers consume those actions on the focus path.
-- Keep `SHOTORI_DEBUG_*` hooks in `crates/editor/src/e2e.rs` and
-  `crates/ui/src/e2e.rs` for isolated headless runs.
+- Keep `SHOTORI_DEBUG_*` hooks in `crates/ui/src/e2e.rs` for isolated headless runs.
 
 ## Code conventions
 

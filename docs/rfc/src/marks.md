@@ -7,6 +7,16 @@ the gesture state, layer order and preview cache.
 
 ## From a gesture to one history entry
 
+The NSH cursor uses the same selection edges and annotation handles as
+the press path. Motion across a cursor boundary refreshes the view even
+when the pixels are unchanged. Wheel input uses the global pointer for
+magnifiers. Spotlight wheel input changes opacity, Shift changes the region
+and Ctrl changes the outline. A discrete GTK frame may contain multiple
+wheel steps. The session retains fractional input, applies up to 32 whole
+steps in order and publishes once if the model changed. The wheel tests
+compare batched and individual steps, check size changes and verify
+that fractional input alone queues no scene.
+
 The toolbar edits parameters. `crates/annotation/src/lib.rs` holds the ordered shapes
 and active tool. `crates/annotation/src/gesture.rs` tracks a draft or an edit against
 its starting geometry. `geometry.rs` supplies handles and constraints and
@@ -103,13 +113,43 @@ and `cargo test --workspace all_angle_constraints_clip_length_without_changing_d
   becomes a disc. Reversals share coverage. `highlighter.rs` applies a
   translucent stroke once so a join does not get a second coat.
 - `text.rs` shapes text with cosmic-text and caches font and glyph work
-  per thread. `crates/ui/src/text_input.rs` delegates wrapping, cursor hit tests and
-  edits to the same family of layout primitives. GPUI supplies IME events.
-  Finishing composition and committing a canvas mark are separate steps.
+  per thread. An NSH input in `editing.rs` handles the caret, selection and
+  composition. Its glyphs are transparent during text edits. The model
+  paints the shaped preview. Keep the input mounted across updates to
+  preserve composition, and reject updates with stale edit IDs. Enter
+  commits and Escape cancels. Double-click a text mark or number to edit.
+  Invalid or zero badge values restore the original on commit. A valid
+  change records one undo operation. Verify IME behavior per native host.
 - `spotlight.rs` preserves the union of the cutouts. Two overlapping
   spotlights should leave the intersection undimmed. In `raster.rs`,
   a lens can sample the complete ordinary mark layer while excluding
   other lenses. This avoids a cycle when two lenses see each other.
+
+## Native preview layers
+
+Capture and pin editing share `shotori-nsh/src/canvas/preview.rs`.
+The session projects one global scene onto each output. Each NSH Canvas
+covers the intersection of the mark's padded bounds, the output and the
+selection. Its Painter translates global logical coordinates into that
+rectangle. Solid pencil strokes use round caps and joins. Other paths use
+rectangle strips, an even-odd ellipse ring or the export engine's polygons.
+A canvas resize can cause GTK to repeat a motion event. During a drag,
+`Session::input` suppresses consecutive identical positions with the same
+Shift and Alt state so repeated events cannot advance pencil smoothing.
+Native antialiasing may differ from the exported pixels. Text and badges
+reuse the model's tightly bounded RGBA layers to preserve glyph shaping.
+
+The frozen frame stays mounted. A separate image composites the ordered
+marks through the last filter, spotlight, multiply highlight or lens.
+A lens that samples annotations needs the entire stack, including later
+marks. Changing that sampled stack, the selection bounds or scale can
+therefore still cost a synchronous full crop. Ordinary marks above it
+and the active draft have independent NSH signals. Moving the draft
+leaves the lower planes mounted. Removing the last mark clears all three.
+
+Copy and save use the original model rasterizer and never read the canvas.
+Run `cargo test -p shotori-nsh canvas::preview` for cache reuse, undo
+and export checks at fractional scale.
 
 ## Filtering an existing image
 

@@ -3,15 +3,10 @@
 //! Convert command-line arguments to domain types here. The editor and
 //! standalone windows share the desktop adapter and selected OS services.
 
-use gpui_kit::*;
-
-use actions::QuitOverlay;
 use annotation::ShapeKind;
 use clap::Parser as _;
 use cli::{Command, GuiArgs, ToolArg};
 use desktop::capture;
-use desktop::display;
-use editor::overlay::Overlay;
 
 use shotori::commands::TargetError;
 
@@ -32,21 +27,6 @@ fn shape_kind_for_arg(tool: ToolArg) -> ShapeKind {
         ToolArg::Magnifier => ShapeKind::Magnifier,
         ToolArg::Spotlight => ShapeKind::Spotlight,
         ToolArg::Eraser => ShapeKind::Eraser,
-    }
-}
-
-fn settings_section(page: cli::SettingsPage) -> settings_ui::Section {
-    use cli::SettingsPage as P;
-    match page {
-        P::Appearance => settings_ui::Section::Appearance,
-        P::Capture => settings_ui::Section::Capture,
-        P::Annotation => settings_ui::Section::Annotation,
-        P::Export => settings_ui::Section::Export,
-        P::Desktop => settings_ui::Section::Desktop,
-        P::Keys => settings_ui::Section::Keys,
-        P::Ocr => settings_ui::Section::Ocr,
-        P::Advanced => settings_ui::Section::Advanced,
-        P::About => settings_ui::Section::About,
     }
 }
 
@@ -102,7 +82,7 @@ fn main() {
     // which take free-form trailing arguments and must not be flag-parsed).
     // clap handles --help/--version and bad arguments.
     let args = cli::Cli::parse();
-    editor::e2e::init();
+    ui::e2e::init();
 
     // Capture and export already need the full settings snapshot. Only
     // early exits use the standalone locale loader.
@@ -150,8 +130,7 @@ fn main() {
     // session — nothing below (settings pickup, capture, overlays)
     // applies. The window loads and reports the file itself.
     if let Some(Command::Settings(settings_args)) = &args.command {
-        settings_ui::run(settings_args.page.map(settings_section));
-        return;
+        std::process::exit(shotori_nsh::panels::run_preferences(settings_args.page));
     }
 
     // Output listing (`shotori outputs`): lightweight Wayland metadata probe,
@@ -220,14 +199,7 @@ fn main() {
     );
     ::platform::boot_mark("capture done (screencopy frozen)");
 
-    // The splash shares the frozen pixels with the editor. Never wait for
-    // pointer input (or even a successful splash) to initialize gpui.
     let caps: Vec<_> = caps.into_iter().map(std::sync::Arc::new).collect();
-    let preview = match caps.as_slice() {
-        [cap] if gui_args.target().is_none() => editor::fast_select::start(cap.clone()),
-        _ => None,
-    };
-
     // Warm the shared OCR engine once per screenshot session.
     if let Err(err) = std::thread::Builder::new()
         .name("shotori-ocr-warmup".into())
@@ -267,249 +239,40 @@ fn main() {
     };
     ::platform::boot_mark("windowsnap done");
 
-    // Pre-flight check for explicit CLI targets (`--output`, `--region`,
-    // `--window`) before initializing Vulkan/GPUI windows: invalid output
-    // names or completely off-screen regions exit 1 immediately; a missing
-    // focused window or screen warns and degrades to normal interactive selection.
+    let mut session = model::session::ScreenshotSession::new(caps.clone(), interactive_snap_rects);
     if let Some(target) = gui_args.target() {
-        // The preflight session borrows the same frozen images through Arc.
-        let mut dry = model::session::ScreenshotSession::new(caps.clone(), snapshot.rects.clone());
-        match shotori::commands::apply_target(&mut dry, &target, &snapshot) {
+        match shotori::commands::apply_target(&mut session, &target, &snapshot) {
             Ok(()) => {}
             Err(e @ (TargetError::NoFocusedWindow | TargetError::NoFocusedScreen)) => {
-                eprintln!("[shotori] warning: {e}; opening interactive selection",);
+                eprintln!("[shotori] warning: {e}; opening interactive selection")
             }
-            Err(err) => {
-                eprintln!("[shotori] {err}");
+            Err(e) => {
+                eprintln!("[shotori] {e}");
                 std::process::exit(1);
             }
         }
     }
-
-    // ② Overlays (one per screen)
-    let startup_failed = std::rc::Rc::new(std::cell::Cell::new(false));
-    let failed = startup_failed.clone();
-    gpui_kit::application()
-        .with_assets(ui::toolbar::ToolbarSource)
-        .run(move |cx| {
-            ::platform::boot_mark("gpui run entered");
-            cx.set_app_identity(::platform::APP_ID, "Shotori");
-            gpui_kit::base::init(cx);
-            // The component design system's global state: the inline
-            // color picker (the selected swatch's editor) comes from
-            // gpui-component and needs its theme registry.
-            gpui_kit::component::init(cx);
-            editor::ocr_setup::init(cx);
-            // Keybindings are scoped by key_context (see actions.rs);
-            // `bind_keys` binds both fixed chords (nudges, text escape,
-            // polyline finish) and configurable `[keys]` from `settings::current()`
-            // (which already honors `--no-config`).
-            actions::bind_keys(cx, model::settings::current().keys())
-                .into_iter()
-                .for_each(|id| eprintln!("[shotori] keys: {id} could not be bound"));
-            let settings = model::settings::current();
-            let custom_bindings: Vec<(&str, &str)> = settings
-                .custom_actions()
-                .iter()
-                .filter_map(|a| Some((a.id.as_str(), a.shortcut.as_deref()?)))
-                .collect();
-            actions::bind_custom_keys(cx, &custom_bindings)
-                .into_iter()
-                .for_each(|id| eprintln!("[shotori] keys: custom:{id} could not be bound"));
-            // Backstop for explicit close when the overlay has no focused view.
-            // Note: dispatch_action inside a window does NOT bubble up here
-            // (actions stop at the focus path — measured); the overlay's own
-            // QuitOverlay handler is the real exit implementation; this line
-            // only guards the rare focus-loss case
-            cx.on_action(|_: &QuitOverlay, cx| cx.quit());
-
-            // Window creation lives in an async task: displays() is always
-            // empty during synchronous startup (upstream zed#46378) and
-            // becomes usable after the first event-loop pass — match each
-            // capture to a display_id and open windows here
-            cx.spawn(async move |cx| {
-                let mut preview = preview;
-                let targets = display::await_display_ids(caps, cx).await;
-                ::platform::boot_mark("displays matched");
-                #[cfg(feature = "perf")]
-                let perf_warm = std::env::var_os("SHOTORI_PERF_WARM").is_some();
-                #[cfg(feature = "perf")]
-                let mut warm_reopen = None;
-                let session = cx.update(|cx| {
-                    let layout = targets
-                        .iter()
-                        .map(|(cap, id)| (capture::DisplayGeometry::from(cap.as_ref()), *id));
-                    display::install_layout(cx, layout);
-                    let session = cx.new(|_| {
-                        model::session::ScreenshotSession::new(
-                            targets.iter().map(|(cap, _)| cap.clone()).collect(),
-                            interactive_snap_rects,
-                        )
-                    });
-                    // Smart region detection: analyze each frozen output
-                    // once on the background executor (pure pixel work,
-                    // panic-free by contract — the pipeline indexes
-                    // through checked accessors). Results land in the
-                    // session per output; hover/click snapping lights up
-                    // silently wherever the analysis found candidates.
-                    // Until then the compositor snap rects alone serve
-                    // the same interaction. The settings switch skips
-                    // the whole pass — no detector, no analysis cost.
-                    if model::settings::current().smart_region() {
-                        let caps: Vec<std::sync::Arc<desktop::capture::Capture>> =
-                            targets.iter().map(|(cap, _)| cap.clone()).collect();
-                        let session = session.clone();
-                        cx.spawn(async move |cx| {
-                            let results = cx
-                                .background_executor()
-                                .spawn(async move {
-                                    caps.iter()
-                                        .filter(|cap| {
-                                            cap.width >= 3
-                                                && cap.height >= 3
-                                                && !cap.rgba.is_empty()
-                                        })
-                                        .map(|cap| {
-                                            (
-                                                cap.output_name.clone(),
-                                                model::regiondetect::RegionDetector::analyze(
-                                                    &cap.rgba, cap.width, cap.height,
-                                                ),
-                                            )
-                                        })
-                                        .collect::<Vec<_>>()
-                                })
-                                .await;
-                            cx.update(|cx| {
-                                session.update(cx, |session, cx| {
-                                    for (name, detector) in results {
-                                        println!(
-                                            "[shotori] smart regions: {} candidate(s) on {name}",
-                                            detector.candidate_count()
-                                        );
-                                        session.set_region_detector(&name, detector);
-                                    }
-                                    cx.notify();
-                                });
-                            });
-                        })
-                        .detach();
-                        ::platform::boot_mark("region detection dispatched");
-                    }
-                    session
-                });
-                let mut opened_any = false;
-                for (cap, did) in targets {
-                    // True logical size (fractional scale + transform)
-                    // for the layer surface request; see surface_plan
-                    let (lw, lh) = cap.logical_size_f32();
-                    let logical = size(px(lw), px(lh));
-                    // perf warm-window suite: remember the first
-                    // target so a second overlay can be opened later
-                    #[cfg(feature = "perf")]
-                    if perf_warm && warm_reopen.is_none() {
-                        warm_reopen = Some((cap.clone(), did, session.clone(), logical));
-                    }
-                    let opened = match Overlay::surface_plan(did, logical) {
-                        Ok(options) => {
-                            let session = session.clone();
-                            let cap = cap.clone();
-                            let preview = preview.take();
-                            options
-                                .open(cx, move |window, cx| {
-                                    let overlay =
-                                        cx.new(|cx| Overlay::new(cap, session.clone(), window, cx));
-                                    if let Some(preview) = preview {
-                                        preview.handoff(session, overlay.clone(), window, cx);
-                                    }
-                                    overlay
-                                })
-                                .await
-                        }
-                        Err(error) => Err(error),
-                    };
-                    // One output's surface failing (compositor
-                    // without layer-shell, geometry race) must not
-                    // kill the whole screenshot: skip it and let
-                    // the remaining overlays come up.
-                    let handle = match opened {
-                        Ok(handle) => handle,
-                        Err(error) => {
-                            eprintln!(
-                                "[shotori] overlay window failed to open on {}: {error:?}",
-                                cap.output_name
-                            );
-                            continue;
-                        }
-                    };
-                    // Needed by the save flow to unmap every overlay
-                    // before the file dialog takes over the screen
-                    cx.update(|cx| desktop::lifecycle::register_overlay(handle.into(), cx));
-                    opened_any = true;
-                }
-                if !opened_any {
-                    failed.set(true);
-                    cx.update(|cx| cx.quit());
-                    return;
-                }
-
-                cx.update(|cx| {
-                    // Apply CLI pre-selection (`--full`, `--screen`, `--output`,
-                    // `--region`, `--window`) and initial annotation tool (`--tool`)
-                    // after every Overlay::new has reported its window size.
-                    if gui_args.target().is_some() || gui_args.tool.is_some() {
-                        session.update(cx, |s, cx| {
-                            if let Some(target) = gui_args.target() {
-                                drop(shotori::commands::apply_target(s, &target, &snapshot));
-                            }
-                            if let Some(tool) = gui_args.tool {
-                                s.arm_initial_tool(shape_kind_for_arg(tool));
-                            }
-                            cx.notify();
-                        });
-                    }
-
-                    ::platform::boot_mark("overlay windows opened");
-                });
-
-                // perf warm-window suite: open a second overlay once the
-                // first has rendered — its construct+render time shows
-                // what a resident process would pay per shot (no wgpu init)
-                #[cfg(feature = "perf")]
-                if let Some((cap, did, session, logical)) = warm_reopen {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(400))
-                        .await;
-                    ::platform::boot_mark("warm reopen requested");
-                    let opened = match Overlay::surface_plan(did, logical) {
-                        Ok(options) => {
-                            options
-                                .open(cx, move |window, cx| {
-                                    cx.new(|cx| Overlay::new(cap, session, window, cx))
-                                })
-                                .await
-                        }
-                        Err(error) => Err(error),
-                    };
-                    match opened {
-                        Ok(handle) => {
-                            cx.update(|cx| desktop::lifecycle::register_overlay(handle.into(), cx));
-                        }
-                        Err(error) => {
-                            // perf-only path: a failed warm window is
-                            // a lost data point, not a failure.
-                            eprintln!("[shotori] warm reopen failed: {error:?}");
-                        }
-                    }
-                }
-            })
-            .detach();
-        });
-
-    if startup_failed.get() {
+    if let Some(tool) = gui_args.tool {
+        session.arm_initial_tool(shape_kind_for_arg(tool));
+    }
+    #[cfg(feature = "perf")]
+    let warm = (std::env::var_os("SHOTORI_PERF_WARM").is_some()).then(|| caps.clone());
+    let result = shotori_nsh::edit(caps, session).and_then(|exit| {
+        #[cfg(feature = "perf")]
+        if let Some(frames) = warm {
+            platform::boot_mark("warm reopen requested");
+            let editor = model::session::ScreenshotSession::new(frames.clone(), vec![]);
+            drop(shotori_nsh::edit(frames, editor)?);
+        }
+        if let Some(exit) = exit {
+            shotori::commands::deliver(exit)?;
+        }
+        Ok(())
+    });
+    if let Err(error) = result {
+        eprintln!("[shotori] {error:#}");
         std::process::exit(1);
     }
-
     // ③ Save flow: Ctrl+S stashed a selection and quit the overlay — now
     // that the app loop (and the covering layer-shell surface) is gone, the
     // native save dialog can take over the screen. No-op on every other

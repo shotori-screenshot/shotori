@@ -1,5 +1,7 @@
 # From a press to an undo entry
 
+Native events enter `shotori_nsh::Session` through GTK controllers, the Win32 message pump or AppKit. They all call the shared model methods below.
+
 Press a selected rectangle, move three logical pixels to the right and
 release. Now repeat, moving three pixels right and three down. The first
 gesture stays a click. The second starts a move even though neither axis

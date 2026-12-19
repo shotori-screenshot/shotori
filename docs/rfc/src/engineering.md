@@ -1,19 +1,26 @@
 # Building and verifying Shotori
 
 The virtual workspace defaults to the binary and library in `crates/shotori`.
-The application assembles `editor`, `settings_ui` and `tray`. Shared widgets
-live in `ui`. The editor opens `pin` and `scroll_capture` windows. The
+The application assembles `shotori-nsh` and `tray`. Shared labels and
+icons live in `ui`. The host owns pin and scroll windows. The
 `model` crate consumes portable data, while `desktop` selects the native
-driver. The image engines can run without GPUI. For example, run
+driver. The image engines can run without a window host. For example, run
 `cargo test -p ocr` or `cargo test -p region_detect`. Use `cargo test --workspace`
 to cover all members.
+
+The [Native Shell host](startup.md#native-shell-capture) builds with
+`cargo build --locked -p shotori`. Linux requires GTK 4.14+ and
+gtk4-layer-shell 1.x. CI and release builds use a pinned source archive.
+The Debian release packages the library privately. The standalone tarball
+requires it on the target system. On Windows verify the linked MSVC build
+and taskbar coverage in addition to any GNU cross-check.
 
 ## Choose a test that can see the failure
 
 | Question | Evidence |
 | --- | --- |
 | Does a refused frame change a byte? | Pure sheet tests with known buffers |
-| Does Escape leave a text editor before cancelling capture? | GPUI widget tests with actual focus and actions |
+| Does Escape leave a text editor before cancelling capture? | Native session key tests and isolated input playback |
 | Does a fractional-scale overlay cover the right output? | Isolated headless Sway and a physical screenshot |
 | Did faster encoding improve startup? | Separate microbenchmarks and process-level timing |
 
@@ -26,7 +33,7 @@ from a bad pointer transform before investigating sheet math.
 
 Follow `docs/headless-e2e.md` for a private compositor with isolated
 HOME and XDG directories. Never target the user's active display.
-`crates/editor/src/e2e.rs` can seed selections and actions for reproducible scenes.
+`crates/ui/src/e2e.rs` can seed selections and actions for reproducible scenes.
 These scenes can bypass the static preview, so use a normal GUI launch
 when measuring preview timing. The bench module measures components.
 The perf feature adds `crates/shotori/src/perf.rs` for startup, capture, export, warm

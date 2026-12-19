@@ -41,7 +41,10 @@ mod file;
 mod ocr;
 mod toolbar;
 
-pub use annotation::{ARROW_STYLES, HIGHLIGHT_BLENDS, NUMBER_FORMATS};
+pub use annotation::{
+    ARROW_STYLES, HIGHLIGHT_BLENDS, NUMBER_FORMATS, arrow_style_id, highlight_blend_id,
+    number_format_id,
+};
 pub use capture::{
     CaptureSettings, LoupeSize, NotifySettings, PinDoubleClick, PinOpacityModifier, PinSettings,
     PinWheelAction, PinZoomModifier, ScrollAxisSetting, ScrollSettings, ScrollTransparencyMode,

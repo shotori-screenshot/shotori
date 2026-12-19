@@ -1,5 +1,9 @@
 # Reading the code
 
+The [Native Shell entry point](startup.md#native-shell-capture) is active.
+Logical geometry and key parsing are independent of the window host.
+The session, rasterizer, platform drivers and stitching logic serve NSH.
+
 Follow a drag across two displays. Each overlay sees a local pointer position.
 The session adds the origin of the window that received the press, even after
 the pointer leaves it. Otherwise the selection would jump at the seam.

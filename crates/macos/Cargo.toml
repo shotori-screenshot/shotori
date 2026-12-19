@@ -5,11 +5,16 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[dependencies]
+[target.'cfg(target_os = "macos")'.dependencies]
 anyhow.workspace = true
-gpui-kit.workspace = true
 platform.workspace = true
-raw-window-handle = "0.6"
+system.workspace = true
+uuid.workspace = true
+
+# The portable metadata tests build the driver without linking AppKit.
+[dev-dependencies]
+anyhow.workspace = true
+platform.workspace = true
 system.workspace = true
 uuid.workspace = true
 

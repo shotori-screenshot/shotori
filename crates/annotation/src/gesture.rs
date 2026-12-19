@@ -7,7 +7,7 @@
 
 use super::eraser::EraserGesture;
 use super::{Annotations, Draft, INK_RESAMPLE_STEP, INK_SMOOTHING_RADIUS, Shape, ShapeKind};
-use gpui_kit::{Bounds, Pixels, Point, point, px, size};
+use ::geometry::{Bounds, Pixels, Point, point, px, size};
 
 impl Annotations {
     pub fn begin(&mut self, p: Point<Pixels>, selection: Bounds<Pixels>, same_number: bool) {

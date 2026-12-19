@@ -1,6 +1,6 @@
 //! Rasterize each translucent stroke once so joins never receive extra coats.
 use super::{Annotations, Shape, ShapeKind, ShapeParameters, line};
-use gpui_kit::{Bounds, Pixels, Point, RenderImage, point, px, size};
+use ::geometry::{Bounds, Pixels, Point, point, px, size};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -84,7 +84,7 @@ pub(super) fn blend_pixel(shape: &Shape, pixel: &mut [u8], coverage: f32) {
 #[derive(Clone)]
 pub struct StrokeImage {
     pub bounds: Bounds<Pixels>,
-    pub image: Arc<RenderImage>,
+    pub image: Arc<crate::render_image::RasterImage>,
 }
 
 struct Entry {
@@ -218,8 +218,7 @@ mod tests {
             line::rasterize(&shape, &mut dest, w, h, preview.bounds.origin, scale);
             for (src, dst) in preview
                 .image
-                .as_bytes(0)
-                .unwrap()
+                .rgba
                 .as_chunks::<4>()
                 .0
                 .iter()
@@ -228,8 +227,7 @@ mod tests {
                 assert!(src[3] <= 96);
                 let alpha = src[3] as f32 / 255.;
                 for (channel, bg) in [40., 50., 60.].into_iter().enumerate() {
-                    let expected =
-                        (bg * (1. - alpha) + src[2 - channel] as f32 * alpha).round() as i16;
+                    let expected = (bg * (1. - alpha) + src[channel] as f32 * alpha).round() as i16;
                     assert!((dst[channel] as i16 - expected).abs() <= 1);
                 }
             }

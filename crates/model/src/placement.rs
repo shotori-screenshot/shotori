@@ -12,7 +12,7 @@
 //! sweep test over 35 selection geometries. `ui::hud` and `ui::toolbar`
 //! consume these — this module is the single source of truth.
 
-use gpui_kit::*;
+use ::geometry::*;
 
 use crate::session::ScrollRect;
 use crate::settings::Settings;
@@ -462,8 +462,6 @@ pub fn clamp_moved_rect(rect: ScrollRect, dy: f32, out_h: f32) -> ScrollRect {
 
 #[cfg(test)]
 mod tests {
-    // Explicit imports (same reason as selection.rs: avoid gpui's test
-    // macro shadowing the built-in #[test])
     use super::{
         BTN_PITCH, FRAME_CHIP_GAP, FRAME_CHIP_H, FRAME_CHIP_W, FRAME_TB_H, FRAME_TB_W, LABEL_H,
         ROW_H, SCROLL_PANEL_GAP, SCROLL_PANEL_MARGIN, SCROLL_PANEL_MIN_W, SCROLL_PANEL_W,
@@ -472,7 +470,7 @@ mod tests {
         scroll_panel_margins, scroll_panel_width, toolbar_anchor, toolbar_size,
     };
     use crate::session::ScrollRect;
-    use gpui_kit::{Bounds, Pixels, point, px, size};
+    use ::geometry::{Bounds, Pixels, point, px, size};
 
     fn bounds(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
         Bounds {
@@ -481,7 +479,7 @@ mod tests {
         }
     }
 
-    fn screen() -> gpui_kit::Size<Pixels> {
+    fn screen() -> ::geometry::Size<Pixels> {
         size(px(1920.), px(1080.))
     }
 

@@ -625,8 +625,6 @@ impl SelectionCursor {
 
 #[cfg(test)]
 mod tests {
-    // Not `use super::*`: keep test helpers explicit; also avoids
-    // pulling gpui's test attribute shadowing (see selection.rs).
     use super::edges::{ComponentBounds, EdgeField, build_edge_field, connected_components};
     use super::image::{GrayImage, RgbaBuf, RgbaView, canny};
     use super::proposals::refine_rect;

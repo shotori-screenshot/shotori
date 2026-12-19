@@ -1,149 +1,85 @@
-//! # Tray mode: a resident launcher behind a system tray icon
-//!
-//! `shotori tray` keeps a tray icon alive (StatusNotifierItem, via
-//! gpui-tray) and starts a **separate** `shotori gui` process on
-//! activation. The screenshot session keeps
-//! its run-and-exit lifecycle — the tray never shares a process with
-//! the overlay, so `cx.quit()` at the end of a capture cannot tear the
-//! tray down, and a wedged overlay can't take the launcher with it.
-//!
-//! The menu is deliberately minimal: Screenshot, Settings, Quit.
-//! Every real interaction lives in the overlay; the tray is only a
-//! way in.
-//!
-//! Quit mode is [`QuitMode::Explicit`]: the app has no windows, so the
-//! default last-window-closed heuristic would exit immediately.
-
-use gpui_kit::*;
-use gpui_tray::{Icon, Tray};
+//! The resident NSH background application launches short-lived commands.
 use i18n::_rust_i18n_try_translate;
+use nsh_core::{
+    element::{
+        ImageSrc,
+        desktop::{self, MenuItem},
+    },
+    prelude::*,
+};
+#[cfg(target_os = "linux")]
+use nsh_platform_linux as host;
+#[cfg(target_os = "macos")]
+use nsh_platform_macos as host;
+#[cfg(windows)]
+use nsh_platform_windows as host;
 
-actions!(
-    tray,
-    [
-        TakeScreenshot,
-        PinFromClipboard,
-        RestoreLastPin,
-        OpenPinHistoryTray,
-        UnlockClickThroughPins,
-        OpenSettings,
-        QuitTray
-    ]
-);
-
-/// Keeps the [`Tray`] alive for the process lifetime (gpui-tray removes
-/// the native item on drop).
-struct TrayGlobal(Tray);
-
-impl Global for TrayGlobal {}
-
-/// Run the tray app. Returns when the user quits from the menu.
 pub fn run() {
-    // The desktop launcher starts the tray, so a second launch (impatient
-    // double-click, autostart race) would stack a second SNI icon —
-    // hold the single-instance lock for the whole tray lifetime instead.
-    let Some(_instance_lock) = instance_lock::acquire() else {
+    let Some(_guard) = instance_lock::acquire() else {
         eprintln!("[shotori] tray already running");
         return;
     };
-    application().with_quit_mode(QuitMode::Explicit).run(|cx| {
-        if let Err(e) = setup(cx) {
-            eprintln!("[shotori] tray unavailable: {e:#}");
-            use ::platform::driver::Platform;
-            if let Some(hint) = desktop::backend().tray_hint() {
-                eprintln!("[shotori] hint: {hint}");
-            }
-            cx.quit();
-        }
-    });
-}
-
-fn setup(cx: &mut App) -> gpui_tray::Result<()> {
-    cx.set_app_identity(::platform::APP_ID, "Shotori");
-    cx.on_action(take_screenshot)
-        .on_action(pin_from_clipboard)
-        .on_action(restore_last_pin)
-        .on_action(open_pin_history)
-        .on_action(unlock_pins)
-        .on_action(open_settings)
-        .on_action(quit_tray);
-
-    let tray = Tray::builder()
-        .icon(icon()?)
-        .tooltip(i18n::t!("tray.tooltip").as_ref())
-        .menu(|_| {
-            vec![
-                MenuItem::action(i18n::t!("tray.screenshot").as_ref(), TakeScreenshot),
-                MenuItem::action(i18n::t!("tray.pin_clipboard").as_ref(), PinFromClipboard),
-                MenuItem::action(i18n::t!("tray.restore_pin").as_ref(), RestoreLastPin),
-                MenuItem::action(i18n::t!("tray.pin_history").as_ref(), OpenPinHistoryTray),
-                MenuItem::action(
-                    i18n::t!("tray.unlock_pins").as_ref(),
-                    UnlockClickThroughPins,
-                ),
-                MenuItem::separator(),
-                MenuItem::action(i18n::t!("tray.settings").as_ref(), OpenSettings),
-                MenuItem::separator(),
-                MenuItem::action(i18n::t!("tray.quit").as_ref(), QuitTray),
-            ]
-        })
-        // Left-click / primary activation does the same as the menu item
-        .on_activate(TakeScreenshot)
-        .build(cx)?;
-    cx.set_global(TrayGlobal(tray));
-    println!("[shotori] tray running");
-    Ok(())
-}
-
-/// Re-exec ourselves with a subcommand, detached — shared with the
-/// overlay's settings handoff (see [`launcher::launch_detached`]).
-fn launch(subcommand: &str) {
-    launcher::launch_detached(subcommand);
-}
-
-fn take_screenshot(_: &TakeScreenshot, _: &mut App) {
-    launch("gui");
-}
-
-fn pin_from_clipboard(_: &PinFromClipboard, _: &mut App) {
-    launcher::launch_detached_args(&["pin", "--clipboard"]);
-}
-
-fn restore_last_pin(_: &RestoreLastPin, _: &mut App) {
-    launcher::launch_detached_args(&["pin", "--restore"]);
-}
-
-fn open_pin_history(_: &OpenPinHistoryTray, _: &mut App) {
-    launcher::launch_detached_args(&["pin", "--history"]);
-}
-
-fn unlock_pins(_: &UnlockClickThroughPins, _: &mut App) {
-    launcher::launch_detached_args(&["pin", "--unlock"]);
-}
-
-fn open_settings(_: &OpenSettings, _: &mut App) {
-    launch("settings");
-}
-
-fn quit_tray(_: &QuitTray, cx: &mut App) {
-    let tray = cx.global::<TrayGlobal>().0.clone();
-    if let Err(e) = tray.close(cx) {
-        eprintln!("[shotori] tray: close failed: {e}");
+    let code = host::run_app(
+        host::AppSource::Rust(host::Root::of::<Resident>()),
+        host::AppOptions {
+            background: true,
+            app_id: format!("top.mengh04.{}.tray", platform::APP_ID),
+            title: i18n::t!("tray.tooltip").into_owned(),
+            ..Default::default()
+        },
+    );
+    if std::process::Termination::report(code) != std::process::ExitCode::SUCCESS {
+        eprintln!("[shotori] tray host failed");
     }
-    desktop::lifecycle::quit_after_flush(cx);
 }
 
-/// Decode the checked-in raster asset; tray hosts scale its RGBA pixels to
-/// their own panel size, without relying on installed desktop icon themes.
-fn icon() -> gpui_tray::Result<Icon> {
-    let image = image::load_from_memory_with_format(
+#[component]
+fn Resident() -> impl IntoElement {
+    let launch = |label: String, args: &'static [&'static str]| {
+        MenuItem::new(label).on_select(move || launcher::launch_detached_args(args))
+    };
+    let mut tray = desktop::tray()
+        .tooltip(i18n::t!("tray.tooltip").into_owned())
+        .menu([
+            launch(i18n::t!("tray.screenshot").into_owned(), &["gui"]),
+            launch(
+                i18n::t!("tray.pin_clipboard").into_owned(),
+                &["pin", "--clipboard"],
+            ),
+            launch(
+                i18n::t!("tray.restore_pin").into_owned(),
+                &["pin", "--restore"],
+            ),
+            launch(
+                i18n::t!("tray.pin_history").into_owned(),
+                &["pin", "--history"],
+            ),
+            launch(
+                i18n::t!("tray.unlock_pins").into_owned(),
+                &["pin", "--unlock"],
+            ),
+            MenuItem::separator(),
+            launch(i18n::t!("tray.settings").into_owned(), &["settings"]),
+            MenuItem::separator(),
+            MenuItem::new(i18n::t!("tray.quit").into_owned()).on_select(desktop::quit),
+        ])
+        .on_click(|_| launcher::launch_detached("gui"));
+    match image::load_from_memory_with_format(
         include_bytes!("../../../assets/app/shotori-64.png"),
         image::ImageFormat::Png,
-    )
-    .map_err(|error| gpui_tray::Error::InvalidIcon(error.to_string()))?
-    .into_rgba8();
-    let (width, height) = image.dimensions();
-    Icon::from_rgba(image.into_raw(), width, height).build()
+    ) {
+        Ok(img) => {
+            tray = tray.icon(ImageSrc::rgba(
+                img.width(),
+                img.height(),
+                img.into_rgba8().into_raw(),
+            ))
+        }
+        Err(error) => eprintln!("[shotori] tray icon: {error}"),
+    }
+    desktop::set_quit_mode(nsh_core::desktop::QuitMode::Explicit);
+    desktop::set_tray(tray);
+    view()
 }
 
 mod instance_lock {

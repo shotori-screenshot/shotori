@@ -7,7 +7,8 @@ use super::{
     DisplayPreview, DragOverlayCache, DragPreviewPlanes, FilterPreview, MovedReplay,
     RasterSelection, ScreenshotSession, ScrollRect,
 };
-use gpui_kit::*;
+use ::geometry::*;
+use annotation::render_image::RasterImage;
 use std::sync::Arc;
 
 /// Conservative logical bounding box enclosing every pixel a shape can
@@ -70,14 +71,34 @@ impl ScreenshotSession {
         self.crop_impl(output, true)
     }
 
+    /// Recognition needs original pixels even after the user draws over them.
+    pub fn original_selection(&self, output: &str) -> Option<RasterSelection> {
+        self.crop_impl(output, false)
+    }
+
+    /// Composite only through the last mark that reads the backdrop.
+    /// Later source-over marks stay separate in the native preview.
+    pub fn preview_backdrop(&self, output: &str, count: usize) -> Option<RasterSelection> {
+        let mut crop = self.original_selection(output)?;
+        annotation::Annotations::rasterize_shapes(
+            self.annotations.visible().take(count),
+            &mut crop.rgba,
+            crop.width,
+            crop.height,
+            crop.bounds.origin,
+            crop.scale,
+        );
+        Some(crop)
+    }
+
     /// Export without annotations — also the `full` subcommand's path.
     pub fn crop_original(&self, output: &str) -> Option<(u32, u32, Vec<u8>)> {
-        self.crop_impl(output, false)
+        self.original_selection(output)
             .map(|r| (r.width, r.height, r.rgba))
     }
 
     pub fn is_preview_busy(&self) -> bool {
-        self.preview_busy
+        self.preview_task.is_some()
     }
 
     pub fn clear_drag_preview_planes(&mut self) {
@@ -86,14 +107,14 @@ impl ScreenshotSession {
 
     /// Zero-reupload GPU split-plane preview for a live body-move drag (#32),
     /// plus seamless holdover while a post-release heavy background composite
-    /// drains (`self.preview_busy`).
+    /// drains (`self.preview_task.is_some()`).
     ///
     /// Why this exists alongside `MovedReplay`: even a sub-millisecond CPU
     /// drag-layer blit still paid ~5–8 ms/frame @ 4K in full-canvas `Vec<u8>`
-    /// clones + RGBA→BGRA swizzling, and minting a fresh `RenderImage` forced
-    /// GPUI's atlas to upload ~33 MB over PCIe every pointer move. Keeping
-    /// `base`, `sprite`, and optional `above` as stable `Arc<RenderImage>`
-    /// textures reduces per-move work to a `Bounds` origin add (~0 ms, 0 uploads).
+    /// clones + RGBA→BGRA swizzling, and minting a fresh `RasterImage` forced
+    /// the old texture atlas to upload ~33 MB over PCIe every pointer move. Keeping
+    /// `base`, `sprite`, and optional `above` as stable `Arc<RasterImage>`
+    /// buffers reduces per-move work to a `Bounds` origin add (~0 ms, 0 uploads).
     pub fn request_drag_preview_planes(&mut self, output: &str) -> Option<DragPreviewPlanes> {
         use annotation::{Annotations, ShapeKind};
         if !self.uses_raster_preview()
@@ -131,7 +152,7 @@ impl ScreenshotSession {
         };
 
         if !self.is_body_moving() {
-            if self.preview_busy
+            if self.preview_task.is_some()
                 && let Some(cache) = self.drag_overlay.get_mut().as_ref()
                 && cache.selection == Some(selection)
                 && committed.len() == cache.static_shapes.len() + cache.indices.len()
@@ -297,8 +318,7 @@ impl ScreenshotSession {
     pub fn request_filtered_preview(
         &mut self,
         output: &str,
-        cx: &mut Context<Self>,
-    ) -> Option<(Bounds<Pixels>, Arc<RenderImage>)> {
+    ) -> Option<(Bounds<Pixels>, Arc<RasterImage>)> {
         if !self.uses_raster_preview() {
             self.filter_preview.get_mut().take();
             self.preview_display = None;
@@ -319,7 +339,7 @@ impl ScreenshotSession {
             self.preview_display = None;
             return self.filtered_preview(output);
         }
-        if !self.preview_busy {
+        if self.preview_task.is_none() {
             if self.preview_is_current() {
                 self.preview_display = None;
                 return self.filtered_preview(output);
@@ -423,60 +443,38 @@ impl ScreenshotSession {
             };
             let annotations = self.annotations.render_snapshot();
             let output = output.to_owned();
-            self.preview_busy = true;
-            let task = cx.background_spawn(async move {
-                let mut cached = match cache {
-                    Some(cached) => cached,
-                    None => {
-                        let (screens, selected) = source?;
-                        FilterPreview::new(
-                            selection,
-                            crop_pixels(&screens, selected)?,
-                            annotations.draft_generation(),
-                        )
-                    }
-                };
-                cached.render(&annotations, None)?;
-                Some(cached)
-            });
-            cx.spawn(async move |this, cx| {
-                let cache = task.await;
-                // update() fails when the preview's window closed while the
-                // worker ran; the cache then has no consumer and dies with
-                // the task — nothing to notify, nothing to recover.
-                if this
-                    .update(cx, |session, cx| {
-                        session.preview_busy = false;
-                        // A concurrent synchronous edit can already have
-                        // produced the correct image while the worker ran.
-                        let mut current = session.preview_is_current();
-                        if !current
-                            && session.geometry_revision == geometry_revision
-                            && session.selection.bounds() == selection
-                        {
-                            let Some(cache) = cache else {
-                                // A failed crop must not spawn an identical
-                                // worker on every completion. A new user
-                                // event can retry after geometry changes.
-                                session.preview_display = None;
-                                return;
-                            };
-                            *session.filter_preview.get_mut() = Some(cache);
-                            current = session.preview_is_current();
+            let task = std::thread::Builder::new()
+                .name("shotori-preview".into())
+                .spawn(move || {
+                    let mut cached = match cache {
+                        Some(cached) => cached,
+                        None => {
+                            let (screens, selected) = source?;
+                            FilterPreview::new(
+                                selection,
+                                crop_pixels(&screens, selected)?,
+                                annotations.draft_generation(),
+                            )
                         }
-                        if current {
-                            session.preview_display = None;
-                        } else {
-                            session.request_filtered_preview(&output, cx);
-                        }
-                        cx.notify();
+                    };
+                    cached.render(&annotations, None)?;
+                    Some(cached)
+                });
+            match task {
+                Ok(task) => {
+                    self.preview_task = Some(super::PendingPreview {
+                        task,
+                        output,
+                        geometry_revision,
+                        selection,
                     })
-                    .is_err()
-                {
-                    // window gone mid-preview
                 }
-            })
-            .detach();
+                Err(error) => {
+                    eprintln!("[shotori] cannot start preview worker: {error}");
+                    self.preview_display = None;
+                    return self.filtered_preview(&output);
+                }
+            }
         }
         let display = self.preview_display.as_ref()?;
         // A lagging draft may be displayed while it is being extended, but never
@@ -518,6 +516,61 @@ impl ScreenshotSession {
             self.local_preview_bounds(output, display.bounds),
             display.image.clone(),
         ))
+    }
+
+    /// Called by the host on its event loop. Only accept a result for the
+    /// geometry that produced it. A stale edit queues one fresh snapshot.
+    pub fn poll_preview(&mut self) -> bool {
+        if !self
+            .preview_task
+            .as_ref()
+            .is_some_and(|p| p.task.is_finished())
+        {
+            return false;
+        }
+        self.complete_preview();
+        true
+    }
+
+    fn complete_preview(&mut self) {
+        let Some(super::PendingPreview {
+            task,
+            output,
+            geometry_revision,
+            selection,
+        }) = self.preview_task.take()
+        else {
+            return;
+        };
+        let cache = match task.join() {
+            Ok(value) => value,
+            Err(_) => {
+                eprintln!("[shotori] raster worker stopped unexpectedly");
+                None
+            }
+        };
+        if !self.preview_is_current()
+            && self.geometry_revision == geometry_revision
+            && self.selection.bounds() == selection
+        {
+            let Some(cache) = cache else {
+                self.preview_display = None;
+                return;
+            };
+            *self.filter_preview.get_mut() = Some(cache);
+        }
+        if self.preview_is_current() {
+            self.preview_display = None;
+        } else {
+            self.request_filtered_preview(&output);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn drain_preview(&mut self) {
+        while self.preview_task.is_some() {
+            self.complete_preview();
+        }
     }
 
     fn preview_is_current(&self) -> bool {
@@ -578,7 +631,7 @@ impl ScreenshotSession {
         }
     }
 
-    pub fn filtered_preview(&self, output: &str) -> Option<(Bounds<Pixels>, Arc<RenderImage>)> {
+    pub fn filtered_preview(&self, output: &str) -> Option<(Bounds<Pixels>, Arc<RasterImage>)> {
         let mut cache = self.filter_preview.borrow_mut();
         if !self.uses_raster_preview() {
             *cache = None;
@@ -825,7 +878,7 @@ impl FilterPreview {
         &mut self,
         annotations: &annotation::Annotations,
         editing: Option<Vec<usize>>,
-    ) -> Option<Arc<RenderImage>> {
+    ) -> Option<Arc<RasterImage>> {
         use annotation::ShapeKind;
         let committed = annotations.committed();
         let draft = annotations.raster_draft_shape();
@@ -923,7 +976,7 @@ impl FilterPreview {
         editing: &[usize],
         committed: &[annotation::Shape],
         draft_generation: u64,
-    ) -> Option<Arc<RenderImage>> {
+    ) -> Option<Arc<RasterImage>> {
         use annotation::ShapeKind;
         // Single forward Z-order pass: include the edited shapes,
         // Spotlight/Magnifier passes, and every higher-Z shape whose padded
@@ -1273,9 +1326,9 @@ fn replay_dirty_rect(
 #[cfg(test)]
 mod tests {
     use super::ScreenshotSession;
+    use ::geometry::{Bounds, Pixels, Point, point, px, size};
     use ::platform::capture::Capture;
     use annotation::{Annotations, ShapeKind};
-    use gpui_kit::{AppContext, Bounds, Pixels, Point, point, px, size};
     use std::sync::Arc;
 
     fn patterned_capture(
@@ -1634,15 +1687,14 @@ mod tests {
         }
     }
 
-    #[gpui_kit::test]
-    fn multi_selection_edit_keeps_display_preview_while_worker_drains(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
+    #[test]
+    fn multi_selection_edit_keeps_display_preview_while_worker_drains() {
         let cap = patterned_capture("secondary", (1920, 0), 600, 600, 1.);
-        let session = cx.new(|_| ScreenshotSession::new(vec![cap], Vec::new()));
+        let mut session = ScreenshotSession::new(vec![cap], Vec::new());
         let screen_origin = point(px(1920.), px(0.));
 
-        session.update(cx, |s, cx| {
+        {
+            let s = &mut session;
             s.select_all();
             let area = s.selection.bounds().unwrap();
             s.edit_annotations(|a| {
@@ -1678,8 +1730,8 @@ mod tests {
                 a.apply_size(24.);
                 a.end_size_drag();
             });
-            assert!(s.request_filtered_preview("secondary", cx).is_some());
-            assert!(s.preview_busy);
+            assert!(s.request_filtered_preview("secondary").is_some());
+            assert!(s.is_preview_busy());
 
             // Select BOTH Pencil strokes (multi-selection: [0, 1, 2]) and move
             // them while the worker is still in flight.
@@ -1691,19 +1743,20 @@ mod tests {
             s.pointer_down("secondary", press, false, false);
             s.pointer_move("secondary", press + point(px(15.), px(10.)), false);
             s.pointer_up("secondary", press + point(px(15.), px(10.)), false);
-            assert!(s.preview_busy);
+            assert!(s.is_preview_busy());
 
-            let fallback = s.request_filtered_preview("secondary", cx);
+            let fallback = s.request_filtered_preview("secondary");
             assert!(
                 fallback.is_some(),
                 "multi-selection edit blanked DisplayPreview while worker drained"
             );
             assert_eq!(fallback.unwrap().0, idle_bounds);
-        });
-        cx.run_until_parked();
-        session.update(cx, |s, cx| {
-            assert!(!s.preview_busy);
-            let (bounds, _) = s.request_filtered_preview("secondary", cx).unwrap();
+        };
+        session.drain_preview();
+        {
+            let s = &mut session;
+            assert!(!s.is_preview_busy());
+            let (bounds, _) = s.request_filtered_preview("secondary").unwrap();
             assert_eq!(
                 bounds,
                 Bounds::new(point(px(0.), px(0.)), size(px(600.), px(600.)))
@@ -1712,7 +1765,7 @@ mod tests {
                 s.crop("secondary").unwrap().2,
                 fresh_reference_rgba(s, "secondary")
             );
-        });
+        };
     }
 
     #[test]

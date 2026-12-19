@@ -1,7 +1,7 @@
 //! CLI-driven pre-selections (`--full`, `--screen`, `--output`, `--region`,
 //! `--window`) and initial annotation tool activation (`--tool`).
 
-use gpui_kit::*;
+use ::geometry::*;
 
 use super::ScreenshotSession;
 use crate::selection::Selection;
@@ -143,7 +143,7 @@ mod tests {
     use ::platform::capture::Capture;
     use annotation::ShapeKind;
 
-    use gpui_kit::{Bounds, point, px, size};
+    use ::geometry::{Bounds, point, px, size};
     use std::sync::Arc;
 
     fn screen(name: &str, pos: (i32, i32), scale: f32) -> Arc<Capture> {

@@ -1,6 +1,6 @@
 //! # Export pipeline: logical selection → physical-pixel crop → image encode → disk
 //!
-//! A collection of pure functions (no Wayland/gpui window access) → unit
+//! A collection of pure functions (no Wayland/UI window access) → unit
 //! testable with synthetic pixels. Callers (the overlay) only pass the window
 //! scale factor and handle error reporting.
 
@@ -8,8 +8,8 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+use ::geometry::*;
 use anyhow::Context as _;
-use gpui_kit::*;
 
 use crate::settings::{
     DEFAULT_FILENAME_TEMPLATE, ExportFormat, ExportSettings, validate_filename_template,
@@ -209,15 +209,13 @@ pub fn save_to_default_dir(w: u32, h: u32, rgba: &[u8]) -> anyhow::Result<PathBu
 
 #[cfg(test)]
 mod tests {
-    // Explicit imports (same reason as selection.rs: avoid gpui's test macro
-    // shadowing the built-in #[test])
     use super::{
         crop, encode_image, format_filename_stem, format_for_path, save_image_with, save_png,
         save_to_dir_with,
     };
     use crate::settings::{ExportFormat, ExportSettings, PngCompression};
+    use ::geometry::{Bounds, Pixels, point, px, size};
     use chrono::TimeZone as _;
-    use gpui_kit::{Bounds, Pixels, point, px, size};
     use std::path::Path;
 
     /// 4×3 synthetic image: pixel value = (x, y, 0, 255) for easy

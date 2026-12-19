@@ -1,5 +1,6 @@
 //! Shared rounded stroke geometry for line preview and PNG rasterization.
-use gpui_kit::{FillOptions, Path, PathBuilder, PathStyle, Pixels, Point, point, px};
+use ::geometry::{Pixels, Point, point, px};
+use lyon_tessellation::path::Path;
 
 /// A stroke is a union of capsules: round endpoints and round joins, including
 /// reversals and self-intersections. Both rendering paths use these polygons.
@@ -470,42 +471,30 @@ pub(super) fn paths(shape: &super::Shape, offset: Point<Pixels>) -> Vec<Path> {
     }
     shape_geometry(shape)
         .into_iter()
-        .filter_map(|polygon| {
-            let mut builder = PathBuilder::fill();
-            builder.move_to(polygon[0] + offset);
-            for p in &polygon[1..] {
-                builder.line_to(*p + offset);
-            }
-            builder.close();
-            builder.build().ok()
-        })
+        .filter_map(|polygon| polygon_path(&[polygon], offset))
         .collect()
 }
 
-/// The live freehand draft painted straight onto the overlay while the
-/// stroke is in flight (the rasterized release form lives in the
-/// selection image). All capsule subpaths wind the same direction, so a
-/// NonZero fill unions them into one shape: retraces within the stroke
-/// coat once, matching the export's coverage union. The lyon default
-/// fill rule is EvenOdd, which would punch a hole at every capsule
-/// overlap. Chunks stay under the u16 tessellation index ceiling.
+pub(super) fn polygon_path(contours: &[Vec<Point<Pixels>>], offset: Point<Pixels>) -> Option<Path> {
+    let mut builder = Path::builder();
+    let translate = |p: Point<Pixels>| {
+        lyon_tessellation::math::point((p.x + offset.x).into(), (p.y + offset.y).into())
+    };
+    for contour in contours {
+        let (first, rest) = contour.split_first()?;
+        builder.begin(translate(*first));
+        for &v in rest {
+            builder.line_to(translate(v));
+        }
+        builder.close();
+    }
+    Some(builder.build())
+}
+
 pub(super) fn draft_paths(shape: &super::Shape, offset: Point<Pixels>) -> Vec<Path> {
-    const CHUNK: usize = 1024; // 34 vertices per capsule × 1024 ≪ u16::MAX
     polygons(&shape.points, shape.size())
-        .chunks(CHUNK)
-        .filter_map(|chunk| {
-            let mut builder = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions {
-                fill_rule: gpui_kit::FillRule::NonZero,
-            }));
-            for polygon in chunk {
-                builder.move_to(polygon[0] + offset);
-                for p in &polygon[1..] {
-                    builder.line_to(*p + offset);
-                }
-                builder.close();
-            }
-            builder.build().ok()
-        })
+        .chunks(1024)
+        .filter_map(|chunk| polygon_path(chunk, offset))
         .collect()
 }
 
@@ -1141,7 +1130,7 @@ mod tests {
             number: None,
             text: None,
             text_style: Default::default(),
-            bounds: gpui_kit::Bounds::default(),
+            bounds: ::geometry::Bounds::default(),
             points: vec![point(px(20.), px(30.)), point(px(70.), px(30.))],
             parameters: crate::ShapeParameters::Stroke {
                 ends: Default::default(),
@@ -1181,7 +1170,7 @@ mod tests {
             number: None,
             text: None,
             text_style: Default::default(),
-            bounds: gpui_kit::Bounds::default(),
+            bounds: ::geometry::Bounds::default(),
             // U-shaped bend: start (20, 40), end (180, 40), apex at (100, 130).
             points: vec![
                 point(px(20.), px(40.)),
@@ -1212,7 +1201,7 @@ mod tests {
             number: None,
             text: None,
             text_style: Default::default(),
-            bounds: gpui_kit::Bounds::default(),
+            bounds: ::geometry::Bounds::default(),
             points: vec![point(px(20.), px(40.)), point(px(80.), px(40.))],
             parameters: crate::ShapeParameters::Stroke {
                 ends: super::super::LineEnds {

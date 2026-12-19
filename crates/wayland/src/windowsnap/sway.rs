@@ -212,8 +212,6 @@ fn child_focus_range(lo: u64, hi: u64, parent: &Value, child: &Value) -> (u64, u
 
 #[cfg(test)]
 mod tests {
-    // Deliberately not `use super::*` (gpui test-macro shadowing; see
-    // selection.rs)
     use super::{focused_output, walk};
     use serde_json::Value;
 

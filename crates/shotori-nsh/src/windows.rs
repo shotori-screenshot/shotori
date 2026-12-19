@@ -1,0 +1,677 @@
+//! Native Shell top-level views on the physical rectangles captured by GDI.
+use super::{Input, Screen, Session};
+use anyhow::{Context, Result, ensure};
+use nsh_platform_windows::{App, AppOptions, AppView};
+use std::{io, ptr::null_mut, rc::Rc};
+use windows_sys::Win32::{
+    Foundation::*,
+    Graphics::{Dwm::*, Gdi::ClientToScreen},
+    System::Ole::*,
+    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+};
+
+struct Overlay {
+    view: Rc<AppView>,
+    bounds: RECT,
+    origin: (i32, i32),
+    scale: f32,
+}
+
+impl Overlay {
+    fn hwnd(&self) -> HWND {
+        self.view.hwnd().0
+    }
+    fn place(&self) -> Result<()> {
+        let h = self.hwnd();
+        let r = self.bounds;
+        // NSH may accept WM_DPICHANGED's suggested rectangle on the first
+        // move. Reassert the captured rectangle after the DPI transition.
+        unsafe {
+            SetLastError(0);
+            if SetWindowLongW(h, GWL_STYLE, (WS_POPUP | WS_CLIPCHILDREN) as i32) == 0
+                && GetLastError() != 0
+            {
+                return Err(io::Error::last_os_error().into());
+            }
+            let corner = DWMWCP_DONOTROUND;
+            // Optional on Windows 10, where corners are square already.
+            let status = DwmSetWindowAttribute(
+                h,
+                DWMWA_WINDOW_CORNER_PREFERENCE as _,
+                (&raw const corner).cast(),
+                size_of_val(&corner) as u32,
+            );
+            if status < 0 && status != E_INVALIDARG {
+                eprintln!("[shotori] cannot disable rounded corners: {status:#x}");
+            }
+            for _ in 0..2 {
+                if SetWindowPos(
+                    h,
+                    HWND_TOPMOST,
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_FRAMECHANGED | SWP_NOACTIVATE,
+                ) == 0
+                {
+                    return Err(io::Error::last_os_error().into());
+                }
+                if self.covers()? {
+                    return Ok(());
+                }
+            }
+        }
+        anyhow::bail!("capture client area does not cover its monitor")
+    }
+    fn covers(&self) -> Result<bool> {
+        let mut p = POINT::default();
+        let mut client = RECT::default();
+        if unsafe {
+            GetClientRect(self.hwnd(), &mut client) == 0 || ClientToScreen(self.hwnd(), &mut p) == 0
+        } {
+            return Err(io::Error::last_os_error().into());
+        }
+        let r = self.bounds;
+        Ok((p.x, p.y, p.x + client.right, p.y + client.bottom)
+            == (r.left, r.top, r.right, r.bottom))
+    }
+}
+impl Drop for Overlay {
+    fn drop(&mut self) {
+        self.view.stop();
+        unsafe {
+            if IsWindow(self.hwnd()) != 0 && DestroyWindow(self.hwnd()) == 0 {
+                eprintln!(
+                    "[shotori] cannot destroy overlay: {}",
+                    io::Error::last_os_error()
+                );
+            }
+        }
+    }
+}
+
+pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
+    with_ole(|| host(session, screens))
+}
+
+fn with_ole(f: impl FnOnce() -> Result<()>) -> Result<()> {
+    let status = unsafe { OleInitialize(null_mut()) };
+    ensure!(status >= 0, "OLE initialization failed: {status:#x}");
+    let result = f();
+    unsafe {
+        // The last NSH top-level posts WM_QUIT on destruction. A follow-up
+        // pin or scroll loop on this thread must not inherit that message.
+        PeekMessageW(&mut MSG::default(), null_mut(), WM_QUIT, WM_QUIT, PM_REMOVE);
+        OleUninitialize();
+    }
+    result
+}
+
+fn host(mut session: Session, screens: Vec<Screen>) -> Result<()> {
+    let mut monitors = desktop::monitor_rects()?;
+    platform::boot_mark("displays matched");
+    let mut overlays = vec![];
+    for screen in screens {
+        let frame = screen.frame;
+        let bounds = monitors
+            .remove(&frame.output_name)
+            .context("captured monitor disconnected")?;
+        ensure!(
+            (bounds.right - bounds.left, bounds.bottom - bounds.top)
+                == (frame.width as i32, frame.height as i32),
+            "monitor resolution changed during capture"
+        );
+        let view = AppView::new(
+            None,
+            AppOptions {
+                skip_taskbar: true,
+                ..Default::default()
+            },
+        )?;
+        let overlay = Overlay {
+            view,
+            bounds,
+            origin: frame.logical_pos,
+            scale: frame.scale,
+        };
+        overlay.place()?;
+        overlay.view.load(App::Rust(screen.root));
+        overlays.push(overlay);
+    }
+    platform::boot_mark("overlay constructed");
+    let timer = if ui::e2e::SCENE.action.is_some() {
+        let id = unsafe { SetTimer(null_mut(), 0, 1500, None) };
+        ensure!(id != 0, "failed to start debug timer");
+        Some(id)
+    } else {
+        None
+    };
+    for o in &overlays {
+        o.view.show();
+        ensure!(o.covers()?, "overlay resized during startup");
+    }
+    // Consume capture gestures before NSH dispatch. Keep pumping all other
+    // messages, including the engine's paint commits, on this same thread.
+    let mut msg = MSG::default();
+    loop {
+        match unsafe { GetMessageW(&mut msg, null_mut(), 0, 0) } {
+            -1 => return Err(io::Error::last_os_error().into()),
+            0 => return Ok(()),
+            _ => {}
+        }
+        if session.drain_actions()? {
+            return Ok(());
+        }
+        if msg.hwnd.is_null() && msg.message == WM_TIMER && Some(msg.wParam) == timer {
+            ensure!(
+                unsafe { KillTimer(null_mut(), msg.wParam) } != 0,
+                "cannot stop debug timer"
+            );
+            if session.scripted_action()? {
+                return Ok(());
+            }
+            continue;
+        }
+        if let Some(i) = overlays.iter().position(|o| o.hwnd() == msg.hwnd) {
+            session.ctrl = unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
+            session.shift = unsafe { GetKeyState(VK_SHIFT as i32) } < 0;
+            session.alt = unsafe { GetKeyState(VK_MENU as i32) } < 0;
+            match msg.message {
+                WM_KEYDOWN => {
+                    let vk = msg.wParam as u16;
+                    let key = match vk {
+                        VK_ESCAPE => "escape".into(),
+                        VK_RETURN => "enter".into(),
+                        VK_BACK => "backspace".into(),
+                        VK_DELETE => "delete".into(),
+                        VK_UP => "up".into(),
+                        VK_DOWN => "down".into(),
+                        VK_LEFT => "left".into(),
+                        VK_RIGHT => "right".into(),
+                        VK_F1..=VK_F24 => format!("f{}", vk - VK_F1 + 1),
+                        VK_HOME => "home".into(),
+                        VK_END => "end".into(),
+                        VK_PRIOR => "pageup".into(),
+                        VK_NEXT => "pagedown".into(),
+                        VK_TAB => "tab".into(),
+                        VK_SPACE => "space".into(),
+                        VK_INSERT => "insert".into(),
+                        VK_OEM_MINUS => "-".into(),
+                        VK_OEM_PLUS => "=".into(),
+                        VK_OEM_4 => "[".into(),
+                        VK_OEM_6 => "]".into(),
+                        VK_OEM_COMMA => ",".into(),
+                        48..=57 | 65..=90 => (vk as u8 as char).to_ascii_lowercase().to_string(),
+                        _ => String::new(),
+                    };
+                    let ctrl = unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
+                    if session.forward_key(&key, session.shift) {
+                        unsafe {
+                            TranslateMessage(&msg);
+                            DispatchMessageW(&msg);
+                        }
+                    } else if session.key(&key, ctrl, session.shift, session.alt)? {
+                        return Ok(());
+                    }
+                    continue;
+                }
+                WM_CLOSE => return Ok(()),
+                WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_MOUSEWHEEL
+                | WM_RBUTTONDOWN => {
+                    let event = match msg.message {
+                        WM_RBUTTONDOWN => Input::Right,
+                        WM_MOUSEWHEEL => Input::Wheel((msg.wParam >> 16) as i16 as f32 / 120.),
+                        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => Input::Press,
+                        WM_LBUTTONUP => Input::Release,
+                        _ => Input::Motion,
+                    };
+                    let press = &overlays[i];
+                    // MSG.pt stays in physical desktop coordinates under a grab.
+                    // Convert on the monitor under the cursor, then subtract
+                    // the press origin in the editor's logical desktop.
+                    let at = overlays
+                        .iter()
+                        .find(|o| {
+                            let r = o.bounds;
+                            (r.left..r.right).contains(&msg.pt.x)
+                                && (r.top..r.bottom).contains(&msg.pt.y)
+                        })
+                        .unwrap_or(press);
+                    let x = (msg.pt.x - at.bounds.left) as f32 / at.scale
+                        + (at.origin.0 - press.origin.0) as f32;
+                    let y = (msg.pt.y - at.bounds.top) as f32 / at.scale
+                        + (at.origin.1 - press.origin.1) as f32;
+                    if session.route_control(i, &event, x, y) {
+                        unsafe {
+                            DispatchMessageW(&msg);
+                        }
+                        continue;
+                    }
+                    if matches!(event, Input::Press) {
+                        unsafe {
+                            SetCapture(msg.hwnd);
+                        }
+                        ensure!(
+                            unsafe { GetCapture() } == msg.hwnd,
+                            "pointer capture failed"
+                        );
+                    } else if matches!(event, Input::Release)
+                        && unsafe { GetCapture() } == msg.hwnd
+                        && unsafe { ReleaseCapture() } == 0
+                    {
+                        return Err(io::Error::last_os_error().into());
+                    }
+                    if session.input(i, event, x, y)? {
+                        return Ok(());
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        unsafe {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
+pub fn scroll(
+    state: Rc<std::cell::RefCell<super::scroll::Controller>>,
+    hud: Option<super::scroll::Hud>,
+    start: impl FnOnce(),
+) -> Result<()> {
+    with_ole(|| {
+        let _preview = hud
+            .map(|hud| -> Result<Overlay> {
+                let monitor = desktop::monitor_rects()?
+                    .remove(&hud.output)
+                    .context("scroll monitor disconnected")?;
+                let (x, y, w, h) = hud.rect;
+                let edge = |v: i32| (v as f32 * hud.scale).round() as i32;
+                let surface = Overlay {
+                    view: AppView::new(
+                        None,
+                        AppOptions {
+                            // Only this independent HUD should sample the desktop behind it.
+                            transparent: true,
+                            skip_taskbar: true,
+                            ..Default::default()
+                        },
+                    )?,
+                    bounds: RECT {
+                        left: monitor.left + edge(x),
+                        right: monitor.left + edge(x + w),
+                        top: monitor.top + edge(y),
+                        bottom: monitor.top + edge(y + h),
+                    },
+                    origin: hud.origin,
+                    scale: hud.scale,
+                };
+                surface.place()?;
+                surface.view.load(App::Rust(hud.root));
+                surface.view.show();
+                Ok(surface)
+            })
+            .transpose()?;
+        scroll_input(state, start)
+    })
+}
+
+fn scroll_input(
+    state: Rc<std::cell::RefCell<super::scroll::Controller>>,
+    start: impl FnOnce(),
+) -> Result<()> {
+    // Reuse the Win32 STATIC window class for a keyboard-only popup. It has no
+    // client content and never enters the pixels sampled by the worker.
+    unsafe {
+        let hwnd = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            windows_sys::w!("STATIC"),
+            std::ptr::null(),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            std::ptr::null(),
+        );
+        if hwnd.is_null() {
+            return Err(io::Error::last_os_error().into());
+        }
+        let result = (|| {
+            ensure!(
+                SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA) != 0,
+                "could not hide scroll input surface"
+            );
+            ensure!(
+                SetTimer(hwnd, 1, 25, None) != 0,
+                "could not start scroll event timer"
+            );
+            ShowWindow(hwnd, SW_SHOW);
+            SetForegroundWindow(hwnd);
+            ensure!(
+                GetForegroundWindow() == hwnd,
+                "keyboard focus unavailable for scrolling"
+            );
+            start();
+            let mut msg = MSG::default();
+            while !state.borrow_mut().done() {
+                ensure!(
+                    GetMessageW(&mut msg, null_mut(), 0, 0) > 0,
+                    "scroll message loop ended"
+                );
+                if msg.message == WM_KEYDOWN {
+                    let key = match msg.wParam as u16 {
+                        VK_ESCAPE => "escape",
+                        VK_SPACE => "space",
+                        VK_RETURN => "enter",
+                        67 => "c",
+                        83 => "s",
+                        80 => "p",
+                        _ => "",
+                    };
+                    state
+                        .borrow_mut()
+                        .key(key, GetKeyState(VK_CONTROL as i32) < 0);
+                } else {
+                    DispatchMessageW(&msg);
+                }
+            }
+            Ok(())
+        })();
+        if DestroyWindow(hwnd) == 0 {
+            eprintln!("[shotori] scroll cleanup: {}", io::Error::last_os_error());
+        }
+        result
+    }
+}
+
+pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
+    with_ole(|| {
+        let monitor = desktop::monitor_rects()?
+            .remove(&pin.target.output_name)
+            .context("pin monitor disconnected")?;
+        let origin = pin.target.logical_pos;
+        let scale = pin.target.display_scale;
+        let x = |v: geometry::Pixels| {
+            monitor.left + ((f32::from(v) - origin.0 as f32) * scale).round() as i32
+        };
+        let y = |v: geometry::Pixels| {
+            monitor.top + ((f32::from(v) - origin.1 as f32) * scale).round() as i32
+        };
+        let mut surface = Overlay {
+            view: AppView::new(
+                None,
+                AppOptions {
+                    skip_taskbar: true,
+                    ..Default::default()
+                },
+            )?,
+            bounds: RECT {
+                left: x(pin.rect.left()),
+                top: y(pin.rect.top()),
+                right: x(pin.rect.right()),
+                bottom: y(pin.rect.bottom()),
+            },
+            scale,
+            origin,
+        };
+        surface.place()?;
+        let (root, inbox, commands) = pin.attach();
+        surface.view.load(App::Rust(root));
+        let hwnd = surface.hwnd();
+        let mut opacity = pin.opacity as i32;
+        let set_alpha = |percent: i32| -> Result<()> {
+            ensure!(
+                unsafe {
+                    SetLayeredWindowAttributes(hwnd, 0, (percent * 255 / 100) as u8, LWA_ALPHA)
+                } != 0,
+                "pin opacity failed"
+            );
+            Ok(())
+        };
+        unsafe {
+            let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            SetLastError(0);
+            if SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED as i32) == 0
+                && GetLastError() != 0
+            {
+                return Err(io::Error::last_os_error().into());
+            }
+            set_alpha(opacity)?;
+            surface.view.show();
+            ensure!(SetTimer(hwnd, 0x107, 30, None) != 0, "pin timer failed");
+            let mut msg = MSG::default();
+            loop {
+                match GetMessageW(&mut msg, null_mut(), 0, 0) {
+                    -1 => return Err(io::Error::last_os_error().into()),
+                    0 => return Ok(()),
+                    _ => {}
+                }
+                while let Ok(cmd) = inbox.try_recv() {
+                    use super::pins::WindowChange;
+                    let r = &mut surface.bounds;
+                    ensure!(GetWindowRect(hwnd, r) != 0, "pin bounds unavailable");
+                    let size = geometry::size(
+                        geometry::px((r.right - r.left) as f32 / scale),
+                        geometry::px((r.bottom - r.top) as f32 / scale),
+                    );
+                    let change = pin.apply(cmd)?;
+                    match change {
+                        WindowChange::Input => {}
+                        WindowChange::Alpha => {
+                            opacity = pin.opacity.into();
+                            set_alpha(opacity)?;
+                        }
+                        WindowChange::Move(dx, dy) => {
+                            let x = (dx as f32 * scale).round() as i32;
+                            let y = (dy as f32 * scale).round() as i32;
+                            r.left += x;
+                            r.right += x;
+                            r.top += y;
+                            r.bottom += y;
+                            surface.place()?;
+                        }
+                        WindowChange::Resize(target) => {
+                            if let Some(saved) = pin.collapsed.as_mut() {
+                                saved.expanded_size = size;
+                            }
+
+                            r.right = r.left + (f32::from(target.width) * scale).round() as i32;
+                            r.bottom = r.top + (f32::from(target.height) * scale).round() as i32;
+                            surface.place()?;
+                        }
+                        WindowChange::Close => return Ok(()),
+                        change @ (WindowChange::Swap | WindowChange::Reset) => {
+                            let r = &mut surface.bounds;
+                            ensure!(GetWindowRect(hwnd, r) != 0, "pin bounds unavailable");
+                            let (w, h) = if change == WindowChange::Swap {
+                                (r.bottom - r.top, r.right - r.left)
+                            } else {
+                                (
+                                    (f32::from(pin.rect.size.width) * scale).round() as i32,
+                                    (f32::from(pin.rect.size.height) * scale).round() as i32,
+                                )
+                            };
+                            r.right = r.left + w;
+                            r.bottom = r.top + h;
+                            surface.place()?;
+                        }
+                        WindowChange::None => {}
+                    }
+                }
+                // WS_EX_TRANSPARENT applies to the entire layered window. Keep
+                // the unlock button interactive even when mouse messages bypass us.
+                if pin.ghost || matches!(msg.message, WM_TIMER) {
+                    let mut pt = POINT::default();
+                    let mut r = RECT::default();
+                    let chip = (super::pins::CHIP as f32 * scale).ceil() as i32;
+                    let pass = pin.ghost
+                        && GetCursorPos(&mut pt) != 0
+                        && GetWindowRect(hwnd, &mut r) != 0
+                        && !(pt.x >= r.right - chip
+                            && pt.x < r.right
+                            && pt.y >= r.top
+                            && pt.y < r.top + chip);
+                    let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+                    let mask = WS_EX_TRANSPARENT as i32;
+                    let new = if pass { style | mask } else { style & !mask };
+                    if new != style {
+                        SetLastError(0);
+                        if SetWindowLongW(hwnd, GWL_EXSTYLE, new) == 0 && GetLastError() != 0 {
+                            return Err(io::Error::last_os_error().into());
+                        }
+                    }
+                }
+                pin.pump_edit()?;
+                if pin.editing.is_some() && msg.hwnd == hwnd {
+                    let input = match msg.message {
+                        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => Some(Input::Press),
+                        WM_LBUTTONUP => Some(Input::Release),
+                        WM_MOUSEMOVE => Some(Input::Motion),
+                        WM_RBUTTONDOWN => Some(Input::Right),
+                        _ => None,
+                    };
+                    if let Some(input) = input {
+                        let x = msg.lParam as i16 as f32 / scale;
+                        let y = (msg.lParam >> 16) as i16 as f32 / scale;
+                        if pin.pointer(input, x, y)? {
+                            if matches!(input, Input::Press) {
+                                SetCapture(hwnd);
+                            }
+                            if matches!(input, Input::Release)
+                                && GetCapture() == hwnd
+                                && ReleaseCapture() == 0
+                            {
+                                return Err(io::Error::last_os_error().into());
+                            }
+                            continue;
+                        }
+                    }
+                }
+                if pin.editing.is_some() && msg.message == WM_KEYDOWN {
+                    let key = match msg.wParam as u16 {
+                        VK_RETURN => "enter".into(),
+                        VK_ESCAPE => "escape".into(),
+                        VK_DELETE => "delete".into(),
+                        VK_BACK => "backspace".into(),
+                        65..=90 => (msg.wParam as u8 as char).to_ascii_lowercase().to_string(),
+                        _ => String::new(),
+                    };
+                    if pin.edit_key(
+                        &key,
+                        GetKeyState(VK_CONTROL as i32) < 0,
+                        GetKeyState(VK_SHIFT as i32) < 0,
+                        GetKeyState(VK_MENU as i32) < 0,
+                    )? {
+                        continue;
+                    }
+                }
+                if msg.hwnd == hwnd && !pin.ghost && !pin.menu && pin.editing.is_none() {
+                    let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
+                    match msg.message {
+                        WM_CLOSE => return Ok(()),
+                        WM_KEYDOWN => {
+                            let key = match msg.wParam as u16 {
+                                VK_ESCAPE => "escape".into(),
+                                VK_DELETE => "delete".into(),
+                                VK_BACK => "backspace".into(),
+                                VK_SPACE => "space".into(),
+                                VK_LEFT => "left".into(),
+                                VK_RIGHT => "right".into(),
+                                VK_UP => "up".into(),
+                                VK_DOWN => "down".into(),
+                                VK_OEM_4 => "[".into(),
+                                VK_OEM_6 => "]".into(),
+                                48..=57 | 65..=90 => {
+                                    (msg.wParam as u8 as char).to_ascii_lowercase().to_string()
+                                }
+                                _ => String::new(),
+                            };
+                            let mut r = RECT::default();
+                            ensure!(GetWindowRect(hwnd, &mut r) != 0, "pin bounds unavailable");
+                            if let Some(cmd) = pin.shortcut(
+                                &key,
+                                ctrl,
+                                GetKeyState(VK_SHIFT as i32) < 0,
+                                GetKeyState(VK_MENU as i32) < 0,
+                                (
+                                    (r.right - r.left) as f32 / scale,
+                                    (r.bottom - r.top) as f32 / scale,
+                                ),
+                            ) {
+                                commands.try_send(cmd)?;
+                                continue;
+                            }
+                        }
+                        WM_LBUTTONDBLCLK => {
+                            if let Some(cmd) = pin.double_click() {
+                                commands.try_send(cmd)?;
+                            }
+                            continue;
+                        }
+                        WM_LBUTTONDOWN => {
+                            let pt =
+                                (msg.pt.x as u16 as usize) | ((msg.pt.y as u16 as usize) << 16);
+                            let mut before = RECT::default();
+                            let located = GetWindowRect(hwnd, &mut before) != 0;
+                            SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as usize, pt as isize);
+                            let mut after = RECT::default();
+                            if pin.collapsed.is_some()
+                                && located
+                                && GetWindowRect(hwnd, &mut after) != 0
+                                && before.left == after.left
+                                && before.top == after.top
+                            {
+                                commands.try_send(super::pins::Command::Collapse)?;
+                            }
+                            continue;
+                        }
+                        WM_MOUSEWHEEL => {
+                            let steps = (msg.wParam >> 16) as i16 as f32 / 120.;
+                            let Some(action) = super::pins::wheel(
+                                ctrl,
+                                GetKeyState(VK_SHIFT as i32) < 0,
+                                GetKeyState(VK_MENU as i32) < 0,
+                            ) else {
+                                continue;
+                            };
+                            if matches!(action, model::settings::PinWheelAction::Opacity) {
+                                opacity = (opacity + (steps * 5.).round() as i32).clamp(20, 100);
+                                pin.opacity = opacity as u8;
+                                pin.opacity_badge();
+                                set_alpha(opacity)?;
+                            } else {
+                                let r = &mut surface.bounds;
+                                ensure!(GetWindowRect(hwnd, r) != 0, "cannot locate pin");
+                                if pin.collapsed.is_some() {
+                                    continue;
+                                }
+                                let factor = pin.zoom((r.right - r.left) as f32 / scale, steps);
+                                let w = (r.right - r.left) as f32 * factor;
+                                r.left +=
+                                    ((msg.pt.x - r.left) as f32 * (1. - factor)).round() as i32;
+                                r.top += ((msg.pt.y - r.top) as f32 * (1. - factor)).round() as i32;
+                                r.right = r.left + w.round() as i32;
+                                r.bottom = r.top
+                                    + (w * pin.frame.height as f32 / pin.frame.width as f32)
+                                        .round()
+                                        .max(1.) as i32;
+                                surface.place()?;
+                            }
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    })
+}

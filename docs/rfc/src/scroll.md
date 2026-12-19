@@ -5,6 +5,11 @@ old row 120, leaving 480 rows of overlap before trimming. If the document
 ends in repeated stripes, several offsets may explain those same pixels.
 Writing the lowest-cost guess could permanently duplicate a paragraph.
 
+The independent scroll preview uses NSH glass with a blur fallback on
+macOS and the Windows host backdrop on a transparent preview window.
+Only this HUD requests desktop transparency on Windows. The capture
+canvas retains its frozen pixels.
+
 ## Acquisition and the comparison base
 
 `crates/scroll_capture/src/session.rs` consumes a shared sampler. The
@@ -45,7 +50,7 @@ outside that output fails before sampling. Quarter turns, including
 reflected quarter turns, swap the axes and are rejected here even though
 [one-shot capture](capture.md) can normalize them.
 
-The UI prepares channels before opening the controls. GPUI defers the worker
+The UI prepares channels before opening the controls. The host defers the worker
 until the editor requests overlay teardown, so opening the controls cannot
 consume the grace period and leave a selection border in the seed.
 The effects guard spans the session, including early returns. Allow the
@@ -207,24 +212,24 @@ The viewport moves in both directions while the sheet extent only grows.
 
 ## Window placement and keyboard ownership
 
-`desktop::display::scroll_outputs` resolves the frame and preview from the
-same layout. If configuration, opening a window, installing pass-through
-or binding controls fails, close partial surfaces before returning the
-error to the editor. Start the worker only after a successful handoff.
+The NSH host tries a side strip, then a strip above or below the
+selection, with an eight logical pixel gap. The preview channel replaces
+old slices. A full-screen sample has no preview. GTK needs a painted
+transparent child to commit a buffer and obtain keyboard focus even here.
+Only the invisible keyboard fallback has an empty input region. The visible preview accepts clicks outside the sampled rectangle. Windows uses a transparent
+keyboard popup and a separate topmost NSH preview when space permits.
 
-`crates/scroll_capture/src/scroll_bar.rs` decides where the preview can fit before opening
-the [desktop surfaces](startup.md). A panel over the selected rectangle
-would appear in later captures. Try a side strip, then another display.
-When neither fits, the frame alone takes keyboard focus and exposes its
-toolbar. With a preview, the panel takes the keyboard and the frame
-publishes its live control rectangles through `surface::restrict_input`.
-The native implementation replaces the previous region every frame so
-the old handle position stops intercepting wheel events. The frame maps first
-so the selected area remains visible during the transition.
+Scrolling over the image sends 18 rows per wheel line (40 points).
+The preview slider sends normalized positions through `peek_ratio`.
+Its range is the sheet length minus the displayed rows. A window showing
+the entire sheet has no slider. Follow clears the manual position.
 
-A panel offset of (43, 17) logical pixels becomes a top margin of 17 and
-a left margin of 43 on its chosen output. The platform adapter converts
-the order. The placement algorithm still owns the offset.
+Space pauses or resumes. Enter and Ctrl+C copy, Ctrl+S saves, Ctrl+P pins,
+and Escape cancels. On partial failure the host copies the partial image
+and reports the reason. The preview carries the latest image, phase, pause state and axis lock
+together. Its NSH toolbar uses the same pause, cancel and finish commands
+as the keyboard. The axis can change until the first accepted frame.
+The sample rectangle stays fixed. Test placement with `preview_never_overlaps_the_sample`.
 
 ## Limits and preview
 

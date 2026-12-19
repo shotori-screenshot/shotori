@@ -12,8 +12,7 @@
   aria-label="select"
 >
   <!-- Select tool. Lucide "mouse-pointer" (the classic cursor arrow)
-       verbatim — it is not part of gpui-kit-assets' compiled default
-       set, so it lives here as one of shotori's own icons. Lucide
+       verbatim. Lucide
        conventions kept (24×24 canvas, currentColor) so it tints with
        the toolbar text color like every other icon. -->
   <path d="M12.586 12.586 19 19" />

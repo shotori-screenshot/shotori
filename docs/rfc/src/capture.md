@@ -1,40 +1,40 @@
 # Freezing the desktop
 
 A display name connects three views of an output. The capture connection
-owns pixels, the session owns desktop coordinates, and GPUI owns a window
+owns pixels, the session owns desktop coordinates, and the native host owns a window
 destination. Two displays can both report an origin of (0, 0) through
 legacy geometry. Matching by that origin can put both overlays on one panel.
 
 ```d2
-# Capture and GPUI discover the same output independently. Connector identity pairs the frame with its window.
+# Capture and the native host discover the same output independently. Connector identity pairs the frame with its window.
 lhs: Capture connection
-rhs: GPUI connection
+rhs: the native host connection
 frame: Frozen RGBA frame
-display: GPUI display
-pair: Match by connector UUID
+display: the native host display
+pair: Match by connector name
 overlay: Output-pinned overlay
 lhs -> frame
 rhs -> display
 frame -> pair: name
-display -> pair: UUID
-pair -> overlay: display ID
+display -> pair: name
+pair -> overlay: monitor
 ```
 
 The two connections can enumerate displays in opposite orders. Suppose
-the frame list starts with DP-1 while GPUI lists HDMI-A-1 first. Pairing
+the frame list starts with DP-1 while the native host lists HDMI-A-1 first. Pairing
 the first entries would swap the desktop images. The identity join above
 works even when the panels have the same resolution and scale.
 
 ## What a backend supplies
 
 `crates/desktop/src/lib.rs` selects the native driver at compile time. The
-three operations on `DesktopBackend` have independent callers.
+two operations on `DesktopBackend` have independent callers.
 
 | Operation | Result | Consumer |
 | --- | --- | --- |
 | `outputs` | Metadata in displayed orientation | CLI listing and [pin layout](pins.md) |
 | `freeze` | Owned frames with their own layout | [Selection](selection.md) and [export](export.md) |
-| `display_uuid` | GPUI identity for a name, if known | Overlay and pin placement |
+
 
 `capture_with` calls only `freeze`. Each frame carries a unique nonempty
 name, a signed global logical origin and a positive logical extent.
@@ -53,9 +53,7 @@ alone cannot tell us whether the user refused permission.
 ## Windows discovery and acquisition
 
 The Win32 driver requests per-monitor DPI awareness before starting any
-workers. Each operation enumerates monitors independently. The identity
-join above uses the DNS UUID v5 of all 32 UTF-16 device-name slots in
-big-endian order, including zero padding, matching GPUI 0.3. Monitor
+workers. Each operation enumerates monitors independently. Match the device name in the capture against the current monitor list. Monitor
 handles are only valid for the current layout.
 
 The primary monitor anchors the logical desktop. Walk shared edges from
@@ -108,32 +106,23 @@ orientation. A 3 by 2 image becomes 2 by 3 on a quarter turn. Pure rotations
 use the inverse transform and each reflection is its own inverse. Applying
 the transform again at export would rotate an already upright image.
 
-The returned `Capture` holds displayed dimensions and RGBA8. Only
-`crates/annotation/src/render_image.rs` converts that data for a BGRA GPUI image.
+The returned `Capture` holds displayed dimensions and RGBA8. The annotation cache holds this same channel order in `RasterImage`.
 Run `cargo test -p pixels` and `cargo test -p wayland capture` for asymmetric rotation and format cases.
 
 ## Matching and startup
 
-`crates/shotori/src/main.rs` overlaps window discovery with capture. A single untargeted
-frame can start `crates/editor/src/fast_select.rs` while GPUI initializes. The static
-preview and editor share the frame through an Arc. A preview failure leaves
-the normal editor path available.
-
-After the first event-loop pass, `crates/desktop/src/display.rs::await_display_ids`
-polls GPUI. The Wayland driver computes UUID v5 in the DNS namespace over
-the exact connector name. The matcher claims each ID at most once. Missing identities remain
-unmatched. Rebuild the matches on each poll and reject ambiguous UUIDs.
-Skip unresolved overlays and report failure when none can open. One-shot
-CLI captures can still use session-only labels on unnamed outputs.
-The session never substitutes a different output for a missing crop.
-Run `cargo test -p desktop display` to exercise reordered, late and absent IDs.
+Resolve the native name from each frame at window creation. GTK matches
+the GDK connector, Win32 checks the physical client rectangle after DPI
+changes and AppKit joins the NSScreen number to a CoreGraphics UUID.
+A missing native output must never redirect its image to a neighbor.
+Test invalid identities with `refuse_ambiguous_targets_and_truncated_frames`.
 
 ## macOS 14 and later
 
 Build the experimental driver with Xcode command line tools and
 `MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --locked -p shotori`.
 The build script compiles `crates/macos/src/native.m` with ARC.
-CoreGraphics supplies signed logical bounds and the UUID used by GPUI.
+CoreGraphics supplies signed logical bounds and the UUID used by AppKit.
 The UUID string is also the CLI output name. Enumeration needs no
 recording permission. A freeze requests Screen Recording access and
 propagates refusal as a permission error.

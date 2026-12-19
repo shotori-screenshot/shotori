@@ -10,11 +10,9 @@ Build the application with Rust 1.100 or newer on x64 Windows using MSVC,
 the C++ Build Tools and a Windows SDK with `fxc.exe`. Use
 `cargo build --locked -p shotori`. The workspace also contains Wayland
 development tools. The pinned ONNX Runtime download targets MSVC.
-A Linux debug cross-check uses placeholder GPUI shaders and cannot
-produce a working D3D11 application.
+Check runtime behavior on Windows after cross-compilation.
 
-Keep GDI capture and DWM discovery on the same logical layout. Match
-GPUI by padded UTF-16 device identity. Native popup placement uses the
+Keep GDI capture and DWM discovery on the same logical layout. Match the captured device name directly. Native popup placement uses the
 monitor handle, while the editor uses the logical coordinates in the
 frame. Pins are process-local. The clipboard transfers PNG/DIB or text
 to Windows and needs no resident child. Native notification actions
@@ -23,7 +21,7 @@ and file URI clipboard offers are unavailable.
 ## macOS
 
 See [capture on macOS](../rfc/src/capture.md#macos-14-and-later).
-Keep AppKit window operations on the GPUI main thread and keep borrowed
+Keep AppKit window operations on the main thread and keep borrowed
 Rust buffers out of asynchronous ScreenCaptureKit callbacks.
 
 ## 1. Screen Capture & Pixel Normalization (`crates/wayland/src/capture/`)
@@ -34,20 +32,13 @@ The driver implements `Platform` from `crates/platform/src/driver.rs`.
 The reference binding is `crates/wayland/src/driver.rs`. Native paths
 below are relative to `crates/wayland/src/` unless qualified.
 
-- `SurfaceBackend::configure` translates the neutral spec into native options.
-  Preserve the display, focus and logical bounds. Never interpret a namespace
-  as a role. `apply` runs with a native window before the first frame.
-  `SurfacePlan::open` installs initial pass-through and closes the new window
-  on setup failure without running the view builder. For live updates
-  `restrict_input` takes window-local logical rectangles. Empty passes every
-  pointer event through. A driver without this capability must return an error.
+- Window roles and pointer events belong to the NSH host.
 - `Platform::connect` only probes an owner. Only `connect_or_bind` may elect
   one. Both default to local-only operation. A transport provides
   private streams and listener ownership. The shared pin adapter owns framing,
   validation and the acknowledgement after scene acceptance.
 - `Platform::snapshot` defaults to
-  unsupported discovery. `PreviewBackend::preview` defaults to direct
-  editor startup. None of these requires a protocol stub.
+  unsupported discovery.
 - `platform::mock::MockPlatform` is available with `test-support`. The
   mock source disconnects after the first sample. The real scroll worker
   must preserve the partial image when this happens.
@@ -58,9 +49,7 @@ below are relative to `crates/wayland/src/` unless qualified.
   Wayland implementation in `capture/driver.rs` preserves the dedicated
   connection and concurrent frame requests.
 - A frame name is a unique, nonempty key within a freeze. Use the same
-  name for discovery and capture of a connected display. `display_uuid`
-  maps it into GPUI's identity space or returns `None` when unknown.
-  Wayland hashes the connector name with UUID v5 DNS. Fallback names
+  name for discovery and capture of a connected display. Fallback names
   for unnamed outputs carry `OutputIdentity::SessionOnly`. They can label
   a one-shot frame but cannot match an independent display connection.
   Never place an interactive surface without a matched display. Verify
@@ -128,20 +117,12 @@ below are relative to `crates/wayland/src/` unless qualified.
     skip the frame/output cleanly instead of scrambling channels or
     panicking inside the Wayland event loop.
 
-## 2. Display Matching (`crates/desktop/src/display.rs`)
+## 2. Display Matching
 
-- GPUI's Wayland connection and Shotori's capture connection do not share
-  `wl_output` object IDs; both bind `wl_output` up to v4 and receive the
-  same connector name (`wl_output::Event::Name`).
-- `gpui_platform_linux` exposes that name via `PlatformDisplay::uuid()` as
-  `Uuid::new_v5(&Uuid::NAMESPACE_DNS, name.as_bytes())`. Outputs are
-  matched strictly on that UUID (never on `bounds()`, because GPUI derives
-  `bounds()` from deprecated `wl_output::Event::Geometry` without
-  `zxdg_output_v1`, which reports `(0, 0)` for every monitor on many
-  compositors and caused multi-monitor duplication/swapping in #63).
-- `await_display_ids` polls asynchronously after startup (10 ms × 4 fast
-  rounds, then 50 ms up to ~1 s) because `cx.displays()` is empty before
-  the first event-loop turn.
+Use the GDK connector, Win32 device name or CoreGraphics UUID in
+`crates/shotori-nsh/src/{linux,windows,macos}.rs`. Legacy Wayland output
+geometry may report (0, 0) on every screen. Never infer identity from
+origins, monitor order or shared dimensions.
 
 ## 3. Compositor Window Snapping (`crates/wayland/src/windowsnap/`)
 
@@ -198,7 +179,7 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
   paste requests. `copy_image` (`image/png`) and `copy_text`
   (`text/plain;charset=utf-8`) spawn `shotori --clipboard-daemon <mime> [--file-uri]`
   via `Command::new(current_exe())` (never `fork()` inside a
-  multithreaded GPUI/Vulkan process) and pipe bytes over `stdin`.
+  multithreaded GTK process) and pipe bytes over `stdin`.
   The daemon writes status 1 to stdout after the selection roundtrip.
   Status 2 reports unavailable data control. EOF and unknown bytes fail.
   Clipboard and notification children use `crate::reap_child` so resident
@@ -227,13 +208,8 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
 ### Save Flow (`crates/save_dialog/src/lib.rs` & `crates/model/src/export.rs`)
 
 - **Portal dialog path** (`auto_save = false`):
-  1. Overlay crops RGBA8 pixels into `save_dialog::stash` (`PENDING`).
-  2. `desktop::lifecycle::close_overlays(window, cx)` removes the active window via
-     `window.remove_window()` (because `handle.update()` on the active
-     window is a GPUI no-op) and removes sibling overlays via handles.
-     Failed updates retry after dispatch if the registered window still exists.
-  3. After the driver’s close delay (~150 ms on Wayland), `cx.quit()` exits the GPUI loop.
-  4. `save_dialog::complete_pending()` starts a `--file-dialog` child
+  1. Return the selected crop from `shotori_nsh::edit` after closing all native windows.
+  2. The command runner starts a `--file-dialog` child
      after the loop returns. The child runs rfd (portal or zenity) and
      returns only a path. The parent encodes PNG/JPEG/WebP, notifies
      and optionally copies the result.
@@ -265,7 +241,7 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
 - Custom commands are trusted local scripts. JSON image fields accept
   regular files, including symlink targets. See `docs/settings.example.toml`.
 
-### On-Device OCR (`crates/ocr/src/lib.rs` & `crates/editor/src/ocr_setup.rs`)
+### On-Device OCR (`crates/ocr/src/lib.rs` & `crates/shotori-nsh/src/panels.rs`)
 
 - Runs `rapidocr-core` (`PP-OCRv5` / `PP-OCRv6` presets or user
   `[ocr] custom_config`, documented in
@@ -274,7 +250,7 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
   background. Missing bundled assets open `OcrSetup` in-overlay.
 - **Download & init invariants**:
   - Downloads run on a dedicated OS thread (`reqwest::blocking` panics
-    inside GPUI's async executor), hold a cross-process lock, verify
+    inside an async executor), hold a cross-process lock, verify
     SHA-256 digests, and install atomically via temp files. Built-in model
     downloads require HTTPS including redirects. Recheck the active
     pipeline's hashes under the same lock before initializing the engine.
@@ -313,8 +289,8 @@ and owns the D-Bus request, escaping, action wait and watchdog.
 ### System Tray (`crates/tray/src/lib.rs`)
 
 - `shotori tray` acquires an OS single-instance lock, runs under
-  `QuitMode::Explicit` (zero windows), and hosts a `StatusNotifierItem`
-  icon via `gpui-tray`. On quit, allow 150 ms after closing the tray for teardown.
+  `QuitMode::Explicit` (zero windows), and installs its native menu via
+  NSH `desktop::set_tray`. The quit item calls `desktop::quit`.
 - Menu actions launch isolated `shotori gui` or `shotori settings`
   processes via `crate::launch_detached`, which spawns a lightweight
   `child.wait()` reaper thread so long-lived tray sessions never leak

@@ -4,12 +4,8 @@ use crate::{
     capture::{Capture, DesktopBackend},
     clipboard::ClipboardBackend,
     diagnostics::Session,
-    driver::{
-        Decoder, Notification, NotificationBackend, Platform, PreviewBackend, ScrollBackend,
-        SurfaceBackend,
-    },
+    driver::{Decoder, Notification, NotificationBackend, Platform, ScrollBackend},
     scroll::{FrameSource, RegionFrame, ScrollRect, StartupError},
-    surface::{Keyboard, SurfaceSpec},
 };
 
 pub struct MockPlatform;
@@ -24,9 +20,6 @@ impl DesktopBackend for MockPlatform {
             rgba: vec![255; 160 * 120 * 4],
             ..Capture::for_test((0, 0), 1.)
         }])
-    }
-    fn display_uuid(&self, name: &str) -> Option<uuid::Uuid> {
-        (name == "synthetic").then(|| uuid::Uuid::from_u128(42))
     }
 }
 
@@ -57,29 +50,6 @@ impl ScrollBackend for MockPlatform {
     }
 }
 
-impl SurfaceBackend for MockPlatform {
-    type Point = (i32, i32);
-    type Bounds = ScrollRect;
-    type Window = std::cell::RefCell<Vec<ScrollRect>>;
-    type Options = Keyboard;
-
-    fn configure(
-        &self,
-        spec: SurfaceSpec<Self::Point>,
-        options: &mut Keyboard,
-    ) -> anyhow::Result<()> {
-        *options = spec.keyboard;
-        Ok(())
-    }
-    fn restrict_input(&self, window: &Self::Window, regions: &[ScrollRect]) -> anyhow::Result<()> {
-        *window.borrow_mut() = regions.to_vec();
-        Ok(())
-    }
-}
-
-impl PreviewBackend for MockPlatform {
-    type Key = String;
-}
 impl NotificationBackend for MockPlatform {
     fn notify(&self, _: Notification<'_>) -> anyhow::Result<bool> {
         Ok(false)
@@ -110,7 +80,7 @@ mod tests {
         let driver = MockPlatform;
         let frames = capture_with(&driver).unwrap();
         assert_eq!(frames[0].output_name, driver.session().display);
-        assert!(driver.preview().is_none());
+
         assert!(driver.clipboard_helper(None).is_none());
         assert_eq!(
             driver
@@ -120,29 +90,6 @@ mod tests {
                 .downcast_ref(),
             Some(&BackendError::Unsupported("clipboard read"))
         );
-        let rect = ScrollRect {
-            x: 0,
-            y: 0,
-            width: 1,
-            height: 1,
-        };
-        let window = std::cell::RefCell::new(vec![rect]);
-        driver.restrict_input(&window, &[]).unwrap();
-        assert!(window.borrow().is_empty());
-        let mut keyboard = Keyboard::None;
-        driver
-            .configure(
-                SurfaceSpec {
-                    name: "synthetic",
-                    keyboard: Keyboard::Capture,
-                    level: crate::surface::Level::Overlay,
-                    placement: crate::surface::Placement::FillDisplay,
-                    pointer: crate::surface::Pointer::Interactive,
-                },
-                &mut keyboard,
-            )
-            .unwrap();
-        assert_eq!(keyboard, Keyboard::Capture);
         assert!(matches!(
             driver
                 .connect_or_bind("test", std::time::Duration::from_secs(1))

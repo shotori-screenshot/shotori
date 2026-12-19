@@ -13,7 +13,6 @@ actions.workspace = true
 annotation.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
-gpui-kit.workspace = true
 image_codec.workspace = true
 platform.workspace = true
 serde.workspace = true

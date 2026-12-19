@@ -9,22 +9,17 @@ publish.workspace = true
 system.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true
-gpui-kit = { workspace = true, optional = true }
 pixels.workspace = true
 platform.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
-uuid.workspace = true
-
-[features]
-gpui = ["dep:notify-rust", "dep:gpui-kit", "dep:xkbcommon"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
-notify-rust = { version = "4", optional = true }
+notify-rust = "4"
 wayland-client.workspace = true
 wayland-protocols-wlr = { workspace = true, features = ["client"] }
 wayland-protocols = { workspace = true, features = ["client", "unstable", "staging"] }
-xkbcommon = { workspace = true, optional = true }
+
 rustix = { workspace = true, features = ["event", "process", "fs"] }
 memmap2.workspace = true
 niri-ipc.workspace = true
