@@ -6,7 +6,10 @@ use nsh_platform_linux::{
     App, AppView,
     gtk4::{self as gtk, gdk, glib, prelude::*},
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 fn pointer_input(e: &gdk::Event) -> Option<Input> {
     Some(match e.event_type() {
@@ -346,6 +349,29 @@ fn ghost_region(win: &gtk::Window, enabled: bool) {
         surface.set_input_region(chip.as_ref());
     }
 }
+// GestureDrag reports the total offset from the press, in logical units.
+// Reading the moving margins again would integrate that offset once per event.
+#[derive(Clone, Copy)]
+struct PinDrag {
+    left: i32,
+    top: i32,
+}
+
+impl PinDrag {
+    fn position(self, dx: f64, dy: f64) -> (i32, i32) {
+        (
+            self.left.saturating_add(dx.round() as i32),
+            self.top.saturating_add(dy.round() as i32),
+        )
+    }
+
+    fn apply(self, win: &gtk::Window, dx: f64, dy: f64) {
+        let (x, y) = self.position(dx, dy);
+        win.set_margin(Edge::Left, x);
+        win.set_margin(Edge::Top, y);
+    }
+}
+
 type MountedPin = (
     gtk::Window,
     Rc<AppView>,
@@ -503,14 +529,31 @@ impl Board {
         drag.set_propagation_phase(gtk::PropagationPhase::Capture);
         let window = win.downgrade();
         let state = pin.clone();
+        let start = Rc::new(Cell::new(None));
+        let anchor = start.clone();
+        drag.connect_drag_begin(move |_, _, _| {
+            let pin = state.borrow();
+            anchor.set(
+                window
+                    .upgrade()
+                    .filter(|_| !pin.ghost && !pin.menu && pin.editing.is_none())
+                    .map(|win| PinDrag {
+                        left: win.margin(Edge::Left),
+                        top: win.margin(Edge::Top),
+                    }),
+            );
+        });
+        let window = win.downgrade();
+        let anchor = start.clone();
+        let state = pin.clone();
         drag.connect_drag_update(move |_, dx, dy| {
-            if state.borrow().ghost || state.borrow().menu || state.borrow().editing.is_some() {
+            let pin = state.borrow();
+            if pin.ghost || pin.menu || pin.editing.is_some() {
+                anchor.set(None);
                 return;
             }
-            // GTK reports offsets relative to the moving surface.
-            if let Some(win) = window.upgrade() {
-                win.set_margin(Edge::Left, win.margin(Edge::Left) + dx.round() as i32);
-                win.set_margin(Edge::Top, win.margin(Edge::Top) + dy.round() as i32);
+            if let (Some(origin), Some(win)) = (anchor.get(), window.upgrade()) {
+                origin.apply(&win, dx, dy);
             }
         });
         let state = pin.clone();
@@ -518,12 +561,16 @@ impl Board {
         self.windows.borrow_mut().push(win.downgrade());
         let window = win.downgrade();
         drag.connect_drag_end(move |gesture, dx, dy| {
-            let Some(win) = window.upgrade() else { return };
+            let (Some(origin), Some(win)) = (start.take(), window.upgrade()) else {
+                return;
+            };
             let state = state.borrow();
-            if state.ghost
-                || state.menu
-                || state.editing.is_some()
-                || dx == 0. && dy == 0.
+            if state.ghost || state.menu || state.editing.is_some() {
+                return;
+            }
+            // The release can carry a final offset after coalesced motion.
+            origin.apply(&win, dx, dy);
+            if (dx == 0. && dy == 0.)
                 || gesture
                     .current_event_state()
                     .contains(gdk::ModifierType::ALT_MASK)
@@ -757,5 +804,28 @@ impl Board {
             }
         });
         main.run();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PinDrag;
+
+    #[test]
+    fn pin_offsets_are_absolute_from_the_press_even_after_repeated_motion() {
+        let drag = PinDrag {
+            left: 185,
+            top: 203,
+        };
+        for (dx, dy, x, y) in [
+            (45., 20., 230, 223),
+            (90., 40., 275, 243),
+            (135., 60., 320, 263),
+            (135., 60., 320, 263),
+            (-4.6, 1.4, 180, 204),
+            (0., 0., 185, 203),
+        ] {
+            assert_eq!(drag.position(dx, dy), (x, y));
+        }
     }
 }

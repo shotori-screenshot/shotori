@@ -41,7 +41,16 @@ the transparent layered-window style at the button boundary. AppKit
 uses the same test for `ignoresMouseEvents`. Only the Linux board accepts
 `pin --unlock` from a second process. It keeps up to 24 closed snapshots
 for Ctrl+Shift+T, then searches disk history for an entry that is not open.
-The Linux drag path reuses the model's output and sibling snapping.
+On Linux, record the layer surface's left and top margins when a drag
+begins. GTK reports the total logical offset since that press. Add each
+rounded offset to the recorded margins, including the final offset on
+release. Adding it to the current margins makes the distance depend on
+event frequency. The model then handles output and sibling snapping
+unless Alt is held. No display scale conversion is needed.
+
+For a headless check, start at (185,203) and move the pointer by (45,20),
+(90,40) and (135,60) relative to the press. The final origin should be
+(320,263), even if the compositor merges the intermediate events.
 
 Test transform reversibility, thumbnail geometry, shortcuts and apply/cancel
 with `cargo test -p shotori-nsh pins::tests`.
