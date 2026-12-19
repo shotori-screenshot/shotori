@@ -486,12 +486,15 @@ impl Board {
         ensure!(gtk4_layer_shell::is_supported(), "pin requires layer shell");
         let css = gtk::CssProvider::new();
         css.load_from_string(
-            "window.shotori-pin-popup {background: transparent; box-shadow: none;}",
+            // Embedded AppViews paint a second theme background under rounded content.
+            "window.shotori-pin-popup,
+             window.shotori-pin-popup .nsh-dark,
+             window.shotori-pin-popup .nsh-light {background: transparent; box-shadow: none;}",
         );
         gtk::style_context_add_provider_for_display(
             &gdk::Display::default().context("no display")?,
             &css,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
         );
         Ok(Self {
             closed: Default::default(),

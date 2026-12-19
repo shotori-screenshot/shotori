@@ -29,6 +29,9 @@ pin with an eight-point gap, then falls below or inside the output. The
 badge has no input region, does not inherit image opacity and remains
 readable at 5% zoom. Only the menu takes keyboard input. Escape, an outside
 press or owner teardown closes it.
+On GTK, the layer window clears both light and dark AppView
+theme backgrounds under rounded corners. Compare all four outer pixels
+against the scene before opening at both 1x and 2x.
 
 NSH scales a newly mounted menu or badge from 97% to full size over
 110 or 85 ms respectively. Menu hover colors transition over 75 ms.
