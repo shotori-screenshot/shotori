@@ -242,7 +242,6 @@ impl Session {
             let scene = canvas::Scene {
                 pin: None,
                 ghost: false,
-                annotating: self.controls.pin,
                 field,
                 chrome: canvas::hud::Chrome::collect(editor, name),
                 label,

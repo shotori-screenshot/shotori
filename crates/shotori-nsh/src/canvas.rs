@@ -12,7 +12,6 @@ use std::sync::Arc;
 pub struct Scene {
     pub pin: Option<Arc<Capture>>,
     pub ghost: bool,
-    pub annotating: bool,
     pub(super) field: Option<super::editing::Field>,
     pub(super) chrome: hud::Chrome,
     pub label: Option<String>,
@@ -36,8 +35,9 @@ pub fn root(frame: Arc<Capture>, rx: async_channel::Receiver<Scene>) -> Root {
 }
 
 #[derive(Clone)]
-struct PinControls {
-    actions: Option<async_channel::Sender<super::pins::Command>>,
+pub(super) enum PinControls {
+    Image(async_channel::Sender<super::pins::Command>),
+    Editor,
 }
 
 // Rust-only root props carry the original buffer across the engine boundary.
@@ -49,7 +49,9 @@ struct Frame(
 );
 impl PartialEq for Frame {
     fn eq(&self, other: &Self) -> bool {
-        if self.1.is_some() != other.1.is_some() {
+        if self.1.as_ref().map(std::mem::discriminant)
+            != other.1.as_ref().map(std::mem::discriminant)
+        {
             return false;
         }
         match (&self.0, &other.0) {
@@ -90,8 +92,12 @@ impl Component for Canvas {
         };
         let (w, h) = frame.logical_size_f32();
         let src = ImageSrc::rgba(frame.width, frame.height, Buffer(frame));
-        if let Some(actions) = props.1 {
-            return container.child(pin_view(src, rx, actions));
+        match props.1 {
+            Some(PinControls::Image(actions)) => {
+                return container.child(pin_view(src, rx, actions));
+            }
+            Some(PinControls::Editor) => return container.child(pin_editor(src, rx)),
+            None => {}
         }
         platform::boot_mark("overlay first render");
         let chrome = signal(hud::Chrome::default());
@@ -178,27 +184,7 @@ impl Component for Canvas {
                         )
                 })
             }))
-            .child(dynamic(move || {
-                eraser.get().map(|ring| {
-                    view()
-                        .absolute()
-                        .left(px(f32::from(ring.center.x) - ring.radius))
-                        .top(px(f32::from(ring.center.y) - ring.radius))
-                        .w(px(2. * ring.radius))
-                        .h(px(2. * ring.radius))
-                        .rounded(px(ring.radius))
-                        .border_1()
-                        .border_color(rgba(0xcc202020))
-                        .child(
-                            view()
-                                .w_full()
-                                .h_full()
-                                .rounded(px(ring.radius))
-                                .border_1()
-                                .border_color(rgba(0xffffffff)),
-                        )
-                })
-            }))
+            .child(dynamic(move || eraser.get().map(eraser_ring)))
             .child(dynamic(move || {
                 label
                     .get()
@@ -259,72 +245,85 @@ impl Component for Canvas {
     }
 }
 
-pub fn pin(
-    frame: Arc<Capture>,
-    rx: async_channel::Receiver<Scene>,
-    actions: Option<async_channel::Sender<super::pins::Command>>,
-) -> Root {
+pub fn pin(frame: Arc<Capture>, rx: async_channel::Receiver<Scene>, controls: PinControls) -> Root {
     Root::new::<Canvas>(move || {
         Native(Frame(
             Some((frame.clone(), rx.clone())),
-            Some(PinControls {
-                actions: actions.clone(),
-            }),
+            Some(controls.clone()),
         ))
     })
 }
+fn eraser_ring(ring: model::session::EraserChrome) -> impl IntoElement {
+    view()
+        .absolute()
+        .left(px(f32::from(ring.center.x) - ring.radius))
+        .top(px(f32::from(ring.center.y) - ring.radius))
+        .w(px(2. * ring.radius))
+        .h(px(2. * ring.radius))
+        .rounded(px(ring.radius))
+        .border_1()
+        .border_color(rgba(0xcc202020))
+        .child(
+            view()
+                .w_full()
+                .h_full()
+                .rounded(px(ring.radius))
+                .border_1()
+                .border_color(rgba(0xffffffff)),
+        )
+}
+
+fn pin_editor(src: ImageSrc, rx: async_channel::Receiver<Scene>) -> impl IntoElement {
+    let bar = super::bar::render::Mounted::new();
+    let field = signal(None::<super::editing::Field>);
+    let layers = preview::Mounted::new();
+    let chrome = signal(hud::Chrome::default());
+    let eraser = signal(None::<model::session::EraserChrome>);
+    spawn(async move {
+        while let Ok(scene) = rx.recv().await {
+            chrome.set(scene.chrome);
+            field.set(scene.field);
+            eraser.set(scene.eraser);
+            bar.update(scene.bar);
+            layers.update(scene.preview);
+        }
+    });
+    view()
+        .cursor(move || chrome.get().cursor)
+        .flex_1()
+        .child(image(src).w_full().h_full().object_fit(ResizeMode::Stretch))
+        .child(layers.render())
+        .child(dynamic(move || chrome.get().render().into_element()))
+        .child(dynamic(move || eraser.get().map(eraser_ring)))
+        .child(dynamic(move || {
+            field.get().map(|f| f.render().into_element())
+        }))
+        .child(bar.view())
+}
+
 fn pin_view(
     src: ImageSrc,
     rx: async_channel::Receiver<Scene>,
-    PinControls { actions }: PinControls,
+    actions: async_channel::Sender<super::pins::Command>,
 ) -> impl IntoElement {
     use super::pins::Command::*;
     let c = ui::theme::c();
     let frame = signal(src);
     let ghost = signal(false);
-    let editing = signal(false);
-    let bar = super::bar::render::Mounted::new();
-    let field = signal(None::<super::editing::Field>);
-    let layers = preview::Mounted::new();
-    let chrome = signal(hud::Chrome::default());
     spawn(async move {
         while let Ok(scene) = rx.recv().await {
             if let Some(f) = scene.pin {
                 frame.set(ImageSrc::rgba(f.width, f.height, Buffer(f)));
             }
             ghost.set(scene.ghost);
-            editing.set(scene.annotating);
-            chrome.set(scene.chrome);
-            field.set(scene.field);
-            bar.update(scene.bar);
-            layers.update(scene.preview);
         }
     });
-
-    let mut content = view()
-        .cursor(move || {
-            if editing.get() {
-                chrome.get().cursor
-            } else {
-                Cursor::Grab
-            }
-        })
-        .flex_1()
-        .child(dynamic(move || {
-            image(frame.get())
-                .w_full()
-                .h_full()
-                .object_fit(ResizeMode::Stretch)
-        }))
-        .child(layers.render())
-        .child(dynamic(move || chrome.get().render().into_element()))
-        .child(dynamic(move || {
-            field.get().map(|f| f.render().into_element())
-        }))
-        .child(bar.view());
-    let Some(actions) = actions else {
-        return content.into_element();
-    };
+    let mut content = view().cursor(Cursor::Grab).flex_1().child(dynamic(move || {
+        image(frame.get())
+            .w_full()
+            .h_full()
+            .object_fit(ResizeMode::Stretch)
+    }));
     if model::settings::current().pin().show_border {
         content = content.border_1().border_color(rgba(c.pin_border));
     }
@@ -361,7 +360,7 @@ fn pin_view(
     }
     content
         .on_context_menu(move |ev: &nsh_core::ContextMenuEvent| {
-            if !editing.get() && !ghost.get() {
+            if !ghost.get() {
                 let at = ev.page_position;
                 if let Err(e) = actions.try_send(Menu(Some((at.x.0, at.y.0)))) {
                     eprintln!("[shotori] open pin menu: {e}");

@@ -189,7 +189,11 @@ impl Pin {
         self.updates = Some(tx);
         let (actions, inbox) = async_channel::unbounded();
         (
-            canvas::pin(self.frame.clone(), rx, Some(actions.clone())),
+            canvas::pin(
+                self.frame.clone(),
+                rx,
+                canvas::PinControls::Image(actions.clone()),
+            ),
             inbox,
             actions,
         )
@@ -496,7 +500,7 @@ impl Pin {
         session.act("rectangle")?;
         self.placement = None;
         self.editing = Some(session);
-        Ok(canvas::pin(preview, rx, None))
+        Ok(canvas::pin(preview, rx, canvas::PinControls::Editor))
     }
     pub fn pointer(&mut self, input: Input, x: f32, y: f32) -> Result<bool> {
         self.pump_edit()?;

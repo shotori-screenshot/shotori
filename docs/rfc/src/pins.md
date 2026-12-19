@@ -81,7 +81,9 @@ until both effects are disabled. Copy and save use the displayed image.
 
 ## Temporary annotation layer
 
-Normal pins retain individual image-sized windows. On edit, sample the
+Normal pins retain individual image-sized windows. Only the temporary
+editor mounts the annotation toolbar, stroke preview, eraser ring and text field.
+On edit, sample the
 live window bounds in logical coordinates relative to its current display.
 Use the expanded size for a collapsed image. Hide only this owner while a
 temporary transparent surface covers the display. GTK keeps the owner
