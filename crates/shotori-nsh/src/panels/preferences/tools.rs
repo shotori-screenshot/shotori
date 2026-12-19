@@ -2,13 +2,45 @@
 use super::*;
 use settings::{ToolbarButton, ToolbarItem};
 const PITCH: f32 = 32.;
+#[derive(Clone, Copy, PartialEq)]
+struct Reorder {
+    from: usize,
+    to: usize,
+}
+impl Reorder {
+    fn at(from: usize, len: usize, x: f32, y: f32) -> Option<Self> {
+        // The responder stays on its original tile. Only its child moves.
+        let column = from as f32 + x / PITCH;
+        if !(0.0..len as f32).contains(&column) || !(0.0..PITCH).contains(&y) {
+            return None;
+        }
+        Some(Self {
+            from,
+            to: column.floor() as usize,
+        })
+    }
+    fn offset(self, i: usize) -> f32 {
+        if i == self.from {
+            (self.to as f32 - self.from as f32) * PITCH
+        } else if i > self.from && i <= self.to {
+            -PITCH
+        } else if i >= self.to && i < self.from {
+            PITCH
+        } else {
+            0.
+        }
+    }
+}
+
 fn save(editor: &Editor, items: &[ToolbarItem]) {
     let values = items
         .iter()
         .map(|i| toml::Value::String(i.id().into_owned()))
         .collect();
     editor.set("toolbar.items", toml::Value::Array(values));
-    editor.revision.update(|n| *n += 1);
+    if editor.status.get().is_empty() {
+        editor.revision.update(|n| *n += 1);
+    }
 }
 fn tile(item: &ToolbarItem, p: &SettingsSurfaces) -> impl IntoElement {
     let mut v = view()
@@ -58,27 +90,82 @@ pub(super) fn layout(e: &Editor, all: &toml::Table, p: &SettingsSurfaces) -> Res
         .p_1()
         .rounded(px(12.))
         .bg(p.well_bg);
+    let preview = signal(None::<Reorder>);
+    let count = items.len();
+    let highlight = p.selected_card_bg;
+    let animate = !reduce_motion()
+        && !field(all, "capture.reduce_motion")
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(false);
+    let origin = signal((0_f32, 0_f32));
     for (i, item) in items.iter().enumerate() {
         let editor = e.clone();
         let remove = e.clone();
         let row = items.clone();
         let mut after = items.clone();
         after.remove(i);
+        let target = move |event: &ResponderEvent| {
+            let (left, top) = origin.get_untracked();
+            Reorder::at(i, count, event.page.x.0 - left, event.page.y.0 - top)
+        };
+        let update = move |event: &ResponderEvent| preview.set(target(event));
         strip = strip.child(
             view()
-                .on_pan_end(move |event: &PanEvent| {
-                    if event.cancelled {
-                        return;
+                .size(px(PITCH))
+                .flex_shrink_0()
+                .pointer_events(PointerEvents::BoxOnly)
+                .claim_touches(TouchClaim::on_move().ask(move |r: &ClaimRequest| {
+                    let delta = r.event.gesture.delta;
+                    if delta.x.0.abs().max(delta.y.0.abs()) >= 4. {
+                        // Child-local coordinates move with the animated icon.
+                        // Freeze the hit box before previewing any displacement.
+                        origin.set((
+                            r.event.page.x.0 - r.event.location.x.0,
+                            r.event.page.y.0 - r.event.location.y.0,
+                        ));
+                        r.claim();
                     }
-                    let slot =
-                        i.saturating_add_signed((event.translation.x.0 / PITCH).round() as isize);
-                    save(
-                        &editor,
-                        &Settings::apply_drop(row[i].clone(), &row, slot, Some(i)),
-                    );
+                }))
+                .keep_touches(true)
+                .on_responder_grant(update)
+                .on_responder_move(update)
+                .on_responder_terminate(move |_: &ResponderEvent| preview.set(None))
+                .on_responder_release(move |event: &ResponderEvent| {
+                    preview.set(None);
+                    if let Some(drop) = target(event)
+                        && drop.to != i
+                    {
+                        save(
+                            &editor,
+                            &Settings::apply_drop(row[i].clone(), &row, drop.to, Some(i)),
+                        );
+                    }
                 })
                 .on_press(move |_: &()| save(&remove, &after))
-                .child(tile(item, p)),
+                .child(
+                    view()
+                        .translate_x(move || px(preview.get().map_or(0., |d| d.offset(i))))
+                        .when(animate, |v| {
+                            v.transition_transform()
+                                .duration(move || {
+                                    if preview.get().is_some_and(|d| d.from != i) {
+                                        105_f32
+                                    } else {
+                                        0.
+                                    }
+                                })
+                                .ease_out()
+                        })
+                        .rounded(px(8.))
+                        .bg(move || {
+                            if preview.get().is_some_and(|d| d.from == i) {
+                                highlight
+                            } else {
+                                highlight.opacity(0.)
+                            }
+                        })
+                        .child(tile(item, p)),
+                ),
         );
     }
     let mut palette = view().flex_row().flex_wrap().gap_1();
@@ -174,4 +261,30 @@ pub(super) fn swatches(e: &Editor, all: &toml::Table, p: &SettingsSurfaces) -> R
         }));
     }
     Ok(row.into_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reorder_preview_matches_commit_and_cancels_outside_the_row() {
+        for from in 0..5 {
+            for to in 0..5 {
+                let delta = to as f32 - from as f32;
+                let reorder = Reorder::at(from, 5, (delta + 0.5) * PITCH, 16.).unwrap();
+                let mut order = [0, 1, 2, 3, 4].to_vec();
+                let button = order.remove(from);
+                order.insert(to, button);
+                for (slot, index) in order.into_iter().enumerate() {
+                    assert_eq!(
+                        index as f32 * PITCH + reorder.offset(index),
+                        slot as f32 * PITCH
+                    );
+                }
+            }
+        }
+        for (x, y) in [(-1., 10.), (160., 10.), (64., -1.), (64., 32.)] {
+            assert!(Reorder::at(0, 5, x, y).is_none());
+        }
+    }
 }

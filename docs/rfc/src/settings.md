@@ -5,7 +5,17 @@ The schema separates a field's presentation page from its TOML section.
 For example, the motion switch on Appearance writes `capture.reduce_motion`.
 The sidebar, three-column theme previews and contrast-adjusted surfaces
 live in `panels/preferences.rs` and `panels/palette.rs`.
-The toolbar editor uses `Settings::apply_drop`. NSH handles switches,
+The toolbar editor keeps its input tiles stationary during sorting. After
+four points of movement, the NSH responder freezes the original tile
+origin in page coordinates. Only the icon children move, so the next
+event cannot feed their visual offsets back into the drop calculation.
+The dragged item previews its destination immediately. Neighbors ease
+into their slots over 105 ms unless reduced motion is enabled. Release
+inside the row commits `Settings::apply_drop`. A cancelled grab or release
+outside the row discards the preview. Test both directions and the bounds
+with `reorder_preview_matches_commit_and_cancels_outside_the_row`.
+
+NSH handles switches,
 sliders, color pickers, shortcut focus and folder selection.
 Discrete choices use NSH Base `menu_button` with stable setting IDs.
 The desktop popup checks the persisted choice. A failed write leaves the
