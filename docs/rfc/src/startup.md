@@ -159,7 +159,7 @@ compositor-free parts see [selection](selection.md) and [export](export.md).
 | OCR and QR | Both consume the original pixels. A missing OCR model opens a separate download confirmation. |
 | Pin | The [pin transport](pins.md) forwards the crop or creates a native host. |
 | Custom action | The [action worker](export.md) uses the selected source. A returned pin opens after native teardown. |
-| Scroll | After teardown the [scroll worker](scroll.md) samples a single output. A cross-output selection stays in the editor. |
+| Scroll | After teardown the [scroll worker](scroll.md) samples a single output. The native frame and NSH preview use separate input regions. A cross-output selection stays in the editor. |
 
 ### Reproducing the native checks
 

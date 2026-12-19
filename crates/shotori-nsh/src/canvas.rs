@@ -452,7 +452,7 @@ fn pin_view(
 
 #[derive(Clone, Default)]
 pub struct Update {
-    pub ratio: Option<f64>,
+    camera: Camera,
     pub paused: bool,
     pub horizontal: bool,
     pub locked: bool,
@@ -461,6 +461,52 @@ pub struct Update {
     pub image: Option<(u32, u32, Arc<Vec<u8>>)>,
     pub label: String,
 }
+#[derive(Clone, Copy, PartialEq, Default)]
+struct Camera {
+    ratio: f32,
+    fraction: f32,
+    viewport: Option<(u32, u32)>,
+}
+impl Update {
+    pub fn scrollable(&self) -> bool {
+        self.camera.fraction > 0. && self.camera.fraction < 1.
+    }
+
+    pub fn viewport(
+        &mut self,
+        peeking: bool,
+        len: u32,
+        top: u32,
+        rows: u32,
+        offset: Option<u32>,
+        extent: u32,
+    ) -> bool {
+        let span = len.saturating_sub(rows);
+        let camera = Camera {
+            ratio: top.min(span) as f32 / span.max(1) as f32,
+            fraction: rows.min(len) as f32 / len.max(1) as f32,
+            viewport: offset.map(|o| (o, extent)),
+        };
+        let changed = self.camera != camera || self.peeking != peeking;
+        self.peeking = peeking;
+        self.camera = camera;
+        changed
+    }
+}
+
+// The camera must use the same well as the rendered bitmap, including the
+// reserved rail. Otherwise part of a tall sheet can never be scrubbed to.
+pub(super) fn preview_size(w: i32, h: i32) -> (u32, u32) {
+    let header = if h >= 142 {
+        44
+    } else if h >= 96 {
+        22
+    } else {
+        0
+    };
+    ((w - 28).max(1) as u32, (h - 48 - header).max(1) as u32)
+}
+
 pub enum PreviewCommand {
     Key(&'static str),
     Wheel(i32),
@@ -506,12 +552,18 @@ impl Component for Progress {
         let label = signal(String::new());
         let status = signal(String::new());
         let buttons = signal((false, false, false, false));
-        let sample = signal(None::<ImageSrc>);
-        let ratio = signal(None::<f64>);
+        let sample = signal(ImageSrc::rgba(1, 1, [0u8; 4]));
+        let fit = signal((0f32, 0f32, 0f32));
+        let camera = signal(Camera::default());
+        let (iw, ih) = preview_size(w, h);
+        let (iw, ih) = (iw as f32, ih as f32);
         if let Some(rx) = rx {
             spawn(async move {
+                // Each RGBA source has a fresh texture key. Keep the last
+                // bitmap mounted across viewport and status-only updates.
+                let mut previous = None;
                 while let Ok(update) = rx.recv().await {
-                    ratio.set(update.ratio);
+                    camera.set(update.camera);
                     label.set(update.label);
                     status.set(update.status);
                     buttons.set((
@@ -520,8 +572,15 @@ impl Component for Progress {
                         update.locked,
                         update.peeking,
                     ));
-                    if let Some((w, h, bytes)) = update.image {
-                        sample.set(Some(ImageSrc::rgba(w, h, Sample(bytes))));
+                    if let Some((w, h, bytes)) = update.image
+                        && !previous
+                            .as_ref()
+                            .is_some_and(|old| Arc::ptr_eq(old, &bytes))
+                    {
+                        previous = Some(bytes.clone());
+                        let scale = (iw / w as f32).min(ih / h as f32);
+                        fit.set((w as f32 * scale, h as f32 * scale, scale));
+                        sample.set(ImageSrc::rgba(w, h, Sample(bytes)));
                     }
                 }
             });
@@ -543,9 +602,10 @@ impl Component for Progress {
                 s.bg(rgba(c.toolbar_bg).opacity(0.88))
                     .windows_backdrop(Some(nsh_core::WindowsBackdrop::default()))
             });
-        if h >= 110 {
+        if h >= 96 {
             panel = panel.child(
                 text(move || label.get())
+                    .h(px(18.))
                     .text_color(rgba(c.toolbar_text))
                     .text_sm(),
             );
@@ -553,18 +613,34 @@ impl Component for Progress {
         if h >= 142 {
             panel = panel.child(
                 text(move || status.get())
+                    .h(px(18.))
                     .text_color(rgba(c.hint_text))
                     .text_xs(),
             );
         }
         let wheel = tx.clone();
         let scrub = tx.clone();
+        let grab = signal(0f32);
+        let thumb = move || (ih * camera.get().fraction).clamp(ih.min(18.), ih);
+        let seek = move |y: f32| {
+            let travel = ih - thumb();
+            if travel > 0.
+                && let Some(tx) = &scrub
+                && let Err(err) = tx.try_send(PreviewCommand::Seek(
+                    ((y - grab.get()) / travel).clamp(0., 1.),
+                ))
+            {
+                eprintln!("[shotori] scroll seek: {err}");
+            }
+        };
+        let press = seek.clone();
         panel
             .child(
                 view()
-                    .flex_1()
+                    .w(px(iw + 14.))
+                    .h(px(ih))
                     .flex_row()
-                    .min_h_0()
+                    .overflow_hidden()
                     .on_wheel(move |event: &WheelEvent| {
                         let delta = event.delta.points(px(40.));
                         let d = if delta.x.0.abs() > delta.y.0.abs() {
@@ -574,57 +650,101 @@ impl Component for Progress {
                         };
                         let step = (d * 18. / 40.).round() as i32;
                         if step != 0
-                            && sample.get().is_some()
+                            && fit.get().2 > 0.
                             && let Some(tx) = &wheel
                             && let Err(e) = tx.try_send(PreviewCommand::Wheel(step))
                         {
                             eprintln!("[shotori] scroll wheel: {e}");
                         }
                     })
-                    .child(dynamic(move || {
-                        sample
-                            .get()
-                            .map(|src| image(src).flex_1().h_full().object_fit(ResizeMode::Contain))
-                    }))
-                    .child(dynamic(move || {
-                        if ratio.get().is_none() || h < 150 {
-                            return None;
-                        }
-                        let tx = scrub.clone()?;
-                        Some(
-                            nsh_base::slider()
-                                .axis(nsh_core::geometry::Axis::Vertical)
-                                .min(0.)
-                                .max(1000.)
-                                .step(1.)
-                                .value(move || {
-                                    Some(nsh_base::SliderValue::Single(
-                                        1000. * (1. - ratio.get().unwrap_or_default()),
-                                    ))
+                    .child(
+                        view()
+                            .w(px(iw))
+                            .h(px(ih))
+                            .items_center()
+                            .overflow_hidden()
+                            .child(
+                                view()
+                                    .w(move || px(fit.get().0))
+                                    .h(move || px(fit.get().1))
+                                    .overflow_hidden()
+                                    .child(
+                                        image(move || sample.get())
+                                            .size_full()
+                                            .object_fit(ResizeMode::Contain),
+                                    )
+                                    .child(dynamic(move || {
+                                        let (sw, sh, scale) = fit.get();
+                                        let (o, n) = camera.get().viewport?;
+                                        let horizontal = buttons.get().1;
+                                        let (o, n) = (o as f32 * scale, n as f32 * scale);
+                                        if n + 1. >= if horizontal { sw } else { sh } {
+                                            return None;
+                                        }
+                                        let mark = view()
+                                            .absolute()
+                                            .border_1()
+                                            .border_color(rgba(c.accent));
+                                        Some(if horizontal {
+                                            mark.left(px(o)).w(px(n)).h_full()
+                                        } else {
+                                            mark.top(px(o)).h(px(n)).w_full()
+                                        })
+                                    })),
+                            ),
+                    )
+                    .child(when(
+                        move || camera.get().fraction > 0. && camera.get().fraction < 1.,
+                        move || {
+                            let press = press.clone();
+                            let seek = seek.clone();
+                            view()
+                                .w(px(14.))
+                                .h(px(ih))
+                                .items_center()
+                                .claim_touches(
+                                    TouchClaim::on_start().ask(|r: &ClaimRequest| r.claim()),
+                                )
+                                .keep_touches(true)
+                                .on_responder_grant(move |e: &ResponderEvent| {
+                                    let y = e.location.y.0;
+                                    let off = y - camera.get().ratio * (ih - thumb());
+                                    grab.set(if (0.0..=thumb()).contains(&off) {
+                                        off
+                                    } else {
+                                        thumb() / 2.
+                                    });
+                                    press(y);
                                 })
-                                .track_style(move |s| {
-                                    s.w(px(14.)).h(px((h - 104).max(32) as f32)).items_center()
-                                })
-                                .indicator_style(move |s| {
-                                    s.w(px(4.)).rounded(px(2.)).bg(rgba(c.toolbar_border))
-                                })
-                                .thumb_style(move |s| {
-                                    s.w(px(9.)).h(px(18.)).rounded(px(5.)).bg(rgba(c.accent))
-                                })
-                                .on_change(move |v: &nsh_base::SliderValue| {
-                                    if let Err(e) = tx.try_send(PreviewCommand::Seek(
-                                        1. - v.start() as f32 / 1000.,
-                                    )) {
-                                        eprintln!("[shotori] scroll seek: {e}");
-                                    }
-                                })
-                                .into_element(),
-                        )
-                    })),
+                                .on_responder_move(move |e: &ResponderEvent| seek(e.location.y.0))
+                                .child(
+                                    view()
+                                        .pointer_events(PointerEvents::None)
+                                        .w(px(4.))
+                                        .h_full()
+                                        .rounded(px(2.))
+                                        .bg(rgba(c.toolbar_border)),
+                                )
+                                .child(
+                                    view()
+                                        .absolute()
+                                        .pointer_events(PointerEvents::None)
+                                        .w(px(8.))
+                                        .h(move || px(thumb()))
+                                        .top(move || px(camera.get().ratio * (ih - thumb())))
+                                        .rounded(px(4.))
+                                        .bg(rgba(c.accent)),
+                                )
+                        },
+                    )),
             )
             .child(dynamic(move || {
                 let (pause, horizontal, locked, peeking) = buttons.get();
-                let mut row = nsh_base::toolbar().flex_row().flex_wrap().justify_center();
+                let mut row = nsh_base::toolbar()
+                    .flex_row()
+                    .h(px(30.))
+                    .items_center()
+                    .justify_center();
                 let Some(tx) = &tx else { return row };
                 for (cmd, icon, key) in [
                     if pause {
@@ -648,11 +768,7 @@ impl Component for Progress {
                     }
                     let send = tx.clone();
                     let label = i18n::t!(key).into_owned();
-                    let side = if w < 180 {
-                        24.
-                    } else {
-                        ((w - 16) as f32 / 7.).min(30.)
-                    };
+                    let side = ((w - 16) as f32 / 7.).min(30.);
                     row = row.child(
                         nsh_base::button()
                             .size(px(side))

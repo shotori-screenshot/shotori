@@ -289,6 +289,17 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
     }
 }
 
+mod scroll_frame;
+fn scroll_monitor(output: &str) -> Result<gdk::Monitor> {
+    gdk::Display::default()
+        .context("no display")?
+        .monitors()
+        .iter::<gdk::Monitor>()
+        .flatten()
+        .find(|m| m.connector().as_deref() == Some(output))
+        .context("scroll monitor disconnected")
+}
+
 pub fn scroll(
     state: Rc<RefCell<super::scroll::Controller>>,
     hud: Option<super::scroll::Hud>,
@@ -300,7 +311,7 @@ pub fn scroll(
         .default_height(1)
         .build();
     win.init_layer_shell();
-    win.set_namespace(Some("shotori-scroll-frame"));
+    win.set_namespace(Some("shotori-scroll-preview"));
     win.set_layer(Layer::Overlay);
     win.set_keyboard_mode(KeyboardMode::Exclusive);
     win.set_exclusive_zone(-1);
@@ -308,13 +319,7 @@ pub fn scroll(
     win.set_anchor(Edge::Left, true);
     let mut view = None;
     if let Some(hud) = hud {
-        let monitor = gdk::Display::default()
-            .context("no display")?
-            .monitors()
-            .iter::<gdk::Monitor>()
-            .flatten()
-            .find(|m| m.connector().as_deref() == Some(&hud.output))
-            .context("scroll monitor disconnected")?;
+        let monitor = scroll_monitor(&hud.output)?;
         win.set_monitor(Some(&monitor));
         let (x, y, w, h) = hud.rect;
         win.set_margin(Edge::Left, x);
@@ -322,6 +327,17 @@ pub fn scroll(
         win.set_default_size(w, h);
         let app = AppView::new(Default::default());
         win.set_child(Some(&app.widget()));
+        // Some Wayland axis frames have no position. The deck is a
+        // separate surface, so no pointer lookup or canvas grab is needed.
+        let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
+        wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let session = state.clone();
+        wheel.connect_scroll(move |_, dx, dy| {
+            let d = if dy.abs() >= dx.abs() { dy } else { dx };
+            session.borrow().preview_wheel((-d * 18.).round() as i32);
+            glib::Propagation::Stop
+        });
+        win.add_controller(wheel);
         app.load(App::Rust(hud.root));
         view = Some(app);
     } else {
@@ -360,6 +376,7 @@ pub fn scroll(
         glib::Propagation::Stop
     });
     win.add_controller(keys);
+    let frame = scroll_frame::open(state.clone())?;
     win.present();
     let surface = win.surface().context("scroll input surface unavailable")?;
     if view.is_none() {
@@ -367,7 +384,16 @@ pub fn scroll(
     }
     let main = glib::MainLoop::new(None, false);
     let stop = main.clone();
-    glib::timeout_add_local(std::time::Duration::from_millis(25), move || {
+    let border = frame.clone();
+    let panel = win.clone();
+    glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+        if state.borrow_mut().frame_changed() {
+            let state = state.borrow();
+            scroll_frame::update(&border, &state.frame);
+            if let Some(p) = state.frame.panel {
+                panel.set_margin(Edge::Top, p.y);
+            }
+        }
         if state.borrow_mut().done() {
             stop.quit();
             glib::ControlFlow::Break
@@ -377,6 +403,7 @@ pub fn scroll(
     });
     start();
     main.run();
+    frame.destroy();
     win.destroy();
     if let Some(app) = view {
         app.stop();

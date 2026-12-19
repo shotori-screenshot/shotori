@@ -217,12 +217,36 @@ The viewport moves in both directions while the sheet extent only grows.
 
 ## Window placement and keyboard ownership
 
-The NSH host tries a side strip, then a strip above or below the
-selection, with an eight logical pixel gap. The preview channel replaces
-old slices. A full-screen sample has no preview. GTK needs a painted
-transparent child to commit a buffer and obtain keyboard focus even here.
-Only the invisible keyboard fallback has an empty input region. The visible preview accepts clicks outside the sampled rectangle. Windows uses a transparent
-keyboard popup and a separate topmost NSH preview when space permits.
+The host places a click-through frame on the sampled output. Each
+stroke sits outside the sample and stops at the monitor edge. Only the
+grip accepts input. GTK uses a transparent layer with an input region,
+Win32 uses separate layered strips and AppKit uses a transparent drawing
+window plus a grip window. The NSH preview accepts clicks and wheel
+events independently. GTK and Win32 retain a transparent keyboard target
+when there is no room for controls.
+
+The model tries a full side panel (right then left), then a compact
+one down to 160 logical pixels, with a 12-pixel gap. Side panels follow
+the top of the sample within the output. Wide selections use a centered
+strip below or above with space for the grip. If neither fits, use
+another output when available. A full single-output sample leaves no
+external pixels for strokes or a panel. Keyboard actions still work.
+
+Before growth, the grip requests a sampling hold. The worker rejects
+requests while paused or locked. Once acknowledged, vertical movement
+updates the frame and side panel together. A horizontal strip constrains
+travel to avoid overlap. Release publishes the new region and drops the
+hold. Allow 100 ms for the compositor to retire the old frame before
+refreshing the seed, including when a save is queued. The first accepted
+motion locks the axis and hides the grip. Escape releases any hold.
+
+The preview uses the available image area after reserving the action
+row, headers and rail. The image starts at the top. Bitmap and viewport
+events both carry camera changes, so even a replaced intermediate event
+leaves the rail and highlighted viewport aligned with the latest image.
+Keep the image node mounted. A status-only change reuses the same pixel
+buffer and must not allocate a new NSH texture key. Replacing the texture
+while updating the waiting label could leave an empty preview.
 
 Scrolling over the image sends 18 rows per wheel line (40 points).
 The preview slider sends normalized positions through `peek_ratio`.
@@ -234,7 +258,9 @@ and Escape cancels. On partial failure the host copies the partial image
 and reports the reason. The preview carries the latest image, phase, pause state and axis lock
 together. Its NSH toolbar uses the same pause, cancel and finish commands
 as the keyboard. The axis can change until the first accepted frame.
-The sample rectangle stays fixed. Test placement with `preview_never_overlaps_the_sample`.
+Test placement with `scroll_deck_tracks_edges_and_stays_clear_during_drag`,
+release ordering with `save_queued_during_frame_drag_uses_the_released_region`
+and column recovery with `document_step_requires_exact_and_distinctive_column_overlap`.
 
 ## Limits and preview
 

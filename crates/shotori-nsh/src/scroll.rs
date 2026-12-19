@@ -13,31 +13,127 @@ pub struct Hud {
     pub root: nsh_core::element::Root,
 }
 
-fn placement(r: model::session::ScrollRect, w: i32, h: i32) -> Option<(i32, i32, i32, i32)> {
-    let right = r.x + r.width + 8;
-    let bottom = r.y + r.height + 8;
-    let width = (w - right).max(r.x - 8).min(232);
-    let height = (h - bottom).max(r.y - 8).min(144);
-    if width >= 108 && h >= 128 {
-        Some((
-            if w - right >= width { right } else { 0 },
-            0,
-            width,
-            h.min(540),
-        ))
-    } else if height >= 72 && w >= 180 {
-        Some((
-            0,
-            if h - bottom >= height { bottom } else { 0 },
-            w.min(460),
-            height,
-        ))
-    } else {
-        None
+use model::placement::{frame_grab_chip, move_scroll_frame, scroll_deck};
+use model::session::ScrollRect;
+
+struct Drag {
+    ready: async_channel::Receiver<()>,
+    start: ScrollRect,
+    dy: f32,
+    active: bool,
+    released: bool,
+}
+
+/// One rectangle drives drawing, input and the sampler. Until the worker
+/// grants the drag, leave even the old border in place.
+pub(super) struct Frame {
+    pub output: String,
+    #[cfg(windows)]
+    pub scale: f32,
+    pub size: (i32, i32),
+    pub rect: ScrollRect,
+    pub panel: Option<ScrollRect>,
+    pub grip: Option<Bounds<Pixels>>,
+    shared: Arc<std::sync::Mutex<ScrollRect>>,
+    drag: Option<Drag>,
+}
+
+impl Frame {
+    // Native strip windows must stop at their monitor's edge even when
+    // the desktop continues on a neighbouring screen.
+    pub fn strokes(&self) -> [Bounds<Pixels>; 4] {
+        let screen = Bounds::new(
+            point(px(0.), px(0.)),
+            geometry::size(px(self.size.0 as f32), px(self.size.1 as f32)),
+        );
+        model::placement::frame_strokes(self.rect).map(|b| b.intersect(&screen))
+    }
+
+    pub fn begin(&mut self, controls: &ScrollControls) {
+        if self.grip.is_some()
+            && self.drag.is_none()
+            && let Some(ready) = controls.hold_frame()
+        {
+            self.drag = Some(Drag {
+                ready,
+                start: self.rect,
+                dy: 0.,
+                active: false,
+                released: false,
+            });
+        }
+    }
+    #[cfg(any(windows, target_os = "linux"))]
+    pub fn release(&mut self) {
+        if let Some(d) = &mut self.drag {
+            d.released = true;
+        }
+    }
+    pub fn motion(&mut self, dy: f32, released: bool) {
+        if let Some(d) = &mut self.drag {
+            d.dy = dy;
+            d.released |= released;
+        }
+    }
+    pub fn tick(&mut self, enabled: bool) -> bool {
+        let previous = (self.rect, self.grip);
+        if !enabled {
+            self.drag = None;
+        }
+        if let Some(d) = &mut self.drag {
+            if !d.active {
+                match d.ready.try_recv() {
+                    Ok(()) => d.active = true,
+                    Err(async_channel::TryRecvError::Closed) => {
+                        self.drag = None;
+                        return false;
+                    }
+                    Err(async_channel::TryRecvError::Empty) => return false,
+                }
+            }
+            self.rect = move_scroll_frame(d.start, d.dy, self.size.1, self.panel);
+            if let Some(p) = &mut self.panel
+                && (p.x >= self.rect.x + self.rect.width || p.x + p.width <= self.rect.x)
+            {
+                p.y = model::placement::panel_top(self.rect, self.size.1 as f32, p.height as f32)
+                    as i32;
+            }
+            if d.released {
+                *self.shared.lock().unwrap_or_else(|e| e.into_inner()) = self.rect;
+                self.drag = None;
+            }
+        }
+        self.grip = if enabled {
+            frame_grab_chip(self.rect, self.size.0 as f32, self.size.1 as f32)
+        } else {
+            None
+        };
+        previous != (self.rect, self.grip)
+    }
+}
+
+struct Well {
+    geometry: model::scroll_sheet::PreviewGeometry,
+    width: i32,
+    height: i32,
+    scale: f32,
+}
+impl Well {
+    fn publish(&self, horizontal: bool) {
+        let (w, h) = canvas::preview_size(self.width, self.height);
+        let (along, cross) = if horizontal { (w, h) } else { (h, w) };
+        self.geometry.set_box(
+            along,
+            cross,
+            model::scroll_sheet::PreviewGeometry::sample_width_for(cross as f32, self.scale),
+        );
     }
 }
 
 pub struct Controller {
+    pub(super) frame: Frame,
+    well: Option<Well>,
+    seed: (u32, u32),
     updates: async_channel::Sender<canvas::Update>,
     update: canvas::Update,
     buttons: async_channel::Receiver<canvas::PreviewCommand>,
@@ -51,7 +147,30 @@ pub struct Controller {
 }
 
 impl Controller {
+    pub fn preview_wheel(&self, step: i32) {
+        if step != 0 && self.update.scrollable() {
+            self.controls.peek(Some(step));
+        }
+    }
+    pub fn begin_drag(&mut self) {
+        self.frame.begin(&self.controls);
+    }
+    pub fn frame_changed(&mut self) -> bool {
+        self.frame.tick(!self.update.locked && !self.paused)
+    }
     pub fn key(&mut self, key: &str, ctrl: bool) {
+        // A release can precede the next native timer tick. The worker
+        // serializes a queued finish behind the final region refresh.
+        let finishing = matches!((key, ctrl), ("enter", _) | ("c" | "s" | "p", true));
+        if let Some(drag) = &self.frame.drag
+            && !(drag.released && finishing)
+        {
+            if key == "escape" {
+                self.frame.drag = None;
+                self.controls.cancel();
+            }
+            return;
+        }
         match (key, ctrl) {
             ("escape", _) => self.controls.cancel(),
             ("space", _) => {
@@ -60,6 +179,9 @@ impl Controller {
                 self.notify();
             }
             ("axis", _) if !self.update.locked => {
+                if let Some(well) = &self.well {
+                    well.publish(!self.update.horizontal);
+                }
                 self.controls.set_axis(if self.update.horizontal {
                     Axis::Vertical
                 } else {
@@ -107,7 +229,7 @@ impl Controller {
             match key {
                 canvas::PreviewCommand::Key(key) => self.key(key, true),
                 canvas::PreviewCommand::Seek(ratio) => self.controls.peek_ratio(ratio),
-                canvas::PreviewCommand::Wheel(step) => self.controls.peek(Some(step)),
+                canvas::PreviewCommand::Wheel(step) => self.preview_wheel(step),
             }
         }
         loop {
@@ -121,21 +243,44 @@ impl Controller {
                     return true;
                 }
                 Ok(ScrollEvent::Started { width, height }) => {
+                    self.seed = (width, height);
                     self.update.label = format!("{width} × {height}")
                 }
                 Ok(ScrollEvent::Progress { total, .. }) => {
-                    self.update.label = format!("{total} px")
+                    let (w, h) = self.seed;
+                    self.update.label = if self.update.horizontal {
+                        format!("{total} × {h}")
+                    } else {
+                        format!("{w} × {total}")
+                    }
                 }
                 Ok(ScrollEvent::Preview {
                     width,
                     height,
                     rgba,
+                    peeking,
+                    sheet_len,
+                    window_top,
+                    window_rows,
+                    viewport_top,
+                    viewport_height,
                     ..
                 }) => {
                     self.update.image = Some((width, height, rgba));
+                    self.update.viewport(
+                        peeking,
+                        sheet_len,
+                        window_top,
+                        window_rows,
+                        viewport_top,
+                        viewport_height,
+                    );
                 }
                 Ok(ScrollEvent::Axis { axis, locked }) => {
                     self.update.horizontal = axis == Axis::Horizontal;
+                    if let Some(well) = &self.well {
+                        well.publish(self.update.horizontal);
+                    }
                     self.update.locked = locked;
                 }
                 Ok(ScrollEvent::Phase(phase)) => self.phase = phase,
@@ -144,16 +289,20 @@ impl Controller {
                     sheet_len,
                     window_top,
                     window_rows,
+                    top,
+                    height,
                     ..
                 }) => {
-                    let span = sheet_len.saturating_sub(window_rows);
-                    let ratio =
-                        (span > 0).then(|| f64::from(window_top.min(span)) / f64::from(span));
-                    if peeking == self.update.peeking && ratio == self.update.ratio {
+                    if !self.update.viewport(
+                        peeking,
+                        sheet_len,
+                        window_top,
+                        window_rows,
+                        Some(top),
+                        height,
+                    ) {
                         continue;
                     }
-                    self.update.ratio = ratio;
-                    self.update.peeking = peeking;
                 }
                 Err(async_channel::TryRecvError::Empty) => return false,
                 Err(async_channel::TryRecvError::Closed) => return true,
@@ -165,41 +314,62 @@ impl Controller {
 
 pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
     let rect = *spec.rect.lock().unwrap_or_else(|e| e.into_inner());
-    let output = desktop::capture::probe_outputs()?
+    let mut outputs = desktop::capture::probe_outputs()?
         .into_iter()
         .map(platform::capture::DisplayGeometry::from)
-        .find(|o| o.output_name == spec.output)
+        .collect::<Vec<_>>();
+    let index = outputs
+        .iter()
+        .position(|o| o.output_name == spec.output)
         .context("scroll display disconnected")?;
+    let output = outputs.remove(index);
     let origin = output.logical_pos;
+    let size = (output.logical_size.0 as i32, output.logical_size.1 as i32);
+    let panel = scroll_deck(rect, size.0, size.1);
+    let frame = Frame {
+        output: spec.output.clone(),
+        #[cfg(windows)]
+        scale: output.display_scale,
+        rect,
+        size,
+        panel,
+        shared: spec.rect.clone(),
+        grip: None,
+        drag: None,
+    };
     let (tx, rx) = async_channel::bounded(1);
     let (buttons, commands) = async_channel::unbounded();
-    let hud = placement(
-        rect,
-        output.logical_size.0 as i32,
-        output.logical_size.1 as i32,
-    )
-    .map(|(x, y, w, h)| {
-        let (along, cross) = match spec.axis {
-            model::scroll_sheet::Axis::Vertical => ((h - 94).max(1), w - 16),
-            model::scroll_sheet::Axis::Horizontal => (w - 16, (h - 94).max(1)),
-        };
-        spec.preview.set_box(
-            along as u32,
-            cross as u32,
-            model::scroll_sheet::PreviewGeometry::sample_width_for(
-                cross as f32,
-                output.display_scale,
-            ),
-        );
-        Hud {
-            output: spec.output.clone(),
-            #[cfg(windows)]
-            origin,
-            #[cfg(windows)]
-            scale: output.display_scale,
-            rect: (x, y, w, h),
-            root: canvas::progress(rx, buttons, w, h),
-        }
+    let target = panel.map(|p| (&output, p)).or_else(|| {
+        let other = outputs
+            .iter()
+            .find(|o| o.logical_size.0 >= 284. && o.logical_size.1 >= 204.)?;
+        Some((
+            other,
+            ScrollRect {
+                x: 10,
+                y: 10,
+                width: model::placement::SCROLL_PANEL_W as i32,
+                height: rect.height.clamp(184, other.logical_size.1 as i32 - 20),
+            },
+        ))
+    });
+    let well = target.map(|(display, p)| Well {
+        geometry: spec.preview.clone(),
+        width: p.width,
+        height: p.height,
+        scale: display.display_scale,
+    });
+    if let Some(well) = &well {
+        well.publish(spec.axis == Axis::Horizontal);
+    }
+    let hud = target.map(|(display, p)| Hud {
+        output: display.output_name.clone(),
+        #[cfg(windows)]
+        origin: display.logical_pos,
+        #[cfg(windows)]
+        scale: display.display_scale,
+        rect: (p.x, p.y, p.width, p.height),
+        root: canvas::progress(rx, buttons, p.width, p.height),
     });
     let config = settings::current();
     let (controls, events, start) = scroll_capture::prepare(
@@ -210,6 +380,9 @@ pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
         },
     );
     let controller = Rc::new(RefCell::new(Controller {
+        frame,
+        well,
+        seed: (0, 0),
         updates: tx,
         phase: Phase::Waiting,
         buttons: commands,
@@ -231,6 +404,7 @@ pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
     #[cfg(target_os = "macos")]
     super::macos::scroll(controller.clone(), hud, start)?;
     let mut state = controller.borrow_mut();
+    let rect = state.frame.rect;
     match state
         .result
         .take()
@@ -297,12 +471,17 @@ mod tests {
                 width,
                 height,
             };
-            let (l, t, w, h) = placement(r, 800, 600).unwrap();
+            let ScrollRect {
+                x: l,
+                y: t,
+                width: w,
+                height: h,
+            } = scroll_deck(r, 800, 600).unwrap();
             assert!(l >= 0 && t >= 0 && l + w <= 800 && t + h <= 600);
             assert!(l + w <= x || t + h <= y || l >= x + width || t >= y + height);
         }
         assert!(
-            placement(
+            scroll_deck(
                 ScrollRect {
                     x: 0,
                     y: 0,

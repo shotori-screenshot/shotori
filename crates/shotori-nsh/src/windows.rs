@@ -277,13 +277,15 @@ fn host(mut session: Session, screens: Vec<Screen>) -> Result<()> {
     }
 }
 
+mod scroll_frame;
+
 pub fn scroll(
     state: Rc<std::cell::RefCell<super::scroll::Controller>>,
     hud: Option<super::scroll::Hud>,
     start: impl FnOnce(),
 ) -> Result<()> {
     with_ole(|| {
-        let _preview = hud
+        let preview = hud
             .map(|hud| -> Result<Overlay> {
                 let monitor = desktop::monitor_rects()?
                     .remove(&hud.output)
@@ -315,13 +317,14 @@ pub fn scroll(
                 Ok(surface)
             })
             .transpose()?;
-        scroll_input(state, start)
+        scroll_input(state, start, preview.as_ref())
     })
 }
 
 fn scroll_input(
     state: Rc<std::cell::RefCell<super::scroll::Controller>>,
     start: impl FnOnce(),
+    preview: Option<&Overlay>,
 ) -> Result<()> {
     // Reuse the Win32 STATIC window class for a keyboard-only popup. It has no
     // client content and never enters the pixels sampled by the worker.
@@ -358,13 +361,21 @@ fn scroll_input(
                 GetForegroundWindow() == hwnd,
                 "keyboard focus unavailable for scrolling"
             );
+            state.borrow_mut().frame_changed();
+            let mut border = scroll_frame::Border::open(hwnd, &state.borrow().frame)?;
             start();
             let mut msg = MSG::default();
             while !state.borrow_mut().done() {
+                if state.borrow_mut().frame_changed() {
+                    border.place(&state.borrow().frame, preview)?;
+                }
                 ensure!(
                     GetMessageW(&mut msg, null_mut(), 0, 0) > 0,
                     "scroll message loop ended"
                 );
+                if border.input(&msg, &mut state.borrow_mut()) {
+                    continue;
+                }
                 if msg.message == WM_KEYDOWN {
                     let key = match msg.wParam as u16 {
                         VK_ESCAPE => "escape",

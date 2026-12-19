@@ -206,3 +206,18 @@ For pencil parity use individual moves spaced by 180 ms. Compare the
 exported PNG separately from a compositor screenshot. Resizing a canvas
 under a stationary cursor can otherwise feed duplicate samples to the
 smoothing filter even with identical Wayland motion events.
+
+## Scroll frame and preview regression
+
+In the isolated compositor above, use a 1600 × 1000 test document with
+distinct numbered rows. Start `gui -r 180,120,880,540`, send `key ctrl-l`,
+then `drag 620 107 640 207 15`. Save with Ctrl+S. Compare the entire
+880 × 540 result with the original at (180, 220). Old frame strokes
+must be absent. At scale 1.25 use a 720 × 480 region at (160, 120),
+drag down 80 logical pixels and compare 900 × 600 at (200, 250).
+
+Repeat with a scrollable surface. Wheel over the region to grow the
+sheet, then over the preview to look back. Drag the rail and click Follow.
+The document must only move during the first step. Compare all exported
+rows against the source. Also test a wide selection, a full output with
+and without a secondary display, and switching axis before the first fold.

@@ -377,6 +377,22 @@ fn run_session(
             return;
         }
         match cmds.try_recv() {
+            Ok(Cmd::HoldFrame(ready)) => {
+                if paused || sheet.axis_locked() || ready.try_send(()).is_err() {
+                    continue;
+                }
+                // The UI owns the only receiver and drops it on release,
+                // cancellation or teardown. Refresh the seed before draining
+                // a queued save, even for an immediate drag → save gesture.
+                while !ready.is_closed() && !events.is_closed() && !cmds.is_closed() {
+                    std::thread::sleep(timings.poll);
+                }
+                if events.is_closed() {
+                    return;
+                }
+                // Let the compositor retire the old strokes and grip.
+                std::thread::sleep(Duration::from_millis(100));
+            }
             Ok(Cmd::Finish) => {
                 deliver(events, sheet);
                 return;
@@ -441,6 +457,7 @@ fn run_session(
                 return;
             }
         };
+        let sheet_was_locked = sheet.axis_locked();
         let outcome = if sampled == geometry {
             sheet.push(&frame)
         } else if sampled.width != geometry.width
@@ -473,6 +490,12 @@ fn run_session(
         }
         match outcome {
             Fold::GrewBottom { .. } | Fold::GrewTop { .. } | Fold::Shifted { .. } => {
+                if !sheet_was_locked && sheet.axis_locked() {
+                    drop(events.try_send(ScrollEvent::Axis {
+                        axis: sheet.axis(),
+                        locked: true,
+                    }));
+                }
                 last_accept = Instant::now();
                 streak = None;
                 // Scrolling the live page immediately exits wheel-peek so
@@ -621,6 +644,33 @@ mod tests {
             preview: PreviewGeometry::new(),
             effects: Default::default(),
         }
+    }
+
+    #[test]
+    fn save_queued_during_frame_drag_uses_the_released_region() {
+        let spec = spec(Axis::Vertical);
+        let rect = spec.rect.clone();
+        let (controls, events, start) =
+            super::super::prepare_with(spec, SheetLimits::default(), |spec| {
+                let shared = spec.rect.clone();
+                Ok(move || {
+                    let r = *shared.lock().unwrap();
+                    RegionFrame::new(r, W, H, frame_at(r.y as u32))
+                })
+            });
+        let held = controls.hold_frame().unwrap();
+        start();
+        held.recv_blocking().unwrap();
+        rect.lock().unwrap().y += 25;
+        controls.finish();
+        drop(held);
+        while let Ok(event) = events.recv_blocking() {
+            if let ScrollEvent::Finished { rgba, .. } = event {
+                assert_eq!(rgba.as_ref(), &frame_at(rect.lock().unwrap().y as u32));
+                return;
+            }
+        }
+        panic!("missing finished image");
     }
 
     #[test]

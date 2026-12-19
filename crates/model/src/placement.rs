@@ -243,7 +243,7 @@ pub const FRAME_TB_GAP: f32 = 10.;
 pub const SCROLL_PANEL_W: f32 = 264.;
 /// Minimum compact width when side clearance is tighter than [`SCROLL_PANEL_W`]
 /// (e.g. a centered 1200px browser window on a 1600px logical laptop screen).
-pub const SCROLL_PANEL_MIN_W: f32 = 176.;
+pub const SCROLL_PANEL_MIN_W: f32 = 160.;
 /// Gap kept between the capture rect and the panel floating beside it.
 /// Clears the frame's visible stroke ([`FRAME_STROKE`]) with room to
 /// spare; 12 matches the codebase's other breathing-room insets.
@@ -288,8 +288,8 @@ pub fn scroll_panel_min_strip() -> f32 {
 }
 
 /// Pick the panel dock for a capture rect. A side qualifies at full width
-/// first (`>= 276px`), then at compact adaptive width (`>= 188px`); among
-/// qualifying sides in the same tier the wider one wins (ties → Right).
+/// first (`>= 276px`), then at compact adaptive width (`>= 172px`); among
+/// qualifying sides in the same tier prefer the right side.
 pub fn plan_scroll_panel(rect: ScrollRect, out_w: f32, other_output: bool) -> ScrollPanelDock {
     let free_left = rect.x as f32;
     let free_right = out_w - (rect.x + rect.width) as f32;
@@ -297,7 +297,6 @@ pub fn plan_scroll_panel(rect: ScrollRect, out_w: f32, other_output: bool) -> Sc
     match (free_left >= full, free_right >= full) {
         (true, false) => return ScrollPanelDock::Left,
         (false, true) => return ScrollPanelDock::Right,
-        (true, true) if free_left > free_right => return ScrollPanelDock::Left,
         (true, true) => return ScrollPanelDock::Right,
         (false, false) => {}
     }
@@ -305,7 +304,6 @@ pub fn plan_scroll_panel(rect: ScrollRect, out_w: f32, other_output: bool) -> Sc
     match (free_left >= min_strip, free_right >= min_strip) {
         (true, false) => ScrollPanelDock::Left,
         (false, true) => ScrollPanelDock::Right,
-        (true, true) if free_left > free_right => ScrollPanelDock::Left,
         (true, true) => ScrollPanelDock::Right,
         (false, false) if other_output => ScrollPanelDock::OtherOutput,
         (false, false) => ScrollPanelDock::Hidden,
@@ -335,7 +333,7 @@ pub fn scroll_panel_width(rect: ScrollRect, out_w: f32, dock: ScrollPanelDock) -
 /// origins): floating BESIDE the capture rect instead of pinned to the
 /// output edge. Horizontally the panel hugs the rect across
 /// [`SCROLL_PANEL_GAP`] on the dock's side at its resolved `panel_w`;
-/// vertically it centers on the rect, clamped into the output.
+/// vertically it aligns with the top edge, clamped into the output.
 pub fn scroll_panel_margins(
     rect: ScrollRect,
     out_w: f32,
@@ -359,13 +357,82 @@ pub fn scroll_panel_margins(
     }
 }
 
-/// Vertical placement: centered on the rect, clamped into the output
+/// Vertical placement: aligned with the rect, clamped into the output
 /// with the strip margin (the `.max(lo)` keeps the clamp panic-free on
 /// degenerate outputs — the same posture as [`clamp_moved_rect`]).
-fn panel_top(rect: ScrollRect, out_h: f32, panel_h: f32) -> f32 {
+pub fn panel_top(rect: ScrollRect, out_h: f32, panel_h: f32) -> f32 {
     let lo = SCROLL_PANEL_MARGIN;
     let hi = (out_h - panel_h - SCROLL_PANEL_MARGIN).max(lo);
-    (rect.y as f32 + rect.height as f32 / 2. - panel_h / 2.).clamp(lo, hi)
+    (rect.y as f32).clamp(
+        lo.min((out_h - panel_h).max(0.)),
+        hi.min((out_h - panel_h).max(0.)),
+    )
+}
+
+/// Side decks follow the top of the sample. For wide selections keep
+/// the toolbar usable on a short horizontal strip, reserving the grip.
+pub fn scroll_deck(rect: ScrollRect, w: i32, h: i32) -> Option<ScrollRect> {
+    if !rect.fits(w, h) || w < 176 || h < 96 {
+        return None;
+    }
+    let dock = plan_scroll_panel(rect, w as f32, false);
+    if matches!(dock, ScrollPanelDock::Right | ScrollPanelDock::Left) {
+        let width = scroll_panel_width(rect, w as f32, dock);
+        let height = rect.height.max(184).min(h);
+        let (y, x) = scroll_panel_margins(rect, w as f32, h as f32, width, height as f32, dock);
+        return Some(ScrollRect {
+            x: x as i32,
+            y: y as i32,
+            width: width as i32,
+            height,
+        });
+    }
+    // A short deck can still show the action row even when the well
+    // cannot fit. Never clamp it back over the sample.
+    let gap = (FRAME_CHIP_GAP + FRAME_CHIP_H + 4.) as i32;
+    let width = rect.width.clamp(176, 460).min(w);
+    let x = (rect.x + (rect.width - width) / 2).clamp(0, w - width);
+    let below = h - rect.y - rect.height - gap;
+    let above = rect.y - gap;
+    let down = below >= 112 || (above < 112 && below >= above);
+    let height = if down { below } else { above }.min(240);
+    if height < 48 {
+        return None;
+    }
+    let y = if down {
+        rect.y + rect.height + gap
+    } else {
+        rect.y - gap - height
+    };
+    Some(ScrollRect {
+        x,
+        y,
+        width,
+        height,
+    })
+}
+
+/// A horizontal strip must stay clear even during a drag. Side decks
+/// can follow the selection because the x coordinates remain disjoint.
+pub fn move_scroll_frame(
+    rect: ScrollRect,
+    dy: f32,
+    out_h: i32,
+    panel: Option<ScrollRect>,
+) -> ScrollRect {
+    let mut moved = clamp_moved_rect(rect, dy, out_h as f32);
+    if let Some(p) = panel
+        && p.x < rect.x + rect.width
+        && p.x + p.width > rect.x
+    {
+        let gap = (FRAME_CHIP_GAP + FRAME_CHIP_H + 4.) as i32;
+        if p.y >= rect.y + rect.height {
+            moved.y = moved.y.min(p.y - gap - rect.height);
+        } else {
+            moved.y = moved.y.max(p.y + p.height + gap);
+        }
+    }
+    moved
 }
 
 /// Where the frame's toolbar sits — a placement ladder that NEVER
@@ -651,9 +718,33 @@ mod tests {
     }
 
     #[test]
+    fn scroll_deck_tracks_edges_and_stays_clear_during_drag() {
+        let r = rect(200, 150);
+        let p = super::scroll_deck(r, 1200, 800).unwrap();
+        assert_eq!((p.x, p.y, p.height), (612, 150, 300));
+        assert_eq!(
+            super::scroll_deck(rect(740, 120), 1200, 800).unwrap().x,
+            464
+        );
+        for y in [0, 40, 240, 440, 500] {
+            let r = ScrollRect {
+                width: 1100,
+                ..rect(50, y)
+            };
+            let p = super::scroll_deck(r, 1200, 800).unwrap();
+            assert!(p.fits(1200, 800));
+            for dy in [-2000., 0., 2000.] {
+                let next = super::move_scroll_frame(r, dy, 800, Some(p));
+                assert!(next.fits(1200, 800));
+                assert!(next.y + next.height + 22 <= p.y || p.y + p.height + 22 <= next.y);
+            }
+        }
+    }
+
+    #[test]
     fn preview_panel_floats_beside_the_capture_rect() {
         // Right dock: the panel's left edge hangs SCROLL_PANEL_GAP to
-        // the right of the rect, vertically centered on it.
+        // the right of the rect, aligned at the top.
         let (top, left) = scroll_panel_margins(
             rect(100, 200),
             1920.,
@@ -663,7 +754,7 @@ mod tests {
             ScrollPanelDock::Right,
         );
         assert_eq!(left, 100. + 400. + SCROLL_PANEL_GAP);
-        assert_eq!(top, 200. + 300. / 2. - 400. / 2.);
+        assert_eq!(top, 200.);
         // Left dock: mirrored — the panel's right edge sits GAP left of
         // the rect (this rect leaves room on that side).
         let (top, left) = scroll_panel_margins(
@@ -675,7 +766,7 @@ mod tests {
             ScrollPanelDock::Left,
         );
         assert_eq!(left, 600. - SCROLL_PANEL_GAP - SCROLL_PANEL_W);
-        assert_eq!(top, 200. + 300. / 2. - 400. / 2.);
+        assert_eq!(top, 200.);
         // A rect near the output bottom clamps the panel back on-screen.
         let (top, _) = scroll_panel_margins(
             rect(100, 900),

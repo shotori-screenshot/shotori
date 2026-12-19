@@ -1,7 +1,7 @@
 # Long capture — open questions and verification notes
 
 Working notes for the manual long-screenshot engine (`crates/stitch/src`
-+ `crates/scroll_capture/src/` + `crates/scroll_capture/src/scroll_bar`). Not user documentation:
++ `crates/scroll_capture/src/` + `crates/shotori-nsh/src/scroll.rs`). Not user documentation:
 everything here is an open design question, a tradeoff worth re-reading
 before touching the matcher, or a measurement nobody has made yet.
 **Delete an entry when it is resolved** — the reasoning that outlives the
@@ -28,6 +28,15 @@ Current session invariants (covered by unit tests in
 - control and terminal events ride an unbounded channel while preview
   bitmaps self-throttle on queue depth, and `Preview::report` records
   phase changes only after delivery succeeds.
+
+## Live region and preview
+
+See [frame placement and input](rfc/src/scroll.md#window-placement-and-keyboard-ownership).
+Before the first accepted displacement the grip can move an unpaused
+region vertically. Movement refreshes the seed. Once locked, the region
+must stay fixed to preserve document coordinates. Verify sparse numeric
+columns by comparing the entire export with the source, including the
+newly exposed rows past the original viewport.
 
 ## Open design question: what the preview strip *is*
 

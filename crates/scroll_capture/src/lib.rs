@@ -162,6 +162,8 @@ pub enum ScrollEvent {
 }
 
 enum Cmd {
+    /// Acknowledge between samples and wait until the UI drops the grip.
+    HoldFrame(Sender<()>),
     /// Stop scrolling and deliver the canvas as-is.
     Finish,
     /// Stop and discard.
@@ -189,6 +191,14 @@ pub struct ScrollControls {
 }
 
 impl ScrollControls {
+    /// Motion must never draw over an in-flight sample. A closed reply
+    /// without an acknowledgement means scrolling already locked the seed.
+    pub fn hold_frame(&self) -> Option<Receiver<()>> {
+        let (ready, held) = async_channel::bounded(1);
+        self.tx.try_send(Cmd::HoldFrame(ready)).ok()?;
+        Some(held)
+    }
+
     pub fn finish(&self) {
         drop(self.tx.force_send(Cmd::Finish));
     }

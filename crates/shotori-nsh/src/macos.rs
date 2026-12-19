@@ -38,6 +38,14 @@ unsafe extern "C" {
         slot: i32,
         mode: i32,
     ) -> *mut c_void;
+    fn shotori_scroll_frame(
+        base: *mut c_void,
+        grip: *mut c_void,
+        edges: *const Rect,
+        chip: Rect,
+        accent: u32,
+        foreground: u32,
+    );
     fn shotori_close(window: *mut c_void);
     fn shotori_pin_state(handle: *mut c_void, w: *mut f32, h: *mut f32, ghost: bool, side: f32);
     fn shotori_nudge(handle: *mut c_void, dx: i32, dy: i32);
@@ -297,7 +305,51 @@ pub fn scroll(
     hud: Option<scroll::Hud>,
     start: impl FnOnce(),
 ) -> Result<()> {
-    let _window = if let Some(hud) = hud {
+    let (base, grip) = {
+        let session = state.borrow();
+        let f = &session.frame;
+        let open = |slot, mode, width, height| {
+            Window::open(
+                Some(&f.output),
+                Rect {
+                    width,
+                    height,
+                    ..Default::default()
+                },
+                slot,
+                mode,
+                None,
+            )
+        };
+        (
+            open(1, 2, f.size.0 as f32, f.size.1 as f32)?,
+            open(2, 4, 1., 1.)?,
+        )
+    };
+    let draw = |f: &scroll::Frame| {
+        let local = |b: Bounds<Pixels>| Rect {
+            x: b.left().into(),
+            y: b.top().into(),
+            width: b.size.width.into(),
+            height: b.size.height.into(),
+        };
+        let strokes = f.strokes().map(local);
+        let t = ui::theme::c();
+        unsafe {
+            shotori_scroll_frame(
+                base.handle,
+                grip.handle,
+                strokes.as_ptr(),
+                f.grip.map(local).unwrap_or_default(),
+                t.accent,
+                t.capsule_on_accent(),
+            )
+        };
+    };
+    state.borrow_mut().frame_changed();
+    draw(&state.borrow().frame);
+    let mut press = None;
+    let window = if let Some(hud) = hud {
         let (x, y, w, h) = hud.rect;
         Window::open(
             Some(&hud.output),
@@ -308,7 +360,7 @@ pub fn scroll(
                 height: h as f32,
             },
             0,
-            0,
+            3,
             Some(hud.root),
         )?
     } else {
@@ -326,8 +378,31 @@ pub fn scroll(
     };
     start();
     while !state.borrow_mut().done() {
+        {
+            let mut session = state.borrow_mut();
+            let previous = session.frame.panel;
+            if session.frame_changed() {
+                draw(&session.frame);
+                if let (Some(old), Some(new)) = (previous, session.frame.panel)
+                    && old.y != new.y
+                {
+                    unsafe { shotori_nudge(window.handle, 0, new.y - old.y) };
+                }
+            }
+        }
         let e = Event::next();
-        if e.kind == 1 {
+        if e.slot == 2 && e.kind == 2 {
+            press = Some(e.y);
+            state.borrow_mut().begin_drag();
+        } else if e.slot == 2
+            && matches!(e.kind, 3 | 4)
+            && let Some(y) = press
+        {
+            state.borrow_mut().frame.motion(e.y - y, e.kind == 4);
+            if e.kind == 4 {
+                press = None;
+            }
+        } else if e.kind == 1 {
             state.borrow_mut().key(&e.key(), e.ctrl());
         } else if e.kind != 0 {
             unsafe { shotori_forward() };

@@ -1,6 +1,7 @@
 // The C ABI mirrors macos.rs. All AppKit window calls run on the main
 // thread. Capture also runs in CLI processes without an NSApplication.
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <dispatch/dispatch.h>
 #import <unistd.h>
@@ -120,6 +121,7 @@ int shotori_capture(Screen screen, Rect rect, uint32_t width, uint32_t height, u
 @interface ShotoriWindow : NSWindow
 @property NSInteger slot;
 @property BOOL pin;
+@property BOOL scrollGrip;
 @end
 @implementation ShotoriWindow
 - (BOOL)canBecomeKeyWindow { return YES; }
@@ -158,6 +160,7 @@ void *shotori_open(void *view, const char *name, Rect local, int slot, int mode)
             styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
         w.slot = slot;
         w.pin = mode == 1;
+        w.scrollGrip = mode == 4;
         w.releasedWhenClosed = NO;
         w.hasShadow = NO;
         w.acceptsMouseMovedEvents = YES;
@@ -174,6 +177,53 @@ void *shotori_open(void *view, const char *name, Rect local, int slot, int mode)
         [w makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
         return (__bridge_retained void *)w;
+    }
+}
+
+static NSColor *scrollColor(uint32_t rgba) {
+    return [NSColor colorWithSRGBRed:(rgba >> 24) / 255.0 green:((rgba >> 16) & 255) / 255.0
+                                blue:((rgba >> 8) & 255) / 255.0 alpha:(rgba & 255) / 255.0];
+}
+
+// Keep the entire drawing surface click-through. Only the separate grip
+// window may own a drag, including when the pointer crosses the sample.
+void shotori_scroll_frame(void *base, void *grip, const Rect *edges, Rect chip,
+                          uint32_t accent, uint32_t foreground) {
+    @autoreleasepool {
+        NSWindow *frame = (__bridge NSWindow *)base;
+        NSWindow *handle = (__bridge NSWindow *)grip;
+        NSMutableArray *lines = [NSMutableArray array];
+        for (int i = 0; i < 4; ++i) {
+            Rect r = edges[i];
+            if (r.width <= 0 || r.height <= 0) continue;
+            NSRect b = NSMakeRect(r.x, NSHeight(frame.frame) - r.y - r.height, r.width, r.height);
+            NSView *line = [[NSView alloc] initWithFrame:b];
+            line.wantsLayer = YES;
+            line.layer.backgroundColor = scrollColor(accent).CGColor;
+            [lines addObject:line];
+        }
+        frame.contentView.subviews = lines;
+        if (chip.width <= 0 || chip.height <= 0) {
+            [handle orderOut:nil];
+            return;
+        }
+        NSRect b = NSMakeRect(NSMinX(frame.frame) + chip.x, NSMaxY(frame.frame) - chip.y - chip.height,
+                              chip.width, chip.height);
+        [handle setFrame:b display:YES];
+        NSView *face = handle.contentView;
+        face.wantsLayer = YES;
+        face.layer.cornerRadius = chip.height / 2;
+        face.layer.backgroundColor = scrollColor(accent).CGColor;
+        if (!face.subviews.count) {
+            for (int i = -1; i <= 1; i += 2) {
+                NSRect bar = NSMakeRect(chip.width / 2 - 6, chip.height / 2 + i * 2 - 1, 12, 2);
+                NSView *line = [[NSView alloc] initWithFrame:bar];
+                line.wantsLayer = YES;
+                line.layer.backgroundColor = scrollColor(foreground).CGColor;
+                [face addSubview:line];
+            }
+        }
+        if (!handle.visible) [handle orderFront:nil];
     }
 }
 
@@ -255,7 +305,9 @@ void shotori_next(ShotoriEvent *out) {
             ShotoriWindow *w = (ShotoriWindow *)e.window;
             out->slot = (int)w.slot;
             out->x = e.locationInWindow.x;
-            out->y = NSHeight(w.frame) - e.locationInWindow.y;
+            // A moving grip needs a stable screen-space drag origin.
+            out->y = w.scrollGrip ? -[w convertPointToScreen:e.locationInWindow].y
+                                   : NSHeight(w.frame) - e.locationInWindow.y;
             NSEventModifierFlags m = e.modifierFlags;
             out->modifiers = (m & (NSEventModifierFlagCommand | NSEventModifierFlagControl) ? 1 : 0)
                           | (m & NSEventModifierFlagShift ? 2 : 0) | (m & NSEventModifierFlagOption ? 4 : 0);

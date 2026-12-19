@@ -45,7 +45,11 @@ button using `pins::CHIP`. Use NSH `desktop::popup_menu` for the pin's
 system menu and clear the input guard on dismissal as well as selection.
 Input regions and native window movement belong
 in the platform adapters. Scroll preview controls feed the existing capture
-worker through `PreviewCommand`.
+worker through `PreviewCommand`. Use `model::placement::scroll_deck` for
+the panel and `scroll::Frame` for strip and grip geometry. Only the grip
+takes input on the transparent layer. Redraw the GTK drawing area itself
+when moving it. Invalidating only its parent can leave old strokes in the
+new sample. Keep the sampling hold until the shared rectangle is updated.
 
 ## Desktop controls
 

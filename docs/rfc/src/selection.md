@@ -35,3 +35,10 @@ Run `cargo test --workspace cross_output_drag_normalizes_negative_origins_and_mi
 and `cargo test -p editor overlay::multi_output_tests`. Continue with
 [region selection](regions.md), [editing gestures](gestures.md) or
 [physical pixels](export.md).
+
+## Moving a scroll region
+
+After handoff, the [scroll frame](scroll.md#window-placement-and-keyboard-ownership)
+uses output-local logical coordinates. The grip moves the region vertically
+before the first accepted displacement. A preview on another display never
+changes the sample output or its pixel scale.
