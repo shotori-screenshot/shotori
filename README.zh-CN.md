@@ -10,7 +10,8 @@
 
 <p align="center">
   <a href="README.md">English</a> ·
-  <a href="https://shotori.mengh04.top/zh-cn/">文档与演示</a> ·
+  <a href="https://shotori.mengh04.top/zh-cn/">官网</a> ·
+  <a href="https://shotori.mengh04.top/zh-cn/getting-started/quick-start/">使用文档</a> ·
   <a href="docs/settings.example.toml">配置示例</a> ·
   <a href="https://github.com/shotori-screenshot/shotori/issues">反馈问题</a>
 </p>
