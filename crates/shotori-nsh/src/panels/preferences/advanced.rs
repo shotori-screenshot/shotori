@@ -33,10 +33,10 @@ pub(super) fn restore_environment(doc: &Document) -> Result<()> {
     }
     Ok(())
 }
-fn diagnostic_button(e: &Editor, key: &str) -> impl IntoElement {
+pub(super) fn copy_diagnostics(e: &Editor) -> impl Fn() + use<> {
     let status = e.status;
     let doc = e.doc.clone();
-    button(tr(key), move || {
+    move || {
         let doc = doc.borrow();
         let diagnostics::Session {
             protocol,
@@ -80,7 +80,7 @@ fn diagnostic_button(e: &Editor, key: &str) -> impl IntoElement {
                 );
             });
         }
-    })
+    }
 }
 pub(super) fn system(e: &Editor, p: &SettingsSurfaces) -> impl IntoElement {
     let mut panel = view().gap_3();
@@ -220,7 +220,10 @@ pub(super) fn system(e: &Editor, p: &SettingsSurfaces) -> impl IntoElement {
                 .text_xs()
                 .text_color(p.muted),
         )
-        .child(info.child(diagnostic_button(e, "settings.advanced.diag.copy")))
+        .child(info.child(button(
+            tr("settings.advanced.diag.copy"),
+            copy_diagnostics(e),
+        )))
         .child(text(tr("settings.advanced.factory_reset.title")).text_color(p.sidebar_text))
         .child(
             text(tr("settings.advanced.factory_reset.desc"))
@@ -248,43 +251,6 @@ pub(super) fn system(e: &Editor, p: &SettingsSurfaces) -> impl IntoElement {
             },
         ))
 }
-pub(super) fn links(e: &Editor) -> impl IntoElement {
-    let repo = env!("CARGO_PKG_REPOSITORY");
-    let (site, docs) = about_links(env!("CARGO_PKG_HOMEPAGE"), &rust_i18n::locale());
-    let mut row = view().flex_row().flex_wrap().gap_2();
-    for (key, url) in [
-        ("settings.about.website", site),
-        ("settings.about.docs", docs),
-        ("settings.about.repository", repo.to_owned()),
-        ("settings.about.issues", format!("{repo}/issues")),
-    ] {
-        row = row.child(button(tr(key), move || {
-            let result = nsh_core::element::open_url(url.clone());
-            let url = url.clone();
-            spawn(async move {
-                if !result.await {
-                    open_error(url);
-                }
-            });
-        }));
-    }
-    row.child(diagnostic_button(e, "settings.about.copy_info"))
-}
-fn about_links(homepage: &str, locale: &str) -> (String, String) {
-    let base = homepage.trim_end_matches('/');
-    if locale.to_ascii_lowercase().starts_with("zh") {
-        (
-            format!("{base}/zh-cn/"),
-            format!("{base}/zh-cn/getting-started/installation/"),
-        )
-    } else {
-        (
-            base.to_string(),
-            format!("{base}/getting-started/installation/"),
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

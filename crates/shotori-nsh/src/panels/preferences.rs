@@ -1,3 +1,4 @@
+mod about;
 mod advanced;
 mod controls;
 mod custom;
@@ -748,29 +749,6 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces, title: &str) -> Res
             ));
             body = body.child(advanced::system(e, p));
         }
-        8 => {
-            body = body
-                .child(
-                    image(ImageSrc::svg_markup(include_str!(
-                        "../../../../assets/app/shotori.svg"
-                    )))
-                    .size(px(84.)),
-                )
-                .child(
-                    text(format!("Shotori {}", env!("CARGO_PKG_VERSION")))
-                        .text_xl()
-                        .text_color(p.sidebar_text),
-                );
-            for key in [
-                "settings.about.tagline",
-                "settings.about.tech_ocr",
-                "settings.about.tech_themes",
-                "settings.about.license",
-            ] {
-                body = body.child(text(tr(key)).text_color(p.muted));
-            }
-            body = body.child(advanced::links(e));
-        }
         _ => {}
     }
     Ok(body.into_element())
@@ -840,8 +818,14 @@ pub(super) fn body() -> impl IntoElement {
                     let i = current.get();
                     let editor = page_editor.clone();
                     let from = previous.replace(i);
+                    let height = signal(0_f32);
                     view()
                         .flex_1()
+                        .when(i == 8, |v| {
+                            v.on_layout(move |frame: &Bounds<Points>| {
+                                height.set(frame.size.height.0)
+                            })
+                        })
                         .when(from != i && editor.motion_enabled(), |v| {
                             let offset = if i > from { 8. } else { -8. };
                             let enter = motion().entering(
@@ -864,6 +848,9 @@ pub(super) fn body() -> impl IntoElement {
                                     move || {
                                         revision.get();
                                         let p = surfaces();
+                                        if i == 8 {
+                                            return about::page(&editor, &p, height).into_element();
+                                        }
                                         page_view(&editor, i, &p, sections[i].0).unwrap_or_else(
                                             |err| {
                                                 text(err.to_string())

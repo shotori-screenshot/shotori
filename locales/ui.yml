@@ -165,23 +165,29 @@ settings:
     license:
       en: Released under the MIT License
       zh-CN: 以 MIT 许可证开源发布
+    tech_title:
+      en: Technology
+      zh-CN: 技术与组件
+    tech_ui:
+      en: Desktop interface built with Native Shell (NSH)
+      zh-CN: 使用 Native Shell（NSH）构建桌面界面
     tech_ocr:
-      en: 100% offline text & QR recognition via RapidOCR (PP-OCR) and rqrr
-      zh-CN: 基于 RapidOCR（PP-OCR）与 rqrr 的纯本地文字与二维码识别
+      en: Local OCR and QR scanning with RapidOCR and rqrr
+      zh-CN: 本地文字与二维码识别 · RapidOCR 与 rqrr
     tech_themes:
-      en: Built-in community palettes — Catppuccin · Dracula · Gruvbox · Nord · Rosé Pine · Tokyo Night · Solarized · GitHub
-      zh-CN: "内置社区配色：Catppuccin · Dracula · Gruvbox · Nord · Rosé Pine · Tokyo Night · Solarized · GitHub"
+      en: "Catppuccin · Dracula · Gruvbox · Nord\nRosé Pine · Tokyo Night · Solarized · GitHub"
+      zh-CN: "Catppuccin · Dracula · Gruvbox · Nord\nRosé Pine · Tokyo Night · Solarized · GitHub"
     website:
       en: Website
       zh-CN: 官方网站
     docs:
-      en: Documentation
+      en: Docs
       zh-CN: 使用文档
     repository:
-      en: Source repository
+      en: Source code
       zh-CN: 源码仓库
     issues:
-      en: Report an issue
+      en: Feedback
       zh-CN: 问题反馈
     copy_info:
       en: Copy system info

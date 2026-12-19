@@ -20,6 +20,12 @@ points above or below over 150 ms. Initial mount, reselecting the same
 page and editing settings do not replay the entrance. Check rapid changes
 and reduced motion in a private compositor.
 
+The About page centers its identity, links, technology credits and license
+within the measured viewport. The viewport height is a minimum so short
+windows can scroll. The links wrap independently of the diagnostic action,
+which shares the Advanced page's copy operation. Check both sidebar widths
+and both locales, including the Chinese website and documentation routes.
+
 The toolbar editor keeps its input tiles stationary during sorting. After
 four points of movement, the NSH responder freezes the original tile
 origin in page coordinates. Only the icon children move, so the next
