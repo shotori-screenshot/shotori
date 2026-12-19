@@ -354,18 +354,52 @@ impl Settings {
             }
         }
         custom_action::write_toml(&self.custom_actions, table);
-        let body = toml::to_string(&doc).map_err(|e| format!("{}: {e}", path.display()))?;
-        let text = format!(
-            "# Shotori settings — managed by `shotori settings`; unknown keys are preserved.\n{body}"
-        );
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-        }
-        if text.len() as u64 > ::fs::MAX_CONFIG_BYTES {
-            return Err(format!("{}: settings exceed 2 MiB", path.display()));
-        }
-        std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+        write_document(path, &doc)
     }
+}
+
+// A pin board can outlive several settings windows. Patch only its edited
+// slot in the current document, never save a stale snapshot over newer keys.
+pub(super) fn save_swatch(path: &Path, ix: usize, colors: &[u32; PALETTE]) -> Result<(), String> {
+    let mut doc: toml::Table = match ::fs::config_text(path) {
+        Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let toolbar = doc
+        .entry("toolbar")
+        .or_insert_with(|| toml::Value::Table(Default::default()))
+        .as_table_mut()
+        .ok_or("invalid toolbar table")?;
+    let slots = toolbar
+        .entry("colors")
+        .or_insert_with(|| {
+            toml::Value::Array(
+                colors
+                    .iter()
+                    .map(|c| toml::Value::from(format!("#{c:08X}")))
+                    .collect(),
+            )
+        })
+        .as_array_mut()
+        .filter(|v| v.len() == PALETTE)
+        .ok_or("invalid toolbar palette")?;
+    slots[ix] = toml::Value::from(format!("#{:08X}", colors[ix]));
+    write_document(path, &toml::Value::Table(doc))
+}
+
+fn write_document(path: &Path, doc: &toml::Value) -> Result<(), String> {
+    let body = toml::to_string(doc).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = format!(
+        "# Shotori settings — managed by `shotori settings`; unknown keys are preserved.\n{body}"
+    );
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    if text.len() as u64 > ::fs::MAX_CONFIG_BYTES {
+        return Err(format!("{}: settings exceed 2 MiB", path.display()));
+    }
+    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Parse the `[toolbar] colors` array: exactly [`PALETTE`] opaque hex

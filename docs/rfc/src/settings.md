@@ -108,6 +108,9 @@ input separately from unknown but valid TOML.
 
 `crates/settings/src/lib.rs::current` returns an owned Arc snapshot. Keep the owner
 alive while borrowing fields. Annotation palette changes use copy-on-write.
+Inline edits patch one slot in the current TOML document. A long-lived
+pin board must preserve changes saved by another window. A malformed
+document stays untouched and the session keeps the local color.
 The settings window has a working copy and writes through to the file.
 Capture, export, toolbar, annotation, custom action and OCR modules keep
 their validation and defaults with the setting they own. Compare the

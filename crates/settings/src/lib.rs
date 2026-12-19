@@ -633,11 +633,11 @@ pub fn set_annotation_color(ix: usize, color: u32) {
     }
     let snapshot = {
         let mut active = ACTIVE.write().unwrap_or_else(|e| e.into_inner());
-        Arc::make_mut(&mut active).annotation_colors[ix] = color;
+        Arc::make_mut(&mut active).set_swatch_color(ix, color);
         Arc::clone(&active)
     };
     if let Some(path) = config_path()
-        && let Err(e) = snapshot.save(&path)
+        && let Err(e) = file::save_swatch(&path, ix, snapshot.annotation_colors())
     {
         eprintln!("[shotori] settings: {e}");
     }
@@ -1084,6 +1084,24 @@ mod tests {
         assert_eq!(loaded.annotation_colors[2], 0x123456FF);
         // untouched swatches keep the factory values
         assert_eq!(loaded.annotation_colors[0], DEFAULT_ANNOTATION_COLORS[0]);
+    }
+
+    #[test]
+    fn inline_swatch_preserves_newer_settings_and_rejects_corrupt_documents() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let mut current = Settings::default();
+        current.set_swatch_color(1, 0x112233ff);
+        current.save(&path).unwrap();
+        let mut stale = Settings::default();
+        stale.set_swatch_color(2, 0xaabbcc00);
+        file::save_swatch(&path, 2, stale.annotation_colors()).unwrap();
+        let (saved, errors) = Settings::load(Some(&path));
+        assert!(errors.is_empty());
+        assert_eq!(saved.annotation_colors()[1..3], [0x112233ff, 0xaabbccff]);
+        std::fs::write(&path, "[broken").unwrap();
+        assert!(file::save_swatch(&path, 2, stale.annotation_colors()).is_err());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "[broken");
     }
 
     #[test]
