@@ -41,7 +41,7 @@ default-members = ["crates/shotori"]
 [workspace.package]
 homepage = "https://shotori.mengh04.top"
 repository = "https://github.com/shotori-screenshot/shotori"
-version = "0.20.1"
+version = "0.21.0"
 edition = "2024"
 license = "MIT"
 publish = false
