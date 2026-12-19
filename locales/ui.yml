@@ -140,6 +140,10 @@ settings:
       body:
         en: Applies to text created in the next capture
         zh-CN: 下一次截图中新建的文字使用此设置
+    file:
+      open:
+        en: Open
+        zh-CN: 打开
   about:
     nav:
       en: About
@@ -375,6 +379,9 @@ settings:
     reset_single:
       en: Reset to default shortcut
       zh-CN: 恢复默认快捷键
+    reset:
+      en: Reset to defaults
+      zh-CN: 恢复默认
   ocr_page:
     custom:
       "off":
@@ -389,6 +396,27 @@ settings:
       toml_filter:
         en: TOML config
         zh-CN: TOML 配置
+      title:
+        en: Custom model
+        zh-CN: 自定义模型
+      broken:
+        en: "Unusable: %{reason}"
+        zh-CN: "不可用：%{reason}"
+      open:
+        en: Open config
+        zh-CN: 打开配置
+      browse:
+        en: Choose file…
+        zh-CN: 选择文件…
+      new:
+        en: New from template…
+        zh-CN: 从模板新建…
+      replace:
+        en: Replace…
+        zh-CN: 替换…
+      clear:
+        en: Clear
+        zh-CN: 清除
     upright:
       title:
         en: "Skip orientation detection"
@@ -422,6 +450,15 @@ settings:
     ready:
       en: Ready
       zh-CN: 已就绪
+    reset:
+      en: Reset to defaults
+      zh-CN: 恢复默认
+    clear_cache:
+      en: Clear cache
+      zh-CN: 清空缓存
+    cache_row:
+      en: Model cache
+      zh-CN: 模型缓存
   appearance:
     colors:
       dim_color:
@@ -496,6 +533,12 @@ settings:
     shotori_dark:
       en: Shotori Dark
       zh-CN: Shotori Dark
+    dim_opacity:
+      en: Dim opacity
+      zh-CN: 遮罩不透明度
+    reset_colors:
+      en: Reset custom colors
+      zh-CN: 重置自定义配色
   capture:
     size_label:
       logical:
@@ -605,6 +648,9 @@ settings:
       title:
         en: Loupe size
         zh-CN: 放大镜尺寸
+    reset:
+      en: Reset to defaults
+      zh-CN: 恢复默认
   scroll:
     axis:
       vertical:
@@ -772,6 +818,9 @@ settings:
       title:
         en: Swatch palette
         zh-CN: 标注调色板
+    reset:
+      en: Reset to defaults
+      zh-CN: 恢复默认
   export:
     format:
       png:
@@ -852,6 +901,12 @@ settings:
       title:
         en: Filename template
         zh-CN: 文件名模板
+      preview:
+        en: "Preview: %{name}"
+        zh-CN: "预览：%{name}"
+      invalid:
+        en: "Invalid template: %{reason}"
+        zh-CN: "模板无效：%{reason}"
     format_row:
       title:
         en: Image format
@@ -867,6 +922,25 @@ settings:
       title:
         en: JPEG quality
         zh-CN: JPEG 质量
+    reset:
+      en: Reset to defaults
+      zh-CN: 恢复默认
+    token:
+      date:
+        en: "+ Date"
+        zh-CN: "+ 日期"
+      time:
+        en: "+ Time"
+        zh-CN: "+ 时间"
+      ms:
+        en: "+ Millis"
+        zh-CN: "+ 毫秒"
+      size:
+        en: "+ Size {w}x{h}"
+        zh-CN: "+ 尺寸 {w}x{h}"
+      reset:
+        en: Default template
+        zh-CN: 恢复默认模板
   custom_actions:
     input:
       file:
@@ -914,6 +988,103 @@ settings:
       svg_filter:
         en: SVG vector image
         zh-CN: SVG 矢量图标
+      new_title:
+        en: New custom action
+        zh-CN: 新建自定义动作
+      edit_title:
+        en: Edit custom action
+        zh-CN: 编辑自定义动作
+      name:
+        en: Display name
+        zh-CN: 显示名称
+      id:
+        en: Action ID
+        zh-CN: 动作 ID
+      icon:
+        en: Icon (preset or SVG path)
+        zh-CN: 图标（内置图标名或 SVG 路径）
+      command:
+        en: Shell command
+        zh-CN: Shell 命令
+      input:
+        en: Input payload
+        zh-CN: 输入方式
+      source:
+        en: Image source
+        zh-CN: 图像来源
+      output:
+        en: Output handling
+        zh-CN: 输出回流
+      close_overlay:
+        en: Close overlay while running
+        zh-CN: 执行时立即关闭截图遮罩
+      timeout:
+        en: Timeout
+        zh-CN: 超时时间
+      add_to_bar:
+        en: Add to toolbar immediately
+        zh-CN: 保存后立即加入工具栏
+      shortcut:
+        en: Shortcut (optional)
+        zh-CN: 快捷键（可选）
+      working_dir:
+        en: Working directory (optional)
+        zh-CN: 工作目录（可选）
+      save:
+        en: Save action
+        zh-CN: 保存动作
+      cancel:
+        en: Cancel
+        zh-CN: 取消
+      import_svg:
+        en: Import SVG…
+        zh-CN: 导入 SVG…
+    title:
+      en: Custom actions
+      zh-CN: 自定义工具动作
+    new:
+      en: New action
+      zh-CN: 新建动作
+    open_folder:
+      en: Actions folder
+      zh-CN: 打开动作目录
+    rescan:
+      en: Rescan
+      zh-CN: 重新扫描
+    empty:
+      en: No custom actions yet. Create one to wire image hosts, AI tools, or shell workflows straight into the toolbar — or drop .toml manifests into ~/.config/shotori/actions/.
+      zh-CN: 还没有自定义动作。点击「新建动作」即可把图床上传、AI 工具或自定义脚本挂到工具栏，也可以直接把 .toml 配置放入 ~/.config/shotori/actions/。
+    on_bar:
+      en: On bar ✓
+      zh-CN: 已在工具栏 ✓
+    add_to_bar:
+      en: Add to bar
+      zh-CN: 加入工具栏
+    edit:
+      en: Edit
+      zh-CN: 编辑
+    delete:
+      en: Delete action
+      zh-CN: 删除动作
+    open_manifest:
+      en: Open file
+      zh-CN: 打开配置
+    error:
+      invalid_id:
+        en: Action ID must start with a lowercase letter or digit and use only a-z, 0-9, -, or _.
+        zh-CN: 动作 ID 必须以小写字母或数字开头，且仅包含小写字母、数字、- 或 _。
+      empty_command:
+        en: Command cannot be empty.
+        zh-CN: 执行命令不能为空。
+      duplicate_id:
+        en: "An action with ID “%{id}” already exists."
+        zh-CN: "ID 为「%{id}」的动作已存在。"
+      invalid_shortcut:
+        en: "Shortcut is not a valid key chord (example: ctrl-u or alt-1)."
+        zh-CN: "快捷键格式无效（示例：ctrl-u 或 alt-1）。"
+      invalid_svg:
+        en: Selected file does not look like a valid SVG icon.
+        zh-CN: 所选文件不是有效的 SVG 图标。
   notify:
     enabled:
       title:
@@ -1070,6 +1241,10 @@ settings:
     separator:
       en: Separator
       zh-CN: 分隔线
+  desktop:
+    reset:
+      en: Reset to defaults
+      zh-CN: 恢复默认
 pin:
   history:
     confirm_clear:
@@ -1130,6 +1305,55 @@ pin:
     annotate:
       en: Annotate pin
       zh-CN: 二次标注
+    collapse:
+      en: Collapse / expand thumbnail
+      zh-CN: 折叠/展开缩略图
+    click_through:
+      en: Click-through lock
+      zh-CN: 鼠标穿透锁定
+    ocr:
+      en: Recognize text (OCR)
+      zh-CN: 文字识别（OCR）
+    qr:
+      en: Scan QR code
+      zh-CN: 扫描二维码
+    paste:
+      en: Paste clipboard as pin
+      zh-CN: 粘贴剪贴板为贴图
+    restore_closed:
+      en: Restore last closed pin
+      zh-CN: 恢复刚关闭的贴图
+    unlock_all:
+      en: Unlock click-through pins
+      zh-CN: 解锁所有鼠标穿透贴图
+  hud:
+    flipped_h:
+      en: Flipped ↔
+      zh-CN: 已水平翻转
+    flipped_v:
+      en: Flipped ↕
+      zh-CN: 已垂直翻转
+    grayscale_on:
+      en: Grayscale
+      zh-CN: 灰度开启
+    grayscale_off:
+      en: Color
+      zh-CN: 彩色恢复
+    invert_on:
+      en: Inverted
+      zh-CN: 反色开启
+    invert_off:
+      en: Normal colors
+      zh-CN: 原色恢复
+    ghost_on:
+      en: Click-through · click 🔒 to unlock
+      zh-CN: 鼠标穿透 · 点击右上 🔒 解锁
+    ghost_off:
+      en: Interactive
+      zh-CN: 已解除穿透
+    copied:
+      en: Copied ✓
+      zh-CN: 已复制 ✓
 scroll:
   notify:
     running:

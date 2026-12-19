@@ -7,6 +7,17 @@ use platform::capture::{DisplayGeometry, OutputIdentity};
 pub(super) enum Command {
     Annotate(f32, f32),
 
+    Paste,
+    Restore,
+    Ocr,
+    Qr,
+    CopyClose,
+    Collapse,
+    Opacity(i16),
+    Nudge(i32, i32),
+    Ghost,
+    #[cfg(target_os = "linux")]
+    Unlock,
     Menu(bool),
     Copy,
     Save,
@@ -23,16 +34,25 @@ pub(super) enum Command {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum WindowChange {
     None,
+    Resize(geometry::Size<Pixels>),
+    Move(i32, i32),
+    Alpha,
+    Input,
     Swap,
     Reset,
     Close,
 }
+pub const CHIP: i32 = 18;
 pub struct Pin {
     pub menu: bool,
+    pub collapsed: Option<model::pin::CollapsedPin>,
+    pub ghost: bool,
+    history_id: Option<String>,
     pub editing: Option<Session>,
     gray: bool,
     invert: bool,
     original: Option<Vec<u8>>,
+    notices: Option<async_channel::Sender<String>>,
     updates: Option<async_channel::Sender<canvas::Scene>>,
     pub frame: Arc<Capture>,
     pub opacity: u8,
@@ -73,9 +93,9 @@ impl Pin {
             .context("no display for pin")?;
         let mut rect = spec.rect;
         rect.origin = model::pin::clamp_to_output(rect.origin, rect.size, bounds(target));
-        if spec.history_id.is_none()
-            && config.pin().max_history > 0
-            && let Err(error) = PinHistoryStore::default_store().and_then(|store| {
+        let mut history_id = spec.history_id;
+        if history_id.is_none() && config.pin().max_history > 0 {
+            match PinHistoryStore::default_store().and_then(|store| {
                 store.record(
                     NewPinRecord {
                         width: spec.w,
@@ -87,9 +107,10 @@ impl Pin {
                     },
                     config.pin().max_history,
                 )
-            })
-        {
-            eprintln!("[shotori] pin history: {error:#}");
+            }) {
+                Ok(entry) => history_id = entry.map(|e| e.id),
+                Err(error) => eprintln!("[shotori] pin history: {error:#}"),
+            }
         }
         let frame = Arc::new(Capture {
             output_name: target.output_name.clone(),
@@ -104,10 +125,14 @@ impl Pin {
         });
         Ok(Self {
             menu: false,
+            collapsed: None,
+            ghost: false,
+            history_id,
             editing: None,
             gray: false,
             invert: false,
             original: None,
+            notices: None,
             updates: None,
             frame,
             rect,
@@ -121,17 +146,248 @@ impl Pin {
             },
         })
     }
-    pub fn attach(&mut self) -> (nsh_core::element::Root, async_channel::Receiver<Command>) {
+    #[cfg(target_os = "linux")]
+    pub fn history_id(&self) -> Option<&str> {
+        self.history_id.as_deref()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn snapshot(&mut self, left: i32, top: i32, width: i32, height: i32) -> PinSpec {
+        self.rect.origin = point(
+            px((self.target.logical_pos.0 + left) as f32),
+            px((self.target.logical_pos.1 + top) as f32),
+        );
+        self.rect.size = self.collapsed.map_or_else(
+            || geometry::size(px(width.max(1) as f32), px(height.max(1) as f32)),
+            |saved| saved.expanded_size,
+        );
+        self.persist(false);
+        let mut spec = PinSpec::new(
+            self.frame.width,
+            self.frame.height,
+            self.frame.rgba.clone(),
+            self.rect,
+        );
+        spec.opacity = Some(self.opacity);
+        spec.history_id = self.history_id.clone();
+        spec
+    }
+    pub fn attach(
+        &mut self,
+    ) -> (
+        nsh_core::element::Root,
+        async_channel::Receiver<Command>,
+        async_channel::Sender<Command>,
+    ) {
         let (tx, rx) = async_channel::bounded(1);
         self.updates = Some(tx);
+        let (notice, messages) = async_channel::bounded(1);
+        self.notices = Some(notice);
         let (actions, inbox) = async_channel::unbounded();
-        (canvas::pin(self.frame.clone(), rx, actions), inbox)
+        (
+            canvas::pin(self.frame.clone(), rx, actions.clone(), messages),
+            inbox,
+            actions,
+        )
+    }
+
+    fn badge(&self, label: String) {
+        if let Some(tx) = &self.notices
+            && let Err(err) = tx.force_send(label)
+        {
+            eprintln!("[shotori] pin HUD: {err}");
+        }
+    }
+    pub fn opacity_badge(&self) {
+        self.badge(format!("{}%", self.opacity));
+    }
+    pub fn zoom(&self, width: f32, lines: f32) -> f32 {
+        let base = f32::from(self.rect.size.width).max(1.);
+        let step = 1. + f32::from(settings::current().pin().zoom_step.clamp(5, 50)) / 100.;
+        let ratio = (width / base * step.powf(lines)).clamp(0.05, 24.);
+        let target = (ratio * base).clamp(1., 8192.);
+        self.badge(format!("{:.0}%", target * 100. / base));
+        target / width.max(1.)
+    }
+    fn persist(&self, raster: bool) {
+        if let Some(id) = &self.history_id
+            && let Err(e) = PinHistoryStore::default_store().and_then(|store| {
+                store.update_entry(
+                    id,
+                    self.rect,
+                    self.opacity,
+                    raster.then_some((self.frame.width, self.frame.height, &self.frame.rgba)),
+                )
+            })
+        {
+            eprintln!("[shotori] update pin history: {e:#}");
+        }
+    }
+    pub fn shortcut(
+        &self,
+        key: &str,
+        ctrl: bool,
+        shift: bool,
+        alt: bool,
+        size: (f32, f32),
+    ) -> Option<Command> {
+        use Command::*;
+        if alt || self.menu || self.editing.is_some() {
+            return None;
+        }
+        let step = if shift { 10 } else { 1 };
+        Some(match (ctrl, shift, key) {
+            (true, true, "t") => Restore,
+            (false, _, "left") => Nudge(-step, 0),
+            (false, _, "right") => Nudge(step, 0),
+            (false, _, "up") => Nudge(0, -step),
+            (false, _, "down") => Nudge(0, step),
+            (false, true, "r") => RotateLeft,
+            (_, true, _) => return None,
+            (true, _, "c") => Copy,
+            (true, _, "s") => Save,
+            (true, _, "v") => Paste,
+            (true, _, "h") => History,
+            (true, _, "o") => Ocr,
+            (true, _, "q") => Qr,
+            (_, _, "0") => Reset,
+            (_, _, "l") => Ghost,
+            (true, _, _) => return None,
+            (_, _, "escape" | "delete" | "backspace") => Close,
+            (_, _, "t") => Collapse,
+            (_, _, "r") => RotateRight,
+            (_, _, "g") => Gray,
+            (_, _, "i") => Invert,
+            (_, _, "h") => FlipH,
+            (_, _, "v") => FlipV,
+            (_, _, "bracketleft" | "[") => Opacity(-10),
+            (_, _, "bracketright" | "]") => Opacity(10),
+            (_, _, "a" | "space" | " ") => Annotate(size.0, size.1),
+            _ => return None,
+        })
+    }
+    pub fn double_click(&self) -> Option<Command> {
+        use settings::PinDoubleClick::*;
+        Some(match settings::current().pin().double_click {
+            None => return Option::None,
+            Close => Command::Close,
+            CopyAndClose => Command::CopyClose,
+            ResetZoom => Command::Reset,
+            Collapse => Command::Collapse,
+        })
+    }
+    fn refresh(&self) -> Result<()> {
+        if let Some(tx) = &self.updates {
+            let pin = if self.collapsed.is_some() {
+                let f = &self.frame;
+                let (width, height, rgba) =
+                    model::pin::center_square_crop(f.width, f.height, &f.rgba);
+                Arc::new(Capture {
+                    output_name: f.output_name.clone(),
+                    identity: f.identity,
+                    logical_pos: f.logical_pos,
+                    scale: f.scale,
+                    transform: f.transform,
+                    logical_size: None,
+                    width,
+                    height,
+                    rgba,
+                })
+            } else {
+                self.frame.clone()
+            };
+            tx.force_send(canvas::Scene {
+                pin: Some(pin),
+                ghost: self.ghost,
+                ..Default::default()
+            })
+            .map_err(|_| anyhow::anyhow!("pin closed"))?;
+        }
+        Ok(())
     }
     pub fn apply(&mut self, cmd: Command) -> Result<WindowChange> {
         use Command::*;
         use model::pin::*;
         match cmd {
             Menu(open) => self.menu = open,
+            Paste => launcher::launch_detached_args(&["pin", "--clipboard"]),
+            Restore => launcher::launch_detached_args(&["pin", "--restore"]),
+            Ocr | Qr => {
+                let frame = self.frame.clone();
+                std::thread::Builder::new()
+                    .name("pin-recognition".into())
+                    .spawn(move || {
+                        let (w, h) = (frame.width, frame.height);
+                        if matches!(cmd, Ocr) {
+                            ocr_service::deliver_text(
+                                w,
+                                h,
+                                ocr_service::run_ocr(&frame.rgba, w, h),
+                            );
+                        } else if let Err(e) = qr::scan_qr(&frame.rgba, w, h).and_then(|payloads| {
+                            if payloads.is_empty() {
+                                notification::send(
+                                    &i18n::t!("notify.qr.empty.title"),
+                                    &i18n::t!("notify.qr.empty.body"),
+                                );
+                            } else {
+                                let text = qr::join_payloads(&payloads);
+                                clipboard::copy_text(text.clone())?;
+                                notification::qr_copied(
+                                    &text,
+                                    &notification::preview_snippet(&text),
+                                );
+                            }
+                            Ok(())
+                        }) {
+                            eprintln!("[shotori] pin QR: {e:#}");
+                        }
+                    })?;
+            }
+            CopyClose => {
+                self.copy()?;
+                return Ok(WindowChange::Close);
+            }
+            Nudge(x, y) => return Ok(WindowChange::Move(x, y)),
+            Opacity(d) => {
+                self.opacity = (i16::from(self.opacity) + d).clamp(20, 100) as u8;
+                self.opacity_badge();
+                self.persist(false);
+                return Ok(WindowChange::Alpha);
+            }
+            #[cfg(target_os = "linux")]
+            Unlock => launcher::launch_detached_args(&["pin", "--unlock"]),
+            Ghost => {
+                self.ghost = !self.ghost;
+                self.badge(
+                    if self.ghost {
+                        i18n::t!("pin.hud.ghost_on")
+                    } else {
+                        i18n::t!("pin.hud.ghost_off")
+                    }
+                    .into_owned(),
+                );
+                self.refresh()?;
+                return Ok(WindowChange::Input);
+            }
+            Collapse => {
+                let size = if let Some(saved) = self.collapsed.take() {
+                    saved.expanded_size
+                } else {
+                    let (thumb, saved) = collapse_bounds(self.rect, &[bounds(&self.target)]);
+                    self.collapsed = Some(saved);
+                    thumb.size
+                };
+                self.refresh()?;
+                return Ok(WindowChange::Resize(size));
+            }
+            Annotate(..) if self.collapsed.is_some() => {
+                let change = self.apply(Collapse)?;
+                if let WindowChange::Resize(size) = change {
+                    self.apply(Annotate(size.width.into(), size.height.into()))?;
+                }
+                return Ok(change);
+            }
             Annotate(w, h) => {
                 let size = geometry::size(px(w.max(1.)), px(h.max(1.)));
                 let editor = ScreenshotSession::for_pin(
@@ -152,11 +408,18 @@ impl Pin {
                 session.act("rectangle")?;
                 self.editing = Some(session);
             }
-            Copy => self.copy()?,
+            Copy => {
+                self.copy()?;
+                self.badge(i18n::t!("pin.hud.copied").into_owned());
+            }
             Save => self.save(),
             History => launcher::launch_detached_args(&["pin", "--history"]),
             Close => return Ok(WindowChange::Close),
-            Reset => return Ok(WindowChange::Reset),
+            Reset => {
+                self.collapsed = None;
+                self.refresh()?;
+                return Ok(WindowChange::Reset);
+            }
             RotateLeft | RotateRight | FlipH | FlipV | Gray | Invert => {
                 let frame = &self.frame;
                 let (mut w, mut h) = (frame.width, frame.height);
@@ -187,16 +450,31 @@ impl Pin {
                     height: h,
                     rgba: bytes,
                 });
-                if let Some(tx) = &self.updates {
-                    tx.force_send(canvas::Scene {
-                        pin: Some(self.frame.clone()),
-                        ..Default::default()
-                    })
-                    .map_err(|_| anyhow::anyhow!("pin closed"))?;
-                }
+                self.refresh()?;
+                let label = match cmd {
+                    RotateLeft => "90° ↺".into(),
+                    RotateRight => "90° ↻".into(),
+                    FlipH => i18n::t!("pin.hud.flipped_h"),
+                    FlipV => i18n::t!("pin.hud.flipped_v"),
+                    Gray if self.gray => i18n::t!("pin.hud.grayscale_on"),
+                    Gray => i18n::t!("pin.hud.grayscale_off"),
+                    _ if self.invert => i18n::t!("pin.hud.invert_on"),
+                    _ => i18n::t!("pin.hud.invert_off"),
+                };
+                self.badge(label.into_owned());
                 if matches!(cmd, RotateLeft | RotateRight) {
                     std::mem::swap(&mut self.rect.size.width, &mut self.rect.size.height);
-                    return Ok(WindowChange::Swap);
+                    self.persist(true);
+                    if let Some(saved) = &mut self.collapsed {
+                        std::mem::swap(
+                            &mut saved.expanded_size.width,
+                            &mut saved.expanded_size.height,
+                        );
+                    } else {
+                        return Ok(WindowChange::Swap);
+                    }
+                } else {
+                    self.persist(true);
                 }
             }
         }
@@ -292,13 +570,10 @@ impl Pin {
                 self.gray = false;
                 self.invert = false;
             }
-            if let Some(tx) = &self.updates {
-                tx.force_send(canvas::Scene {
-                    pin: Some(self.frame.clone()),
-                    ..Default::default()
-                })
-                .map_err(|_| anyhow::anyhow!("pin closed"))?;
+            if commit {
+                self.persist(true);
             }
+            self.refresh()?;
         }
         Ok(())
     }
@@ -332,7 +607,8 @@ pub fn pin(spec: PinSpec, layout: Vec<DisplayGeometry>) -> Result<()> {
                         pin::Incoming::Add(spec) => {
                             Pin::new(spec, &layout).and_then(|p| board.add(p))
                         }
-                        pin::Incoming::Control(pin::ControlCommand::RestoreLast) => restore()
+                        pin::Incoming::Control(pin::ControlCommand::RestoreLast) => board
+                            .restore()
                             .and_then(|spec| Pin::new(spec, &layout))
                             .and_then(|p| board.add(p)),
                         pin::Incoming::Control(cmd) => {
@@ -359,9 +635,13 @@ pub fn pin(spec: PinSpec, layout: Vec<DisplayGeometry>) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn restore() -> Result<PinSpec> {
+pub fn restore(active: impl Fn(&str) -> bool) -> Result<PinSpec> {
     let store = PinHistoryStore::default_store()?;
-    let latest = store.latest().context("pin history empty")?;
+    let latest = store
+        .entries()
+        .into_iter()
+        .find(|e| !active(&e.id))
+        .context("no closed pin")?;
     let (entry, rgba) = store.load_entry(&latest.id)?;
     let mut spec = PinSpec::new(entry.width, entry.height, rgba, entry.logical_bounds());
     spec.opacity = Some(entry.opacity);
@@ -392,7 +672,8 @@ mod tests {
                 display_scale: 1.,
             }],
         )?;
-        let (_root, _commands) = pin.attach();
+        pin.history_id = None;
+        let (_root, _commands, _tx) = pin.attach();
         for key in ["escape", "enter"] {
             pin.apply(Command::Annotate(480., 300.))?;
             pin.pointer(Input::Press, 70., 50.)?;
@@ -425,6 +706,7 @@ mod tests {
                 display_scale: 1.,
             }],
         )?;
+        pin.history_id = None;
         pin.apply(Command::Gray)?;
         assert_ne!(pin.frame.rgba, original);
         assert_eq!(pin.apply(Command::RotateRight)?, WindowChange::Swap);
@@ -435,6 +717,58 @@ mod tests {
         pin.apply(Command::Invert)?;
         assert_eq!(pin.frame.rgba, original);
         assert!(pin.original.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn collapsed_pin_keeps_pixels_and_rotates_expanded_size() -> Result<()> {
+        let original = [20, 50, 60, 255].repeat(240 * 120);
+        let mut spec = PinSpec::new(
+            240,
+            120,
+            original.clone(),
+            Bounds::new(point(px(0.), px(0.)), geometry::size(px(120.), px(60.))),
+        );
+        spec.history_id = Some("test".into());
+        let mut pin = Pin::new(
+            spec,
+            &[DisplayGeometry {
+                output_name: "a".into(),
+                identity: OutputIdentity::Native,
+                logical_pos: (0, 0),
+                logical_size: (400., 300.),
+                display_scale: 2.,
+            }],
+        )?;
+        pin.history_id = None;
+        let (_root, _rx, _tx) = pin.attach();
+        let shortcut = |p: &Pin, key, shift| {
+            p.shortcut(key, false, shift, false, (120., 60.))
+                .context("unbound")
+        };
+        let cmd = shortcut(&pin, "t", false)?;
+        assert_eq!(
+            pin.apply(cmd)?,
+            WindowChange::Resize(geometry::size(px(56.), px(56.)))
+        );
+        assert_eq!(pin.frame.rgba, original);
+        assert_eq!(pin.apply(shortcut(&pin, "r", true)?)?, WindowChange::None);
+        assert_eq!(
+            pin.apply(cmd)?,
+            WindowChange::Resize(geometry::size(px(60.), px(120.)))
+        );
+        assert_eq!(
+            pin.apply(shortcut(&pin, "left", true)?)?,
+            WindowChange::Move(-10, 0)
+        );
+        assert_eq!(pin.apply(shortcut(&pin, "l", false)?)?, WindowChange::Input);
+        assert!(pin.ghost);
+        pin.apply(Command::Ghost)?;
+        assert!(!pin.ghost);
+        pin.apply(Command::Opacity(-120))?;
+        assert_eq!(pin.opacity, 20);
+        pin.apply(Command::Menu(true))?;
+        assert!(shortcut(&pin, "escape", false).is_err());
         Ok(())
     }
 }

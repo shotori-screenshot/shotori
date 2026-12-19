@@ -26,6 +26,7 @@ pub(super) const GROUPS: &[Group] = &[
         page: 1,
         heading: "settings.capture.group.hud",
         rows: &[
+            ("dim_opacity", "settings.appearance.dim_opacity", ""),
             (
                 "capture.crosshair",
                 "settings.capture.crosshair.title",

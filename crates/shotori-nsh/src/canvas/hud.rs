@@ -6,6 +6,7 @@ use ui::theme;
 
 #[derive(Default, Clone, PartialEq)]
 pub(crate) struct Chrome {
+    pub(super) cursor: Cursor,
     crop: Option<Rect<Pixels>>,
     handles: bool,
     soft: bool,
@@ -18,6 +19,7 @@ impl Chrome {
     pub(crate) fn collect(editor: &model::session::ScreenshotSession, name: &str) -> Self {
         let sel = editor.selection();
         let mut result = Self {
+            cursor: cursor(editor),
             crop: sel.bounds().map(|mut b| {
                 b.origin -= editor.screen_origin(name);
                 b
@@ -209,4 +211,69 @@ pub(super) fn selection_label(
                     .text_color(rgba(t.toolbar_text)),
             ),
     )
+}
+
+// Use the same global hit targets as the press path. A cross-output drag
+// can finish over a surface that has never received a motion event.
+pub(crate) fn cursor(session: &model::session::ScreenshotSession) -> Cursor {
+    use model::selection::{Handle, PressTarget, Selection, press_target};
+    let edge = |handle| match handle {
+        Handle::Left | Handle::Right => Cursor::EwResize,
+        Handle::Top | Handle::Bottom => Cursor::NsResize,
+        Handle::TopLeft | Handle::BottomRight => Cursor::NwseResize,
+        Handle::TopRight | Handle::BottomLeft => Cursor::NeswResize,
+    };
+    if session.blocked() {
+        return Cursor::Default;
+    }
+    let selection = session.selection();
+    if session.toolbar_drag_active()
+        || matches!(selection, Selection::Moving { .. })
+        || session.is_body_moving()
+    {
+        return Cursor::Grabbing;
+    }
+    if selection.is_dragging() {
+        return Cursor::Crosshair;
+    }
+    if let Selection::Resizing { handle, .. } = selection {
+        return edge(handle);
+    }
+    if let Some((kind, anchor)) = session
+        .handle_drag_anchor()
+        .or_else(|| session.annotation_handle_hover())
+    {
+        return if anchor == annotation::ROTATION_HANDLE || anchor >= 8 {
+            Cursor::Crosshair
+        } else if kind.is_region() {
+            match anchor {
+                0 | 2 => Cursor::NwseResize,
+                4 | 6 => Cursor::NsResize,
+                5 | 7 => Cursor::EwResize,
+                _ => Cursor::NeswResize,
+            }
+        } else {
+            Cursor::Default
+        };
+    }
+    match session.annotation_hover() {
+        Some(annotation::ShapeHover::Move) => return Cursor::Grab,
+        Some(annotation::ShapeHover::Pick) => return Cursor::Pointer,
+        None => {}
+    }
+    if session.annotations().enabled() {
+        return Cursor::Crosshair;
+    }
+    if let (Some(bounds), Some(point)) = (selection.bounds(), session.pointer_global()) {
+        match press_target(bounds, point) {
+            PressTarget::Handle(h) => return edge(h),
+            PressTarget::Interior
+                if session.annotations().tool() != Some(annotation::ShapeKind::Select) =>
+            {
+                return Cursor::Grab;
+            }
+            _ => {}
+        }
+    }
+    Cursor::Crosshair
 }

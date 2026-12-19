@@ -27,6 +27,11 @@ and use `bar.rs` for both painting and hit-testing. Capture RGBA bytes
 can be shared directly with NSH. Preserve channel order and round each
 edge independently for fractional scales.
 
+Keep pin actions in `pins.rs` and the unlock hit area aligned with the NSH
+button using `pins::CHIP`. Input regions and native window movement belong
+in the platform adapters. Scroll preview controls feed the existing capture
+worker through `PreviewCommand`.
+
 ## Themes and settings
 
 Keep color keys in `theme` and update [the example](../theme.example.toml).

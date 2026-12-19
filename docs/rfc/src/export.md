@@ -1,5 +1,11 @@
 # Composing the final pixels
 
+Custom actions select raw or annotated pixels before leaving the editor.
+When the action keeps the overlay open, the worker returns a pin result
+through the editor channel. Only a pin result dismisses the overlay.
+Other actions run after native capture surfaces close. The original logical
+bounds carry through to pin placement.
+
 The [example drag](selection.md) covers 20 logical units on each side.
 Let the left display be 1× and the right 2×. The output should preserve
 the right-hand detail whichever overlay receives the copy action.

@@ -214,6 +214,11 @@ transparent child to commit a buffer and obtain keyboard focus even here.
 Only the invisible keyboard fallback has an empty input region. The visible preview accepts clicks outside the sampled rectangle. Windows uses a transparent
 keyboard popup and a separate topmost NSH preview when space permits.
 
+Scrolling over the image sends 18 rows per wheel line (40 points).
+The preview slider sends normalized positions through `peek_ratio`.
+Its range is the sheet length minus the displayed rows. A window showing
+the entire sheet has no slider. Follow clears the manual position.
+
 Space pauses or resumes. Enter and Ctrl+C copy, Ctrl+S saves, Ctrl+P pins,
 and Escape cancels. On partial failure the host copies the partial image
 and reports the reason. The preview carries the latest image, phase, pause state and axis lock

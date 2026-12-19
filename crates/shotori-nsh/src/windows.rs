@@ -174,6 +174,7 @@ fn host(mut session: Session, screens: Vec<Screen>) -> Result<()> {
             continue;
         }
         if let Some(i) = overlays.iter().position(|o| o.hwnd() == msg.hwnd) {
+            session.ctrl = unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
             session.shift = unsafe { GetKeyState(VK_SHIFT as i32) } < 0;
             session.alt = unsafe { GetKeyState(VK_MENU as i32) } < 0;
             match msg.message {
@@ -419,7 +420,7 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
             origin,
         };
         surface.place()?;
-        let (root, inbox) = pin.attach();
+        let (root, inbox, commands) = pin.attach();
         surface.view.load(App::Rust(root));
         let hwnd = surface.hwnd();
         let mut opacity = pin.opacity as i32;
@@ -452,7 +453,37 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
                 }
                 while let Ok(cmd) = inbox.try_recv() {
                     use super::pins::WindowChange;
-                    match pin.apply(cmd)? {
+                    let r = &mut surface.bounds;
+                    ensure!(GetWindowRect(hwnd, r) != 0, "pin bounds unavailable");
+                    let size = geometry::size(
+                        geometry::px((r.right - r.left) as f32 / scale),
+                        geometry::px((r.bottom - r.top) as f32 / scale),
+                    );
+                    let change = pin.apply(cmd)?;
+                    match change {
+                        WindowChange::Input => {}
+                        WindowChange::Alpha => {
+                            opacity = pin.opacity.into();
+                            set_alpha(opacity)?;
+                        }
+                        WindowChange::Move(dx, dy) => {
+                            let x = (dx as f32 * scale).round() as i32;
+                            let y = (dy as f32 * scale).round() as i32;
+                            r.left += x;
+                            r.right += x;
+                            r.top += y;
+                            r.bottom += y;
+                            surface.place()?;
+                        }
+                        WindowChange::Resize(target) => {
+                            if let Some(saved) = pin.collapsed.as_mut() {
+                                saved.expanded_size = size;
+                            }
+
+                            r.right = r.left + (f32::from(target.width) * scale).round() as i32;
+                            r.bottom = r.top + (f32::from(target.height) * scale).round() as i32;
+                            surface.place()?;
+                        }
                         WindowChange::Close => return Ok(()),
                         change @ (WindowChange::Swap | WindowChange::Reset) => {
                             let r = &mut surface.bounds;
@@ -470,6 +501,29 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
                             surface.place()?;
                         }
                         WindowChange::None => {}
+                    }
+                }
+                // WS_EX_TRANSPARENT applies to the entire layered window. Keep
+                // the unlock button interactive even when mouse messages bypass us.
+                if pin.ghost || matches!(msg.message, WM_TIMER) {
+                    let mut pt = POINT::default();
+                    let mut r = RECT::default();
+                    let chip = (super::pins::CHIP as f32 * scale).ceil() as i32;
+                    let pass = pin.ghost
+                        && GetCursorPos(&mut pt) != 0
+                        && GetWindowRect(hwnd, &mut r) != 0
+                        && !(pt.x >= r.right - chip
+                            && pt.x < r.right
+                            && pt.y >= r.top
+                            && pt.y < r.top + chip);
+                    let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+                    let mask = WS_EX_TRANSPARENT as i32;
+                    let new = if pass { style | mask } else { style & !mask };
+                    if new != style {
+                        SetLastError(0);
+                        if SetWindowLongW(hwnd, GWL_EXSTYLE, new) == 0 && GetLastError() != 0 {
+                            return Err(io::Error::last_os_error().into());
+                        }
                     }
                 }
                 pin.pump_edit()?;
@@ -516,20 +570,64 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
                         continue;
                     }
                 }
-                if msg.hwnd == hwnd && !pin.menu && pin.editing.is_none() {
+                if msg.hwnd == hwnd && !pin.ghost && !pin.menu && pin.editing.is_none() {
                     let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
                     match msg.message {
                         WM_CLOSE => return Ok(()),
-                        WM_KEYDOWN => match msg.wParam as u16 {
-                            VK_ESCAPE => return Ok(()),
-                            67 if ctrl => pin.copy()?,
-                            83 if ctrl => pin.save(),
-                            _ => {}
-                        },
+                        WM_KEYDOWN => {
+                            let key = match msg.wParam as u16 {
+                                VK_ESCAPE => "escape".into(),
+                                VK_DELETE => "delete".into(),
+                                VK_BACK => "backspace".into(),
+                                VK_SPACE => "space".into(),
+                                VK_LEFT => "left".into(),
+                                VK_RIGHT => "right".into(),
+                                VK_UP => "up".into(),
+                                VK_DOWN => "down".into(),
+                                VK_OEM_4 => "[".into(),
+                                VK_OEM_6 => "]".into(),
+                                48..=57 | 65..=90 => {
+                                    (msg.wParam as u8 as char).to_ascii_lowercase().to_string()
+                                }
+                                _ => String::new(),
+                            };
+                            let mut r = RECT::default();
+                            ensure!(GetWindowRect(hwnd, &mut r) != 0, "pin bounds unavailable");
+                            if let Some(cmd) = pin.shortcut(
+                                &key,
+                                ctrl,
+                                GetKeyState(VK_SHIFT as i32) < 0,
+                                GetKeyState(VK_MENU as i32) < 0,
+                                (
+                                    (r.right - r.left) as f32 / scale,
+                                    (r.bottom - r.top) as f32 / scale,
+                                ),
+                            ) {
+                                commands.try_send(cmd)?;
+                                continue;
+                            }
+                        }
+                        WM_LBUTTONDBLCLK => {
+                            if let Some(cmd) = pin.double_click() {
+                                commands.try_send(cmd)?;
+                            }
+                            continue;
+                        }
                         WM_LBUTTONDOWN => {
                             let pt =
                                 (msg.pt.x as u16 as usize) | ((msg.pt.y as u16 as usize) << 16);
+                            let mut before = RECT::default();
+                            let located = GetWindowRect(hwnd, &mut before) != 0;
                             SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as usize, pt as isize);
+                            let mut after = RECT::default();
+                            if pin.collapsed.is_some()
+                                && located
+                                && GetWindowRect(hwnd, &mut after) != 0
+                                && before.left == after.left
+                                && before.top == after.top
+                            {
+                                commands.try_send(super::pins::Command::Collapse)?;
+                            }
                             continue;
                         }
                         WM_MOUSEWHEEL => {
@@ -543,14 +641,20 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
                             };
                             if matches!(action, model::settings::PinWheelAction::Opacity) {
                                 opacity = (opacity + (steps * 5.).round() as i32).clamp(20, 100);
+                                pin.opacity = opacity as u8;
+                                pin.opacity_badge();
                                 set_alpha(opacity)?;
                             } else {
                                 let r = &mut surface.bounds;
                                 ensure!(GetWindowRect(hwnd, r) != 0, "cannot locate pin");
-                                let factor = (1.
-                                    + f32::from(model::settings::current().pin().zoom_step) / 100.)
-                                    .powf(steps);
-                                let w = ((r.right - r.left) as f32 * factor).clamp(16., 8192.);
+                                if pin.collapsed.is_some() {
+                                    continue;
+                                }
+                                let factor = pin.zoom((r.right - r.left) as f32 / scale, steps);
+                                let w = (r.right - r.left) as f32 * factor;
+                                r.left +=
+                                    ((msg.pt.x - r.left) as f32 * (1. - factor)).round() as i32;
+                                r.top += ((msg.pt.y - r.top) as f32 * (1. - factor)).round() as i32;
                                 r.right = r.left + w.round() as i32;
                                 r.bottom = r.top
                                     + (w * pin.frame.height as f32 / pin.frame.width as f32)

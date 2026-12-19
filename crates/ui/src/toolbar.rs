@@ -295,8 +295,56 @@ impl ButtonMeta {
 pub fn icon(button: ToolbarButton) -> &'static str {
     meta_for(button).map_or("", |meta| meta.icon)
 }
+const MAX_CUSTOM_SVG_BYTES: u64 = 256 * 1024;
+pub fn read_svg(path: &std::path::Path) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+    {
+        return Ok(None);
+    }
+    let meta = std::fs::metadata(path)?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_CUSTOM_SVG_BYTES {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_CUSTOM_SVG_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= MAX_CUSTOM_SVG_BYTES && looks_like_svg(&bytes)).then_some(bytes))
+}
+
+pub fn looks_like_svg(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let lower = text.to_ascii_lowercase();
+    lower.contains("<svg")
+}
+
 pub fn glyph(name: &str) -> &'static str {
     match name {
+        "sparkles" => include_str!("../../../assets/icons/lucide/sparkles.svg"),
+        "cloud-upload" => include_str!("../../../assets/icons/lucide/cloud-upload.svg"),
+        "upload" => include_str!("../../../assets/icons/lucide/upload.svg"),
+        "terminal" => include_str!("../../../assets/icons/lucide/terminal.svg"),
+        "code" => include_str!("../../../assets/icons/lucide/code.svg"),
+        "bot" => include_str!("../../../assets/icons/lucide/bot.svg"),
+        "globe" => include_str!("../../../assets/icons/lucide/globe.svg"),
+        "send" => include_str!("../../../assets/icons/lucide/send.svg"),
+        "share-2" => include_str!("../../../assets/icons/lucide/share-2.svg"),
+        "link" => include_str!("../../../assets/icons/lucide/link.svg"),
+        "webhook" => include_str!("../../../assets/icons/lucide/webhook.svg"),
+        "zap" => include_str!("../../../assets/icons/lucide/zap.svg"),
+        "wand-sparkles" => include_str!("../../../assets/icons/lucide/wand-sparkles.svg"),
+        "plug" => include_str!("../../../assets/icons/lucide/plug.svg"),
+        "rocket" => include_str!("../../../assets/icons/lucide/rocket.svg"),
+        "wrench" => include_str!("../../../assets/icons/lucide/wrench.svg"),
+        "image" => include_str!("../../../assets/icons/lucide/image.svg"),
+        "folder" => include_str!("../../../assets/icons/lucide/folder.svg"),
+        "external-link" => include_str!("../../../assets/icons/lucide/external-link.svg"),
+        "lock" => include_str!("../../../assets/icons/lucide/lock.svg"),
         "ellipsis" => include_str!("../../../assets/icons/lucide/ellipsis.svg"),
         "check" => include_str!("../../../assets/icons/lucide/check.svg"),
         "palette" => include_str!("../../../assets/icons/lucide/palette.svg"),
@@ -357,5 +405,12 @@ mod tests {
             let svg = super::icon(button);
             assert!(svg.contains("<svg") && svg.contains("</svg>"));
         }
+    }
+
+    #[test]
+    fn custom_svg_validation_rejects_corrupt_text() {
+        assert!(super::looks_like_svg(b"<svg/>"));
+        assert!(!super::looks_like_svg(b"not an icon"));
+        assert!(!super::looks_like_svg(b"<svg>\xff"));
     }
 }

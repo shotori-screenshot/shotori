@@ -39,6 +39,8 @@ unsafe extern "C" {
         mode: i32,
     ) -> *mut c_void;
     fn shotori_close(window: *mut c_void);
+    fn shotori_pin_state(handle: *mut c_void, w: *mut f32, h: *mut f32, ghost: bool, side: f32);
+    fn shotori_nudge(handle: *mut c_void, dx: i32, dy: i32);
     fn shotori_resize(handle: *mut c_void, width: f32, height: f32);
     fn shotori_adjust(window: *mut c_void, opacity: f32, zoom: f32);
     fn shotori_forward();
@@ -154,6 +156,7 @@ pub fn run(mut session: Session, screens: Vec<Screen>) -> Result<()> {
         if e.kind == 0 {
             continue;
         }
+        session.ctrl = e.ctrl();
         session.shift = e.shift();
         session.alt = e.alt();
         let input = match e.kind {
@@ -185,7 +188,7 @@ pub fn run(mut session: Session, screens: Vec<Screen>) -> Result<()> {
 }
 
 pub fn pin(mut pin: pins::Pin) -> Result<()> {
-    let (root, inbox) = pin.attach();
+    let (root, inbox, commands) = pin.attach();
     let (x, y) = pin.target.logical_pos;
     let rect = Rect {
         x: f32::from(pin.rect.left()) - x as f32,
@@ -198,9 +201,23 @@ pub fn pin(mut pin: pins::Pin) -> Result<()> {
     unsafe { shotori_adjust(window.handle, opacity, 1.) };
     loop {
         let e = Event::next();
+        let (mut w, mut h) = (0., 0.);
+        unsafe { shotori_pin_state(window.handle, &mut w, &mut h, pin.ghost, pins::CHIP as f32) };
         while let Ok(cmd) = inbox.try_recv() {
             use pins::WindowChange;
             match pin.apply(cmd)? {
+                WindowChange::Input => {}
+                WindowChange::Alpha => {
+                    opacity = f32::from(pin.opacity) / 100.;
+                    unsafe { shotori_adjust(window.handle, opacity, 1.) };
+                }
+                WindowChange::Move(dx, dy) => unsafe { shotori_nudge(window.handle, dx, dy) },
+                WindowChange::Resize(size) => {
+                    if let Some(saved) = pin.collapsed.as_mut() {
+                        saved.expanded_size = geometry::size(geometry::px(w), geometry::px(h));
+                    }
+                    unsafe { shotori_resize(window.handle, size.width.into(), size.height.into()) }
+                }
                 WindowChange::Close => return Ok(()),
                 WindowChange::Reset => unsafe {
                     shotori_resize(
@@ -234,19 +251,24 @@ pub fn pin(mut pin: pins::Pin) -> Result<()> {
                 continue;
             }
         }
-        if pin.menu || pin.editing.is_some() || e.kind == 5 {
+        if pin.ghost || pin.menu || pin.editing.is_some() || e.kind == 5 {
             if e.kind != 0 {
                 unsafe { shotori_forward() }
             }
             continue;
         }
         match e.kind {
-            1 => match e.key().as_str() {
-                "escape" => return Ok(()),
-                "c" if e.ctrl() => pin.copy()?,
-                "s" if e.ctrl() => pin.save(),
-                _ => {}
-            },
+            1 => {
+                if let Some(cmd) = pin.shortcut(&e.key(), e.ctrl(), e.shift(), e.alt(), (w, h)) {
+                    commands.try_send(cmd)?;
+                }
+            }
+            2 if pin.collapsed.is_some() => commands.try_send(pins::Command::Collapse)?,
+            2 if e.delta == 2. => {
+                if let Some(cmd) = pin.double_click() {
+                    commands.try_send(cmd)?;
+                }
+            }
             2 => unsafe { shotori_pin_drag(window.handle) },
             6 => {
                 let Some(action) = pins::wheel(e.ctrl(), e.shift(), e.alt()) else {
@@ -254,9 +276,14 @@ pub fn pin(mut pin: pins::Pin) -> Result<()> {
                 };
                 let zoom = if matches!(action, settings::PinWheelAction::Opacity) {
                     opacity = (opacity + e.delta * 0.05).clamp(0.2, 1.);
+                    pin.opacity = (opacity * 100.).round() as u8;
+                    pin.opacity_badge();
                     1.
                 } else {
-                    (1. + f32::from(settings::current().pin().zoom_step) / 100.).powf(e.delta)
+                    if pin.collapsed.is_some() {
+                        continue;
+                    }
+                    pin.zoom(w, e.delta)
                 };
                 unsafe { shotori_adjust(window.handle, opacity, zoom) };
             }

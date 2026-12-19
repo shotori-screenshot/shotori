@@ -10,6 +10,7 @@ use std::sync::Arc;
 #[derive(Clone, Default)]
 pub struct Scene {
     pub pin: Option<Arc<Capture>>,
+    pub ghost: bool,
     pub annotating: bool,
     pub(super) field: Option<super::editing::Field>,
     pub(super) chrome: hud::Chrome,
@@ -40,12 +41,18 @@ pub fn root(frame: Arc<Capture>, rx: async_channel::Receiver<Scene>) -> Root {
     Root::new::<Canvas>(move || Native(Frame(Some((frame.clone(), rx.clone())), None)))
 }
 
+#[derive(Clone)]
+struct PinControls {
+    actions: async_channel::Sender<super::pins::Command>,
+    messages: async_channel::Receiver<String>,
+}
+
 // Rust-only root props carry the original buffer across the engine boundary.
 // No image encoding, script bindings or global frame registry are needed.
 #[derive(Clone, Default)]
 struct Frame(
     Option<(Arc<Capture>, async_channel::Receiver<Scene>)>,
-    Option<async_channel::Sender<super::pins::Command>>,
+    Option<PinControls>,
 );
 impl PartialEq for Frame {
     fn eq(&self, other: &Self) -> bool {
@@ -131,6 +138,7 @@ impl Component for Canvas {
         });
         let shade = || view().absolute().bg(rgba(ui::theme::c().dim()));
         container
+            .cursor(move || chrome.get().cursor)
             .child(image(src).w_full().h_full().object_fit(ResizeMode::Stretch))
             .child(dynamic(move || {
                 layer.get().map(|(img, [x, y, w, h])| {
@@ -285,23 +293,42 @@ pub fn pin(
     frame: Arc<Capture>,
     rx: async_channel::Receiver<Scene>,
     actions: async_channel::Sender<super::pins::Command>,
+    messages: async_channel::Receiver<String>,
 ) -> Root {
     Root::new::<Canvas>(move || {
         Native(Frame(
             Some((frame.clone(), rx.clone())),
-            Some(actions.clone()),
+            Some(PinControls {
+                actions: actions.clone(),
+                messages: messages.clone(),
+            }),
         ))
     })
 }
 fn pin_view(
     src: ImageSrc,
     rx: async_channel::Receiver<Scene>,
-    actions: async_channel::Sender<super::pins::Command>,
+    PinControls { actions, messages }: PinControls,
 ) -> impl IntoElement {
     use super::pins::Command::*;
     use nsh_base::{ContextMenuEvents, context_menu, menu_item};
     let c = ui::theme::c();
+    let notice = signal(None::<String>);
+    let generation = signal(0u64);
+    spawn(async move {
+        while let Ok(message) = messages.recv().await {
+            let id = generation.get().wrapping_add(1);
+            generation.set(id);
+            notice.set(Some(message));
+            nsh_core::element::set_timeout(std::time::Duration::from_millis(1200), move || {
+                if generation.get() == id {
+                    notice.set(None);
+                }
+            });
+        }
+    });
     let frame = signal(src);
+    let ghost = signal(false);
     let size = signal((0f32, 0f32));
     let editing = signal(false);
     let bar = signal(None::<super::bar::Bar>);
@@ -313,6 +340,7 @@ fn pin_view(
             if let Some(f) = scene.pin {
                 frame.set(ImageSrc::rgba(f.width, f.height, Buffer(f)));
             }
+            ghost.set(scene.ghost);
             editing.set(scene.annotating);
             chrome.set(scene.chrome);
             field.set(scene.field);
@@ -326,6 +354,13 @@ fn pin_view(
     });
 
     let mut content = view()
+        .cursor(move || {
+            if editing.get() {
+                chrome.get().cursor
+            } else {
+                Cursor::Grab
+            }
+        })
         .flex_1()
         .on_layout(move |b: &Bounds<Points>| size.set((b.size.width.0, b.size.height.0)))
         .child(dynamic(move || {
@@ -341,12 +376,58 @@ fn pin_view(
         .child(dynamic(move || {
             bar.get().map(|b| b.render().into_element())
         }));
+    content = content.child(dynamic(move || {
+        notice.get().map(|label| {
+            view()
+                .absolute()
+                .top(px(6.))
+                .left(px(6.))
+                .px_2()
+                .py(px(2.))
+                .rounded(px(16.))
+                .bg(rgba(c.capsule_surface()))
+                .border_1()
+                .border_color(rgba(c.capsule_border()))
+                .child(text(label).text_xs().text_color(rgba(c.toolbar_text)))
+        })
+    }));
     if model::settings::current().pin().show_border {
         content = content.border_1().border_color(rgba(c.pin_border));
     }
+    {
+        let unlock = actions.clone();
+        content = content.child(dynamic(move || {
+            let tx = unlock.clone();
+            ghost.get().then(|| {
+                nsh_base::button()
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .size(px(super::pins::CHIP as f32))
+                    .rounded(px(5.))
+                    .bg(rgba(c.toolbar_bg))
+                    .items_center()
+                    .justify_center()
+                    .accessibility_label(i18n::t!("pin.menu.unlock_all").into_owned())
+                    .child(
+                        image(ImageSrc::svg_markup(&ui::toolbar::glyph("lock").replace(
+                            "currentColor",
+                            &format!("#{:06x}", c.toolbar_text >> 8),
+                        )))
+                        .size(px(13.)),
+                    )
+                    .on_press(move || {
+                        if let Err(e) = tx.try_send(Ghost) {
+                            eprintln!("[shotori] unlock: {e}")
+                        }
+                    })
+                    .into_element()
+            })
+        }));
+    }
     let notify = actions.clone();
     let mut menu = context_menu()
-        .disabled(move || editing.get())
+        .disabled(move || editing.get() || ghost.get())
         .flex_1()
         .trigger(content)
         .popup_style(move |s| {
@@ -375,7 +456,15 @@ fn pin_view(
         (Gray, "pin.menu.grayscale"),
         (Invert, "pin.menu.invert"),
         (Reset, "pin.menu.reset_zoom"),
+        (Collapse, "pin.menu.collapse"),
+        (Ghost, "pin.menu.click_through"),
         (History, "pin.menu.history"),
+        (Restore, "pin.menu.restore_closed"),
+        (Paste, "pin.menu.paste"),
+        (Ocr, "pin.menu.ocr"),
+        (Qr, "pin.menu.qr"),
+        #[cfg(target_os = "linux")]
+        (Unlock, "pin.menu.unlock_all"),
         (Close, "common.close"),
     ] {
         let tx = actions.clone();
@@ -408,6 +497,7 @@ fn pin_view(
 
 #[derive(Clone, Default)]
 pub struct Update {
+    pub ratio: Option<f64>,
     pub paused: bool,
     pub horizontal: bool,
     pub locked: bool,
@@ -416,10 +506,15 @@ pub struct Update {
     pub image: Option<(u32, u32, Arc<Vec<u8>>)>,
     pub label: String,
 }
+pub enum PreviewCommand {
+    Key(&'static str),
+    Wheel(i32),
+    Seek(f32),
+}
 #[derive(Clone, Default)]
 struct Subscriber(
     Option<async_channel::Receiver<Update>>,
-    Option<async_channel::Sender<&'static str>>,
+    Option<async_channel::Sender<PreviewCommand>>,
     i32,
     i32,
 );
@@ -435,7 +530,7 @@ impl PartialEq for Subscriber {
 
 pub fn progress(
     rx: async_channel::Receiver<Update>,
-    tx: async_channel::Sender<&'static str>,
+    tx: async_channel::Sender<PreviewCommand>,
     w: i32,
     h: i32,
 ) -> Root {
@@ -457,9 +552,11 @@ impl Component for Progress {
         let status = signal(String::new());
         let buttons = signal((false, false, false, false));
         let sample = signal(None::<ImageSrc>);
+        let ratio = signal(None::<f64>);
         if let Some(rx) = rx {
             spawn(async move {
                 while let Ok(update) = rx.recv().await {
+                    ratio.set(update.ratio);
                     label.set(update.label);
                     status.set(update.status);
                     buttons.set((
@@ -496,12 +593,71 @@ impl Component for Progress {
                     .text_xs(),
             );
         }
+        let wheel = tx.clone();
+        let scrub = tx.clone();
         panel
-            .child(dynamic(move || {
-                sample
-                    .get()
-                    .map(|src| image(src).flex_1().w_full().object_fit(ResizeMode::Contain))
-            }))
+            .child(
+                view()
+                    .flex_1()
+                    .flex_row()
+                    .min_h_0()
+                    .on_wheel(move |event: &WheelEvent| {
+                        let delta = event.delta.points(px(40.));
+                        let d = if delta.x.0.abs() > delta.y.0.abs() {
+                            delta.x.0
+                        } else {
+                            delta.y.0
+                        };
+                        let step = (d * 18. / 40.).round() as i32;
+                        if step != 0
+                            && sample.get().is_some()
+                            && let Some(tx) = &wheel
+                            && let Err(e) = tx.try_send(PreviewCommand::Wheel(step))
+                        {
+                            eprintln!("[shotori] scroll wheel: {e}");
+                        }
+                    })
+                    .child(dynamic(move || {
+                        sample
+                            .get()
+                            .map(|src| image(src).flex_1().h_full().object_fit(ResizeMode::Contain))
+                    }))
+                    .child(dynamic(move || {
+                        if ratio.get().is_none() || h < 150 {
+                            return None;
+                        }
+                        let tx = scrub.clone()?;
+                        Some(
+                            nsh_base::slider()
+                                .axis(nsh_core::geometry::Axis::Vertical)
+                                .min(0.)
+                                .max(1000.)
+                                .step(1.)
+                                .value(move || {
+                                    Some(nsh_base::SliderValue::Single(
+                                        1000. * (1. - ratio.get().unwrap_or_default()),
+                                    ))
+                                })
+                                .track_style(move |s| {
+                                    s.w(px(14.)).h(px((h - 104).max(32) as f32)).items_center()
+                                })
+                                .indicator_style(move |s| {
+                                    s.w(px(4.)).rounded(px(2.)).bg(rgba(c.toolbar_border))
+                                })
+                                .thumb_style(move |s| {
+                                    s.w(px(9.)).h(px(18.)).rounded(px(5.)).bg(rgba(c.accent))
+                                })
+                                .on_change(move |v: &nsh_base::SliderValue| {
+                                    if let Err(e) = tx.try_send(PreviewCommand::Seek(
+                                        1. - v.start() as f32 / 1000.,
+                                    )) {
+                                        eprintln!("[shotori] scroll seek: {e}");
+                                    }
+                                })
+                                .into_element(),
+                        )
+                    })),
+            )
             .child(dynamic(move || {
                 let (pause, horizontal, locked, peeking) = buttons.get();
                 let mut row = nsh_base::toolbar().flex_row().flex_wrap().justify_center();
@@ -555,7 +711,7 @@ impl Component for Progress {
                                 .size(px(16.)),
                             )
                             .on_press(move || {
-                                if let Err(e) = send.try_send(cmd) {
+                                if let Err(e) = send.try_send(PreviewCommand::Key(cmd)) {
                                     eprintln!("[shotori] scroll command: {e}")
                                 }
                             }),

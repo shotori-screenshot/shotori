@@ -7,6 +7,12 @@ the gesture state, layer order and preview cache.
 
 ## From a gesture to one history entry
 
+The NSH cursor uses the same selection edges and annotation handles as
+the press path. Motion across a cursor boundary refreshes the view even
+when the pixels are unchanged. Wheel input uses the global pointer for
+magnifiers. Spotlight wheel input changes opacity, Shift changes the region
+and Ctrl changes the outline.
+
 The toolbar edits parameters. `crates/annotation/src/lib.rs` holds the ordered shapes
 and active tool. `crates/annotation/src/gesture.rs` tracks a draft or an edit against
 its starting geometry. `geometry.rs` supplies handles and constraints and

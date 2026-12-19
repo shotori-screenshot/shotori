@@ -605,17 +605,22 @@ fn run_pin_spec(spec: pin::PinSpec, layout: Vec<DisplayGeometry>) -> i32 {
 /// Deliver after all capture surfaces have been dismissed, including the
 /// exclusive keyboard grab that would otherwise block a portal dialog.
 pub fn deliver(exit: shotori_nsh::Exit) -> anyhow::Result<()> {
+    let open_pin = |spec| -> anyhow::Result<()> {
+        let layout = capture::probe_outputs()?
+            .into_iter()
+            .map(DisplayGeometry::from)
+            .collect();
+        anyhow::ensure!(run_pin_spec(spec, layout) == 0, "pin failed");
+        Ok(())
+    };
     let (action, output, crop, annotated) = match exit {
         shotori_nsh::Exit::Scroll(spec) => {
             if let Some(pin) = shotori_nsh::scroll(spec)? {
-                let layout = capture::probe_outputs()?
-                    .into_iter()
-                    .map(DisplayGeometry::from)
-                    .collect();
-                anyhow::ensure!(run_pin_spec(pin, layout) == 0, "pin failed");
+                open_pin(pin)?;
             }
             return Ok(());
         }
+        shotori_nsh::Exit::Pin(pin) => return open_pin(pin),
         shotori_nsh::Exit::Image {
             action,
             output,
@@ -624,17 +629,7 @@ pub fn deliver(exit: shotori_nsh::Exit) -> anyhow::Result<()> {
         } => (action, output, crop, annotated),
     };
     let (w, h, rgba, bounds) = (crop.width, crop.height, crop.rgba, crop.bounds);
-    let pin_image = |width, height, data| -> anyhow::Result<()> {
-        let layout = capture::probe_outputs()?
-            .into_iter()
-            .map(DisplayGeometry::from)
-            .collect();
-        anyhow::ensure!(
-            run_pin_spec(pin::PinSpec::new(width, height, data, bounds), layout) == 0,
-            "pin failed"
-        );
-        Ok(())
-    };
+    let pin_image = |width, height, data| open_pin(pin::PinSpec::new(width, height, data, bounds));
     match action.as_str() {
         "copy" => shotori_nsh::copy(w, h, &rgba)?,
         "save" => {

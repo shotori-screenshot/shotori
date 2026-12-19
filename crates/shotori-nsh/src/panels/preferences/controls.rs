@@ -326,3 +326,187 @@ pub(super) fn models(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -> i
     }
     list
 }
+
+pub(super) fn filename(
+    e: &Editor,
+    export: settings::ExportSettings,
+    p: &SettingsSurfaces,
+) -> impl IntoElement {
+    let draft = signal(export.filename_template.clone());
+    let editor = e.clone();
+    let mut tokens = view().flex_row().flex_wrap().gap_2();
+    for (label, token) in [
+        ("settings.export.token.date", "%Y-%m-%d"),
+        ("settings.export.token.time", "%H-%M-%S"),
+        ("settings.export.token.ms", "%3f"),
+        ("settings.export.token.size", "{w}x{h}"),
+    ] {
+        tokens = tokens.child(button(tr(label), move || {
+            draft.update(|s| s.push_str(token))
+        }));
+    }
+    let tokens = tokens.child(button(tr("settings.export.token.reset"), move || {
+        draft.set(settings::ExportSettings::default().filename_template)
+    }));
+    view()
+        .gap_3()
+        .p_4()
+        .rounded(px(16.))
+        .bg(p.card_bg)
+        .child(text(tr("settings.export.filename_template.title")).text_color(p.sidebar_text))
+        .child(
+            view()
+                .flex_row()
+                .gap_2()
+                .child(
+                    input()
+                        .flex_1()
+                        .value(move || draft.get())
+                        .on_change(move |s: &str| draft.set(s.into()))
+                        .p_2()
+                        .rounded(px(8.))
+                        .bg(p.pill_bg)
+                        .text_color(p.sidebar_text),
+                )
+                .child(button(tr("common.save"), move || {
+                    editor.modify(|cfg| {
+                        cfg.export_mut()
+                            .set_filename_template(&draft.get())
+                            .map_err(anyhow::Error::msg)
+                    })
+                })),
+        )
+        .child(
+            text(move || {
+                let mut value = export.clone();
+                if let Err(reason) = value.set_filename_template(&draft.get()) {
+                    return i18n::t!("settings.export.filename_template.invalid", reason = reason)
+                        .into_owned();
+                }
+                let name =
+                    model::export::suggested_filename_for(&value, chrono::Local::now(), 1920, 1080);
+                i18n::t!("settings.export.filename_template.preview", name = name).into_owned()
+            })
+            .text_sm()
+            .text_color(p.muted),
+        )
+        .child(tokens)
+}
+
+fn choose_config(e: Editor, new: bool) {
+    use nsh_core::{
+        element::{pick_paths, pick_save_path},
+        file_dialog::{OpenDialog, SaveDialog},
+    };
+    spawn(async move {
+        let path = if new {
+            pick_save_path(SaveDialog::new().file_name("shotori-custom-ocr.toml")).await
+        } else {
+            pick_paths(OpenDialog::files())
+                .await
+                .map(|v| v.and_then(|paths| paths.into_iter().next()))
+        };
+        match path {
+            Ok(Some(path)) => e.modify(|cfg| {
+                if new {
+                    let template = ocr_service::template_config_toml(cfg.ocr_model())?;
+                    std::fs::write(&path, template)?;
+                }
+                cfg.set_ocr_custom_config(Some(path.display().to_string()));
+                Ok(())
+            }),
+            Ok(None) => {}
+            Err(err) => e.status.set(err),
+        }
+    });
+}
+
+pub(super) fn ocr_config(e: &Editor, cfg: &Settings, p: &SettingsSurfaces) -> impl IntoElement {
+    let raw = cfg.ocr_custom_config();
+    let status = match ocr_service::custom_config_status(raw, cfg.ocr_assume_upright()) {
+        None => tr("settings.ocr_page.custom.off"),
+        Some(Ok(path)) => format!("{} · {}", path.display(), tr("settings.ocr_page.ready")),
+        Some(Err(reason)) => {
+            i18n::t!("settings.ocr_page.custom.broken", reason = reason).into_owned()
+        }
+    };
+    let browse = e.clone();
+    let create = e.clone();
+    let mut actions = view()
+        .flex_row()
+        .flex_wrap()
+        .gap_2()
+        .child(button(
+            tr(if raw.is_some() {
+                "settings.ocr_page.custom.replace"
+            } else {
+                "settings.ocr_page.custom.browse"
+            }),
+            move || choose_config(browse.clone(), false),
+        ))
+        .child(button(tr("settings.ocr_page.custom.new"), move || {
+            choose_config(create.clone(), true)
+        }));
+    if let Some(path) = ocr_service::custom_config_from(raw) {
+        let clear = e.clone();
+        actions = actions
+            .child(button(tr("settings.ocr_page.custom.open"), move || {
+                launcher::open_external(path.clone())
+            }))
+            .child(button(tr("settings.ocr_page.custom.clear"), move || {
+                clear.modify(|cfg| {
+                    cfg.set_ocr_custom_config(None);
+                    Ok(())
+                })
+            }));
+    }
+    let editor = e.clone();
+    let revision = e.revision;
+    let errors = e.status;
+    let confirm = signal(false);
+    let cache = view()
+        .flex_row()
+        .gap_2()
+        .items_center()
+        .child(
+            text(tr("settings.ocr_page.cache_row"))
+                .flex_1()
+                .text_color(p.sidebar_text),
+        )
+        .child(button(
+            tr("settings.general.file.open"),
+            move || match ocr_service::open_model_dir() {
+                Ok(dir) => launcher::open_external(dir),
+                Err(err) => editor.status.set(err.to_string()),
+            },
+        ))
+        .child(dynamic(move || {
+            if confirm.get() {
+                view()
+                    .flex_row()
+                    .gap_2()
+                    .child(button(tr("common.cancel"), move || confirm.set(false)))
+                    .child(button(tr("settings.ocr_page.clear_cache"), move || {
+                        match ocr_service::clear_model_cache() {
+                            Ok(_) => revision.update(|v| *v += 1),
+                            Err(err) => errors.set(err.to_string()),
+                        }
+                    }))
+                    .into_element()
+            } else {
+                button(tr("settings.ocr_page.clear_cache"), move || {
+                    confirm.set(true)
+                })
+                .into_element()
+            }
+        }));
+    view()
+        .gap_3()
+        .p_4()
+        .rounded(px(16.))
+        .bg(p.card_bg)
+        .child(text(tr("settings.ocr_page.custom.title")).text_color(p.sidebar_text))
+        .child(text(status).text_sm().text_color(p.muted))
+        .child(actions)
+        .child(cache)
+}

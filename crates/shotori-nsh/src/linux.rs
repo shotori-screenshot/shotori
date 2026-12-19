@@ -140,6 +140,7 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
             if let Some((x, y)) = e.position() {
                 let mut state = state.borrow_mut();
                 state.alt = e.modifier_state().contains(gdk::ModifierType::ALT_MASK);
+                state.ctrl = e.modifier_state().contains(gdk::ModifierType::CONTROL_MASK);
                 state.shift = e.modifier_state().contains(gdk::ModifierType::SHIFT_MASK);
                 if state.route_control(index, &event, x as f32, y as f32) {
                     return glib::Propagation::Proceed;
@@ -319,8 +320,42 @@ pub fn scroll(
 }
 
 // A separate layer surface per pin leaves all other desktop pixels interactive.
+fn resize_pin(win: &gtk::Window, pin: &super::pins::Pin, w: i32, h: i32) {
+    let (width, height) = pin.target.logical_size;
+    for (edge, limit, size) in [(Edge::Left, width, w), (Edge::Top, height, h)] {
+        let remaining = limit.round() as i32 - size;
+        win.set_margin(
+            edge,
+            win.margin(edge).clamp(remaining.min(0), remaining.max(0)),
+        );
+    }
+    win.set_default_size(w.max(1), h.max(1));
+}
+fn ghost_region(win: &gtk::Window, enabled: bool) {
+    use super::pins::CHIP;
+    use gtk::cairo::{RectangleInt, Region};
+    if let Some(surface) = win.surface() {
+        let chip = enabled.then(|| {
+            Region::create_rectangle(&RectangleInt::new(
+                (win.width() - CHIP).max(0),
+                0,
+                CHIP,
+                CHIP,
+            ))
+        });
+        surface.set_input_region(chip.as_ref());
+    }
+}
+type MountedPin = (
+    gtk::Window,
+    Rc<AppView>,
+    async_channel::Sender<super::pins::Command>,
+    Rc<RefCell<super::pins::Pin>>,
+);
 pub struct Board {
-    pins: Vec<(gtk::Window, Rc<AppView>)>,
+    closed: Rc<RefCell<std::collections::VecDeque<desktop::pin::PinSpec>>>,
+    pins: Vec<MountedPin>,
+    windows: Rc<RefCell<Vec<glib::WeakRef<gtk::Window>>>>,
     hidden: bool,
 }
 impl Board {
@@ -328,8 +363,20 @@ impl Board {
         gtk::init()?;
         ensure!(gtk4_layer_shell::is_supported(), "pin requires layer shell");
         Ok(Self {
+            closed: Default::default(),
             pins: vec![],
+            windows: Default::default(),
             hidden: false,
+        })
+    }
+    pub fn restore(&self) -> Result<desktop::pin::PinSpec> {
+        if let Some(spec) = self.closed.borrow_mut().pop_back() {
+            return Ok(spec);
+        }
+        super::pins::restore(|id| {
+            self.pins
+                .iter()
+                .any(|(_, _, _, state)| state.borrow().history_id() == Some(id))
         })
     }
     pub fn add(&mut self, pin: super::pins::Pin) -> Result<()> {
@@ -367,7 +414,8 @@ impl Board {
         let app = AppView::new(Default::default());
         win.set_child(Some(&app.widget()));
         let mut pin = pin;
-        let (root, inbox) = pin.attach();
+        let closed = self.closed.clone();
+        let (root, inbox, commands) = pin.attach();
         let pin = Rc::new(RefCell::new(pin));
         let window = win.downgrade();
         let state = pin.clone();
@@ -381,14 +429,48 @@ impl Board {
                 let mut state = state.borrow_mut();
                 match state.apply(cmd) {
                     Ok(Close) => {
+                        let mut stack = closed.borrow_mut();
+                        if stack.len() >= 24 {
+                            stack.pop_front();
+                        }
+                        stack.push_back(state.snapshot(
+                            win.margin(Edge::Left),
+                            win.margin(Edge::Top),
+                            win.width(),
+                            win.height(),
+                        ));
                         win.close();
                         break;
                     }
-                    Ok(Reset) => win.set_default_size(
+                    Ok(super::pins::WindowChange::Resize(size)) => {
+                        if let Some(saved) = state.collapsed.as_mut() {
+                            saved.expanded_size = geometry::size(
+                                geometry::px(win.width() as f32),
+                                geometry::px(win.height() as f32),
+                            );
+                        }
+                        resize_pin(
+                            &win,
+                            &state,
+                            f32::from(size.width).round() as i32,
+                            f32::from(size.height).round() as i32,
+                        )
+                    }
+                    Ok(super::pins::WindowChange::Move(dx, dy)) => {
+                        win.set_margin(Edge::Left, win.margin(Edge::Left) + dx);
+                        win.set_margin(Edge::Top, win.margin(Edge::Top) + dy);
+                    }
+                    Ok(super::pins::WindowChange::Alpha) => {
+                        win.set_opacity(f64::from(state.opacity) / 100.)
+                    }
+                    Ok(super::pins::WindowChange::Input) => ghost_region(&win, state.ghost),
+                    Ok(Reset) => resize_pin(
+                        &win,
+                        &state,
                         f32::from(state.rect.size.width).round() as i32,
                         f32::from(state.rect.size.height).round() as i32,
                     ),
-                    Ok(Swap) => win.set_default_size(win.height(), win.width()),
+                    Ok(Swap) => resize_pin(&win, &state, win.height(), win.width()),
                     Ok(super::pins::WindowChange::None) => {}
                     Err(e) => eprintln!("[shotori] pin: {e:#}"),
                 }
@@ -422,7 +504,7 @@ impl Board {
         let window = win.downgrade();
         let state = pin.clone();
         drag.connect_drag_update(move |_, dx, dy| {
-            if state.borrow().menu || state.borrow().editing.is_some() {
+            if state.borrow().ghost || state.borrow().menu || state.borrow().editing.is_some() {
                 return;
             }
             // GTK reports offsets relative to the moving surface.
@@ -431,7 +513,81 @@ impl Board {
                 win.set_margin(Edge::Top, win.margin(Edge::Top) + dy.round() as i32);
             }
         });
+        let state = pin.clone();
+        let peers = self.windows.clone();
+        self.windows.borrow_mut().push(win.downgrade());
+        let window = win.downgrade();
+        drag.connect_drag_end(move |gesture, dx, dy| {
+            let Some(win) = window.upgrade() else { return };
+            let state = state.borrow();
+            if state.ghost
+                || state.menu
+                || state.editing.is_some()
+                || dx == 0. && dy == 0.
+                || gesture
+                    .current_event_state()
+                    .contains(gdk::ModifierType::ALT_MASK)
+            {
+                return;
+            }
+            use geometry::{Bounds, point, px, size};
+            let rect = |w: &gtk::Window| {
+                Bounds::new(
+                    point(
+                        px(w.margin(Edge::Left) as f32),
+                        px(w.margin(Edge::Top) as f32),
+                    ),
+                    size(px(w.width() as f32), px(w.height() as f32)),
+                )
+            };
+            let siblings = peers
+                .borrow()
+                .iter()
+                .filter_map(|p| p.upgrade())
+                .filter(|w| *w != win && w.is_visible() && w.monitor() == win.monitor())
+                .map(|w| rect(&w))
+                .collect::<Vec<_>>();
+            let (w, h) = state.target.logical_size;
+            let output = Bounds::new(point(px(0.), px(0.)), size(px(w), px(h)));
+            let r = rect(&win);
+            let cfg = model::settings::current();
+            let pos = model::pin::snap_pin_origin(
+                r.origin,
+                r.size,
+                &[output],
+                &siblings,
+                cfg.pin().snap_to_edge,
+                cfg.pin().snap_to_pins,
+            );
+            let pos = model::pin::clamp_to_output(pos, r.size, output);
+            win.set_margin(Edge::Left, f32::from(pos.x).round() as i32);
+            win.set_margin(Edge::Top, f32::from(pos.y).round() as i32);
+        });
         win.add_controller(drag);
+        let click = gtk::GestureClick::new();
+        click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        click.set_button(1);
+        let state = pin.clone();
+        let tx = commands.clone();
+        click.connect_released(move |_, count, _, _| {
+            let state = state.borrow();
+            if state.ghost || state.menu || state.editing.is_some() {
+                return;
+            }
+            let cmd = if state.collapsed.is_some() && count == 1 {
+                Some(super::pins::Command::Collapse)
+            } else if count == 2 {
+                state.double_click()
+            } else {
+                None
+            };
+            if let Some(cmd) = cmd
+                && let Err(e) = tx.try_send(cmd)
+            {
+                eprintln!("[shotori] pin click: {e}");
+            }
+        });
+        win.add_controller(click);
         let state = pin.clone();
         let pointer = gtk::EventControllerLegacy::new();
         pointer.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -459,8 +615,8 @@ impl Board {
         let window = win.downgrade();
         let state = pin.clone();
         scroll.connect_scroll(move |ctrl, _, dy| {
-            let pin = state.borrow();
-            if pin.menu || pin.editing.is_some() {
+            let mut pin = state.borrow_mut();
+            if pin.ghost || pin.collapsed.is_some() || pin.menu || pin.editing.is_some() {
                 return glib::Propagation::Proceed;
             }
             if let Some(win) = window.upgrade() {
@@ -475,11 +631,21 @@ impl Board {
                 };
                 if matches!(action, model::settings::PinWheelAction::Opacity) {
                     win.set_opacity((win.opacity() - dy * 0.05).clamp(0.2, 1.));
+                    pin.opacity = (win.opacity() * 100.).round() as u8;
+                    pin.opacity_badge();
                 } else {
-                    let factor = (1.
-                        + f64::from(model::settings::current().pin().zoom_step) / 100.)
-                        .powf(-dy);
-                    let width = (f64::from(win.width()) * factor).clamp(16., 8192.);
+                    let factor = f64::from(pin.zoom(win.width() as f32, -dy as f32));
+                    if let Some((x, y)) = ctrl.current_event().and_then(|e| e.position()) {
+                        win.set_margin(
+                            Edge::Left,
+                            win.margin(Edge::Left) + (x * (1. - factor)).round() as i32,
+                        );
+                        win.set_margin(
+                            Edge::Top,
+                            win.margin(Edge::Top) + (y * (1. - factor)).round() as i32,
+                        );
+                    }
+                    let width = f64::from(win.width()) * factor;
                     win.set_default_size(
                         width.round() as i32,
                         (width * (f64::from(pin.frame.height) / f64::from(pin.frame.width))).round()
@@ -493,9 +659,11 @@ impl Board {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let window = win.downgrade();
+        let state = pin.clone();
+        let tx = commands.clone();
         keys.connect_key_pressed(move |_, key, _, mods| {
             if let Some(win) = window.upgrade() {
-                let mut pin = pin.borrow_mut();
+                let mut pin = state.borrow_mut();
                 if pin.editing.is_some() {
                     use gdk::ModifierType as M;
                     let name = match key {
@@ -519,44 +687,59 @@ impl Board {
                         }
                     };
                 }
-                if pin.menu {
+                use gdk::ModifierType as M;
+                let name = key
+                    .name()
+                    .map(|n| n.to_ascii_lowercase())
+                    .unwrap_or_default();
+                let Some(cmd) = pin.shortcut(
+                    &name,
+                    mods.contains(M::CONTROL_MASK),
+                    mods.contains(M::SHIFT_MASK),
+                    mods.contains(M::ALT_MASK),
+                    (win.width() as f32, win.height() as f32),
+                ) else {
                     return glib::Propagation::Proceed;
-                }
-                match key {
-                    gdk::Key::Escape => win.close(),
-                    gdk::Key::c if mods.contains(gdk::ModifierType::CONTROL_MASK) => {
-                        if let Err(e) = pin.copy() {
-                            eprintln!("[shotori] pin copy: {e:#}");
-                        }
-                    }
-                    gdk::Key::s if mods.contains(gdk::ModifierType::CONTROL_MASK) => pin.save(),
-                    _ => return glib::Propagation::Proceed,
+                };
+                if let Err(e) = tx.try_send(cmd) {
+                    eprintln!("[shotori] pin key: {e}");
                 }
             }
             glib::Propagation::Stop
         });
         win.add_controller(keys);
         win.present();
-        self.hidden = false;
-        self.pins.push((win, app));
+        if self.hidden {
+            self.control(desktop::pin::ControlCommand::ToggleVisibility);
+        }
+        self.pins.push((win, app, commands, pin));
         Ok(())
     }
     pub fn control(&mut self, cmd: desktop::pin::ControlCommand) {
         use desktop::pin::ControlCommand::*;
         match cmd {
             CloseAll => {
-                for (win, _) in &self.pins {
+                for (win, ..) in &self.pins {
                     win.destroy();
                 }
                 self.pins.clear();
             }
             ToggleVisibility => {
                 self.hidden = !self.hidden;
-                for (win, _) in &self.pins {
+                for (win, ..) in &self.pins {
                     win.set_visible(!self.hidden);
                 }
             }
-            UnlockAll | RestoreLast => {}
+            UnlockAll => {
+                for (_, _, tx, state) in &self.pins {
+                    if state.borrow().ghost
+                        && let Err(e) = tx.try_send(super::pins::Command::Ghost)
+                    {
+                        eprintln!("[shotori] unlock: {e}");
+                    }
+                }
+            }
+            RestoreLast => {}
         }
     }
     pub fn run(mut self, mut receive: impl FnMut(&mut Self) + 'static) {
@@ -564,7 +747,8 @@ impl Board {
         let stop = main.clone();
         glib::timeout_add_local(std::time::Duration::from_millis(40), move || {
             receive(&mut self);
-            self.pins.retain(|(w, _)| self.hidden || w.is_visible());
+            self.windows.borrow_mut().retain(|w| w.upgrade().is_some());
+            self.pins.retain(|(w, ..)| self.hidden || w.is_visible());
             if self.pins.is_empty() {
                 stop.quit();
                 glib::ControlFlow::Break

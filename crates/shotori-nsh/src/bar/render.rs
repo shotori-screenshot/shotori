@@ -84,6 +84,7 @@ impl Bar {
         };
         for (index, &[x, y, w, h]) in self.panels.iter().enumerate() {
             let mut panel = toolbar()
+                .cursor(Cursor::Default)
                 .absolute()
                 .left(px(x))
                 .top(px(y))
@@ -127,6 +128,7 @@ impl Bar {
                         .bg(rgba(t.capsule_border()))
                         .into_element(),
                     Paint::Grip => view()
+                        .cursor(Cursor::Grab)
                         .w(px(3.5))
                         .h(px(16.))
                         .rounded(px(2.))
@@ -165,13 +167,16 @@ impl Bar {
                         )
                         .into_element(),
                     paint => {
-                        let content = match paint {
-                            Paint::Svg(svg) => image(ImageSrc::svg_markup(
+                        let svg_icon = |svg: &str| {
+                            image(ImageSrc::svg_markup(
                                 &svg.replace("currentColor", &format!("#{:06x}", tint >> 8)),
                             ))
-                            .w(px(18.))
-                            .h(px(18.))
-                            .into_element(),
+                            .size(px(18.))
+                            .into_element()
+                        };
+                        let content = match paint {
+                            Paint::Svg(svg) => svg_icon(svg),
+                            Paint::Custom(svg) => svg_icon(svg),
                             Paint::Label(label) => text(label.clone())
                                 .text_size(px(12.))
                                 .text_color(rgba(tint))

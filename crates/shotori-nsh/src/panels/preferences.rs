@@ -1,5 +1,6 @@
 mod advanced;
 mod controls;
+mod custom;
 mod tools;
 use super::palette::*;
 use super::schema::GROUPS;
@@ -25,6 +26,9 @@ struct Editor {
     revision: Signal<u32>,
 }
 impl Editor {
+    fn modify(&self, edit: impl FnOnce(&mut Settings) -> Result<()>) {
+        self.commit(|d| d.modify(edit), true)
+    }
     fn commit(&self, change: impl FnOnce(&mut Document) -> Result<()>, refresh: bool) {
         let mut d = self.doc.borrow_mut();
         let previous = (d.sections.clone(), d.palette.clone());
@@ -170,7 +174,6 @@ fn control(
     let muted = p.muted;
     let primary = p.primary;
     let bg = p.pill_bg;
-    let hover = p.pill_hover;
     if let Some(b) = v.as_bool() {
         let active = signal(b);
         return nsh_base::switch()
@@ -213,7 +216,7 @@ fn control(
                 nsh_base::slider()
                     .min(min as f64)
                     .max(max as f64)
-                    .step(1.)
+                    .step(if path == "dim_opacity" { 5. } else { 1. })
                     .default_value(SliderValue::Single(n as f64))
                     .accessibility_label(label)
                     .track_style(|s| s.w(px(156.)).h(px(24.)).justify_center())
@@ -221,7 +224,13 @@ fn control(
                     .range_style(move |s| s.bg(primary).rounded(px(2.)))
                     .thumb_style(move |s| s.size(px(14.)).rounded(px(7.)).bg(primary))
                     .on_change(move |v: &SliderValue| val.set(v.start() as i64))
-                    .on_change_end(move |v: &SliderValue| e.set(path, v.start() as i64)),
+                    .on_change_end(move |v: &SliderValue| {
+                        if path == "dim_opacity" {
+                            e.theme(|t| t.dim_opacity = Some(v.start() as f32 / 100.))
+                        } else {
+                            e.set(path, v.start() as i64)
+                        }
+                    }),
             )
             .child(
                 text(move || val.get().to_string())
@@ -233,55 +242,10 @@ fn control(
     let raw = v.as_str().unwrap_or_default().to_owned();
     let items = choices(path);
     if !items.is_empty() {
-        let selected = signal(
-            items
-                .iter()
-                .find(|it| it.value.as_ref() == raw)
-                .map(|it| it.title.to_string())
-                .unwrap_or_else(|| raw.clone()),
-        );
-        let opts = items.clone();
-        return nsh_base::select()
-            .items(items)
-            .default_value(raw)
-            .accessibility_label(label)
-            .trigger(
-                view()
-                    .w(px(224.))
-                    .h(px(32.))
-                    .rounded(px(8.))
-                    .bg(bg)
-                    .px_3()
-                    .flex_row()
-                    .items_center()
-                    .child(
-                        text(move || selected.get())
-                            .text_sm()
-                            .text_color(fg)
-                            .flex_1(),
-                    )
-                    .child(icon("chevron-down", 14.)),
-            )
-            .popup_style(move |s| s.bg(bg).rounded(px(10.)).p_1().w(px(224.)))
-            .render_item(move |it: &SelectEntry| {
-                view()
-                    .px_2()
-                    .py_2()
-                    .rounded(px(6.))
-                    .hover(move |s| s.bg(hover))
-                    .child(text(it.title.clone()).text_sm().text_color(fg))
-            })
-            .on_change(move |v: &Option<SharedString>| {
-                if let Some(id) = v
-                    && let Some(it) = opts.iter().find(|it| it.value == *id)
-                {
-                    e.set(path, id.to_string());
-                    if e.status.get().is_empty() {
-                        selected.set(it.title.to_string());
-                    }
-                }
-            })
-            .into_element();
+        return selection(p, label, items, raw, move |id| {
+            e.set(path, id);
+            e.status.get().is_empty()
+        });
     }
     let draft = signal(raw.clone());
     view()
@@ -491,8 +455,25 @@ fn gallery(e: &Editor, t: &load::ThemeFile, p: &SettingsSurfaces) -> impl IntoEl
                 ),
         );
     }
-    list.child(text(tr("settings.preferences.custom_colors")).text_color(p.muted))
-        .child(custom)
+    let editor = e.clone();
+    list.child(
+        view()
+            .flex_row()
+            .items_center()
+            .child(
+                text(tr("settings.preferences.custom_colors"))
+                    .text_color(p.muted)
+                    .flex_1(),
+            )
+            .child(button(tr("settings.appearance.reset_colors"), move || {
+                editor.theme(|t| {
+                    for key in theme::ColorKey::ALL {
+                        t.set_color(key, None)
+                    }
+                })
+            })),
+    )
+    .child(custom)
 }
 fn icon_t(color: u32) -> impl IntoElement {
     image(ImageSrc::svg_markup(
@@ -512,6 +493,37 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces, title: &str) -> Res
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.sidebar_text),
         );
+    if let Some(key) = match index {
+        1 => Some("settings.capture.reset"),
+        2 => Some("settings.annotation.reset"),
+        3 => Some("settings.export.reset"),
+        4 => Some("settings.desktop.reset"),
+        5 => Some("settings.keys_page.reset"),
+        6 => Some("settings.ocr_page.reset"),
+        _ => None,
+    } {
+        let editor = e.clone();
+        body = body.child(view().flex_row().child(button(tr(key), move || {
+            editor.modify(move |cfg| {
+                match index {
+                    1 => cfg.reset_capture_defaults(),
+                    2 => cfg.reset_annotation_defaults(),
+                    3 => *cfg.export_mut() = Default::default(),
+                    4 => {
+                        *cfg.notify_mut() = Default::default();
+                        *cfg.pin_mut() = Default::default();
+                    }
+                    5 => cfg.reset_keys(),
+                    6 => cfg.reset_ocr_defaults(),
+                    _ => {}
+                }
+                Ok(())
+            });
+            if index == 1 && editor.status.get().is_empty() {
+                editor.theme(|t| t.dim_opacity = None);
+            }
+        })));
+    }
     let doc = e.doc.borrow();
     let t: load::ThemeFile = toml::from_str(&doc.palette)?;
     let mut all = toml::Table::new();
@@ -519,7 +531,9 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces, title: &str) -> Res
         all.extend(toml::from_str::<toml::Table>(part)?);
     }
     if index == 1 {
-        body = body.child(tools::layout(e, &all, p)?);
+        body = body
+            .child(tools::layout(e, &all, p)?)
+            .child(custom::card(e, &doc, p)?);
     }
     if index == 2 {
         body = body.child(tools::swatches(e, &all, p)?);
@@ -528,12 +542,22 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces, title: &str) -> Res
         body = body.child(controls::directory(e, &all, p));
     }
     if index == 6 {
-        body = body.child(controls::models(e, &all, p));
+        let (cfg, errors) = Settings::load(Some(&doc.path));
+        ensure!(errors.is_empty(), "{}", errors.join("\n"));
+        body = body
+            .child(controls::ocr_config(e, &cfg, p))
+            .child(controls::models(e, &all, p));
     }
     for group in GROUPS
         .iter()
         .filter(|g| g.page == index && g.heading != "settings.ocr_page.group.models")
     {
+        if group.heading == "settings.export.group.naming" {
+            let (cfg, errors) = Settings::load(Some(&doc.path));
+            ensure!(errors.is_empty(), "{}", errors.join("\n"));
+            body = body.child(controls::filename(e, cfg.export().clone(), p));
+            continue;
+        }
         let mut card = view()
             .rounded(px(16.))
             .bg(p.card_bg)
@@ -566,7 +590,10 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces, title: &str) -> Res
                 );
             }
             let follow = toml::Value::Boolean(t.follow_system);
-            let value = if path == "follow_system" {
+            let opacity = toml::Value::Integer((theme::c().dim_opacity * 100.).round() as i64);
+            let value = if path == "dim_opacity" {
+                &opacity
+            } else if path == "follow_system" {
                 &follow
             } else {
                 field(&all, path).context(path)?
@@ -881,4 +908,61 @@ pub(super) fn body() -> impl IntoElement {
                     .child(text(move || status.get()).text_color(fg)),
             )
     }))
+}
+
+fn selection(
+    p: &SettingsSurfaces,
+    label: String,
+    items: Vec<SelectItem>,
+    raw: String,
+    change: impl Fn(String) -> bool + 'static,
+) -> AnyElement {
+    let (fg, bg, hover) = (p.sidebar_text, p.pill_bg, p.pill_hover);
+    let selected = signal(
+        items
+            .iter()
+            .find(|it| it.value.as_ref() == raw)
+            .map(|it| it.title.to_string())
+            .unwrap_or_else(|| raw.clone()),
+    );
+    let opts = items.clone();
+    nsh_base::select()
+        .items(items)
+        .default_value(raw)
+        .accessibility_label(label)
+        .trigger(
+            view()
+                .w(px(224.))
+                .h(px(32.))
+                .rounded(px(8.))
+                .bg(bg)
+                .px_3()
+                .flex_row()
+                .items_center()
+                .child(
+                    text(move || selected.get())
+                        .text_sm()
+                        .text_color(fg)
+                        .flex_1(),
+                )
+                .child(icon("chevron-down", 14.)),
+        )
+        .popup_style(move |s| s.bg(bg).rounded(px(10.)).p_1().w(px(224.)))
+        .render_item(move |it: &SelectEntry| {
+            view()
+                .px_2()
+                .py_2()
+                .rounded(px(6.))
+                .hover(move |s| s.bg(hover))
+                .child(text(it.title.clone()).text_sm().text_color(fg))
+        })
+        .on_change(move |v: &Option<SharedString>| {
+            if let Some(id) = v
+                && let Some(it) = opts.iter().find(|it| it.value == *id)
+                && change(id.to_string())
+            {
+                selected.set(it.title.to_string());
+            }
+        })
+        .into_element()
 }

@@ -27,6 +27,7 @@ mod macos;
 mod windows;
 
 pub enum Exit {
+    Pin(desktop::pin::PinSpec),
     Image {
         action: String,
         output: String,
@@ -108,6 +109,7 @@ struct Session {
     text: Option<editing::Editing>,
     edit_id: u64,
     shift: bool,
+    ctrl: bool,
     alt: bool,
 }
 
@@ -166,6 +168,7 @@ impl Session {
             exit: Rc::default(),
             text: None,
             edit_id: 0,
+            ctrl: false,
             shift: false,
             alt: false,
         }
@@ -241,6 +244,7 @@ impl Session {
                 });
             let scene = canvas::Scene {
                 pin: None,
+                ghost: false,
                 annotating: self.controls.pin,
                 field,
                 chrome: canvas::hud::Chrome::collect(editor, name),
@@ -295,8 +299,21 @@ impl Session {
                     let step = self.wheel.signum();
                     self.wheel -= step;
                     if self.editor.annotations().edit_kind().is_some() {
-                        self.editor.edit_annotation_settings(|a| {
-                            a.step_size(step > 0.);
+                        let position = self.editor.to_global(name, p);
+                        use annotation::SpotlightAdjustment::*;
+                        let adjustment = if self.ctrl {
+                            Outline
+                        } else if self.shift {
+                            Region
+                        } else {
+                            Opacity
+                        };
+                        self.editor.edit_annotations(|a| {
+                            if a.edit_kind() == Some(ShapeKind::Spotlight) {
+                                a.step_spotlight(adjustment, step > 0.);
+                            } else {
+                                a.step_size_at(position, step > 0.);
+                            }
                         });
                     } else if self.editor.selection().is_selected() {
                         self.editor.zoom_selection(step as i32);
@@ -417,11 +434,13 @@ impl Session {
                 }
             }
             Input::Motion if self.pressed.is_none() => {
+                let before = canvas::hud::cursor(&self.editor);
                 let moved = self.editor.pointer_move_with(name, p, self.shift, self.alt);
                 if !self.editor.hover_at(name, p)
                     && !moved
                     && !self.editor.pointer_hud_follows_pointer()
                     && !self.editor.eraser_ring_follows_pointer()
+                    && before == canvas::hud::cursor(&self.editor)
                 {
                     return Ok(false);
                 }
@@ -444,6 +463,7 @@ impl Session {
             self.paint()?;
             return Ok(false);
         }
+        self.ctrl = ctrl;
         self.shift = shift;
         self.alt = alt;
         if self.text.is_some() {
@@ -600,12 +620,67 @@ impl Session {
             _ if matches!(id, "copy" | "save" | "ocr" | "qr" | "pin")
                 || id.starts_with("custom:") =>
             {
-                let crop = if matches!(id, "ocr" | "qr") {
+                let cfg = settings::current();
+                let custom = id
+                    .strip_prefix("custom:")
+                    .and_then(|id| cfg.custom_action(id));
+                if custom.is_some() {
+                    editor.edit_annotations(|a| {
+                        a.finish_polyline();
+                    });
+                }
+                let raw = matches!(id, "ocr" | "qr")
+                    || custom.is_some_and(|a| a.source == settings::CustomActionSource::Raw);
+                let crop = if raw {
                     editor.original_selection(&output)
                 } else {
                     editor.crop_for_pin(&output)
                 }
                 .context("could not crop selection")?;
+                if let Some(action) = custom.filter(|a| !a.close_overlay) {
+                    let action = action.clone();
+                    let bounds = crop.bounds;
+                    let payload = custom_action::ActionPayload {
+                        width: crop.width,
+                        height: crop.height,
+                        rgba: crop.rgba,
+                        bounds_logical: bounds,
+                        output_name: output,
+                        annotated: !raw,
+                    };
+                    let tx = self.dispatch.clone();
+                    std::thread::Builder::new()
+                        .name("capture-action".into())
+                        .spawn(move || {
+                            use custom_action::ActionOutcome;
+                            match custom_action::execute(&action, payload) {
+                                ActionOutcome::Done => {}
+                                ActionOutcome::Failed { title, reason } => {
+                                    notification::send(&title, &reason)
+                                }
+                                ActionOutcome::PinImage {
+                                    width,
+                                    height,
+                                    rgba,
+                                } => {
+                                    if tx
+                                        .try_send(bar::Action::Pin(
+                                            bounds,
+                                            width,
+                                            height,
+                                            Arc::new(rgba),
+                                        ))
+                                        .is_err()
+                                    {
+                                        eprintln!(
+                                            "[shotori] editor closed before action pin completed"
+                                        );
+                                    }
+                                }
+                            }
+                        })?;
+                    return Ok(false);
+                }
                 if id == "copy" {
                     match copy(crop.width, crop.height, &crop.rgba) {
                         Ok(()) => return Ok(!settings::current().capture().keep_open_after_copy),
@@ -630,7 +705,8 @@ impl Session {
                     action: id.into(),
                     output,
                     crop,
-                    annotated: !editor.annotations().committed().is_empty(),
+                    annotated: !raw
+                        && (custom.is_some() || !editor.annotations().committed().is_empty()),
                 }));
                 return Ok(true);
             }

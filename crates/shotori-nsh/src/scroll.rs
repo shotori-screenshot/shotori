@@ -40,7 +40,7 @@ fn placement(r: model::session::ScrollRect, w: i32, h: i32) -> Option<(i32, i32,
 pub struct Controller {
     updates: async_channel::Sender<canvas::Update>,
     update: canvas::Update,
-    buttons: async_channel::Receiver<&'static str>,
+    buttons: async_channel::Receiver<canvas::PreviewCommand>,
     phase: Phase,
 
     controls: ScrollControls,
@@ -104,7 +104,11 @@ impl Controller {
     }
     pub fn done(&mut self) -> bool {
         while let Ok(key) = self.buttons.try_recv() {
-            self.key(key, true);
+            match key {
+                canvas::PreviewCommand::Key(key) => self.key(key, true),
+                canvas::PreviewCommand::Seek(ratio) => self.controls.peek_ratio(ratio),
+                canvas::PreviewCommand::Wheel(step) => self.controls.peek(Some(step)),
+            }
         }
         loop {
             match self.events.try_recv() {
@@ -135,10 +139,20 @@ impl Controller {
                     self.update.locked = locked;
                 }
                 Ok(ScrollEvent::Phase(phase)) => self.phase = phase,
-                Ok(ScrollEvent::Viewport { peeking, .. }) => {
-                    if peeking == self.update.peeking {
+                Ok(ScrollEvent::Viewport {
+                    peeking,
+                    sheet_len,
+                    window_top,
+                    window_rows,
+                    ..
+                }) => {
+                    let span = sheet_len.saturating_sub(window_rows);
+                    let ratio =
+                        (span > 0).then(|| f64::from(window_top.min(span)) / f64::from(span));
+                    if peeking == self.update.peeking && ratio == self.update.ratio {
                         continue;
                     }
+                    self.update.ratio = ratio;
                     self.update.peeking = peeking;
                 }
                 Err(async_channel::TryRecvError::Empty) => return false,

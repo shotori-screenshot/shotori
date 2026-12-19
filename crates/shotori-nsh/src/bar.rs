@@ -36,6 +36,7 @@ use ui::toolbar;
 pub(super) enum Action {
     None,
     Command(String),
+    Pin(Bounds<Pixels>, u32, u32, std::sync::Arc<Vec<u8>>),
     Text(u64, String),
     Grip,
     Menu(&'static str),
@@ -49,6 +50,7 @@ enum Paint {
     Separator,
     Grip,
     Svg(&'static str),
+    Custom(std::sync::Arc<str>),
     Label(String),
     Color(u32),
     Slider(f32, f32),
@@ -122,6 +124,9 @@ struct Cell {
 #[derive(Clone, Default)]
 pub(super) struct State {
     pub(super) pin: bool,
+    // Settings are immutable during a capture. Avoid opening SVG files
+    // on every pointer move and keep the cache scoped to this session.
+    icons: std::cell::OnceCell<std::collections::HashMap<String, std::sync::Arc<str>>>,
     grabbed: bool,
     pub(super) menu: Option<&'static str>,
 
@@ -198,7 +203,34 @@ impl Bar {
                         Action::Command(item.id().into_owned()),
                     );
                     if matches!(it.paint, Paint::Svg("")) {
-                        it.paint = Paint::Label(action.name.chars().take(2).collect());
+                        let icons = state.icons.get_or_init(|| {
+                            let dir = settings::config_dir();
+                            config
+                                .custom_actions()
+                                .iter()
+                                .filter_map(|a| {
+                                    let path = a.resolve_icon_path(dir.as_deref())?;
+                                    match toolbar::read_svg(&path) {
+                                        Ok(Some(bytes)) => Some((
+                                            a.id.clone(),
+                                            std::sync::Arc::from(
+                                                String::from_utf8_lossy(&bytes).as_ref(),
+                                            ),
+                                        )),
+                                        Ok(None) => None,
+                                        Err(e) => {
+                                            eprintln!("[shotori] {}: {e}", path.display());
+                                            None
+                                        }
+                                    }
+                                })
+                                .collect()
+                        });
+                        it.paint = icons
+                            .get(id)
+                            .cloned()
+                            .map(Paint::Custom)
+                            .unwrap_or_else(|| Paint::Label(action.name.chars().take(2).collect()));
                     }
                     it
                 }
@@ -394,6 +426,16 @@ impl super::Session {
         }
         let last_menu = self.controls.menu.take();
         match action {
+            Action::Pin(bounds, w, h, bytes) => {
+                let spec = desktop::pin::PinSpec::new(
+                    w,
+                    h,
+                    std::sync::Arc::unwrap_or_clone(bytes),
+                    bounds,
+                );
+                self.exit.replace(Some(super::Exit::Pin(spec)));
+                return Ok(true);
+            }
             Action::Command(cmd) => {
                 self.finish_input(true);
                 return self.act(&cmd);

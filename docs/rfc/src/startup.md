@@ -135,6 +135,7 @@ compositor-free parts see [selection](selection.md) and [export](export.md).
 | Save | Direct saves honor the keep-open setting. The picker consumes pending pixels after native teardown. Cancellation writes nothing. |
 | OCR and QR | Both consume the original pixels. A missing OCR model opens a separate download confirmation. |
 | Pin | The [pin transport](pins.md) forwards the crop or creates a native host. |
+| Custom action | The [action worker](export.md) uses the selected source. A returned pin opens after native teardown. |
 | Scroll | After teardown the [scroll worker](scroll.md) samples a single output. A cross-output selection stays in the editor. |
 
 ### Reproducing the native checks

@@ -7,6 +7,18 @@ The sidebar, three-column theme previews and contrast-adjusted surfaces
 live in `panels/preferences.rs` and `panels/palette.rs`.
 The toolbar editor uses `Settings::apply_drop`. NSH handles switches,
 sliders, selects, color pickers, shortcut focus and folder selection.
+Capture includes the dim-opacity slider and the inline action editor.
+The editor calls the typed action setters before saving. Renames update
+toolbar references, deletion removes them and drop-in manifests stay
+external. The SVG picker validates the extension, UTF-8, SVG marker and
+256 KiB bound before copying into a unique file under the icons directory.
+The capture caches icons per editing session and falls back to a short
+label when a file disappears. Tests in `panels/preferences/custom.rs` cover conflicts, reserved
+keys, the icon set and a rename/delete round trip with an unknown table.
+The export template preview uses the real filename formatter at 1920 × 1080.
+The OCR page opens or creates a custom model configuration using NSH
+file dialogs. Cancelling a picker leaves the previous path alone.
+
 The model picker uses the existing per-model download worker and its
 cancellation flag. Advanced links to the configuration files for fields
 without a dedicated control. Diagnostics use the selected desktop backend.

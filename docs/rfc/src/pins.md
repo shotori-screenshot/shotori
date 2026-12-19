@@ -20,8 +20,30 @@ annotation toolbar and the marked raster. The toolbar uses
 `Settings::pin_tool_row` plus apply and cancel. The host suspends window
 drag and zoom during an edit. Enter applies the rendered marks to the
 current pin, flattening any color effects. Escape discards the edit.
-The saved history entry retains its original pixels. Click-through
-mode is still missing. Test transform reversibility and apply/cancel
+Transforms and committed edits refresh the existing history raster. A missing
+entry stays deleted. A failed write is reported and leaves the live pin usable.
+
+The shared shortcut map and NSH context menu dispatch the same commands.
+R and Shift+R rotate in opposite directions, H and V flip, G and I toggle
+effects, brackets change opacity by ten points, and the arrow keys move by
+one logical pixel or ten with Shift. A or Space opens annotation mode.
+The wheel uses the configured step and the pointer as the zoom anchor.
+A separate one-slot channel carries feedback without evicting a pending
+frame. A generation check prevents the 1.2 second timer for a previous
+message from hiding a newer badge.
+Ctrl+O and Ctrl+Q run recognition on worker threads. T shows a center-cropped
+thumbnail while keeping the full raster and zoom. A quarter turn while
+collapsed swaps the saved dimensions. Double-click uses the pin preference.
+
+L leaves an 18-unit unlock button over the image. GTK installs a surface
+input region limited to the button. The Windows message timer updates
+the transparent layered-window style at the button boundary. AppKit
+uses the same test for `ignoresMouseEvents`. Only the Linux board accepts
+`pin --unlock` from a second process. It keeps up to 24 closed snapshots
+for Ctrl+Shift+T, then searches disk history for an entry that is not open.
+The Linux drag path reuses the model's output and sibling snapping.
+
+Test transform reversibility, thumbnail geometry, shortcuts and apply/cancel
 with `cargo test -p shotori-nsh pins::tests`.
 
 Pinning preserves the [crop](export.md) and its logical bounds. An image
@@ -62,7 +84,7 @@ Missing payloads are skipped. A corrupt manifest warns and yields an
 empty history. The regular history window can restore a snapshot without
 replaying the annotations that created it.
 
-## Model operations outside the native pin controls
+## Model operations used by the native controls
 
 `crates/model/src/pin.rs::snap_pin_origin` uses a 10-unit radius for output edges
 and 8 for neighboring pins. The tighter sibling tolerance leaves more

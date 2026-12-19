@@ -178,64 +178,72 @@ pub(super) fn body() -> impl IntoElement {
         });
         cards
     });
-    base.child(
+    let heading = view().flex_row().items_center().child(
         text(i18n::t!("pin.history.title").into_owned())
             .text_xl()
-            .text_color(p.sidebar_text),
-    )
-    .child(
-        view()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .child(
-                text(move || i18n::t!("pin.history.subtitle", count = count.get()).into_owned())
+            .text_color(p.sidebar_text)
+            .flex_1(),
+    );
+    #[cfg(target_os = "linux")]
+    let heading = heading.child(button(i18n::t!("pin.menu.unlock_all").into_owned(), || {
+        launcher::launch_detached_args(&["pin", "--unlock"])
+    }));
+    base.child(heading)
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(
+                    text(move || {
+                        i18n::t!("pin.history.subtitle", count = count.get()).into_owned()
+                    })
                     .text_color(p.muted)
                     .flex_1(),
-            )
-            .child(button(
-                i18n::t!("pin.history.pin_clipboard").into_owned(),
-                || launcher::launch_detached_args(&["pin", "--clipboard"]),
-            ))
-            .child(button(
-                i18n::t!("pin.history.open_folder").into_owned(),
-                move || launcher::open_external(folder.clone()),
-            ))
-            .child(button(
-                i18n::t!("pin.history.refresh").into_owned(),
-                move || {
-                    confirm.set(false);
-                    reload.update(|v| *v += 1)
-                },
-            ))
-            .child(button(
-                i18n::t!("pin.history.clear_all").into_owned(),
-                move || confirm.set(true),
-            )),
-    )
-    .child(dynamic(move || {
-        if !confirm.get() {
-            return view();
-        }
-        let clear = clear.clone();
-        view()
-            .flex_row()
-            .gap_2()
-            .child(button(i18n::t!("common.cancel").into_owned(), move || {
-                confirm.set(false)
-            }))
-            .child(button(
-                i18n::t!("pin.history.confirm_clear").into_owned(),
-                move || {
-                    match clear.clear() {
-                        Ok(()) => reload.update(|v| *v += 1),
-                        Err(e) => error.set(e.to_string()),
-                    }
-                    confirm.set(false);
-                },
-            ))
-    }))
-    .child(text(move || error.get()).text_color(p.sidebar_text))
-    .child(scroll().flex_1().child(body))
+                )
+                .child(button(
+                    i18n::t!("pin.history.pin_clipboard").into_owned(),
+                    || launcher::launch_detached_args(&["pin", "--clipboard"]),
+                ))
+                .child(button(
+                    i18n::t!("pin.history.open_folder").into_owned(),
+                    move || launcher::open_external(folder.clone()),
+                ))
+                .child(button(
+                    i18n::t!("pin.history.refresh").into_owned(),
+                    move || {
+                        confirm.set(false);
+                        reload.update(|v| *v += 1)
+                    },
+                ))
+                .child(button(
+                    i18n::t!("pin.history.clear_all").into_owned(),
+                    move || confirm.set(true),
+                )),
+        )
+        .child(dynamic(move || {
+            if !confirm.get() {
+                return view();
+            }
+            let clear = clear.clone();
+            view()
+                .flex_row()
+                .gap_2()
+                .child(button(i18n::t!("common.cancel").into_owned(), move || {
+                    confirm.set(false)
+                }))
+                .child(button(
+                    i18n::t!("pin.history.confirm_clear").into_owned(),
+                    move || {
+                        match clear.clear() {
+                            Ok(()) => reload.update(|v| *v += 1),
+                            Err(e) => error.set(e.to_string()),
+                        }
+                        confirm.set(false);
+                    },
+                ))
+        }))
+        .child(text(move || error.get()).text_color(p.sidebar_text))
+        .child(scroll().flex_1().child(body))
 }

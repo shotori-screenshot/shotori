@@ -111,6 +111,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/shotori-nsh/src/panels/preferences.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/panels/preferences/advanced.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/panels/preferences/controls.rs` | [Settings, themes and input](settings.md) |
+| `crates/shotori-nsh/src/panels/preferences/custom.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/panels/preferences/tools.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/panels/schema.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/pins.rs` | [Keeping a pin on screen](pins.md) |

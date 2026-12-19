@@ -189,9 +189,12 @@ void shotori_adjust(void *handle, float opacity, float zoom) {
     w.alphaValue = opacity;
     if (zoom == 1) return;
     NSRect f = w.frame;
-    CGFloat width = MIN(8192, MAX(16, f.size.width * zoom));
+    CGFloat width = MAX(1, f.size.width * zoom);
     CGFloat height = MAX(1, width * f.size.height / f.size.width);
-    [w setFrame:NSMakeRect(f.origin.x, NSMaxY(f) - height, width, height) display:YES];
+    NSPoint cursor = NSEvent.mouseLocation;
+    CGFloat x = cursor.x - (cursor.x - NSMinX(f)) * zoom;
+    CGFloat y = cursor.y - (cursor.y - NSMinY(f)) * zoom;
+    [w setFrame:NSMakeRect(x, y, width, height) display:YES];
 }
 
 typedef struct {
@@ -209,6 +212,18 @@ static uint32_t scalar(NSString *text) {
 
 // Keep one dequeued event alive until Rust has routed it to NSH or the canvas.
 static NSEvent *pendingInput;
+void shotori_pin_state(void *handle, float *width, float *height, bool ghost, float side) {
+    NSWindow *w = (__bridge NSWindow *)handle;
+    NSRect f = w.frame;
+    *width = NSWidth(f);
+    *height = NSHeight(f);
+    NSRect chip = NSMakeRect(NSMaxX(f) - side, NSMaxY(f) - side, side, side);
+    w.ignoresMouseEvents = ghost && !NSPointInRect(NSEvent.mouseLocation, chip);
+}
+void shotori_nudge(void *handle, int dx, int dy) {
+    NSWindow *w = (__bridge NSWindow *)handle;
+    [w setFrameOrigin:NSMakePoint(NSMinX(w.frame)+dx, NSMinY(w.frame)-dy)];
+}
 void shotori_resize(void *handle, float width, float height) {
     NSWindow *w = (__bridge NSWindow *)handle;
     NSRect f = w.frame;
@@ -251,7 +266,7 @@ void shotori_next(ShotoriEvent *out) {
                     out->typed = scalar(e.characters);
                     return;
                 case NSEventTypeLeftMouseDown:
-                    out->kind = 2;
+                    out->delta = e.clickCount; out->kind = 2;
                     return;
                 case NSEventTypeMouseMoved:
                 case NSEventTypeLeftMouseDragged: out->kind = 3; return;

@@ -123,6 +123,17 @@ impl Document {
         Self::open(path, theme_path)
     }
 
+    fn sections(path: &Path) -> Result<Vec<String>> {
+        let table: toml::Table = toml::from_str(&fs::config_text(path)?)?;
+        let mut parts = vec![toml::Table::new(); 8];
+        for (k, v) in table {
+            parts[page(&k)].insert(k, v);
+        }
+        Ok(parts
+            .iter()
+            .map(toml::to_string_pretty)
+            .collect::<Result<Vec<_>, _>>()?)
+    }
     fn open(path: PathBuf, theme_path: PathBuf) -> Result<Self> {
         let before = read(&path)?;
         let theme_before = read(&theme_path)?;
@@ -136,15 +147,7 @@ impl Document {
         let (config, errors) = Settings::load(Some(&path));
         ensure!(errors.is_empty(), "{}", errors.join("\n"));
         config.save(&tmp).map_err(anyhow::Error::msg)?;
-        let table: toml::Table = toml::from_str(&fs::config_text(&tmp)?)?;
-        let mut parts = vec![toml::Table::new(); 8];
-        for (k, v) in table {
-            parts[page(&k)].insert(k, v);
-        }
-        let sections = parts
-            .iter()
-            .map(toml::to_string_pretty)
-            .collect::<Result<Vec<_>, _>>()?;
+        let sections = Self::sections(&tmp)?;
         let palette = theme_before
             .clone()
             .unwrap_or_else(|| "base = \"shotori-dark\"\n".into());
@@ -158,6 +161,21 @@ impl Document {
         })
     }
 
+    // Use the same typed setters and TOML codec as startup. Seed the
+    // scratch file to preserve extension tables and let save check staleness.
+    fn modify(&mut self, edit: impl FnOnce(&mut Settings) -> Result<()>) -> Result<()> {
+        let (mut cfg, errors) = Settings::load(Some(&self.path));
+        ensure!(errors.is_empty(), "{}", errors.join("\n"));
+        edit(&mut cfg)?;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.toml");
+        if let Some(raw) = &self.before {
+            std::fs::write(&path, raw)?;
+        }
+        cfg.save(&path).map_err(anyhow::Error::msg)?;
+        self.sections = Self::sections(&path)?;
+        Ok(())
+    }
     fn save(&mut self) -> Result<()> {
         let mut all = toml::Table::new();
         for values in &self.sections {
@@ -332,7 +350,8 @@ mod tests {
         for group in schema::GROUPS {
             for &(path, label, _) in group.rows {
                 assert_ne!(i18n::t!(label).as_ref(), label);
-                if path == "follow_system" {
+                // Both live in theme.toml, separate from the settings tables.
+                if matches!(path, "follow_system" | "dim_opacity") {
                     continue;
                 }
                 let i = page(path.split('.').next().unwrap());
@@ -344,6 +363,12 @@ mod tests {
         doc.sections[7].push_str("\n[unknown]\nvalue = 42\n");
         doc.save()?;
         assert!(!theme.exists());
+        let mut palette: load::ThemeFile = toml::from_str(&doc.palette)?;
+        palette.dim_opacity = Some(0.65);
+        doc.palette = toml::to_string(&palette)?;
+        doc.save()?;
+        let saved: load::ThemeFile = toml::from_str(&std::fs::read_to_string(&theme)?)?;
+        assert_eq!(saved.dim_opacity, Some(0.65));
         let mut next = Document::open(path.clone(), theme)?;
         assert!(next.sections[7].contains("value = 42"));
         let original = read(&path)?;
