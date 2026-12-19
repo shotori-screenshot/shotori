@@ -52,7 +52,7 @@ keep_open_after_save = false
 double_click_copy = false
 right_click_cancel = false
 
-# Skip non-essential chrome animations (loupe fade, OSD orbit, sidebar slide).
+# Skip non-essential chrome animations (smart selection transitions, sidebar slide).
 reduce_motion = false
 
 [export]

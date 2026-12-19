@@ -40,7 +40,12 @@ rectangles surround the intersection of the selection and that screen.
 The hover outline and four small inverse corner masks share that rectangle
 and a radius capped at half the shorter side. Each mask uses the theme's
 dim color and opacity. Committed crops keep square corners.
-An empty intersection dims the whole screen. Motion outside the press
+Consecutive hover targets on one output interpolate all four edges together
+over 110 ms with cubic ease-out. A new target cancels the old frame task
+and starts at the displayed edges. First appearance, disappearance, presses
+and manual drags update immediately. Either the system or Shotori's reduced
+motion setting skips the transition. Hit testing and export use the session
+bounds throughout. An empty intersection dims the whole screen. Motion outside the press
 window stays valid until release. A click can snap to a window or a detected
 region. The detector runs in the background and hands results to the next
 pointer event. Failed copies keep the selection available for retry.
