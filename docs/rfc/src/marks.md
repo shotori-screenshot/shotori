@@ -11,7 +11,11 @@ The NSH cursor uses the same selection edges and annotation handles as
 the press path. Motion across a cursor boundary refreshes the view even
 when the pixels are unchanged. Wheel input uses the global pointer for
 magnifiers. Spotlight wheel input changes opacity, Shift changes the region
-and Ctrl changes the outline.
+and Ctrl changes the outline. A discrete GTK frame may contain multiple
+wheel steps. The session retains fractional input, applies up to 32 whole
+steps in order and publishes once if the model changed. The wheel tests
+compare batched and individual steps, check size changes and verify
+that fractional input alone queues no scene.
 
 The toolbar edits parameters. `crates/annotation/src/lib.rs` holds the ordered shapes
 and active tool. `crates/annotation/src/gesture.rs` tracks a draft or an edit against

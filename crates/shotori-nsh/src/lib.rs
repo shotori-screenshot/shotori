@@ -287,10 +287,11 @@ impl Session {
         }
         match event {
             Input::Wheel(delta) => {
-                if self.text.is_some() {
+                if self.text.is_some() || !delta.is_finite() {
                     return Ok(false);
                 }
-                self.wheel = (self.wheel + delta.clamp(-1., 1.)).clamp(-32., 32.);
+                self.wheel = (self.wheel + delta).clamp(-32., 32.);
+                let mut changed = false;
                 while self.wheel.abs() >= 1. {
                     let step = self.wheel.signum();
                     self.wheel -= step;
@@ -306,16 +307,19 @@ impl Session {
                         };
                         self.editor.edit_annotations(|a| {
                             if a.edit_kind() == Some(ShapeKind::Spotlight) {
-                                a.step_spotlight(adjustment, step > 0.);
+                                changed |= a.step_spotlight(adjustment, step > 0.);
                             } else {
-                                a.step_size_at(position, step > 0.);
+                                changed |= a.step_size_at(position, step > 0.);
                             }
                         });
                     } else if self.editor.selection().is_selected() {
-                        self.editor.zoom_selection(step as i32);
+                        changed |= self.editor.zoom_selection(step as i32);
                     } else {
-                        self.editor.smart_step(step as i32);
+                        changed |= self.editor.smart_step(step as i32);
                     }
+                }
+                if !changed {
+                    return Ok(false);
                 }
             }
             Input::Right => {
@@ -823,6 +827,33 @@ mod tests {
         assert!(s.outputs[0].bar.is_some());
         Ok((s, _screens))
     }
+    #[test]
+    fn wheel_batches_match_single_ticks_and_only_publish_changes() -> Result<()> {
+        let (mut batch, _screens) = selected_session()?;
+        let (mut single, _other) = selected_session()?;
+        let (tx, rx) = async_channel::bounded(1);
+        batch.outputs[0].tx = tx;
+        for delta in [f32::NAN, 0.25, 0.25] {
+            batch.input(0, Input::Wheel(delta), 200., 170.)?;
+            assert!(rx.is_empty());
+        }
+        let before = batch.editor.selection().bounds();
+        batch.input(0, Input::Wheel(1.5), 200., 170.)?;
+        assert!(!rx.is_empty());
+        for _ in 0..2 {
+            single.input(0, Input::Wheel(1.), 200., 170.)?;
+        }
+        let after = batch.editor.selection().bounds();
+        assert_ne!(before, after);
+        assert_eq!(after, single.editor.selection().bounds());
+        batch.act("rectangle")?;
+        let size = batch.editor.annotations().tool_size();
+        batch.input(0, Input::Wheel(3.), 200., 170.)?;
+        assert_eq!(batch.editor.annotations().tool_size(), size + 3.);
+        assert_eq!(batch.editor.selection().bounds(), after);
+        Ok(())
+    }
+
     #[test]
     fn native_menu_takes_escape_and_enter_only_until_dismissed() -> Result<()> {
         let (mut s, _screens) = selected_session()?;

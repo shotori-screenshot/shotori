@@ -75,6 +75,13 @@ and command arguments. A missing snapshot should leave manual selection usable.
 
 ## Which window gets the keyboard?
 
+Wayland wheel events may omit their position. The GTK capture and pin
+hosts track the pointer in output coordinates, subtract current layer
+margins for canvas hit testing, and leave unlocated wheel events to GTK.
+This fallback only applies to scrolling. Press, drag and release keep
+their event coordinates, including positions outside the surface.
+Pin editing forwards the same modifiers as screenshot editing.
+
 The GTK host requests exclusive keyboard input per output. Each controller
 routes to the same session. Win32 pumps all NSH views on one thread and
 captures the pointer on press. The native adapter owns the grab and

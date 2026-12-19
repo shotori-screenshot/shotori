@@ -23,6 +23,12 @@ verifies its screen-space client bounds. AppKit uses a key-capable
 borderless window and converts the global top edge into Cocoa coordinates.
 All hosts must release overlays before a file picker starts.
 
+GTK can deliver a scroll without coordinates. Use the shared Linux
+pointer tracker for overlay and pin editing, subtracting the layer margins
+before routing to NSH controls. Preserve discrete multi-step deltas and
+ignore zero, horizontal and stop frames. Keep drag coordinates on the
+original event, including those outside the surface.
+
 Resizing a Canvas under the pointer can trigger another GTK motion at
 the same coordinates. Keep the drag sample check in `Session::input`
 so pencil smoothing advances only once. Preserve modifier changes and

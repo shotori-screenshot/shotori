@@ -11,8 +11,65 @@ use std::{
     rc::Rc,
 };
 
-fn pointer_input(e: &gdk::Event) -> Option<Input> {
-    Some(match e.event_type() {
+type Pointer = Rc<Cell<Option<(f64, f64)>>>;
+
+fn track_pointer(win: &gtk::Window) -> Pointer {
+    let position = Rc::new(Cell::new(None));
+    // Wayland axis events carry no coordinates. Keep the pointer in output
+    // space so moving the surface during zoom cannot move the anchor.
+    let motion = gtk::EventControllerMotion::new();
+    motion.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let cursor = position.clone();
+    let window = win.downgrade();
+    let remember = move |_: &gtk::EventControllerMotion, x, y| {
+        if let Some(win) = window.upgrade() {
+            cursor.set(Some((
+                x + f64::from(win.margin(Edge::Left)),
+                y + f64::from(win.margin(Edge::Top)),
+            )));
+        }
+    };
+    motion.connect_enter(remember.clone());
+    motion.connect_motion(move |ctrl, x, y| {
+        // GTK replays the previous local coordinates on layout changes.
+        if ctrl.current_event_time() != gdk::CURRENT_TIME {
+            remember(ctrl, x, y);
+        }
+    });
+    let cursor = position.clone();
+    motion.connect_leave(move |_| cursor.set(None));
+    win.add_controller(motion);
+    position
+}
+
+fn modifiers(session: &mut Session, e: &gdk::Event) {
+    use gdk::ModifierType as M;
+    let mods = e.modifier_state();
+    session.alt = mods.contains(M::ALT_MASK);
+    session.ctrl = mods.contains(M::CONTROL_MASK);
+    session.shift = mods.contains(M::SHIFT_MASK);
+}
+
+fn wheel_lines(direction: gdk::ScrollDirection, dy: f32) -> Option<f32> {
+    use gdk::ScrollDirection::*;
+    // A discrete frame can contain several detents. Older backends may
+    // supply only the direction. Bound smooth surface-pixel deltas.
+    let lines = match direction {
+        Up if dy == 0. => 1.,
+        Down if dy == 0. => -1.,
+        Up | Down => -dy,
+        Smooth => -dy.clamp(-1., 1.),
+        _ => return None,
+    };
+    (lines != 0. && dy.is_finite()).then_some(lines)
+}
+
+fn pointer_input(
+    ctrl: &gtk::EventControllerLegacy,
+    e: &gdk::Event,
+    cursor: &Pointer,
+) -> Option<(Input, f32, f32)> {
+    let input = match e.event_type() {
         gdk::EventType::ButtonPress
             if e.downcast_ref::<gdk::ButtonEvent>()
                 .is_some_and(|b| b.button() == 3) =>
@@ -21,11 +78,7 @@ fn pointer_input(e: &gdk::Event) -> Option<Input> {
         }
         gdk::EventType::Scroll => {
             let scroll = e.downcast_ref::<gdk::ScrollEvent>()?;
-            Input::Wheel(match scroll.direction() {
-                gdk::ScrollDirection::Up => 1.,
-                gdk::ScrollDirection::Down => -1.,
-                _ => -scroll.deltas().1 as f32,
-            })
+            Input::Wheel(wheel_lines(scroll.direction(), scroll.deltas().1 as f32)?)
         }
         gdk::EventType::MotionNotify => Input::Motion,
         gdk::EventType::ButtonPress | gdk::EventType::ButtonRelease
@@ -39,8 +92,21 @@ fn pointer_input(e: &gdk::Event) -> Option<Input> {
             }
         }
         _ => return None,
-    })
+    };
+    let (x, y) = e.position().or_else(|| {
+        if !matches!(input, Input::Wheel(_)) {
+            return None;
+        }
+        let win = ctrl.widget()?.downcast::<gtk::Window>().ok()?;
+        let (x, y) = cursor.get()?;
+        Some((
+            x - f64::from(win.margin(Edge::Left)),
+            y - f64::from(win.margin(Edge::Top)),
+        ))
+    })?;
+    Some((input, x as f32, y as f32))
 }
+
 pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
     gtk::init()?;
     ensure!(
@@ -134,27 +200,24 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
         let quit = main.clone();
         let state = state.clone();
         let failure = failure.clone();
+        let cursor = track_pointer(&win);
         let pointer = gtk::EventControllerLegacy::new();
         pointer.set_propagation_phase(gtk::PropagationPhase::Capture);
-        pointer.connect_event(move |_, e| {
-            let Some(event) = pointer_input(e) else {
+        pointer.connect_event(move |ctrl, e| {
+            let Some((event, x, y)) = pointer_input(ctrl, e, &cursor) else {
                 return glib::Propagation::Proceed;
             };
-            if let Some((x, y)) = e.position() {
-                let mut state = state.borrow_mut();
-                state.alt = e.modifier_state().contains(gdk::ModifierType::ALT_MASK);
-                state.ctrl = e.modifier_state().contains(gdk::ModifierType::CONTROL_MASK);
-                state.shift = e.modifier_state().contains(gdk::ModifierType::SHIFT_MASK);
-                if state.route_control(index, &event, x as f32, y as f32) {
-                    return glib::Propagation::Proceed;
-                }
-                match state.input(index, event, x as f32, y as f32) {
-                    Ok(false) => {}
-                    Ok(true) => quit.quit(),
-                    Err(err) => {
-                        failure.replace(Some(err));
-                        quit.quit();
-                    }
+            let mut state = state.borrow_mut();
+            modifiers(&mut state, e);
+            if state.route_control(index, &event, x, y) {
+                return glib::Propagation::Proceed;
+            }
+            match state.input(index, event, x, y) {
+                Ok(false) => {}
+                Ok(true) => quit.quit(),
+                Err(err) => {
+                    failure.replace(Some(err));
+                    quit.quit();
                 }
             }
             if e.event_type() == gdk::EventType::MotionNotify {
@@ -560,7 +623,7 @@ impl Board {
         let peers = self.windows.clone();
         self.windows.borrow_mut().push(win.downgrade());
         let window = win.downgrade();
-        let zoom_pointer = Rc::new(Cell::new(None));
+        let zoom_pointer = track_pointer(&win);
         let cursor = zoom_pointer.clone();
         drag.connect_drag_end(move |gesture, dx, dy| {
             let (Some(origin), Some(win)) = (start.take(), window.upgrade()) else {
@@ -643,44 +706,20 @@ impl Board {
             }
         });
         win.add_controller(click);
-        // Wayland axis events carry no coordinates. Keep the pointer in output
-        // space so moving the surface during zoom cannot move the anchor.
-        let motion = gtk::EventControllerMotion::new();
-        motion.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let cursor = zoom_pointer.clone();
-        let window = win.downgrade();
-        let remember = move |_: &gtk::EventControllerMotion, x, y| {
-            if let Some(win) = window.upgrade() {
-                cursor.set(Some((
-                    x + f64::from(win.margin(Edge::Left)),
-                    y + f64::from(win.margin(Edge::Top)),
-                )));
-            }
-        };
-        motion.connect_enter(remember.clone());
-        motion.connect_motion(move |ctrl, x, y| {
-            // GTK replays the previous local coordinates on layout changes.
-            if ctrl.current_event_time() != gdk::CURRENT_TIME {
-                remember(ctrl, x, y);
-            }
-        });
-        let cursor = zoom_pointer.clone();
-        motion.connect_leave(move |_| cursor.set(None));
-        win.add_controller(motion);
         let state = pin.clone();
+        let cursor = zoom_pointer.clone();
         let pointer = gtk::EventControllerLegacy::new();
         pointer.set_propagation_phase(gtk::PropagationPhase::Capture);
-        pointer.connect_event(move |_, e| {
-            let Some(event) = pointer_input(e) else {
+        pointer.connect_event(move |ctrl, e| {
+            let Some((event, x, y)) = pointer_input(ctrl, e, &cursor) else {
                 return glib::Propagation::Proceed;
             };
-            let Some((x, y)) = e.position() else {
+            let mut pin = state.borrow_mut();
+            let Some(session) = pin.editing.as_mut() else {
                 return glib::Propagation::Proceed;
             };
-            if state.borrow().editing.is_none() {
-                return glib::Propagation::Proceed;
-            }
-            match state.borrow_mut().pointer(event, x as f32, y as f32) {
+            modifiers(session, e);
+            match pin.pointer(event, x, y) {
                 Ok(false) => glib::Propagation::Proceed,
                 Ok(true) => glib::Propagation::Stop,
                 Err(err) => {
@@ -850,7 +889,19 @@ impl Board {
 
 #[cfg(test)]
 mod tests {
-    use super::PinDrag;
+    use super::{PinDrag, gdk, wheel_lines};
+
+    #[test]
+    fn wheel_frames_preserve_detents_and_ignore_horizontal_and_stop_events() {
+        use gdk::ScrollDirection::*;
+        assert_eq!(wheel_lines(Up, -3.), Some(3.));
+        assert_eq!(wheel_lines(Down, 0.), Some(-1.));
+        assert_eq!(wheel_lines(Smooth, 0.25), Some(-0.25));
+        assert_eq!(wheel_lines(Smooth, -80.), Some(1.));
+        assert_eq!(wheel_lines(Smooth, 0.), None);
+        assert_eq!(wheel_lines(Smooth, f32::NAN), None);
+        assert_eq!(wheel_lines(Left, 0.), None);
+    }
 
     #[test]
     fn pin_offsets_are_absolute_from_the_press_even_after_repeated_motion() {
