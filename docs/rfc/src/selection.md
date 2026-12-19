@@ -32,7 +32,7 @@ narrow window. Rendering, cursor changes and drag tests consume the same
 geometry, so empty space underneath a one-row bar stays clickable.
 
 Run `cargo test --workspace cross_output_drag_normalizes_negative_origins_and_mixed_dpi`
-and `cargo test -p editor overlay::multi_output_tests`. Continue with
+and `cargo test -p model cross_output_reselection_cancellation_restores_the_original_toolbar_host`. Continue with
 [region selection](regions.md), [editing gestures](gestures.md) or
 [physical pixels](export.md).
 
