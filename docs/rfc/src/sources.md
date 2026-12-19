@@ -120,6 +120,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/shotori-nsh/src/panels/preferences/tools.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/panels/schema.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/pins.rs` | [Keeping a pin on screen](pins.md) |
+| `crates/shotori-nsh/src/pins/manager.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/shotori-nsh/src/pins/popup.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/shotori-nsh/src/scroll.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/shotori-nsh/src/windows.rs` | [From command to window](startup.md) |

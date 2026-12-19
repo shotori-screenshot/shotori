@@ -123,6 +123,9 @@ pub(super) struct Panels {
     badge: Option<Badge<Overlay>>,
 }
 impl Panels {
+    pub fn dismiss_badge(&mut self) {
+        self.badge = None;
+    }
     pub fn menu(
         &mut self,
         owner: HWND,
@@ -142,7 +145,7 @@ impl Panels {
     pub fn update(
         &mut self,
         owner: HWND,
-        rx: &async_channel::Receiver<String>,
+        rx: &async_channel::Receiver<Option<String>>,
         msg: &MSG,
         pin: &mut pins::Pin,
     ) -> Result<bool> {
@@ -156,6 +159,10 @@ impl Panels {
                 return Ok(escape || outside);
             }
         } else if let Ok(label) = rx.try_recv() {
+            let Some(label) = label else {
+                self.badge = None;
+                return Ok(false);
+            };
             let anchor = Anchor::read(owner)?;
             Badge::show(
                 &mut self.badge,

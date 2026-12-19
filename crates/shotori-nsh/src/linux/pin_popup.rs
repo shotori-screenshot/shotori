@@ -121,7 +121,11 @@ pub(super) struct Panels {
     badge: RefCell<Option<Badge<Floating>>>,
 }
 impl Panels {
-    pub fn attach(owner: &gtk::Window, rx: Receiver<String>, tx: &Sender<Command>) -> Rc<Self> {
+    pub fn attach(
+        owner: &gtk::Window,
+        rx: Receiver<Option<String>>,
+        tx: &Sender<Command>,
+    ) -> Rc<Self> {
         let panels = Rc::new(Self::default());
         let weak = Rc::downgrade(&panels);
         let close = tx.clone();
@@ -139,6 +143,10 @@ impl Panels {
             while let Ok(label) = rx.recv().await {
                 let (Some(owner), Some(active)) = (window.upgrade(), weak.upgrade()) else {
                     break;
+                };
+                let Some(label) = label else {
+                    active.badge.take();
+                    continue;
                 };
                 if !owner.is_visible() || active.menu.borrow().is_some() {
                     continue;

@@ -705,6 +705,7 @@ impl Board {
                     if !origin.track(dx, dy) {
                         return;
                     }
+                    pin.dismiss_badge();
                     anchor.set(Some(origin));
                     gesture.set_state(gtk::EventSequenceState::Claimed);
                 }

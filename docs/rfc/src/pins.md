@@ -3,6 +3,11 @@
 The NSH host reads a prepared scene and records new pins in the shared
 history. Drag to move, scroll to resize and hold Ctrl while scrolling to
 change opacity. Ctrl+C copies, Ctrl+S saves and Escape closes the pin.
+A process-local `PinManager` groups pins by native output name. Each
+group tracks one feedback owner weakly. A new notice retires the previous
+owner's badge on that output. Dragging or nudging dismisses the moving
+pin's feedback without waiting for the expiry timer. Test ownership with
+`only_the_current_pin_owns_feedback_on_each_output`.
 The Linux board polls for additions, restore, visibility and close requests.
 Replacing the executable leaves the existing board in charge of new
 images until it exits. Close all pins before comparing installed builds.

@@ -645,6 +645,7 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
                                 (msg.pt.x as u16 as usize) | ((msg.pt.y as u16 as usize) << 16);
                             let mut before = RECT::default();
                             let located = GetWindowRect(hwnd, &mut before) != 0;
+                            panels.dismiss_badge();
                             SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as usize, pt as isize);
                             let mut after = RECT::default();
                             if pin.collapsed.is_some()

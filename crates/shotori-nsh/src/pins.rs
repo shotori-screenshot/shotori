@@ -1,7 +1,9 @@
 //! Preserve the desktop pin protocol and durable history across native hosts.
+mod manager;
 pub(super) mod popup;
 use super::*;
 use desktop::pin::{self, PinSpec};
+use manager::{Membership, PinManager};
 use model::pin_history::{NewPinRecord, PinHistoryStore};
 use platform::capture::{DisplayGeometry, OutputIdentity};
 #[derive(Clone, Copy, Debug)]
@@ -54,7 +56,7 @@ pub struct Pin {
     gray: bool,
     invert: bool,
     original: Option<Vec<u8>>,
-    notices: Option<async_channel::Sender<String>>,
+    member: Membership,
     updates: Option<async_channel::Sender<canvas::Scene>>,
     pub frame: Arc<Capture>,
     pub opacity: u8,
@@ -134,7 +136,7 @@ impl Pin {
             gray: false,
             invert: false,
             original: None,
-            notices: None,
+            member: Default::default(),
             updates: None,
             frame,
             rect,
@@ -191,21 +193,18 @@ impl Pin {
         )
     }
 
-    pub fn subscribe(&mut self) -> async_channel::Receiver<String> {
-        let (tx, rx) = async_channel::bounded(1);
-        self.notices = Some(tx);
-        rx
+    pub fn subscribe(&mut self) -> async_channel::Receiver<Option<String>> {
+        self.member.subscribe()
     }
 
     fn badge(&self, label: String) {
         if self.menu {
             return;
         }
-        if let Some(tx) = &self.notices
-            && let Err(err) = tx.force_send(label)
-        {
-            eprintln!("[shotori] pin HUD: {err}");
-        }
+        self.member.notify(Some(label));
+    }
+    pub fn dismiss_badge(&self) {
+        self.member.notify(None);
     }
     pub fn opacity_badge(&self) {
         self.badge(format!("{}%", self.opacity));
@@ -317,6 +316,12 @@ impl Pin {
     pub fn apply(&mut self, cmd: Command) -> Result<WindowChange> {
         use Command::*;
         use model::pin::*;
+        if matches!(
+            cmd,
+            Annotate(..) | Nudge(..) | Reset | Collapse | RotateLeft | RotateRight | Menu(Some(_))
+        ) {
+            self.dismiss_badge();
+        }
         match cmd {
             Menu(at) => {
                 if at.is_some() && (self.menu || self.editing.is_some() || self.ghost) {
@@ -610,7 +615,8 @@ pub fn pin(spec: PinSpec, layout: Vec<DisplayGeometry>) -> Result<()> {
     let Some(scene) = pin::prepare(spec)?.into_scene()? else {
         return Ok(());
     };
-    let first = Pin::new(scene.spec, &layout)?;
+    let mut manager = PinManager::new(layout);
+    let first = manager.open(scene.spec)?;
     #[cfg(target_os = "linux")]
     {
         let mut board = super::linux::Board::new()?;
@@ -619,12 +625,10 @@ pub fn pin(spec: PinSpec, layout: Vec<DisplayGeometry>) -> Result<()> {
             if let Some(rx) = &scene.requests {
                 while let Ok(req) = rx.try_recv() {
                     let outcome = match req.incoming {
-                        pin::Incoming::Add(spec) => {
-                            Pin::new(spec, &layout).and_then(|p| board.add(p))
-                        }
+                        pin::Incoming::Add(spec) => manager.open(spec).and_then(|p| board.add(p)),
                         pin::Incoming::Control(pin::ControlCommand::RestoreLast) => board
                             .restore()
-                            .and_then(|spec| Pin::new(spec, &layout))
+                            .and_then(|spec| manager.open(spec))
                             .and_then(|p| board.add(p)),
                         pin::Incoming::Control(cmd) => {
                             board.control(cmd);

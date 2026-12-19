@@ -330,15 +330,19 @@ pub fn pin(mut pin: pins::Pin) -> Result<()> {
                 continue;
             }
         } else if let Ok(label) = notices.try_recv() {
-            if let Err(err) = Badge::show(
-                &mut badge,
-                label,
-                |panel| window.panel(None, panel),
-                |win, size| {
-                    unsafe { shotori_panel_move(win.handle, window.panel_bounds(None, size)) };
-                    Ok(())
-                },
-            ) {
+            if label.is_none() {
+                badge = None;
+            } else if let Some(label) = label
+                && let Err(err) = Badge::show(
+                    &mut badge,
+                    label,
+                    |panel| window.panel(None, panel),
+                    |win, size| {
+                        unsafe { shotori_panel_move(win.handle, window.panel_bounds(None, size)) };
+                        Ok(())
+                    },
+                )
+            {
                 eprintln!("[shotori] pin badge: {err}");
             }
         } else if badge.as_ref().is_some_and(Badge::expired) {
@@ -383,7 +387,10 @@ pub fn pin(mut pin: pins::Pin) -> Result<()> {
                     commands.try_send(cmd)?;
                 }
             }
-            2 => unsafe { shotori_pin_drag(window.handle) },
+            2 => {
+                badge = None;
+                unsafe { shotori_pin_drag(window.handle) }
+            }
             6 => {
                 let Some(action) = pins::wheel(e.ctrl(), e.shift(), e.alt()) else {
                     continue;
