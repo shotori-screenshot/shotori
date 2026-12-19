@@ -34,6 +34,12 @@ the same coordinates. Keep the drag sample check in `Session::input`
 so pencil smoothing advances only once. Preserve modifier changes and
 always deliver the release.
 
+Deliver background region analysis through `Action::RegionsReady` even
+when the pointer is stationary. On Wayland, seed idle hover on GTK pointer
+entry. Before the compositor sends a position there is no global pointer
+query to fall back on. Keep window and smart candidates in the same
+session hierarchy and freeze the candidate at press.
+
 Use `Session::input` for gestures. The press window can deliver negative
 or out-of-range positions until release. Keep the pointer desktop-global
 and use `bar.rs` for both painting and hit-testing. Capture RGBA bytes

@@ -45,8 +45,13 @@ and manual drags update immediately. Either the system or Shotori's reduced
 motion setting skips the transition. Hit testing and export use the session
 bounds throughout. An empty intersection dims the whole screen. Motion outside the press
 window stays valid until release. A click can snap to a window or a detected
-region. The detector runs in the background and hands results to the next
-pointer event. Failed copies keep the selection available for retry.
+region. The background detector signals the host action queue per output.
+GTK wakes its receiver, AppKit drains on its bounded event loop, and Win32
+posts a wake message to the capture thread. A changed stationary hover
+publishes a new scene without waiting for input or rebuilding the toolbar.
+On Wayland the first pointer enter can seed hover before any motion.
+Until the compositor supplies a position, the overlay has no hover target.
+See [candidate selection](regions.md) for the press and wheel rules. Failed copies keep the selection available for retry.
 The Wayland clipboard helper runs before capture to avoid recursive startup.
 
 On Linux the host matches GDK connectors before presenting any window.

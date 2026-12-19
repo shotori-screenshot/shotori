@@ -108,6 +108,23 @@ fn with_ole(f: impl FnOnce() -> Result<()>) -> Result<()> {
     result
 }
 
+// GetMessageW sleeps even when the Rust action queue has new work. Create
+// the thread queue before the worker starts so early completions can wake it.
+pub(super) fn detector_waker() -> impl Fn() + Send {
+    let id = unsafe {
+        PeekMessageW(&mut MSG::default(), null_mut(), 0, 0, PM_NOREMOVE);
+        windows_sys::Win32::System::Threading::GetCurrentThreadId()
+    };
+    move || {
+        if unsafe { PostThreadMessageW(id, WM_NULL, 0, 0) } == 0 {
+            eprintln!(
+                "[shotori] detector wake failed: {}",
+                io::Error::last_os_error()
+            );
+        }
+    }
+}
+
 fn host(mut session: Session, screens: Vec<Screen>) -> Result<()> {
     let mut monitors = desktop::monitor_rects()?;
     platform::boot_mark("displays matched");

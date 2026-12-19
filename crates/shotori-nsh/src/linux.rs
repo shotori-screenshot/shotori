@@ -13,7 +13,7 @@ use std::{
 
 type Pointer = Rc<Cell<Option<(f64, f64)>>>;
 
-fn track_pointer(win: &gtk::Window) -> Pointer {
+fn track_pointer(win: &gtk::Window) -> (Pointer, gtk::EventControllerMotion) {
     let position = Rc::new(Cell::new(None));
     // Wayland axis events carry no coordinates. Keep the pointer in output
     // space so moving the surface during zoom cannot move the anchor.
@@ -38,8 +38,8 @@ fn track_pointer(win: &gtk::Window) -> Pointer {
     });
     let cursor = position.clone();
     motion.connect_leave(move |_| cursor.set(None));
-    win.add_controller(motion);
-    position
+    win.add_controller(motion.clone());
+    (position, motion)
 }
 
 fn modifiers(session: &mut Session, e: &gdk::Event) {
@@ -200,7 +200,25 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
         let quit = main.clone();
         let state = state.clone();
         let failure = failure.clone();
-        let cursor = track_pointer(&win);
+        let (cursor, motion) = track_pointer(&win);
+        // Mapping the overlay under a stationary pointer delivers an enter,
+        // not necessarily a motion. Never synthesize a drag across outputs.
+        let initial = state.clone();
+        let errors = failure.clone();
+        let stop = quit.clone();
+        motion.connect_enter(move |_, x, y| {
+            let mut session = initial.borrow_mut();
+            if session.pressed.is_none()
+                && matches!(
+                    session.editor.selection(),
+                    model::selection::Selection::Idle
+                )
+                && let Err(err) = session.input(index, Input::Motion, x as f32, y as f32)
+            {
+                errors.replace(Some(err));
+                stop.quit();
+            }
+        });
         let pointer = gtk::EventControllerLegacy::new();
         pointer.set_propagation_phase(gtk::PropagationPhase::Capture);
         pointer.connect_event(move |ctrl, e| {
@@ -704,7 +722,7 @@ impl Board {
         let peers = self.windows.clone();
         self.windows.borrow_mut().push(win.downgrade());
         let window = win.downgrade();
-        let zoom_pointer = track_pointer(&win);
+        let (zoom_pointer, _) = track_pointer(&win);
         let cursor = zoom_pointer.clone();
         drag.connect_drag_end(move |gesture, dx, dy| {
             let (Some(mut origin), Some(win)) = (start.take(), window.upgrade()) else {

@@ -141,7 +141,7 @@ pub(super) fn open(slot: &Slot, owner: &gtk::Window, state: &Rc<RefCell<Pin>>) -
         })
     });
     win.add_controller(keys);
-    let cursor = track_pointer(&win);
+    let (cursor, _) = track_pointer(&win);
     let weak = Rc::downgrade(&layer);
     let pointer = gtk::EventControllerLegacy::new();
     pointer.set_propagation_phase(gtk::PropagationPhase::Capture);

@@ -56,6 +56,9 @@ pub fn edit(frames: Vec<Arc<Capture>>, editor: ScreenshotSession) -> Result<Opti
         let frames: Vec<_> = screens.iter().map(|s| s.frame.clone()).collect();
         let (tx, rx) = std::sync::mpsc::channel();
         session.detectors = Some(rx);
+        let dispatch = session.dispatch.clone();
+        #[cfg(windows)]
+        let wake = windows::detector_waker();
         if let Err(err) = std::thread::Builder::new()
             .name("shotori-regions".into())
             .spawn(move || {
@@ -65,9 +68,13 @@ pub fn edit(frames: Vec<Arc<Capture>>, editor: ScreenshotSession) -> Result<Opti
                     }
                     let detector =
                         model::regiondetect::RegionDetector::analyze(&f.rgba, f.width, f.height);
-                    if tx.send((f.output_name.clone(), detector)).is_err() {
+                    if tx.send((f.output_name.clone(), detector)).is_err()
+                        || dispatch.try_send(bar::Action::RegionsReady).is_err()
+                    {
                         break;
                     }
+                    #[cfg(windows)]
+                    wake();
                 }
             })
         {
@@ -262,11 +269,6 @@ impl Session {
     }
 
     fn input(&mut self, index: usize, event: Input, x: f32, y: f32) -> Result<bool> {
-        if let Some(rx) = &self.detectors {
-            for (name, detector) in rx.try_iter() {
-                self.editor.set_region_detector(&name, detector);
-            }
-        }
         if matches!(event, Input::Right | Input::Press) {
             if self.dismiss_controls() {
                 self.paint()?;
@@ -827,6 +829,51 @@ mod tests {
         assert!(s.outputs[0].bar.is_some());
         Ok((s, _screens))
     }
+    #[test]
+    fn ready_detector_publishes_stationary_hover_and_click_matches_it() -> Result<()> {
+        let mut frame = screen(0, 10);
+        frame.width = 240;
+        frame.height = 160;
+        frame.logical_size = Some((240, 160));
+        frame.rgba = [32, 32, 36, 255].repeat(240 * 160);
+        let pixels = frame.rgba.as_chunks_mut::<4>().0;
+        for y in 30..90 {
+            pixels[y * 240 + 40..y * 240 + 160].fill([220, 220, 225, 255]);
+        }
+        let detector = model::regiondetect::RegionDetector::analyze(&frame.rgba, 240, 160);
+        let frames = vec![Arc::new(frame)];
+        let window = platform::windowsnap::SnapRect::from_xywh(
+            10.,
+            10.,
+            210.,
+            130.,
+            "fixture".into(),
+            true,
+            0,
+        );
+        let editor = ScreenshotSession::new(frames.clone(), vec![window]);
+        let (mut session, _screens) = Session::prepare(frames, editor)?;
+        let (tx, scenes) = async_channel::bounded(1);
+        session.outputs[0].tx = tx;
+        session.input(0, Input::Motion, 70., 60.)?;
+        assert_eq!(scenes.try_recv()?.rect, [10., 10., 220., 140.]);
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        session.detectors = Some(rx);
+        tx.send(("display-0".into(), detector))
+            .map_err(|_| anyhow::anyhow!("detector receiver dropped"))?;
+        session.execute(bar::Action::RegionsReady)?;
+        let preview = scenes.try_recv()?;
+        assert!(preview.hover);
+        assert!((preview.rect[0] - 40.).abs() <= 2.);
+        session.input(0, Input::Press, 70., 60.)?;
+        session.input(0, Input::Release, 70., 60.)?;
+        let selected = scenes.try_recv()?;
+        assert!(!selected.hover);
+        assert_eq!(selected.rect, preview.rect);
+        Ok(())
+    }
+
     #[test]
     fn wheel_batches_match_single_ticks_and_only_publish_changes() -> Result<()> {
         let (mut batch, _screens) = selected_session()?;

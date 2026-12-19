@@ -35,6 +35,7 @@ use ui::toolbar;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Action {
+    RegionsReady,
     None,
     Command(String),
     Pin(Bounds<Pixels>, u32, u32, std::sync::Arc<Vec<u8>>),
@@ -453,6 +454,20 @@ impl super::Session {
         Ok(false)
     }
     pub(super) fn execute(&mut self, action: Action) -> anyhow::Result<bool> {
+        // Deliver analysis independently of pointer events. This is not a
+        // toolbar interaction and must never dismiss a picker or steal a grab.
+        if let Action::RegionsReady = action {
+            let mut changed = false;
+            if let Some(rx) = &self.detectors {
+                for (name, detector) in rx.try_iter() {
+                    changed |= self.editor.set_region_detector(&name, detector);
+                }
+            }
+            if changed {
+                self.publish(false)?;
+            }
+            return Ok(false);
+        }
         if let Action::Text(id, value) = action {
             self.change_text(id, value);
             self.publish(false)?;
