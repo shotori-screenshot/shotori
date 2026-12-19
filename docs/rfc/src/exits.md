@@ -1,7 +1,9 @@
 # Clipboard, files and helpers
 
 The resident tray installs an NSH menu and uses explicit quit mode while
-the instance lock is held. Menu entries launch isolated commands. Interactive
+the instance lock is held. The launcher only starts and reaps detached
+commands. Standalone NSH panels open external files and links through
+their own host. Menu entries launch isolated commands. Interactive
 exports run in the NSH session for copy and direct save, or in
 `shotori::commands::deliver` after the windows have been removed.
 

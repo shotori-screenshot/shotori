@@ -2,7 +2,7 @@
 use super::{Annotations, Shape, ShapeKind, ShapeParameters};
 use ::geometry::{Bounds, Pixels, Point, point, px, size};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LensOption {
     Ellipse,
     Smooth,

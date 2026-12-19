@@ -824,13 +824,25 @@ mod tests {
         Ok((s, _screens))
     }
     #[test]
+    fn native_menu_takes_escape_and_enter_only_until_dismissed() -> Result<()> {
+        let (mut s, _screens) = selected_session()?;
+        for open in [true, false] {
+            s.execute(bar::Action::NativeMenu(open))?;
+            assert_eq!(s.forward_key("escape", false), open);
+            assert_eq!(s.forward_key("enter", false), open);
+            assert_eq!(s.route_control(0, &Input::Press, 0., 0.), open);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn text_input_preserves_selection_and_ignores_stale_changes() -> Result<()> {
         let (mut s, _screens) = selected_session()?;
         s.act("text")?;
         s.input(0, Input::Press, 125., 120.)?;
         let id = s.text.as_ref().unwrap().id;
-        assert!(s.editing_key("a", false));
-        assert!(!s.editing_key("enter", false));
+        assert!(s.forward_key("a", false));
+        assert!(!s.forward_key("enter", false));
         s.change_text(id, "abc".into());
         s.key("enter", false, false, false)?;
         let shape = s.editor.annotations().shape(0).unwrap();

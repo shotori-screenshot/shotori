@@ -6,7 +6,7 @@ use annotation::{
     LensConnector, LensOption, LineStyle, NumberFormat, ShapeKind as K, text::TextWrap,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Edit {
     Style(LineStyle),
     Fill(GeometryFill),
@@ -124,7 +124,7 @@ impl Param {
     }
 }
 
-pub(super) fn items(a: &Annotations, font_page: usize) -> Vec<Item> {
+pub(super) fn items(a: &Annotations) -> Vec<Item> {
     use Edit::*;
     let Some(k) = a.edit_kind() else {
         return vec![];
@@ -248,36 +248,12 @@ pub(super) fn items(a: &Annotations, font_page: usize) -> Vec<Item> {
         }
         K::Text => {
             let s = a.text_style();
-            let mut fonts = vec![Item::choice(
-                i18n::t!("toolbar.text_font_default").into_owned(),
-                s.font.is_none(),
-                Font(None),
-            )];
-            let names = annotation::text::families();
-            if font_page > 0 {
-                fonts.push(Item::button(
-                    "chevron-left",
-                    String::new(),
-                    false,
-                    Action::Fonts(font_page - 1),
-                ));
-            }
-            fonts.extend(names.iter().skip(font_page * 6).take(6).map(|name| {
-                Item::choice(
-                    name.clone(),
-                    s.font.as_ref() == Some(name),
-                    Font(Some(name.clone())),
-                )
-            }));
-            if names.len() > (font_page + 1) * 6 {
-                fonts.push(Item::button(
-                    "chevron-right",
-                    String::new(),
-                    false,
-                    Action::Fonts(font_page + 1),
-                ));
-            }
-            v.push(Item::menu("type", "toolbar.text_font", fonts));
+            v.push(Item::button(
+                "type",
+                i18n::t!("toolbar.text_font").into_owned(),
+                false,
+                Action::Fonts(s.font.clone()),
+            ));
             toggle!("bold", "toolbar.text_bold", s.bold, Bold);
             toggle!("italic", "toolbar.text_italic", s.italic, Italic);
             toggle!(

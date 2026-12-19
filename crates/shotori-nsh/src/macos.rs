@@ -161,7 +161,7 @@ pub fn run(mut session: Session, screens: Vec<Screen>) -> Result<()> {
         session.alt = e.alt();
         let input = match e.kind {
             1 => {
-                if session.editing_key(&e.key(), e.shift()) {
+                if session.forward_key(&e.key(), e.shift()) {
                     unsafe { shotori_forward() };
                     continue;
                 }

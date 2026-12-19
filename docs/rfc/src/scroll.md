@@ -5,6 +5,11 @@ old row 120, leaving 480 rows of overlap before trimming. If the document
 ends in repeated stripes, several offsets may explain those same pixels.
 Writing the lowest-cost guess could permanently duplicate a paragraph.
 
+The independent scroll preview uses NSH glass with a blur fallback on
+macOS and the Windows host backdrop on a transparent preview window.
+Only this HUD requests desktop transparency on Windows. The capture
+canvas retains its frozen pixels.
+
 ## Acquisition and the comparison base
 
 `crates/scroll_capture/src/session.rs` consumes a shared sampler. The

@@ -111,7 +111,7 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
             use gdk::ModifierType as M;
             if keyboard
                 .borrow()
-                .editing_key(&name, mods.contains(M::SHIFT_MASK))
+                .forward_key(&name, mods.contains(M::SHIFT_MASK))
             {
                 return glib::Propagation::Proceed;
             }

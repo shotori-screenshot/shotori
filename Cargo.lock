@@ -2457,11 +2457,7 @@ dependencies = [
 name = "launcher"
 version = "0.20.1"
 dependencies = [
- "i18n",
- "notification",
  "platform",
- "rust-i18n",
- "system",
 ]
 
 [[package]]

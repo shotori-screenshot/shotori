@@ -516,7 +516,7 @@ impl Pin {
         let Some(session) = self.editing.as_mut() else {
             return Ok(false);
         };
-        if session.editing_key(key, shift) {
+        if session.forward_key(key, shift) {
             return Ok(false);
         }
         if session.text.is_none()

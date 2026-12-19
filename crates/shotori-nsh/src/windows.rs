@@ -206,7 +206,7 @@ fn host(mut session: Session, screens: Vec<Screen>) -> Result<()> {
                         _ => String::new(),
                     };
                     let ctrl = unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
-                    if session.editing_key(&key, session.shift) {
+                    if session.forward_key(&key, session.shift) {
                         unsafe {
                             TranslateMessage(&msg);
                             DispatchMessageW(&msg);
@@ -294,6 +294,8 @@ pub fn scroll(
                     view: AppView::new(
                         None,
                         AppOptions {
+                            // Only this independent HUD should sample the desktop behind it.
+                            transparent: true,
                             skip_taskbar: true,
                             ..Default::default()
                         },

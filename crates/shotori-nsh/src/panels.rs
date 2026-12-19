@@ -53,6 +53,41 @@ pub fn run_history() -> i32 {
     )
 }
 
+fn confirm_action(title: String, detail: String, action: String, accept: impl FnOnce() + 'static) {
+    let answer = nsh_base::alert_dialog()
+        .title(title)
+        .description(detail)
+        .cancel("cancel", i18n::t!("common.cancel").into_owned())
+        .destructive("accept", action)
+        .close_on_escape(true)
+        .show();
+    spawn(async move {
+        match answer.await {
+            Ok(reply) if reply.action.as_deref() == Some("accept") => accept(),
+            Ok(_) => {}
+            Err(error) => eprintln!("[shotori] confirmation: {error}"),
+        }
+    });
+}
+
+fn open_path(path: impl Into<PathBuf>) {
+    let result = nsh_core::element::open_path(path);
+    spawn(async move {
+        if let Err(err) = result.await {
+            open_error(err);
+        }
+    });
+}
+fn open_error(detail: String) {
+    drop(
+        nsh_base::alert_dialog()
+            .title(i18n::t!("common.open_target_failed").into_owned())
+            .description(detail)
+            .action("close", i18n::t!("common.close").into_owned())
+            .show(),
+    );
+}
+
 fn button(label: String, action: impl Fn() + 'static) -> impl IntoElement {
     let c = theme::c();
     nsh_base::button()
@@ -218,6 +253,41 @@ impl Document {
     }
 }
 
+// Only the standalone panel process owns an AppKit application menu.
+// NSH supplies the standard App, Edit and Window roles around these commands.
+const SETTINGS_SHORTCUT: &str = "mod+,";
+fn install_menus(history: bool) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    use nsh_core::element::desktop::{self, MenuItem};
+    let commands = || {
+        let mut entries = vec![
+            MenuItem::new(i18n::t!("tray.screenshot").into_owned())
+                .on_select(|| launcher::launch_detached("gui")),
+            MenuItem::new(i18n::t!("tray.pin_clipboard").into_owned())
+                .on_select(|| launcher::launch_detached_args(&["pin", "--clipboard"])),
+            MenuItem::new(i18n::t!("tray.restore_pin").into_owned())
+                .on_select(|| launcher::launch_detached_args(&["pin", "--restore"])),
+            MenuItem::separator(),
+        ];
+        entries.push(if history {
+            MenuItem::new(i18n::t!("tray.settings").into_owned())
+                .shortcut(SETTINGS_SHORTCUT)
+                .on_select(|| launcher::launch_detached("settings"))
+        } else {
+            MenuItem::new(i18n::t!("tray.pin_history").into_owned())
+                .on_select(|| launcher::launch_detached_args(&["pin", "--history"]))
+        });
+        entries
+    };
+    desktop::set_application_menu(vec![MenuItem::submenu(
+        i18n::t!("common.capture_menu").into_owned(),
+        commands(),
+    )]);
+    desktop::set_dock_menu(commands());
+}
+
 #[component]
 fn Preferences() -> impl IntoElement {
     nsh_core::element::desktop::window()
@@ -228,6 +298,7 @@ fn Preferences() -> impl IntoElement {
 }
 #[component]
 fn History() -> impl IntoElement {
+    install_menus(true);
     nsh_core::element::desktop::window()
         .id("main")
         .title(i18n::t!("pin.history.title").into_owned())
@@ -340,6 +411,10 @@ fn Setup() -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_shortcut_is_valid_for_the_appkit_menu() {
+        assert!(nsh_core::desktop::Shortcut::parse(SETTINGS_SHORTCUT, true).is_ok());
+    }
     #[test]
     fn defaults_round_trip_and_stale_writes_fail() -> Result<()> {
         let dir = tempfile::tempdir()?;

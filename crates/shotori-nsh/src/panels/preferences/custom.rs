@@ -364,7 +364,7 @@ pub(super) fn card(e: &Editor, doc: &Document, p: &SettingsSurfaces) -> Result<A
                 .child(button(
                     tr("settings.custom_actions.open_folder"),
                     move || match std::fs::create_dir_all(&dir) {
-                        Ok(()) => launcher::open_external(dir.clone()),
+                        Ok(()) => open_path(dir.clone()),
                         Err(err) => editor.status.set(err.to_string()),
                     },
                 )),
@@ -408,7 +408,7 @@ pub(super) fn card(e: &Editor, doc: &Document, p: &SettingsSurfaces) -> Result<A
             let path = path.to_owned();
             row = row.child(button(
                 tr("settings.custom_actions.open_manifest"),
-                move || launcher::open_external(path.clone()),
+                move || open_path(path.clone()),
             ));
         } else {
             let editor = e.clone();

@@ -30,6 +30,24 @@ save:
       en: Check the destination folder and available disk space.
       zh-CN: 请检查目标文件夹和磁盘剩余空间。
 common:
+  capture_menu:
+    en: Capture
+    zh-CN: 截图
+  copy_failed:
+    en: Could not copy to the clipboard
+    zh-CN: 无法复制到剪贴板
+  clear_notify_confirm:
+    en: Clear cached notification images?
+    zh-CN: 确认清空通知图片缓存？
+  pick_screen_color:
+    en: Pick a color from the screen
+    zh-CN: 从屏幕取色
+  open_target_failed:
+    en: Could not open the file or link
+    zh-CN: 无法打开文件或链接
+  clear_cache_confirm:
+    en: Clear the model cache? The next OCR session will need to download the models again.
+    zh-CN: 确认清空模型缓存？下次使用文字识别时需要重新下载模型。
   cancel:
     en: Cancel
     zh-CN: 取消
@@ -92,13 +110,6 @@ settings:
       en: "Couldn’t read %{path}. Check file permissions.\n%{detail}"
       zh-CN: "无法读取 %{path}，请检查文件权限。\n%{detail}"
   general:
-    open_failed:
-      title:
-        en: Couldn't open the config file
-        zh-CN: 无法打开配置文件
-      body:
-        en: "%{error}"
-        zh-CN: "%{error}"
     language:
       english:
         en: English
@@ -251,9 +262,6 @@ settings:
       confirm:
         en: Confirm reset
         zh-CN: 确认重置
-      cancel:
-        en: Cancel
-        zh-CN: 取消
   keys_page:
     canvas_override:
       en: "Press %{keys} again to override the canvas shortcut"
@@ -1247,6 +1255,9 @@ settings:
       zh-CN: 恢复默认
 pin:
   history:
+    reveal:
+      en: Show in folder
+      zh-CN: 在文件夹中显示
     confirm_clear:
       en: Delete all saved pins
       zh-CN: 确认删除全部贴图记录

@@ -21,7 +21,6 @@ pub(super) fn body() -> impl IntoElement {
     let reload = signal(0usize);
     let error = signal(String::new());
     let count = signal(0usize);
-    let confirm = signal(false);
     let base = view().flex_1().p_4().gap_3().bg(p.canvas_bg);
     let store = match PinHistoryStore::default_store() {
         Ok(store) => Rc::new(store),
@@ -76,6 +75,7 @@ pub(super) fn body() -> impl IntoElement {
         }
         let mut previews = Vec::new();
         for item in entries {
+            let path = store.png_path(&item);
             let src = signal(None::<ImageSrc>);
             previews.push(src);
             let id = item.id.clone();
@@ -136,6 +136,22 @@ pub(super) fn body() -> impl IntoElement {
             cards = cards.child(
                 view()
                     .w(px(272.))
+                    .on_context_menu(move |_: &nsh_core::ContextMenuEvent| {
+                        use nsh_core::element::desktop::{MenuItem, popup_menu};
+                        let path = path.clone();
+                        drop(popup_menu(vec![
+                            MenuItem::new(i18n::t!("pin.history.reveal").into_owned()).on_select(
+                                move || {
+                                    let result = nsh_core::element::reveal_path(path.clone());
+                                    spawn(async move {
+                                        if let Err(err) = result.await {
+                                            error.set(err);
+                                        }
+                                    });
+                                },
+                            ),
+                        ]));
+                    })
                     .rounded(px(14.))
                     .bg(p.card_bg)
                     .shadow(p.card_shadow.clone())
@@ -208,42 +224,28 @@ pub(super) fn body() -> impl IntoElement {
                 ))
                 .child(button(
                     i18n::t!("pin.history.open_folder").into_owned(),
-                    move || launcher::open_external(folder.clone()),
+                    move || open_path(folder.clone()),
                 ))
                 .child(button(
                     i18n::t!("pin.history.refresh").into_owned(),
-                    move || {
-                        confirm.set(false);
-                        reload.update(|v| *v += 1)
-                    },
+                    move || reload.update(|v| *v += 1),
                 ))
                 .child(button(
                     i18n::t!("pin.history.clear_all").into_owned(),
-                    move || confirm.set(true),
+                    move || {
+                        let clear = clear.clone();
+                        confirm_action(
+                            i18n::t!("pin.history.title").into_owned(),
+                            i18n::t!("pin.history.confirm_clear").into_owned(),
+                            i18n::t!("pin.history.clear_all").into_owned(),
+                            move || match clear.clear() {
+                                Ok(()) => reload.update(|v| *v += 1),
+                                Err(e) => error.set(e.to_string()),
+                            },
+                        );
+                    },
                 )),
         )
-        .child(dynamic(move || {
-            if !confirm.get() {
-                return view();
-            }
-            let clear = clear.clone();
-            view()
-                .flex_row()
-                .gap_2()
-                .child(button(i18n::t!("common.cancel").into_owned(), move || {
-                    confirm.set(false)
-                }))
-                .child(button(
-                    i18n::t!("pin.history.confirm_clear").into_owned(),
-                    move || {
-                        match clear.clear() {
-                            Ok(()) => reload.update(|v| *v += 1),
-                            Err(e) => error.set(e.to_string()),
-                        }
-                        confirm.set(false);
-                    },
-                ))
-        }))
         .child(text(move || error.get()).text_color(p.sidebar_text))
         .child(scroll().flex_1().child(body))
 }

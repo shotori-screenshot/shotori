@@ -32,7 +32,7 @@ use model::placement::{BAR_PAD, BTN_GAP, BTN_SIZE, GRIP_W, ROW_GAP, ROW_H};
 use options::{Edit, Param};
 use ui::toolbar;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Action {
     None,
     Command(String),
@@ -42,7 +42,8 @@ pub(super) enum Action {
     Menu(&'static str),
     Edit(Edit),
     Slider(Param, f32, f32),
-    Fonts(usize),
+    Fonts(Option<String>),
+    NativeMenu(bool),
     Value(Param, f32, bool),
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -55,7 +56,7 @@ enum Paint {
     Color(u32),
     Slider(f32, f32),
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct Item {
     width: f32,
     paint: Paint,
@@ -65,6 +66,16 @@ struct Item {
     options: Vec<Item>,
 }
 impl Item {
+    fn is_menu_entry(&self) -> bool {
+        match self.paint {
+            Paint::Slider(..) | Paint::Color(_) | Paint::Grip => false,
+            Paint::Separator => true,
+            _ => {
+                !matches!(self.action, Action::None) && self.options.iter().all(Self::is_menu_entry)
+            }
+        }
+    }
+
     fn new(width: f32, paint: Paint, action: Action) -> Self {
         Self {
             width,
@@ -113,6 +124,7 @@ impl Item {
 }
 #[derive(Clone, Debug, PartialEq)]
 struct Cell {
+    options: Vec<Item>,
     panel: usize,
     x: f32,
     y: f32,
@@ -130,7 +142,7 @@ pub(super) struct State {
     grabbed: bool,
     pub(super) menu: Option<&'static str>,
 
-    fonts: usize,
+    pub(super) native_menu: bool,
 }
 
 #[derive(Clone, Default)]
@@ -142,7 +154,7 @@ pub struct Bar {
 }
 impl PartialEq for Bar {
     fn eq(&self, b: &Self) -> bool {
-        self.panels == b.panels && self.cells == b.cells
+        self.panels == b.panels && self.cells == b.cells && self.actions == b.actions
     }
 }
 impl Bar {
@@ -248,12 +260,7 @@ impl Bar {
         let mut popup = None;
         for (main, mut entries, y, key) in [
             (true, items, top, "primary"),
-            (
-                false,
-                options::items(a, state.fonts),
-                top + ROW_H + ROW_GAP,
-                "secondary",
-            ),
+            (false, options::items(a), top + ROW_H + ROW_GAP, "secondary"),
         ] {
             if !main && entries.is_empty() {
                 continue;
@@ -287,29 +294,22 @@ impl Bar {
             bar.panels.push([left, y, width, ROW_H]);
             let mut x = left + pad;
             for it in entries {
-                if let Action::Menu(k) = it.action {
-                    if state.menu == Some(k) {
-                        popup = Some((x, y, it.options.clone(), k == key));
-                    } else if k == key
-                        && let Some(sub) = it
-                            .options
-                            .iter()
-                            .find(|o| matches!(o.action,Action::Menu(id) if state.menu==Some(id)))
-                    {
-                        popup = Some((x, y, sub.options.clone(), false));
-                    }
+                // A system menu can show commands and choices, but a narrow
+                // secondary row can overflow live sliders and palette controls.
+                if matches!(it.action,Action::Menu(k) if state.menu==Some(k)) {
+                    popup = Some((x, y, it.options.clone()));
                 }
                 let step = it.width + gap;
                 bar.push(it, x, y + 6.);
                 x += step;
             }
         }
-        if let Some((x, y, items, overflow)) = popup {
+        if let Some((x, y, items)) = popup {
             let budget = (screen[0] - 32.).clamp(60., 360.);
             let mut positions = vec![];
             let (mut dx, mut dy, mut width) = (0., 0., 0f32);
             for it in items {
-                if !overflow || dx + it.width > budget {
+                if dx + it.width > budget {
                     if dx > 0. {
                         dy += 35.;
                     }
@@ -336,7 +336,13 @@ impl Bar {
         bar
     }
     fn push(&mut self, it: Item, x: f32, y: f32) {
+        let options = if it.options.iter().all(Item::is_menu_entry) {
+            it.options
+        } else {
+            vec![]
+        };
         self.cells.push(Cell {
+            options,
             panel: self.panels.len() - 1,
             x,
             y,
@@ -376,6 +382,9 @@ impl super::Session {
         y: f32,
     ) -> bool {
         use super::Input::*;
+        if self.controls.native_menu {
+            return true;
+        }
         if self.pressed.is_some() || self.editor.toolbar_drag_active() {
             return false;
         }
@@ -424,6 +433,10 @@ impl super::Session {
             self.publish(false)?;
             return Ok(false);
         }
+        if let Action::NativeMenu(open) = action {
+            self.controls.native_menu = open;
+            return Ok(false);
+        }
         let last_menu = self.controls.menu.take();
         match action {
             Action::Pin(bounds, w, h, bytes) => {
@@ -443,12 +456,7 @@ impl super::Session {
             Action::Menu(id) => {
                 if last_menu != Some(id) {
                     self.controls.menu = Some(id);
-                    self.controls.fonts = 0;
                 }
-            }
-            Action::Fonts(page) => {
-                self.controls.menu = last_menu;
-                self.controls.fonts = page;
             }
             Action::Edit(edit) => self.editor.edit_annotation_settings(|a| edit.apply(a)),
             Action::Value(param, value, end) => {
@@ -472,3 +480,54 @@ impl super::Session {
     }
 }
 pub(crate) mod render;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_menu_accepts_nested_choices_but_leaves_drag_controls_on_the_bar() {
+        let choice = Item::choice(
+            "Solid".into(),
+            true,
+            Edit::Style(annotation::LineStyle::Solid),
+        );
+        let mut nested = Item::menu("ellipsis", "toolbar.more", vec![choice, Item::separator()]);
+        assert!(nested.is_menu_entry());
+        nested
+            .options
+            .push(Item::slider(Param::Size, "toolbar.line_width", 2., 1., 20.));
+        assert!(!nested.is_menu_entry());
+        nested.options.pop();
+        nested.options.push(Item::new(
+            BTN_SIZE,
+            Paint::Color(0xff),
+            Action::Edit(Edit::Swatch(0)),
+        ));
+        assert!(!nested.is_menu_entry());
+    }
+
+    #[test]
+    fn changing_the_checked_item_invalidates_an_otherwise_identical_bar() {
+        let build = |active| {
+            let mut bar = Bar::default();
+            bar.panels.push([0., 0., 200., 40.]);
+            bar.push(
+                Item::menu(
+                    "ellipsis",
+                    "toolbar.more",
+                    vec![Item::choice(
+                        "Solid".into(),
+                        active,
+                        Edit::Style(annotation::LineStyle::Solid),
+                    )],
+                ),
+                0.,
+                0.,
+            );
+            bar
+        };
+        assert!(build(true) == build(true));
+        assert!(build(false) != build(true));
+    }
+}

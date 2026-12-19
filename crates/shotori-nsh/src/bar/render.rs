@@ -19,6 +19,96 @@ fn post(sender: &async_channel::Sender<Action>, a: Action) {
     }
 }
 
+use nsh_core::element::desktop::{MenuItem, popup_menu};
+
+fn font_menu(current: &Option<String>, sender: &async_channel::Sender<Action>) -> Vec<MenuItem> {
+    let names = annotation::text::families();
+    std::iter::once(None)
+        .chain(names.iter().map(Some))
+        .map(|name| {
+            let label = name
+                .cloned()
+                .unwrap_or_else(|| i18n::t!("toolbar.text_font_default").into_owned());
+            let tx = sender.clone();
+            let selected = current.as_ref() == name;
+            let font = name.cloned();
+            MenuItem::new(label)
+                .checked(selected)
+                .on_select(move || post(&tx, Action::Edit(options::Edit::Font(font.clone()))))
+        })
+        .collect()
+}
+
+fn menu_entries(items: &[Item], sender: &async_channel::Sender<Action>) -> Vec<MenuItem> {
+    let mut entries = Vec::new();
+    let mut separate = false;
+    for item in items {
+        if item.paint == Paint::Separator {
+            separate = !entries.is_empty();
+            continue;
+        }
+        if separate {
+            entries.push(MenuItem::separator());
+            separate = false;
+        }
+        let label = match &item.paint {
+            Paint::Label(s) if item.hint.is_empty() => s,
+            _ => &item.hint,
+        };
+        let mut entry = match &item.action {
+            Action::Menu(_) => MenuItem::submenu(label, menu_entries(&item.options, sender)),
+            Action::Fonts(current) => MenuItem::submenu(label, font_menu(current, sender)),
+            action => {
+                let tx = sender.clone();
+                let action = action.clone();
+                let entry = MenuItem::new(label).on_select(move || post(&tx, action.clone()));
+                if item.active || matches!(item.paint, Paint::Label(_)) {
+                    entry.checked(item.active)
+                } else {
+                    entry
+                }
+            }
+        };
+        let icon = match &item.paint {
+            Paint::Svg(svg) if !svg.is_empty() => Some(*svg),
+            Paint::Custom(svg) => Some(svg.as_ref()),
+            _ => None,
+        };
+        if let Some(svg) = icon {
+            entry = entry.icon(ImageSrc::svg_markup(svg));
+        }
+        entries.push(entry);
+    }
+    entries
+}
+
+// A selection can rebuild the toolbar and cancel its task before the OS
+// sends the close notification. Always return input to the editor.
+struct MenuGuard(async_channel::Sender<Action>);
+
+impl Drop for MenuGuard {
+    fn drop(&mut self) {
+        if !self.0.is_closed() {
+            post(&self.0, Action::NativeMenu(false));
+        }
+    }
+}
+
+fn press(sender: &async_channel::Sender<Action>, action: &Action, options: &[Item]) {
+    let menu = match action {
+        Action::Fonts(current) => font_menu(current, sender),
+        Action::Menu(_) if !options.is_empty() => menu_entries(options, sender),
+        _ => return post(sender, action.clone()),
+    };
+    post(sender, Action::NativeMenu(true));
+    let guard = MenuGuard(sender.clone());
+    let closed = popup_menu(menu);
+    spawn(async move {
+        closed.await;
+        drop(guard);
+    });
+}
+
 fn size_control(
     param: Param,
     value: f32,
@@ -83,7 +173,7 @@ impl Bar {
             return root;
         };
         for (index, &[x, y, w, h]) in self.panels.iter().enumerate() {
-            let mut panel = toolbar()
+            let panel = toolbar()
                 .cursor(Cursor::Default)
                 .absolute()
                 .left(px(x))
@@ -98,6 +188,11 @@ impl Bar {
                     shadow(1.5, 3., 0., 0x00000022),
                     shadow(6., 10., -2., 0x00000036),
                 ]);
+            let mut panel = panel.when(cfg!(target_os = "macos"), |s| {
+                s.bg(rgba(t.capsule_surface()).opacity(0.72))
+                    .backdrop_blur(px(14.))
+                    .glass_effect(nsh_core::GlassEffect::Regular)
+            });
             for (cell, action) in self
                 .cells
                 .iter()
@@ -183,10 +278,11 @@ impl Bar {
                                 .into_element(),
                             _ => continue,
                         };
+                        let options = cell.options.clone();
                         let b = button()
                             .accessibility_label(cell.hint.clone())
                             .selected(active)
-                            .on_press(move || post(&tx, event.clone()))
+                            .on_press(move || press(&tx, &event, &options))
                             .w_full()
                             .h_full()
                             .items_center()

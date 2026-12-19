@@ -62,10 +62,24 @@ fn diagnostic_button(e: &Editor, key: &str) -> impl IntoElement {
             snap_backend.unwrap_or("none"),
             doc.path.display()
         );
-        status.set(match clipboard::copy_text(report) {
-            Ok(()) => tr("settings.advanced.diag.copied"),
-            Err(e) => e.to_string(),
-        });
+        // A Wayland offer needs our clipboard child to survive the panel.
+        if cfg!(target_os = "linux") {
+            status.set(match clipboard::copy_text(report) {
+                Ok(()) => tr("settings.advanced.diag.copied"),
+                Err(e) => e.to_string(),
+            });
+        } else {
+            let result = nsh_core::element::set_clipboard_text(report);
+            spawn(async move {
+                status.set(
+                    if matches!(result.await, nsh_core::element::ClipboardWrite::Failed) {
+                        tr("common.copy_failed")
+                    } else {
+                        tr("settings.advanced.diag.copied")
+                    },
+                );
+            });
+        }
     })
 }
 pub(super) fn system(e: &Editor, p: &SettingsSurfaces) -> impl IntoElement {
@@ -108,15 +122,26 @@ pub(super) fn system(e: &Editor, p: &SettingsSurfaces) -> impl IntoElement {
                 )
                 .child(text(stats).text_color(p.muted).text_sm())
                 .child(button(tr("settings.advanced.clear_cache"), move || {
-                    if ocr {
-                        if let Err(e) = ocr_service::clear_model_cache() {
-                            status.set(e.to_string());
-                            return;
-                        }
-                    } else {
-                        notification::clear_cache();
-                    }
-                    revision.update(|v| *v += 1);
+                    confirm_action(
+                        tr(title),
+                        tr(if ocr {
+                            "common.clear_cache_confirm"
+                        } else {
+                            "common.clear_notify_confirm"
+                        }),
+                        tr("settings.advanced.clear_cache"),
+                        move || {
+                            if ocr {
+                                if let Err(e) = ocr_service::clear_model_cache() {
+                                    status.set(e.to_string());
+                                    return;
+                                }
+                            } else {
+                                notification::clear_cache();
+                            }
+                            revision.update(|v| *v += 1);
+                        },
+                    );
                 })),
         );
     }
@@ -188,7 +213,6 @@ pub(super) fn system(e: &Editor, p: &SettingsSurfaces) -> impl IntoElement {
                 ),
         );
     }
-    let arm = signal(false);
     let editor = e.clone();
     panel
         .child(
@@ -203,33 +227,26 @@ pub(super) fn system(e: &Editor, p: &SettingsSurfaces) -> impl IntoElement {
                 .text_sm()
                 .text_color(p.muted),
         )
-        .child(dynamic(move || {
-            let ed = editor.clone();
-            let row = view().flex_row().gap_3();
-            if !arm.get() {
-                return row.child(button(
-                    tr("settings.advanced.factory_reset.arm"),
-                    move || arm.set(true),
-                ));
-            }
-            row.child(button(
-                tr("settings.advanced.factory_reset.cancel"),
-                move || arm.set(false),
-            ))
-            .child(button(
-                tr("settings.advanced.factory_reset.confirm"),
-                move || {
-                    arm.set(false);
-                    ed.commit(Document::reset, false);
-                    if ed.status.get().is_empty() {
-                        if let Err(err) = restore_environment(&ed.doc.borrow()) {
-                            ed.status.set(err.to_string())
+        .child(button(
+            tr("settings.advanced.factory_reset.arm"),
+            move || {
+                let ed = editor.clone();
+                confirm_action(
+                    tr("settings.advanced.factory_reset.title"),
+                    tr("settings.advanced.factory_reset.desc"),
+                    tr("settings.advanced.factory_reset.confirm"),
+                    move || {
+                        ed.commit(Document::reset, false);
+                        if ed.status.get().is_empty() {
+                            if let Err(err) = restore_environment(&ed.doc.borrow()) {
+                                ed.status.set(err.to_string())
+                            }
+                            ed.revision.update(|v| *v += 1);
                         }
-                        ed.revision.update(|v| *v += 1);
-                    }
-                },
-            ))
-        }))
+                    },
+                );
+            },
+        ))
 }
 pub(super) fn links(e: &Editor) -> impl IntoElement {
     let repo = env!("CARGO_PKG_REPOSITORY");
@@ -242,7 +259,13 @@ pub(super) fn links(e: &Editor) -> impl IntoElement {
         ("settings.about.issues", format!("{repo}/issues")),
     ] {
         row = row.child(button(tr(key), move || {
-            launcher::open_external(url.clone())
+            let result = nsh_core::element::open_url(url.clone());
+            let url = url.clone();
+            spawn(async move {
+                if !result.await {
+                    open_error(url);
+                }
+            });
         }));
     }
     row.child(diagnostic_button(e, "settings.about.copy_info"))

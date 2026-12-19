@@ -5,7 +5,7 @@ mod tools;
 use super::palette::*;
 use super::schema::GROUPS;
 use super::*;
-use nsh_base::{SelectEntry, SelectItem, SliderValue};
+use nsh_base::{MenuButtonItem, SelectItem, SliderValue};
 use nsh_core::element::ImageSrc;
 use ui::labels::Label;
 type Doc = Rc<RefCell<Document>>;
@@ -315,6 +315,16 @@ fn color_button(value: u32, change: impl Fn(String) + 'static) -> impl IntoEleme
                                 .border_color(rgb(0xffffff))
                         }),
                 )
+                .child(dynamic(move || {
+                    nsh_core::element::can_pick_screen_color().then(|| {
+                        let label = tr("common.pick_screen_color");
+                        nsh_base::color_eye_dropper()
+                            .accessibility_label(label.clone())
+                            .py_1()
+                            .child(text(label).text_sm().text_color(rgba(t.toolbar_text)))
+                            .into_element()
+                    })
+                }))
                 .child(color_field().text_color(rgba(t.toolbar_text)).h(px(30.))),
         )
 }
@@ -685,7 +695,7 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces, title: &str) -> Res
             for path in [&doc.path, &doc.theme_path] {
                 let path = path.clone();
                 body = body.child(button(path.display().to_string(), move || {
-                    launcher::open_external(path.clone())
+                    open_path(path.clone())
                 }));
             }
             let editor = e.clone();
@@ -758,6 +768,16 @@ pub(super) fn body() -> impl IntoElement {
     );
     let status = signal(String::new());
     let revision = signal(0u32);
+    if cfg!(target_os = "macos") {
+        let language = nsh_core::element::computed(move || {
+            revision.get();
+            rust_i18n::locale().to_string()
+        });
+        effect(move || {
+            language.get();
+            install_menus(false);
+        });
+    }
     let query = signal(String::new());
     let e = Editor {
         doc,
@@ -792,6 +812,12 @@ pub(super) fn body() -> impl IntoElement {
             .w(px(if collapsed { 60. } else { 232. }))
             .flex_shrink_0()
             .bg(p.sidebar_bg)
+            .when(cfg!(target_os = "macos"), |s| {
+                let mut backdrop = nsh_core::MacOsBackdrop::default();
+                backdrop.material = nsh_core::MacOsBackdropMaterial::Sidebar;
+                s.macos_backdrop(Some(backdrop))
+                    .bg(p.sidebar_bg.opacity(0.58))
+            })
             .shadow(p.card_shadow.clone())
             .rounded(px(18.))
             .border_1()
@@ -918,50 +944,46 @@ fn selection(
     change: impl Fn(String) -> bool + 'static,
 ) -> AnyElement {
     let (fg, bg, hover) = (p.sidebar_text, p.pill_bg, p.pill_hover);
-    let selected = signal(
-        items
-            .iter()
-            .find(|it| it.value.as_ref() == raw)
-            .map(|it| it.title.to_string())
-            .unwrap_or_else(|| raw.clone()),
-    );
-    let opts = items.clone();
-    nsh_base::select()
-        .items(items)
-        .default_value(raw)
-        .accessibility_label(label)
-        .trigger(
-            view()
-                .w(px(224.))
-                .h(px(32.))
-                .rounded(px(8.))
-                .bg(bg)
-                .px_3()
-                .flex_row()
-                .items_center()
-                .child(
-                    text(move || selected.get())
-                        .text_sm()
-                        .text_color(fg)
-                        .flex_1(),
-                )
-                .child(icon("chevron-down", 14.)),
-        )
-        .popup_style(move |s| s.bg(bg).rounded(px(10.)).p_1().w(px(224.)))
-        .render_item(move |it: &SelectEntry| {
-            view()
-                .px_2()
-                .py_2()
-                .rounded(px(6.))
-                .hover(move |s| s.bg(hover))
-                .child(text(it.title.clone()).text_sm().text_color(fg))
+    let selected = signal(raw);
+    let options = Rc::new(items);
+    let labels = options.clone();
+    let menu = options.clone();
+    nsh_base::menu_button()
+        .items(move || {
+            let current = selected.get();
+            menu.iter()
+                .map(|it| {
+                    MenuButtonItem::new(it.value.clone(), it.title.clone())
+                        .checked(it.value.as_ref() == current)
+                        .disabled(it.disabled)
+                })
+                .collect::<Vec<_>>()
         })
-        .on_change(move |v: &Option<SharedString>| {
-            if let Some(id) = v
-                && let Some(it) = opts.iter().find(|it| it.value == *id)
-                && change(id.to_string())
-            {
-                selected.set(it.title.to_string());
+        .accessibility_label(label)
+        .w(px(224.))
+        .h(px(32.))
+        .rounded(px(8.))
+        .bg(bg)
+        .hover(move |s| s.bg(hover))
+        .px_3()
+        .flex_row()
+        .items_center()
+        .child(
+            text(move || {
+                let id = selected.get();
+                labels
+                    .iter()
+                    .find(|it| it.value.as_ref() == id)
+                    .map_or(id, |it| it.title.to_string())
+            })
+            .text_sm()
+            .text_color(fg)
+            .flex_1(),
+        )
+        .child(icon("chevron-down", 14.))
+        .on_select(move |id: &SharedString| {
+            if options.iter().any(|it| it.value == *id && !it.disabled) && change(id.to_string()) {
+                selected.set(id.to_string());
             }
         })
         .into_element()

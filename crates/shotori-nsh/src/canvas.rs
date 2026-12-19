@@ -539,7 +539,16 @@ impl Component for Progress {
             .rounded(px(12.))
             .bg(rgba(c.toolbar_bg))
             .border_1()
-            .border_color(rgba(c.toolbar_border));
+            .border_color(rgba(c.toolbar_border))
+            .when(cfg!(target_os = "macos"), |s| {
+                s.bg(rgba(c.toolbar_bg).opacity(0.75))
+                    .backdrop_blur(px(14.))
+                    .glass_effect(nsh_core::GlassEffect::Regular)
+            })
+            .when(cfg!(windows), |s| {
+                s.bg(rgba(c.toolbar_bg).opacity(0.88))
+                    .windows_backdrop(Some(nsh_core::WindowsBackdrop::default()))
+            });
         if h >= 110 {
             panel = panel.child(
                 text(move || label.get())

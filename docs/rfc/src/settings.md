@@ -6,7 +6,27 @@ For example, the motion switch on Appearance writes `capture.reduce_motion`.
 The sidebar, three-column theme previews and contrast-adjusted surfaces
 live in `panels/preferences.rs` and `panels/palette.rs`.
 The toolbar editor uses `Settings::apply_drop`. NSH handles switches,
-sliders, selects, color pickers, shortcut focus and folder selection.
+sliders, color pickers, shortcut focus and folder selection.
+Discrete choices use NSH Base `menu_button` with stable setting IDs.
+The desktop popup checks the persisted choice. A failed write leaves the
+previous selection visible. The theme picker adds `color_eye_dropper`
+only where the system can sample screen colors. On macOS the sidebar
+uses AppKit's sidebar material.
+
+Standalone settings and history windows on macOS install Capture and Dock
+commands through NSH. Standard application, editing and window roles
+come from NSH. Panel links and paths use `open_url` and `open_path`.
+Failures surface in an alert. On Linux the diagnostics copy action still
+uses the clipboard child so offers can outlive the window. Other desktop
+hosts use NSH's text clipboard.
+
+The reset, cache removal and history clearing commands use
+`alert_dialog`. macOS presents an NSAlert. Linux and Windows use the
+hosted dialog supplied by NSH. Only a resolved affirmative action can
+run the operation. Escape, dismissal or a dialog error leaves data intact.
+Test the confirmation in a private profile by cancelling, then selecting
+a different language and verifying the saved setting.
+
 Capture includes the dim-opacity slider and the inline action editor.
 The editor calls the typed action setters before saving. Renames update
 toolbar references, deletion removes them and drop-in manifests stay

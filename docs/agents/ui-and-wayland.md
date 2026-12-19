@@ -41,6 +41,20 @@ Input regions and native window movement belong
 in the platform adapters. Scroll preview controls feed the existing capture
 worker through `PreviewCommand`.
 
+## Desktop controls
+
+Use NSH `menu_button` for single-choice settings. In the capture and pin
+toolbars use `desktop::popup_menu` for commands and discrete choices.
+Keep overflow containing a slider or color palette in the editor so the
+native pointer grab can span the gesture. Forward keys to an open system
+menu, including Escape and Enter. Check both dismissal and selection.
+
+Use `alert_dialog` for confirmations in standalone panels. Commit only
+the affirmative action. Use `open_path`, `open_url` and `reveal_path`
+from live NSH views. Keep detached child commands in `launcher`.
+Standalone macOS panels own the application and Dock menus. Embedded
+capture views must leave those menus to their host.
+
 ## Themes and settings
 
 Keep color keys in `theme` and update [the example](../theme.example.toml).

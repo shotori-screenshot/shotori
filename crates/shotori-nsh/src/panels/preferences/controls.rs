@@ -451,7 +451,7 @@ pub(super) fn ocr_config(e: &Editor, cfg: &Settings, p: &SettingsSurfaces) -> im
         let clear = e.clone();
         actions = actions
             .child(button(tr("settings.ocr_page.custom.open"), move || {
-                launcher::open_external(path.clone())
+                open_path(path.clone())
             }))
             .child(button(tr("settings.ocr_page.custom.clear"), move || {
                 clear.modify(|cfg| {
@@ -463,7 +463,6 @@ pub(super) fn ocr_config(e: &Editor, cfg: &Settings, p: &SettingsSurfaces) -> im
     let editor = e.clone();
     let revision = e.revision;
     let errors = e.status;
-    let confirm = signal(false);
     let cache = view()
         .flex_row()
         .gap_2()
@@ -476,29 +475,20 @@ pub(super) fn ocr_config(e: &Editor, cfg: &Settings, p: &SettingsSurfaces) -> im
         .child(button(
             tr("settings.general.file.open"),
             move || match ocr_service::open_model_dir() {
-                Ok(dir) => launcher::open_external(dir),
+                Ok(dir) => open_path(dir),
                 Err(err) => editor.status.set(err.to_string()),
             },
         ))
-        .child(dynamic(move || {
-            if confirm.get() {
-                view()
-                    .flex_row()
-                    .gap_2()
-                    .child(button(tr("common.cancel"), move || confirm.set(false)))
-                    .child(button(tr("settings.ocr_page.clear_cache"), move || {
-                        match ocr_service::clear_model_cache() {
-                            Ok(_) => revision.update(|v| *v += 1),
-                            Err(err) => errors.set(err.to_string()),
-                        }
-                    }))
-                    .into_element()
-            } else {
-                button(tr("settings.ocr_page.clear_cache"), move || {
-                    confirm.set(true)
-                })
-                .into_element()
-            }
+        .child(button(tr("settings.ocr_page.clear_cache"), move || {
+            confirm_action(
+                tr("settings.ocr_page.cache_row"),
+                tr("common.clear_cache_confirm"),
+                tr("settings.ocr_page.clear_cache"),
+                move || match ocr_service::clear_model_cache() {
+                    Ok(_) => revision.update(|v| *v += 1),
+                    Err(err) => errors.set(err.to_string()),
+                },
+            );
         }));
     view()
         .gap_3()

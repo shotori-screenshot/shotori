@@ -7,7 +7,9 @@ The Linux board polls for additions, restore, visibility and close requests.
 Windows opens a topmost popup per process. History lists saved entries and
 uses 272-point cards, with a sequential worker decoding previews at up to
 320 pixels per side. Copy, save and restore read the original item. The
-clear action requires confirmation. AppKit uses a floating window.
+clear action requires confirmation through NSH. A history card's context
+menu uses `reveal_path` on the original PNG. Failures go to the history
+status field. AppKit uses a floating window.
 The pin's `on_context_menu` handler calls NSH's `desktop::popup_menu`.
 The platform presents the localized items in a GTK PopoverMenu, a Win32
 popup menu or an AppKit NSMenu. The menu can extend beyond the pin.
