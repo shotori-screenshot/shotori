@@ -769,6 +769,13 @@ mod tests {
         assert_eq!(pin.opacity, 20);
         pin.apply(Command::Menu(true))?;
         assert!(shortcut(&pin, "escape", false).is_err());
+        assert!(shortcut(&pin, "left", false).is_err());
+        pin.apply(Command::Menu(false))?;
+        assert!(matches!(shortcut(&pin, "escape", false)?, Command::Close));
+        assert!(matches!(
+            shortcut(&pin, "left", false)?,
+            Command::Nudge(-1, 0)
+        ));
         Ok(())
     }
 }

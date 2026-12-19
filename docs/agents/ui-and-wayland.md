@@ -35,7 +35,9 @@ can be shared directly with NSH. Preserve channel order and round each
 edge independently for fractional scales.
 
 Keep pin actions in `pins.rs` and the unlock hit area aligned with the NSH
-button using `pins::CHIP`. Input regions and native window movement belong
+button using `pins::CHIP`. Use NSH `desktop::popup_menu` for the pin's
+system menu and clear the input guard on dismissal as well as selection.
+Input regions and native window movement belong
 in the platform adapters. Scroll preview controls feed the existing capture
 worker through `PreviewCommand`.
 

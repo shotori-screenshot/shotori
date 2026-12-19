@@ -8,8 +8,16 @@ Windows opens a topmost popup per process. History lists saved entries and
 uses 272-point cards, with a sequential worker decoding previews at up to
 320 pixels per side. Copy, save and restore read the original item. The
 clear action requires confirmation. AppKit uses a floating window.
-The NSH context menu dispatches commands to the owning native window.
-While the menu is open the host leaves clicks with NSH. Quarter turns
+The pin's `on_context_menu` handler calls NSH's `desktop::popup_menu`.
+The platform presents the localized items in a GTK PopoverMenu, a Win32
+popup menu or an AppKit NSMenu. The menu can extend beyond the pin.
+Editing and click-through mode suppress the popup. While it is open the
+host suspends pin shortcuts, dragging and zoom. Await the popup's close
+notification even when no item was chosen so Escape and outside clicks
+restore input. Verify by dismissing the menu, dragging the pin and
+opening the menu again to start annotation.
+
+Quarter turns
 swap the window dimensions. Flips and rotations reuse the model's
 pixel transforms. Grayscale and inversion keep the unfiltered pixels
 until both effects are disabled. Copy and save use the displayed image.
@@ -23,7 +31,7 @@ current pin, flattening any color effects. Escape discards the edit.
 Transforms and committed edits refresh the existing history raster. A missing
 entry stays deleted. A failed write is reported and leaves the live pin usable.
 
-The shared shortcut map and NSH context menu dispatch the same commands.
+The shared shortcut map and system context menu dispatch the same commands.
 R and Shift+R rotate in opposite directions, H and V flip, G and I toggle
 effects, brackets change opacity by ten points, and the arrow keys move by
 one logical pixel or ten with Shift. A or Space opens annotation mode.

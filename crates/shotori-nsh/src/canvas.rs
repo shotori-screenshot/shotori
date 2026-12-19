@@ -286,7 +286,7 @@ fn pin_view(
     PinControls { actions, messages }: PinControls,
 ) -> impl IntoElement {
     use super::pins::Command::*;
-    use nsh_base::{ContextMenuEvents, context_menu, menu_item};
+    use nsh_core::element::desktop::{MenuItem, popup_menu};
     let c = ui::theme::c();
     let notice = signal(None::<String>);
     let generation = signal(0u64);
@@ -397,74 +397,63 @@ fn pin_view(
             })
         }));
     }
-    let notify = actions.clone();
-    let mut menu = context_menu()
-        .disabled(move || editing.get() || ghost.get())
-        .flex_1()
-        .trigger(content)
-        .popup_style(move |s| {
-            s.p_1()
-                .rounded(px(12.))
-                .bg(rgba(c.toolbar_bg))
-                .border_1()
-                .border_color(rgba(c.toolbar_border))
-        })
-        .on_open_change(move |event: &ContextMenuEvents| {
-            if let ContextMenuEvents::OpenChange(open, _) = event
-                && let Err(e) = notify.try_send(Menu(*open))
-            {
-                eprintln!("[shotori] pin menu: {e}")
+    let menu_open = signal(false);
+    content.on_context_menu(move |_: &nsh_core::ContextMenuEvent| {
+        if editing.get() || ghost.get() || menu_open.get() {
+            return;
+        }
+        let (width, height) = size.get();
+        let mut items = Vec::new();
+        for (cmd, key) in [
+            (Annotate(width, height), "pin.menu.annotate"),
+            (Copy, "toolbar.copy"),
+            (Save, "toolbar.save"),
+            (RotateLeft, "pin.menu.rotate_ccw"),
+            (RotateRight, "pin.menu.rotate_cw"),
+            (FlipH, "pin.menu.flip_h"),
+            (FlipV, "pin.menu.flip_v"),
+            (Gray, "pin.menu.grayscale"),
+            (Invert, "pin.menu.invert"),
+            (Reset, "pin.menu.reset_zoom"),
+            (Collapse, "pin.menu.collapse"),
+            (Ghost, "pin.menu.click_through"),
+            (History, "pin.menu.history"),
+            (Restore, "pin.menu.restore_closed"),
+            (Paste, "pin.menu.paste"),
+            (Ocr, "pin.menu.ocr"),
+            (Qr, "pin.menu.qr"),
+            #[cfg(target_os = "linux")]
+            (Unlock, "pin.menu.unlock_all"),
+            (Close, "common.close"),
+        ] {
+            if matches!(cmd, RotateLeft | Reset | History | Ocr | Close) {
+                items.push(MenuItem::separator());
             }
-        });
-    let mut list = view().w(px(174.));
-    for (cmd, key) in [
-        (Annotate(0., 0.), "pin.menu.annotate"),
-        (Copy, "toolbar.copy"),
-        (Save, "toolbar.save"),
-        (RotateLeft, "pin.menu.rotate_ccw"),
-        (RotateRight, "pin.menu.rotate_cw"),
-        (FlipH, "pin.menu.flip_h"),
-        (FlipV, "pin.menu.flip_v"),
-        (Gray, "pin.menu.grayscale"),
-        (Invert, "pin.menu.invert"),
-        (Reset, "pin.menu.reset_zoom"),
-        (Collapse, "pin.menu.collapse"),
-        (Ghost, "pin.menu.click_through"),
-        (History, "pin.menu.history"),
-        (Restore, "pin.menu.restore_closed"),
-        (Paste, "pin.menu.paste"),
-        (Ocr, "pin.menu.ocr"),
-        (Qr, "pin.menu.qr"),
-        #[cfg(target_os = "linux")]
-        (Unlock, "pin.menu.unlock_all"),
-        (Close, "common.close"),
-    ] {
-        let tx = actions.clone();
-        let label = i18n::t!(key).into_owned();
-        list = list.child(
-            menu_item()
-                .accessibility_label(label.clone())
-                .px_2()
-                .h(px(28.))
-                .justify_center()
-                .rounded(px(6.))
-                .hover(move |s| s.bg(rgba(c.toolbar_hover)))
-                .child(text(label).text_sm().text_color(rgba(c.toolbar_text)))
-                .on_select(move || {
-                    let cmd = if matches!(cmd, Annotate(..)) {
-                        let (w, h) = size.get();
-                        Annotate(w, h)
-                    } else {
-                        cmd
-                    };
+            let tx = actions.clone();
+            items.push(
+                MenuItem::new(i18n::t!(key).into_owned()).on_select(move || {
                     if let Err(e) = tx.try_send(cmd) {
-                        eprintln!("[shotori] pin command: {e}")
+                        eprintln!("[shotori] pin command: {e}");
                     }
                 }),
-        );
-    }
-    menu = menu.child(scroll().max_h(px(310.)).child(list));
-    menu
+            );
+        }
+        if let Err(e) = actions.try_send(Menu(true)) {
+            eprintln!("[shotori] open pin menu: {e}");
+            return;
+        }
+        menu_open.set(true);
+        let closed = popup_menu(items);
+        let tx = actions.clone();
+        // Dismissal by Escape or an outside click also releases the host's input guard.
+        spawn(async move {
+            closed.await;
+            menu_open.set(false);
+            if let Err(e) = tx.try_send(Menu(false)) {
+                eprintln!("[shotori] close pin menu: {e}");
+            }
+        });
+    })
 }
 
 #[derive(Clone, Default)]
