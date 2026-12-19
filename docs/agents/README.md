@@ -6,7 +6,7 @@ working on Shotori.
 ## Context-Loading Protocol
 
 1. **Always start at [`AGENTS.md`](../../AGENTS.md)** (`CLAUDE.md` points
-   to it). It carries universal Wayland/gpui invariants and the task
+   to it). It carries shared NSH and platform invariants and the task
    router.
 2. **Load only the subsystem spec(s) matching your slice.** Do not dump
    every file in `docs/` into context on routine edits.
@@ -37,9 +37,9 @@ When two sources appear to disagree:
 | --- | --- |
 | [`architecture.md`](architecture.md) | Dependency DAG, multi-process architecture, coordinate spaces, and step-by-step checklists for adding actions, settings, CLI flags, or module splits |
 | [`platform-and-exits.md`](platform-and-exits.md) | `wlr-screencopy` v3/shm pixel rules, display matching, compositor window-snap IPC, and the 6 exits + tray/clipboard/notify child processes |
-| [`ui-and-wayland.md`](ui-and-wayland.md) | Window surface taxonomy (layer-shell vs regular toplevel), placement math (`model/placement.rs`), theme (`theme.toml` + `gpui-component` sync), and i18n (`locales/ui.yml`) |
-| [`annotations.md`](annotations.md) | `src/annotation*` data model, live preview vs `raster.rs` export parity, spotlight/magnifier compositing rules, undo/selection/focus invariants |
-| [`testing-and-verification.md`](testing-and-verification.md) | 4-tier test strategy (`#[test]`, `#[gpui_kit::test]`, headless sway + `grim`, `--bench`/`--perf`), complete `SHOTORI_*` env var table, mandatory edge-case gates |
+| [`ui-and-wayland.md`](ui-and-wayland.md) | Window surface taxonomy (layer-shell vs regular toplevel), placement math (`crates/model/src/placement.rs`), theme (`theme.toml` and native appearance), and i18n (`locales/ui.yml`) |
+| [`annotations.md`](annotations.md) | `crates/annotation/src/` data model, live preview vs `raster.rs` export parity, spotlight/magnifier compositing rules, undo/selection/focus invariants |
+| [`testing-and-verification.md`](testing-and-verification.md) | 4-tier test strategy (`#[test]`, NSH session tests, headless sway + `grim`, `--bench`/`--perf`), complete `SHOTORI_*` env var table, mandatory edge-case gates |
 | [`workflow.md`](workflow.md) | Parallel `jj` / Git worktree isolation, CodeGraph workflow, local CI gate, config/doc sync matrix, and maintainer boundaries |
 
 ### Domain & User-Format Docs (`docs/`)
@@ -49,6 +49,7 @@ When two sources appear to disagree:
 | [`../headless-e2e.md`](../headless-e2e.md) | Private headless sway + `grim` recipe via `niri msg action spawn` (how to inspect pixels without touching the live desktop) |
 | [`../annotation-parity.md`](../annotation-parity.md) | Annotation capability matrix, PixPin parity scope, interaction rules, and visual acceptance gates |
 | [`../long-capture.md`](../long-capture.md) | Working design notes, open tradeoffs, and pixel-exact fixtures for `scroll_sheet` + `scroll_capture` |
+| [`../macos-build.md`](../macos-build.md) | Apple Silicon packaging, debug symbols and startup checks |
 | [`../ocr-custom-model.md`](../ocr-custom-model.md) | Custom `rapidocr-core` TOML schema, stage flags, and path resolution rules |
-| [`../settings.example.toml`](../settings.example.toml) | Canonical user-facing `settings.toml` reference — keep synced with `src/model/settings/` |
-| [`../theme.example.toml`](../theme.example.toml) | Canonical user-facing `theme.toml` reference — keep synced with `src/ui/theme/load.rs` |
+| [`../settings.example.toml`](../settings.example.toml) | Canonical user-facing `settings.toml` reference — keep synced with `crates/settings/src/` |
+| [`../theme.example.toml`](../theme.example.toml) | Canonical user-facing `theme.toml` reference — keep synced with `crates/theme/src/load.rs` |

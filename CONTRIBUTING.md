@@ -1,48 +1,50 @@
 # Contributing to Shotori
 
-Thanks for your interest! Bug reports, compositor-compatibility
-feedback and patches are all welcome.
-
-## Ways to help
-
-- **Bug reports** — open an
-  [issue](https://github.com/shotori-screenshot/shotori/issues) with your
-  compositor + version, output layout (monitors, scales, rotation) and
-  steps to reproduce. A screenshot or the terminal output of the run
-  helps a lot.
-- **Compositor reports** — Shotori is currently tested on niri and
-  Hyprland only. Reports from other wlroots-adjacent compositors
-  (sway, KWin, labwc, river, Wayfire, COSMIC, …) are valuable even
-  when everything works.
-- **Patches** — the checklist below applies.
+Shotori shares a Rust editor across three Native Shell (NSH) hosts.
+For a bug report, include the Shotori version or commit, OS version,
+display arrangement and scaling, steps to reproduce, and expected result.
+On Wayland, also include the compositor and version. Check screenshots
+and logs for private information before posting them on the
+[issue tracker](https://github.com/shotori-screenshot/shotori/issues).
 
 ## Getting set up
 
-Fresh machines need the native build deps (what CI installs):
+Use current stable Rust and a native toolchain for your host.
+
+- **Windows** — use the MSVC toolchain, Visual Studio C++ Build Tools and
+  a Windows SDK with `fxc.exe`. CI builds the app and tests the native helpers.
+- **macOS** — use Apple Silicon, macOS 14 or newer and Xcode Command Line
+  Tools. See [test packages](docs/macos-build.md) for a build without local Rust.
+- **Linux** — install GTK 4.14 or newer and gtk4-layer-shell 1.x, including
+  their development files. For Ubuntu 24.04, install the build dependencies
+  below and follow the [CI layer-shell build](.github/workflows/ci.yml)
+  if the distribution does not provide gtk4-layer-shell. Set `PKG_CONFIG_PATH`
+  and `LD_LIBRARY_PATH` for a non-system prefix.
 
 ```sh
-# Debian/Ubuntu
-sudo apt install pkg-config libfontconfig1-dev libfreetype-dev \
-                 libxkbcommon-dev libwayland-dev
-# Fedora
-sudo dnf install pkgconf fontconfig-devel freetype-devel \
-                 libxkbcommon-devel wayland-devel
+sudo apt install build-essential pkg-config libfontconfig1-dev libfreetype-dev \
+    libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgtk-4-dev \
+    meson ninja-build wayland-protocols
+pkg-config --atleast-version=4.14 gtk4
+pkg-config --atleast-version=1 gtk4-layer-shell-0
 ```
 
 ```sh
 git clone https://github.com/shotori-screenshot/shotori
 cd shotori
-cargo build              # the app (default package only)
+cargo build --locked     # the app (default package only)
 cargo test --workspace   # unit tests — no compositor needed
 ```
 
 Install from the repository with `cargo install --locked --path crates/shotori`.
 All workspace packages are private. Release builds still produce Linux
-archives and Debian packages.
+archives and Debian packages. The default build loads the OCR engine on
+demand. See [OCR setup](docs/ocr-custom-model.md) for the distro library
+option and offline deployments.
 
 ## Before you open a PR
 
-CI runs exactly these — match it locally:
+Run the Linux workspace checks locally. CI also checks portable crates, Windows startup and the [RFC book](docs/rfc/src/index.md).
 
 ```sh
 cargo check --locked -p wayland --no-default-features
