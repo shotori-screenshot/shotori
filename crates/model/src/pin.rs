@@ -20,6 +20,33 @@ pub const MIN_VISIBLE: f32 = 24.;
 
 pub use crate::geometry::clamp_to;
 
+/// Preserve the same image fraction across wheel ticks. Recomputing it from
+/// rounded window coordinates on every tick accumulates pixel drift.
+#[derive(Default)]
+pub struct ZoomAxis {
+    anchor: Option<(f64, f64)>,
+}
+
+impl ZoomAxis {
+    /// All coordinates are relative to the pin's output. A move or an
+    /// unrelated resize invalidates the previous projection.
+    pub fn origin(&mut self, origin: i32, pointer: f64, before: i32, after: i32) -> i32 {
+        if before <= 0 || after <= 0 {
+            return origin;
+        }
+        let project =
+            |fraction: f64, extent: i32| (pointer - fraction * f64::from(extent)).round() as i32;
+        let fraction = match self.anchor {
+            Some((last, fraction)) if last == pointer && project(fraction, before) == origin => {
+                fraction
+            }
+            _ => (pointer - f64::from(origin)) / f64::from(before),
+        };
+        self.anchor = Some((pointer, fraction));
+        project(fraction, after)
+    }
+}
+
 /// Keep a pin grabbable on `desk`: at least [`MIN_VISIBLE`] stays inside on each axis.
 pub fn clamp_to_output(
     origin: Point<Pixels>,
@@ -322,6 +349,25 @@ mod tests {
             .flat_map(|i| [i * 10 + 1, i * 10 + 2, i * 10 + 3, 255 - i])
             .collect();
         (2, 3, pixels)
+    }
+
+    #[test]
+    fn wheel_zoom_preserves_the_image_point_under_the_pointer() {
+        let mut axis = super::ZoomAxis::default();
+        assert_eq!(axis.origin(185, 300., 750, 840), 171);
+        assert_eq!(axis.origin(171, 300., 840, 941), 156);
+        assert_eq!(axis.origin(156, 300., 941, 750), 185);
+        assert_eq!(axis.origin(100, 300., 750, 840), 76);
+        assert_eq!(axis.origin(203, 485., 375, 420), 169);
+        for (origin, pointer, before, after) in
+            [(3, 30.75, 31, 94), (-100, 55.5, 160, 1), (0, 0.75, 1, 6)]
+        {
+            let new = axis.origin(origin, pointer, before, after);
+            let local = pointer - f64::from(origin);
+            let projected = f64::from(new) + local * f64::from(after) / f64::from(before);
+            assert!((projected - pointer).abs() <= 0.5);
+        }
+        assert_eq!(axis.origin(60, 75., 0, 10), 60);
     }
 
     #[test]

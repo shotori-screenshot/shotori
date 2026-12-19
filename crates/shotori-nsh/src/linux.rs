@@ -560,6 +560,8 @@ impl Board {
         let peers = self.windows.clone();
         self.windows.borrow_mut().push(win.downgrade());
         let window = win.downgrade();
+        let zoom_pointer = Rc::new(Cell::new(None));
+        let cursor = zoom_pointer.clone();
         drag.connect_drag_end(move |gesture, dx, dy| {
             let (Some(origin), Some(win)) = (start.take(), window.upgrade()) else {
                 return;
@@ -567,6 +569,12 @@ impl Board {
             let state = state.borrow();
             if state.ghost || state.menu || state.editing.is_some() {
                 return;
+            }
+            if let Some((x, y)) = gesture.start_point() {
+                cursor.set(Some((
+                    f64::from(origin.left) + x + dx,
+                    f64::from(origin.top) + y + dy,
+                )));
             }
             // The release can carry a final offset after coalesced motion.
             origin.apply(&win, dx, dy);
@@ -635,6 +643,30 @@ impl Board {
             }
         });
         win.add_controller(click);
+        // Wayland axis events carry no coordinates. Keep the pointer in output
+        // space so moving the surface during zoom cannot move the anchor.
+        let motion = gtk::EventControllerMotion::new();
+        motion.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let cursor = zoom_pointer.clone();
+        let window = win.downgrade();
+        let remember = move |_: &gtk::EventControllerMotion, x, y| {
+            if let Some(win) = window.upgrade() {
+                cursor.set(Some((
+                    x + f64::from(win.margin(Edge::Left)),
+                    y + f64::from(win.margin(Edge::Top)),
+                )));
+            }
+        };
+        motion.connect_enter(remember.clone());
+        motion.connect_motion(move |ctrl, x, y| {
+            // GTK replays the previous local coordinates on layout changes.
+            if ctrl.current_event_time() != gdk::CURRENT_TIME {
+                remember(ctrl, x, y);
+            }
+        });
+        let cursor = zoom_pointer.clone();
+        motion.connect_leave(move |_| cursor.set(None));
+        win.add_controller(motion);
         let state = pin.clone();
         let pointer = gtk::EventControllerLegacy::new();
         pointer.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -659,6 +691,10 @@ impl Board {
         });
         win.add_controller(pointer);
         let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+        let axes = RefCell::new((
+            model::pin::ZoomAxis::default(),
+            model::pin::ZoomAxis::default(),
+        ));
         let window = win.downgrade();
         let state = pin.clone();
         scroll.connect_scroll(move |ctrl, _, dy| {
@@ -681,23 +717,28 @@ impl Board {
                     pin.opacity = (win.opacity() * 100.).round() as u8;
                     pin.opacity_badge();
                 } else {
-                    let factor = f64::from(pin.zoom(win.width() as f32, -dy as f32));
-                    if let Some((x, y)) = ctrl.current_event().and_then(|e| e.position()) {
-                        win.set_margin(
-                            Edge::Left,
-                            win.margin(Edge::Left) + (x * (1. - factor)).round() as i32,
-                        );
-                        win.set_margin(
-                            Edge::Top,
-                            win.margin(Edge::Top) + (y * (1. - factor)).round() as i32,
-                        );
+                    let (horizontal, vertical) = &mut *axes.borrow_mut();
+                    // Several wheel ticks can arrive before GTK allocates the
+                    // requested size. Margins already reflect that request.
+                    let (w, h) = win.default_size();
+                    if w <= 0 || h <= 0 {
+                        return glib::Propagation::Proceed;
                     }
-                    let width = f64::from(win.width()) * factor;
-                    win.set_default_size(
-                        width.round() as i32,
-                        (width * (f64::from(pin.frame.height) / f64::from(pin.frame.width))).round()
-                            as i32,
-                    );
+                    let width = f64::from(w) * f64::from(pin.zoom(w as f32, -dy as f32));
+                    let height = width * f64::from(pin.frame.height) / f64::from(pin.frame.width);
+                    let width = width.round().max(1.) as i32;
+                    let height = height.round().max(1.) as i32;
+                    let left = win.margin(Edge::Left);
+                    let top = win.margin(Edge::Top);
+                    let (x, y) = zoom_pointer.get().unwrap_or_else(|| {
+                        (
+                            f64::from(left) + f64::from(w) / 2.,
+                            f64::from(top) + f64::from(h) / 2.,
+                        )
+                    });
+                    win.set_margin(Edge::Left, horizontal.origin(left, x, w, width));
+                    win.set_margin(Edge::Top, vertical.origin(top, y, h, height));
+                    win.set_default_size(width, height);
                 }
             }
             glib::Propagation::Stop
