@@ -231,6 +231,7 @@ pub struct ScreenshotSession {
     /// output); None → the placement anchor decides. Reset by a NEW
     /// selection or a change of host window — moving/resizing the
     /// current selection keeps it (the user put it there deliberately).
+    pin_anchor: Option<Bounds<Pixels>>,
     toolbar_pos: Option<Point<Pixels>>,
     /// Set while the toolbar is being dragged by an edge grip.
     toolbar_drag: Option<ToolbarDrag>,
@@ -305,6 +306,7 @@ impl ScreenshotSession {
             moving: None,
             handle_drag: None,
             blocked: false,
+            pin_anchor: None,
             toolbar_pos: None,
             toolbar_drag: None,
             toolbar_grips_reported: None,
@@ -739,6 +741,7 @@ impl ScreenshotSession {
 mod annotations;
 mod editing;
 mod export;
+mod pin_layer;
 mod preset;
 mod smart;
 

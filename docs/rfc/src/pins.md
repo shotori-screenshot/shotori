@@ -59,6 +59,19 @@ Verify `pin_popups_use_display_limits_instead_of_the_image_clip` and
 desktop pass, shrink a pin to 5%, open the menu, adjust opacity twice,
 reset zoom, dismiss outside, then annotate and cancel with Escape.
 
+## Transparent edit canvas
+
+`session/pin_layer.rs` builds a transparent preview at display density.
+Its only pixel source is the pin. The selection spans the output, but
+toolbar placement uses the visible pin geometry, preferring below or
+above it. At commit the original pixels are copied without resampling,
+including any part clipped by the display edges. The union of the pin
+and committed ink bounds determines transparent expansion. Each added
+edge rounds outward at source density. A 64-megapixel allocation limit
+rejects oversized frames before allocation, important for a 5% pin.
+Check clipped inputs and fractional density in
+`pin_layer_keeps_clipped_source_pixels_and_rejects_invalid_sizes`.
+
 ## Image operations
 
 Quarter turns

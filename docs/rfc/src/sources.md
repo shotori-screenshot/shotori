@@ -57,6 +57,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/model/src/session/annotations.rs` | [From a press to an undo entry](gestures.md) |
 | `crates/model/src/session/editing.rs` | [From a press to an undo entry](gestures.md) |
 | `crates/model/src/session/export.rs` | [What happens when a preview finishes late?](preview.md) |
+| `crates/model/src/session/pin_layer.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/model/src/session/preset.rs` | [Selection across displays](selection.md) |
 | `crates/model/src/session/smart.rs` | [Finding regions under the pointer](regions.md) |
 | `crates/model/src/session/toolbar.rs` | [Selection across displays](selection.md) |

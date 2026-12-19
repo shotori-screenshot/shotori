@@ -33,8 +33,16 @@ impl ScreenshotSession {
             return None;
         }
         let ws = self.overlay_size(name)?;
-        let sel = self.local_bounds(name).map(crate::placement::round_px)?;
-        let (width, height) = crate::placement::toolbar_size(
+        let sel = self
+            .pin_anchor
+            .or_else(|| self.local_bounds(name))
+            .map(crate::placement::round_px)?;
+        let measure = if self.pin_anchor.is_some() {
+            crate::placement::pin_toolbar_size
+        } else {
+            crate::placement::toolbar_size
+        };
+        let (width, height) = measure(
             // the placement basis must match the settings row's own
             // visibility gate (edit_kind), not "a tool is lit": the
             // select tool shows no settings row until a shape is
@@ -44,6 +52,12 @@ impl ScreenshotSession {
             &crate::settings::current(),
         );
         let mut b = crate::placement::toolbar_bounds(&sel, ws, width, height);
+        if self.pin_anchor.is_some() && b.top() < sel.bottom() {
+            let above = f32::from(sel.top()) - height - crate::placement::TOOLBAR_GAP;
+            if above >= 8. {
+                b.origin.y = px(above);
+            }
+        }
         if let Some(pos) = self.toolbar_pos {
             b.origin = point(
                 px(f32::from(pos.x).clamp(
