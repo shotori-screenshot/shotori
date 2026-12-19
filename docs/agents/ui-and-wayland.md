@@ -46,6 +46,10 @@ and use `bar.rs` for both painting and hit-testing. Capture RGBA bytes
 can be shared directly with NSH. Preserve channel order and round each
 edge independently for fractional scales.
 
+On Linux, use `model::pin::PinInsets` to convert between the layer surface
+and the image. Keep the fractional offsets for the image, border, edit
+anchor and history. Stretching to the whole window resamples odd crops.
+
 Keep pin actions in `pins.rs` and the unlock hit area aligned with the NSH
 button using `pins::CHIP`. The pin's context menu and feedback badge use
 `pins/popup.rs` in separate native surfaces. Keep the badge input-free.

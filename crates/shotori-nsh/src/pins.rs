@@ -50,6 +50,7 @@ pub(super) enum WindowChange {
 }
 pub const CHIP: i32 = 18;
 pub struct Pin {
+    pub insets: model::pin::PinInsets,
     pub menu: bool,
     commands: Option<async_channel::WeakSender<Command>>,
     setting_up: bool,
@@ -133,6 +134,7 @@ impl Pin {
             rgba: spec.rgba,
         });
         Ok(Self {
+            insets: Default::default(),
             menu: false,
             collapsed: None,
             ghost: false,
@@ -165,14 +167,15 @@ impl Pin {
 
     #[cfg(target_os = "linux")]
     pub fn snapshot(&mut self, left: i32, top: i32, width: i32, height: i32) -> PinSpec {
-        self.rect.origin = point(
-            px((self.target.logical_pos.0 + left) as f32),
-            px((self.target.logical_pos.1 + top) as f32),
+        self.rect = self.insets.image(
+            self.target.logical_pos.0 + left,
+            self.target.logical_pos.1 + top,
+            width,
+            height,
         );
-        self.rect.size = self.collapsed.map_or_else(
-            || geometry::size(px(width.max(1) as f32), px(height.max(1) as f32)),
-            |saved| saved.expanded_size,
-        );
+        if let Some(saved) = self.collapsed {
+            self.rect.size = saved.expanded_size;
+        }
         self.persist(false);
         let mut spec = PinSpec::new(
             self.frame.width,
@@ -199,7 +202,7 @@ impl Pin {
             canvas::pin(
                 self.frame.clone(),
                 rx,
-                canvas::PinControls::Image(actions.clone()),
+                canvas::PinControls::Image(actions.clone(), self.insets),
             ),
             inbox,
             actions,
@@ -311,7 +314,14 @@ impl Pin {
                 self.frame.clone()
             };
             tx.force_send(canvas::Scene {
-                pin: Some(pin),
+                pin: Some((
+                    pin,
+                    if self.collapsed.is_some() {
+                        Default::default()
+                    } else {
+                        self.insets
+                    },
+                )),
                 ghost: self.ghost,
                 ..Default::default()
             })
@@ -496,7 +506,7 @@ impl Pin {
                     height: h,
                     rgba: bytes,
                 });
-                self.refresh()?;
+
                 let label = match cmd {
                     RotateLeft => "90° ↺".into(),
                     RotateRight => "90° ↻".into(),
@@ -509,6 +519,7 @@ impl Pin {
                 };
                 self.badge(label.into_owned());
                 if matches!(cmd, RotateLeft | RotateRight) {
+                    self.insets.transpose();
                     std::mem::swap(&mut self.rect.size.width, &mut self.rect.size.height);
                     self.persist(true);
                     if let Some(saved) = &mut self.collapsed {
@@ -517,11 +528,13 @@ impl Pin {
                             &mut saved.expanded_size.height,
                         );
                     } else {
+                        self.refresh()?;
                         return Ok(WindowChange::Swap);
                     }
                 } else {
                     self.persist(true);
                 }
+                self.refresh()?;
             }
         }
         Ok(WindowChange::None)
@@ -647,6 +660,11 @@ impl Pin {
                 );
             self.rect.size.width += (crop.bounds.size.width - old.size.width) / zoom;
             self.rect.size.height += (crop.bounds.size.height - old.size.height) / zoom;
+            #[cfg(target_os = "linux")]
+            {
+                self.insets =
+                    model::pin::PinInsets::enclosing(crop.bounds, self.target.display_scale);
+            }
             self.placement = Some(crop.bounds);
             self.frame = Arc::new(Capture {
                 output_name: previous.output_name.clone(),

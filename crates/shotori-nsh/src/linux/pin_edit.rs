@@ -2,7 +2,7 @@
 //! remains mapped so the board never mistakes an edit for a closed pin.
 use super::*;
 use crate::pins::Pin;
-use geometry::{Bounds, point, px, size};
+use geometry::{px, size};
 
 pub(super) type Slot = Rc<RefCell<Option<Rc<Layer>>>>;
 pub(super) struct Layer {
@@ -20,14 +20,11 @@ impl Drop for Layer {
         let mut pin = self.pin.borrow_mut();
         let finished = pin.editing.take().is_none();
         if let Some(b) = pin.placement.take() {
-            self.owner
-                .set_margin(Edge::Left, f32::from(b.left()).round() as i32);
-            self.owner
-                .set_margin(Edge::Top, f32::from(b.top()).round() as i32);
-            self.owner.set_default_size(
-                ((f32::from(b.right()).round() - f32::from(b.left()).round()) as i32).max(1),
-                ((f32::from(b.bottom()).round() - f32::from(b.top()).round()) as i32).max(1),
-            );
+            let (x, y) = pin.insets.surface_origin(b.origin);
+            self.owner.set_margin(Edge::Left, x);
+            self.owner.set_margin(Edge::Top, y);
+            let (w, h) = pin.insets.surface_size(b.size);
+            self.owner.set_default_size(w, h);
         }
         self.owner.set_opacity(f64::from(pin.opacity) / 100.);
         // Layer-shell does not restore keyboard focus after an exclusive
@@ -74,14 +71,13 @@ pub(super) fn open(slot: &Slot, owner: &gtk::Window, state: &Rc<RefCell<Pin>>) -
     );
     let monitor = owner.monitor().context("pin monitor disconnected")?;
     let bounds = monitor.geometry();
-    let anchor = Bounds::new(
-        point(
-            px(owner.margin(Edge::Left) as f32),
-            px(owner.margin(Edge::Top) as f32),
-        ),
-        size(px(owner.width() as f32), px(owner.height() as f32)),
-    );
     let mut pin = state.borrow_mut();
+    let anchor = pin.insets.image(
+        owner.margin(Edge::Left),
+        owner.margin(Edge::Top),
+        owner.width(),
+        owner.height(),
+    );
     let density = pin.target.display_scale;
     let root = pin.begin_edit(
         anchor,

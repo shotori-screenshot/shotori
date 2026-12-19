@@ -191,9 +191,10 @@ impl Panels {
         self.badge.take();
         self.menu.take();
         if let Some(pos) = at {
+            let image = pin.insets.image(0, 0, owner.width(), owner.height());
             let panel = popup::menu(
                 pin,
-                (owner.width() as f32, owner.height() as f32),
+                (image.size.width.into(), image.size.height.into()),
                 tx,
                 unlock,
             );

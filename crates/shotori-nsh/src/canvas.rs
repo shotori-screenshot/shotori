@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 #[derive(Clone, Default)]
 pub struct Scene {
-    pub pin: Option<Arc<Capture>>,
+    pub pin: Option<(Arc<Capture>, model::pin::PinInsets)>,
     pub ghost: bool,
     pub(super) field: Option<super::editing::Field>,
     pub(super) chrome: hud::Chrome,
@@ -37,7 +37,10 @@ pub fn root(frame: Arc<Capture>, rx: async_channel::Receiver<Scene>) -> Root {
 
 #[derive(Clone)]
 pub(super) enum PinControls {
-    Image(async_channel::Sender<super::pins::Command>),
+    Image(
+        async_channel::Sender<super::pins::Command>,
+        model::pin::PinInsets,
+    ),
     Editor,
 }
 
@@ -121,8 +124,8 @@ impl Component for Canvas {
         let (w, h) = frame.logical_size_f32();
         let src = ImageSrc::rgba(frame.width, frame.height, Buffer(frame));
         match props.1 {
-            Some(PinControls::Image(actions)) => {
-                return container.child(pin_view(src, rx, actions));
+            Some(PinControls::Image(actions, insets)) => {
+                return container.child(pin_view(src, rx, actions, insets));
             }
             Some(PinControls::Editor) => return container.child(pin_editor(src, rx)),
             None => {}
@@ -353,39 +356,46 @@ fn pin_view(
     src: ImageSrc,
     rx: async_channel::Receiver<Scene>,
     actions: async_channel::Sender<super::pins::Command>,
+    insets: model::pin::PinInsets,
 ) -> impl IntoElement {
     use super::pins::Command::*;
     let c = ui::theme::c();
-    let frame = signal(src);
+    let frame = signal((src, insets));
     let ghost = signal(false);
     spawn(async move {
         while let Ok(scene) = rx.recv().await {
-            if let Some(f) = scene.pin {
-                frame.set(ImageSrc::rgba(f.width, f.height, Buffer(f)));
+            if let Some((f, insets)) = scene.pin {
+                frame.set((ImageSrc::rgba(f.width, f.height, Buffer(f)), insets));
             }
             ghost.set(scene.ghost);
         }
     });
+    let border = model::settings::current().pin().show_border;
     let mut content = view().cursor(Cursor::Grab).flex_1().child(dynamic(move || {
-        image(frame.get())
-            .w_full()
-            .h_full()
-            .object_fit(ResizeMode::Stretch)
+        let (src, inset) = frame.get();
+        let layer = view()
+            .absolute()
+            .left(px(inset.left))
+            .top(px(inset.top))
+            .right(px(inset.right))
+            .bottom(px(inset.bottom))
+            .child(image(src).w_full().h_full().object_fit(ResizeMode::Stretch));
+        // An in-flow border would shrink the image and resample every pixel.
+        if border {
+            layer.child(
+                view()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .w_full()
+                    .h_full()
+                    .border_1()
+                    .border_color(rgba(c.pin_border)),
+            )
+        } else {
+            layer
+        }
     }));
-    if model::settings::current().pin().show_border {
-        // An in-flow border shrinks the image by two points and resamples
-        // every pixel at 100% zoom when entering or leaving the editor.
-        content = content.child(
-            view()
-                .absolute()
-                .left_0()
-                .top_0()
-                .w_full()
-                .h_full()
-                .border_1()
-                .border_color(rgba(c.pin_border)),
-        );
-    }
     {
         let unlock = actions.clone();
         content = content.child(dynamic(move || {

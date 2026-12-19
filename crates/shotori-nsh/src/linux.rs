@@ -541,7 +541,7 @@ impl Board {
                 .any(|(_, _, _, state)| state.borrow().history_id() == Some(id))
         })
     }
-    pub fn add(&mut self, pin: super::pins::Pin) -> Result<()> {
+    pub fn add(&mut self, mut pin: super::pins::Pin) -> Result<()> {
         let monitor = gdk::Display::default()
             .context("missing display")?
             .monitors()
@@ -549,12 +549,24 @@ impl Board {
             .flatten()
             .find(|m| m.connector().as_deref() == Some(&pin.target.output_name))
             .context("pin output disconnected")?;
-        let w = f32::from(pin.rect.size.width);
-        let h = f32::from(pin.rect.size.height);
+        let mut local = pin.rect;
+        local.origin -= geometry::point(
+            geometry::px(pin.target.logical_pos.0 as f32),
+            geometry::px(pin.target.logical_pos.1 as f32),
+        );
+        local = model::pin::PinInsets::native_rect(
+            local,
+            pin.target.display_scale,
+            (pin.frame.width, pin.frame.height),
+        );
+        pin.rect.size = local.size;
+        pin.insets = model::pin::PinInsets::enclosing(local, pin.target.display_scale);
+        let (left, top) = pin.insets.surface_origin(local.origin);
+        let (w, h) = pin.insets.surface_size(pin.rect.size);
         let win = gtk::Window::builder()
             .decorated(false)
-            .default_width(w.round() as i32)
-            .default_height(h.round() as i32)
+            .default_width(w)
+            .default_height(h)
             .build();
         win.init_layer_shell();
         win.set_monitor(Some(&monitor));
@@ -565,18 +577,11 @@ impl Board {
         win.set_keyboard_mode(KeyboardMode::OnDemand);
         win.set_anchor(Edge::Left, true);
         win.set_anchor(Edge::Top, true);
-        win.set_margin(
-            Edge::Left,
-            f32::from(pin.rect.left()).round() as i32 - pin.target.logical_pos.0,
-        );
-        win.set_margin(
-            Edge::Top,
-            f32::from(pin.rect.top()).round() as i32 - pin.target.logical_pos.1,
-        );
+        win.set_margin(Edge::Left, left);
+        win.set_margin(Edge::Top, top);
         win.set_opacity(f64::from(pin.opacity) / 100.);
         let app = AppView::new(Default::default());
         win.set_child(Some(&app.widget()));
-        let mut pin = pin;
         let closed = self.closed.clone();
         let (root, inbox, commands) = pin.attach();
         let panels = pin_popup::Panels::attach(&win, pin.subscribe(), &commands);
@@ -628,18 +633,15 @@ impl Board {
                         break;
                     }
                     Ok(super::pins::WindowChange::Resize(size)) => {
-                        if let Some(saved) = state.collapsed.as_mut() {
-                            saved.expanded_size = geometry::size(
-                                geometry::px(win.width() as f32),
-                                geometry::px(win.height() as f32),
-                            );
-                        }
-                        resize_pin(
-                            &win,
-                            &state,
-                            f32::from(size.width).round() as i32,
-                            f32::from(size.height).round() as i32,
-                        )
+                        let insets = state.insets;
+                        let (w, h) = if let Some(saved) = state.collapsed.as_mut() {
+                            saved.expanded_size =
+                                insets.image(0, 0, win.width(), win.height()).size;
+                            model::pin::PinInsets::default().surface_size(size)
+                        } else {
+                            insets.surface_size(size)
+                        };
+                        resize_pin(&win, &state, w, h)
                     }
                     Ok(super::pins::WindowChange::Move(dx, dy)) => {
                         win.set_margin(Edge::Left, win.margin(Edge::Left) + dx);
@@ -663,12 +665,10 @@ impl Board {
                         }
                     }
                     Ok(super::pins::WindowChange::Input) => ghost_region(&win, state.ghost),
-                    Ok(Reset) => resize_pin(
-                        &win,
-                        &state,
-                        f32::from(state.rect.size.width).round() as i32,
-                        f32::from(state.rect.size.height).round() as i32,
-                    ),
+                    Ok(Reset) => {
+                        let (w, h) = state.insets.surface_size(state.rect.size);
+                        resize_pin(&win, &state, w, h)
+                    }
                     Ok(Swap) => resize_pin(&win, &state, win.height(), win.width()),
                     Ok(super::pins::WindowChange::None) => {}
                     Err(e) => eprintln!("[shotori] pin: {e:#}"),
@@ -842,10 +842,12 @@ impl Board {
                     if w <= 0 || h <= 0 {
                         return glib::Propagation::Proceed;
                     }
-                    let width = f64::from(w) * f64::from(pin.zoom(w as f32, -dy as f32));
-                    let height = width * f64::from(pin.frame.height) / f64::from(pin.frame.width);
-                    let width = width.round().max(1.) as i32;
-                    let height = height.round().max(1.) as i32;
+                    let current = f32::from(pin.insets.image(0, 0, w, h).size.width);
+                    let width = current.max(1.) * pin.zoom(current, -dy as f32);
+                    let height = width * pin.frame.height as f32 / pin.frame.width as f32;
+                    let (width, height) = pin
+                        .insets
+                        .surface_size(geometry::size(geometry::px(width), geometry::px(height)));
                     let left = win.margin(Edge::Left);
                     let top = win.margin(Edge::Top);
                     let (x, y) = zoom_pointer.get().unwrap_or_else(|| {

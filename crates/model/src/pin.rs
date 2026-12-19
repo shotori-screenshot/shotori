@@ -7,6 +7,91 @@
 
 use ::geometry::{Bounds, Pixels, Point, Size, point, px, size};
 
+/// Layer-shell takes whole logical coordinates. Keep the sub-point part
+/// inside the surface so NSH can still place both image edges on device pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PinInsets {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl PinInsets {
+    /// An integral logical output width can make the capture ratio slightly
+    /// different from the Wayland surface scale. Recover device edges before
+    /// projecting a native crop onto the surface. Leave resized pins alone.
+    pub fn native_rect(rect: Bounds<Pixels>, scale: f32, raster: (u32, u32)) -> Bounds<Pixels> {
+        let surface = (scale * 120.).round() / 120.;
+        if surface == scale || !surface.is_finite() || surface <= 0. {
+            return rect;
+        }
+        let project = |edge: Pixels| px((f32::from(edge) * scale).round() / surface);
+        let native =
+            |length: Pixels, pixels: u32| (f32::from(length) * scale - pixels as f32).abs() < 0.001;
+        if !native(rect.size.width, raster.0) || !native(rect.size.height, raster.1) {
+            return rect;
+        }
+        Bounds::from_corners(
+            point(project(rect.left()), project(rect.top())),
+            point(project(rect.right()), project(rect.bottom())),
+        )
+    }
+
+    /// Work relative to the output. At 1.25x a whole point can still fall
+    /// between device pixels. Align the surface to both grids when they
+    /// meet nearby, so the compositor need not rescale the backing buffer.
+    pub fn enclosing(rect: Bounds<Pixels>, scale: f32) -> Self {
+        // Bound transparent input margins even for arbitrary output ratios.
+        // Wayland reports preferred scales in 120ths. The capture ratio can
+        // differ slightly because the logical output size itself is integral.
+        let units = (scale * 120.).round() as u32;
+        let step = (1..=12)
+            .find(|n| (units % 120 * n).is_multiple_of(120))
+            .unwrap_or(1) as f32;
+        let axis = |start: Pixels, end: Pixels| {
+            let (a, b) = (f32::from(start), f32::from(end));
+            (a - (a / step).floor() * step, (b / step).ceil() * step - b)
+        };
+        let (left, right) = axis(rect.left(), rect.right());
+        let (top, bottom) = axis(rect.top(), rect.bottom());
+        Self {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    pub fn surface_origin(self, origin: Point<Pixels>) -> (i32, i32) {
+        (
+            (f32::from(origin.x) - self.left).round() as i32,
+            (f32::from(origin.y) - self.top).round() as i32,
+        )
+    }
+
+    pub fn surface_size(self, image: Size<Pixels>) -> (i32, i32) {
+        let w = f32::from(image.width) + self.left + self.right;
+        let h = f32::from(image.height) + self.top + self.bottom;
+        (w.round().max(1.) as i32, h.round().max(1.) as i32)
+    }
+
+    pub fn image(self, x: i32, y: i32, w: i32, h: i32) -> Bounds<Pixels> {
+        Bounds::new(
+            point(px(x as f32 + self.left), px(y as f32 + self.top)),
+            size(
+                px((w as f32 - self.left - self.right).max(f32::EPSILON)),
+                px((h as f32 - self.top - self.bottom).max(f32::EPSILON)),
+            ),
+        )
+    }
+
+    pub fn transpose(&mut self) {
+        std::mem::swap(&mut self.left, &mut self.top);
+        std::mem::swap(&mut self.right, &mut self.bottom);
+    }
+}
+
 /// Magnetic snap radius (logical px) when aligning against output edges.
 pub const EDGE_SNAP_PX: f32 = 10.;
 /// Magnetic snap radius (logical px) when aligning against sibling pins.
@@ -380,6 +465,69 @@ mod tests {
         snap_pin_origin,
     };
     use ::geometry::{Bounds, point, px, size};
+
+    #[test]
+    fn layer_surface_preserves_odd_pixel_crops_and_fractional_origins() {
+        for (scale, x, y, w, h) in [
+            (1., 23, 37, 301, 205),
+            (2., 208, 74, 1142, 1099),
+            (2., 209, 75, 1142, 1099),
+            (2., -1, 1, 1, 1),
+            (1.25, 129, 49, 714, 687),
+            (1.5, 155, 56, 857, 824),
+        ] {
+            let logical = |n: i32| px(n as f32 / scale);
+            let rect = Bounds::new(point(logical(x), logical(y)), size(logical(w), logical(h)));
+            let mut inset = super::PinInsets::enclosing(rect, scale);
+            let (l, t) = inset.surface_origin(rect.origin);
+            let (sw, sh) = inset.surface_size(rect.size);
+            assert!(sw > 0 && sh > 0);
+            for n in [l, t, sw, sh] {
+                assert_eq!((n as f32 * scale).fract(), 0.);
+            }
+            let image = inset.image(l, t, sw, sh);
+            let pixel = |n: ::geometry::Pixels| (f32::from(n) * scale).round() as i32;
+            assert_eq!(
+                [
+                    pixel(image.left()),
+                    pixel(image.top()),
+                    pixel(image.right()),
+                    pixel(image.bottom())
+                ],
+                [x, y, x + w, y + h]
+            );
+            inset.transpose();
+            let rotated = inset.image(t, l, sh, sw);
+            assert_eq!(
+                (pixel(rotated.size.width), pixel(rotated.size.height)),
+                (h, w)
+            );
+        }
+        assert_eq!(
+            super::PinInsets::default().surface_size(size(px(0.), px(0.))),
+            (1, 1)
+        );
+    }
+
+    #[test]
+    fn integral_output_width_does_not_change_the_native_pin_extent() {
+        let capture = 1800. / 1028.;
+        let rect = Bounds::new(
+            point(px(181. / capture), px(69. / capture)),
+            size(px(1000. / capture), px(962. / capture)),
+        );
+        let native = super::PinInsets::native_rect(rect, capture, (1000, 962));
+        assert_eq!((f32::from(native.right()) * 1.75).round(), 1181.);
+        assert_eq!((f32::from(native.bottom()) * 1.75).round(), 1031.);
+        assert_eq!(
+            super::PinInsets::native_rect(rect, capture, (800, 600)),
+            rect
+        );
+        assert_eq!(
+            super::PinInsets::native_rect(native, capture, (1000, 962)),
+            native
+        );
+    }
 
     fn sample_2x3() -> (u32, u32, Vec<u8>) {
         // 2 wide × 3 tall, unique RGBA per pixel

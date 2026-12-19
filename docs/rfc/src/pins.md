@@ -79,6 +79,32 @@ rejects oversized frames before allocation, important for a 5% pin.
 Check clipped inputs and fractional density in
 `pin_layer_keeps_clipped_source_pixels_and_rejects_invalid_sizes`.
 
+## Device pixel alignment on Linux
+
+Layer-shell accepts integer logical margins and extents. At 2x, a
+1142 × 1099 capture needs 571 × 549.5 logical points. Stretching it to
+an integer window height interpolates every row. A half-point origin
+can also move the entire image by one device pixel.
+
+`model::pin::PinInsets` encloses the output-local image in a transparent
+surface. Recover the source pixel edges at the capture ratio before
+projecting onto the Wayland scale in 120ths. For fractional scales,
+search up to twelve logical points
+for a common step on the logical and physical grids. It falls back to
+whole logical points if there is no short period. The compositor may
+still resample a surface at such scales. NSH positions the raster and
+border together inside the four insets. Zoom, reset, expansion, editing
+and history use the image dimensions without the transparent margins.
+Quarter turns transpose the insets. The original RGBA buffer stays intact.
+
+Run `layer_surface_preserves_odd_pixel_crops_and_fractional_origins`.
+For a compositor check at 2x, pin a textured background with
+`SHOTORI_DEBUG_SELECTION=104.5,37.5,571,549.5` and
+`SHOTORI_DEBUG_ACTION=pin`. Compare the output before and after.
+Only the two-pixel border inside the physical rectangle starting at
+(209, 75) may change. With the border disabled require identical frames
+and confirm the history entry has the expected raster and bounds.
+
 ## Image operations
 
 Quarter turns
