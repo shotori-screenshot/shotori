@@ -1,4 +1,5 @@
 //! Native Shell paints one immutable RGBA image and four reactive dimming strips.
+pub(super) mod hover;
 pub(super) mod hud;
 pub(super) mod preview;
 use nsh_core::{
@@ -18,7 +19,7 @@ pub struct Scene {
     pub crosshair: Option<[f32; 2]>,
     pub loupe: Option<model::session::Loupe>,
     pub eraser: Option<model::session::EraserChrome>,
-    pub hover: bool,
+    pub(super) hover: hover::Mode,
     pub rect: [f32; 4],
     pub bar: Option<super::bar::Bar>,
     pub(super) preview: preview::Layers,
@@ -82,32 +83,6 @@ impl<T: Default + PartialEq + Clone + 'static> Props for Native<T> {
 
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct Native<T>(pub T);
-// Only the displayed hole moves. The session always owns the exact snap
-// target, even when the user presses before the next frame.
-const HOVER_MS: f32 = 110.;
-
-fn hover_step(from: [f32; 4], to: [f32; 4], elapsed_ms: f32) -> [f32; 4] {
-    if elapsed_ms >= HOVER_MS {
-        return to;
-    }
-    let eased = 1. - (1. - elapsed_ms / HOVER_MS).powi(3);
-    std::array::from_fn(|i| from[i] + (to[i] - from[i]) * eased)
-}
-
-fn animate_hover(rect: Signal<[f32; 4]>, target: [f32; 4]) -> Spawned<()> {
-    let from = rect.get_untracked();
-    let start = nsh_core::time::now();
-    spawn(async move {
-        loop {
-            let elapsed = next_frame().await.saturating_duration_since(start);
-            let ms = elapsed.as_secs_f32() * 1000.;
-            rect.set(hover_step(from, target, ms));
-            if ms >= HOVER_MS {
-                break;
-            }
-        }
-    })
-}
 
 struct Canvas;
 impl Component for Canvas {
@@ -141,8 +116,7 @@ impl Component for Canvas {
         let bar = super::bar::render::Mounted::new();
         let layers = preview::Mounted::new();
         spawn(async move {
-            let mut target = [0.; 4];
-            let mut motion: Option<Spawned<()>> = None;
+            let mut motion = hover::Motion::default();
             while let Ok(next) = rx.recv().await {
                 field.set(next.field);
                 chrome.set(next.chrome);
@@ -150,23 +124,7 @@ impl Component for Canvas {
                 crosshair.set(next.crosshair);
                 loupe.set(next.loupe);
                 eraser.set(next.eraser);
-                let was_hover = hover.get_untracked();
-                if next.rect != target || next.hover != was_hover {
-                    if let Some(task) = motion.take() {
-                        task.cancel();
-                    }
-                    target = next.rect;
-                    hover.set(next.hover);
-                    if was_hover
-                        && next.hover
-                        && !reduce_motion()
-                        && !model::settings::current().capture().reduce_motion
-                    {
-                        motion = Some(animate_hover(rect, target));
-                    } else {
-                        rect.set(target);
-                    }
-                }
+                motion.update(next.hover, next.rect, hover, rect);
                 bar.update(next.bar);
                 layers.update(next.preview);
             }
@@ -778,31 +736,5 @@ impl Component for Progress {
                 }
                 row
             }))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hover_edges_ease_together_and_finish_exactly_even_after_a_slow_frame() {
-        let a = [0., 10., 80., 42.];
-        let b = [16., 2., 48., 50.];
-        assert_eq!(hover_step(a, b, 0.), a);
-        assert_eq!(hover_step(a, b, HOVER_MS / 2.), [14., 3., 52., 49.]);
-        assert_eq!(hover_step(a, b, HOVER_MS), b);
-        assert_eq!(hover_step(a, b, HOVER_MS * 2.), b);
-    }
-
-    #[test]
-    fn reversing_mid_flight_starts_at_the_painted_edges() {
-        let a = [0., 0., 1., 1.];
-        let b = [140.5, 200., 280., 300.];
-        let current = hover_step(a, b, 31.);
-        assert_eq!(hover_step(current, a, 0.), current);
-        let [l, t, r, bottom] = hover_step(current, a, 42.);
-        assert!(0. < l && l < current[0] && l < r);
-        assert!(0. < t && t < current[1] && t < bottom);
     }
 }

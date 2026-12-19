@@ -38,12 +38,16 @@ Each NSH engine receives the frozen RGBA buffer by shared ownership. A
 single-slot channel per view replaces stale drag positions. Four dimming
 rectangles surround the intersection of the selection and that screen.
 The hover outline uses the same square corners as the dim strips and crop.
-Consecutive hover targets on one output interpolate all four edges together
-over 110 ms with cubic ease-out. A new target cancels the old frame task
-and starts at the displayed edges. First appearance, disappearance, presses
-and manual drags update immediately. Either the system or Shotori's reduced
-motion setting skips the transition. Hit testing and export use the session
-bounds throughout. An empty intersection dims the whole screen. Motion outside the press
+On one output the hover frame slides between targets over 165 ms. It moves
+as a unit for the first 40% of the slide, then settles to the target size.
+Nested targets resize immediately. The frame stays within the bounding
+rectangle of both regions. A new target interrupts the slide at the painted
+position. In idle mode a miss on the same output holds the frame for up to
+80 ms so a short gap between regions does not break the slide. Repeated
+misses do not extend this interval. Presses and drags cancel it immediately.
+System or app reduced motion skips both the slide and the hold. Hit testing
+and export use the session bounds throughout. Outside that short hold,
+an empty intersection dims the whole screen. Motion outside the press
 window stays valid until release. A click can snap to a window or a detected
 region. The detector runs in the background and hands results to the next
 pointer event. Failed copies keep the selection available for retry.
