@@ -38,7 +38,6 @@ pub fn root(frame: Arc<Capture>, rx: async_channel::Receiver<Scene>) -> Root {
 #[derive(Clone)]
 struct PinControls {
     actions: async_channel::Sender<super::pins::Command>,
-    messages: async_channel::Receiver<String>,
 }
 
 // Rust-only root props carry the original buffer across the engine boundary.
@@ -79,7 +78,7 @@ impl<T: Default + PartialEq + Clone + 'static> Props for Native<T> {
 }
 
 #[derive(Default, Clone, PartialEq)]
-struct Native<T>(T);
+pub(super) struct Native<T>(pub T);
 struct Canvas;
 impl Component for Canvas {
     type Props = Native<Frame>;
@@ -264,14 +263,12 @@ pub fn pin(
     frame: Arc<Capture>,
     rx: async_channel::Receiver<Scene>,
     actions: async_channel::Sender<super::pins::Command>,
-    messages: async_channel::Receiver<String>,
 ) -> Root {
     Root::new::<Canvas>(move || {
         Native(Frame(
             Some((frame.clone(), rx.clone())),
             Some(PinControls {
                 actions: actions.clone(),
-                messages: messages.clone(),
             }),
         ))
     })
@@ -279,28 +276,12 @@ pub fn pin(
 fn pin_view(
     src: ImageSrc,
     rx: async_channel::Receiver<Scene>,
-    PinControls { actions, messages }: PinControls,
+    PinControls { actions }: PinControls,
 ) -> impl IntoElement {
     use super::pins::Command::*;
-    use nsh_core::element::desktop::{MenuItem, popup_menu};
     let c = ui::theme::c();
-    let notice = signal(None::<String>);
-    let generation = signal(0u64);
-    spawn(async move {
-        while let Ok(message) = messages.recv().await {
-            let id = generation.get().wrapping_add(1);
-            generation.set(id);
-            notice.set(Some(message));
-            nsh_core::element::set_timeout(std::time::Duration::from_millis(1200), move || {
-                if generation.get() == id {
-                    notice.set(None);
-                }
-            });
-        }
-    });
     let frame = signal(src);
     let ghost = signal(false);
-    let size = signal((0f32, 0f32));
     let editing = signal(false);
     let bar = super::bar::render::Mounted::new();
     let field = signal(None::<super::editing::Field>);
@@ -329,7 +310,6 @@ fn pin_view(
             }
         })
         .flex_1()
-        .on_layout(move |b: &Bounds<Points>| size.set((b.size.width.0, b.size.height.0)))
         .child(dynamic(move || {
             image(frame.get())
                 .w_full()
@@ -342,21 +322,6 @@ fn pin_view(
             field.get().map(|f| f.render().into_element())
         }))
         .child(bar.view());
-    content = content.child(dynamic(move || {
-        notice.get().map(|label| {
-            view()
-                .absolute()
-                .top(px(6.))
-                .left(px(6.))
-                .px_2()
-                .py(px(2.))
-                .rounded(px(16.))
-                .bg(rgba(c.capsule_surface()))
-                .border_1()
-                .border_color(rgba(c.capsule_border()))
-                .child(text(label).text_xs().text_color(rgba(c.toolbar_text)))
-        })
-    }));
     if model::settings::current().pin().show_border {
         content = content.border_1().border_color(rgba(c.pin_border));
     }
@@ -391,62 +356,13 @@ fn pin_view(
             })
         }));
     }
-    let menu_open = signal(false);
-    content.on_context_menu(move |_: &nsh_core::ContextMenuEvent| {
-        if editing.get() || ghost.get() || menu_open.get() {
-            return;
-        }
-        let (width, height) = size.get();
-        let mut items = Vec::new();
-        for (cmd, key) in [
-            (Annotate(width, height), "pin.menu.annotate"),
-            (Copy, "toolbar.copy"),
-            (Save, "toolbar.save"),
-            (RotateLeft, "pin.menu.rotate_ccw"),
-            (RotateRight, "pin.menu.rotate_cw"),
-            (FlipH, "pin.menu.flip_h"),
-            (FlipV, "pin.menu.flip_v"),
-            (Gray, "pin.menu.grayscale"),
-            (Invert, "pin.menu.invert"),
-            (Reset, "pin.menu.reset_zoom"),
-            (Collapse, "pin.menu.collapse"),
-            (Ghost, "pin.menu.click_through"),
-            (History, "pin.menu.history"),
-            (Restore, "pin.menu.restore_closed"),
-            (Paste, "pin.menu.paste"),
-            (Ocr, "pin.menu.ocr"),
-            (Qr, "pin.menu.qr"),
-            #[cfg(target_os = "linux")]
-            (Unlock, "pin.menu.unlock_all"),
-            (Close, "common.close"),
-        ] {
-            if matches!(cmd, RotateLeft | Reset | History | Ocr | Close) {
-                items.push(MenuItem::separator());
+    content.on_context_menu(move |ev: &nsh_core::ContextMenuEvent| {
+        if !editing.get() && !ghost.get() {
+            let at = ev.page_position;
+            if let Err(e) = actions.try_send(Menu(Some((at.x.0, at.y.0)))) {
+                eprintln!("[shotori] open pin menu: {e}");
             }
-            let tx = actions.clone();
-            items.push(
-                MenuItem::new(i18n::t!(key).into_owned()).on_select(move || {
-                    if let Err(e) = tx.try_send(cmd) {
-                        eprintln!("[shotori] pin command: {e}");
-                    }
-                }),
-            );
         }
-        if let Err(e) = actions.try_send(Menu(true)) {
-            eprintln!("[shotori] open pin menu: {e}");
-            return;
-        }
-        menu_open.set(true);
-        let closed = popup_menu(items);
-        let tx = actions.clone();
-        // Dismissal by Escape or an outside click also releases the host's input guard.
-        spawn(async move {
-            closed.await;
-            menu_open.set(false);
-            if let Err(e) = tx.try_send(Menu(false)) {
-                eprintln!("[shotori] close pin menu: {e}");
-            }
-        });
     })
 }
 

@@ -1,4 +1,5 @@
 //! Preserve the desktop pin protocol and durable history across native hosts.
+pub(super) mod popup;
 use super::*;
 use desktop::pin::{self, PinSpec};
 use model::pin_history::{NewPinRecord, PinHistoryStore};
@@ -18,7 +19,7 @@ pub(super) enum Command {
     Ghost,
     #[cfg(target_os = "linux")]
     Unlock,
-    Menu(bool),
+    Menu(Option<(f32, f32)>),
     Copy,
     Save,
     RotateLeft,
@@ -33,6 +34,7 @@ pub(super) enum Command {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum WindowChange {
+    Menu(Option<(f32, f32)>),
     None,
     Resize(geometry::Size<Pixels>),
     Move(i32, i32),
@@ -181,17 +183,24 @@ impl Pin {
     ) {
         let (tx, rx) = async_channel::bounded(1);
         self.updates = Some(tx);
-        let (notice, messages) = async_channel::bounded(1);
-        self.notices = Some(notice);
         let (actions, inbox) = async_channel::unbounded();
         (
-            canvas::pin(self.frame.clone(), rx, actions.clone(), messages),
+            canvas::pin(self.frame.clone(), rx, actions.clone()),
             inbox,
             actions,
         )
     }
 
+    pub fn subscribe(&mut self) -> async_channel::Receiver<String> {
+        let (tx, rx) = async_channel::bounded(1);
+        self.notices = Some(tx);
+        rx
+    }
+
     fn badge(&self, label: String) {
+        if self.menu {
+            return;
+        }
         if let Some(tx) = &self.notices
             && let Err(err) = tx.force_send(label)
         {
@@ -309,7 +318,13 @@ impl Pin {
         use Command::*;
         use model::pin::*;
         match cmd {
-            Menu(open) => self.menu = open,
+            Menu(at) => {
+                if at.is_some() && (self.menu || self.editing.is_some() || self.ghost) {
+                    return Ok(WindowChange::None);
+                }
+                self.menu = at.is_some();
+                return Ok(WindowChange::Menu(at));
+            }
             Paste => launcher::launch_detached_args(&["pin", "--clipboard"]),
             Restore => launcher::launch_detached_args(&["pin", "--restore"]),
             Ocr | Qr => {
@@ -767,10 +782,10 @@ mod tests {
         assert!(!pin.ghost);
         pin.apply(Command::Opacity(-120))?;
         assert_eq!(pin.opacity, 20);
-        pin.apply(Command::Menu(true))?;
+        pin.apply(Command::Menu(Some((1., 1.))))?;
         assert!(shortcut(&pin, "escape", false).is_err());
         assert!(shortcut(&pin, "left", false).is_err());
-        pin.apply(Command::Menu(false))?;
+        pin.apply(Command::Menu(None))?;
         assert!(matches!(shortcut(&pin, "escape", false)?, Command::Close));
         assert!(matches!(
             shortcut(&pin, "left", false)?,

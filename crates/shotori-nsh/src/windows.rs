@@ -402,6 +402,7 @@ fn scroll_input(
     }
 }
 
+mod pin_popup;
 pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
     with_ole(|| {
         let monitor = desktop::monitor_rects()?
@@ -434,6 +435,8 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
         };
         surface.place()?;
         let (root, inbox, commands) = pin.attach();
+        let notices = pin.subscribe();
+        let mut panels = pin_popup::Panels::default();
         surface.view.load(App::Rust(root));
         let hwnd = surface.hwnd();
         let mut opacity = pin.opacity as i32;
@@ -474,6 +477,12 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
                     );
                     let change = pin.apply(cmd)?;
                     match change {
+                        WindowChange::Menu(at) => {
+                            if let Err(e) = panels.menu(hwnd, at, &pin, &commands) {
+                                pin.menu = false;
+                                eprintln!("[shotori] pin menu: {e}");
+                            }
+                        }
                         WindowChange::Input => {}
                         WindowChange::Alpha => {
                             opacity = pin.opacity.into();
@@ -515,6 +524,11 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
                         }
                         WindowChange::None => {}
                     }
+                }
+                match panels.update(hwnd, &notices, &msg, &mut pin) {
+                    Ok(true) => continue,
+                    Err(e) => eprintln!("[shotori] pin badge: {e}"),
+                    Ok(false) => {}
                 }
                 // WS_EX_TRANSPARENT applies to the entire layered window. Keep
                 // the unlock button interactive even when mouse messages bypass us.

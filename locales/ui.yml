@@ -1286,6 +1286,12 @@ pin:
       en: No pin history yet
       zh-CN: 暂无历史贴图
   menu:
+    decrease_opacity:
+      en: Decrease opacity
+      zh-CN: 降低不透明度
+    increase_opacity:
+      en: Increase opacity
+      zh-CN: 提高不透明度
     finish_annotation:
       en: Apply annotations
       zh-CN: 应用标注

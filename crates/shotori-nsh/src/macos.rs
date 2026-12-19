@@ -31,6 +31,16 @@ struct Event {
 
 unsafe extern "C" {
     fn shotori_begin();
+    fn shotori_panel_colors(colors: *mut u32) -> bool;
+    fn shotori_panel_anchor(owner: *mut c_void, pin: *mut Rect) -> Rect;
+    fn shotori_panel_open(
+        owner: *mut c_void,
+        view: *mut c_void,
+        r: Rect,
+        badge: bool,
+    ) -> *mut c_void;
+    fn shotori_panel_active(handle: *mut c_void) -> bool;
+    fn shotori_panel_move(handle: *mut c_void, r: Rect);
     fn shotori_open(
         view: *mut c_void,
         name: *const c_char,
@@ -195,8 +205,67 @@ pub fn run(mut session: Session, screens: Vec<Screen>) -> Result<()> {
     }
 }
 
+pub(super) fn popup_colors() -> Option<[u32; 5]> {
+    use ui::theme::{self, WindowAppearance};
+    MainThreadMarker::new()?;
+    let mut colors = [0; 5];
+    let dark = unsafe { shotori_panel_colors(colors.as_mut_ptr()) };
+    theme::follow_system(if dark {
+        WindowAppearance::Dark
+    } else {
+        WindowAppearance::Light
+    });
+    theme::native_pin_style().then_some(colors)
+}
+
+impl Window {
+    fn panel_bounds(&self, at: Option<(f32, f32)>, size: (i32, i32)) -> Rect {
+        let mut pin = Rect::default();
+        let work = unsafe { shotori_panel_anchor(self.handle, &mut pin) };
+        let screen = (work.width as i32, work.height as i32);
+        let pin = (
+            pin.x.round() as i32,
+            pin.y.round() as i32,
+            pin.width.round() as i32,
+            pin.height.round() as i32,
+        );
+        let (x, y) = model::pin::popup_origin(screen, pin, at, size);
+        let height = size.1.min(screen.1) as f32;
+        Rect {
+            x: work.x + x as f32,
+            y: work.y - y as f32 - height,
+            width: size.0.min(screen.0) as f32,
+            height,
+        }
+    }
+    fn panel(&self, at: Option<(f32, f32)>, panel: pins::popup::Panel) -> Result<Self> {
+        let mtm = MainThreadMarker::new().context("AppKit requires the main thread")?;
+        let view = AppView::new(mtm, Default::default());
+        let native = view.view();
+        let rect = self.panel_bounds(at, panel.size);
+        let handle = unsafe {
+            shotori_panel_open(
+                self.handle,
+                Retained::as_ptr(&native).cast_mut().cast(),
+                rect,
+                at.is_none(),
+            )
+        };
+        ensure!(!handle.is_null(), "cannot open pin panel");
+        view.load(App::Rust(panel.root));
+        Ok(Self {
+            handle,
+            view: Some(view),
+        })
+    }
+}
+
 pub fn pin(mut pin: pins::Pin) -> Result<()> {
+    use pins::popup::{self, Badge};
     let (root, inbox, commands) = pin.attach();
+    let notices = pin.subscribe();
+    let mut menu: Option<Window> = None;
+    let mut badge: Option<Badge<Window>> = None;
     let (x, y) = pin.target.logical_pos;
     let rect = Rect {
         x: f32::from(pin.rect.left()) - x as f32,
@@ -214,6 +283,19 @@ pub fn pin(mut pin: pins::Pin) -> Result<()> {
         while let Ok(cmd) = inbox.try_recv() {
             use pins::WindowChange;
             match pin.apply(cmd)? {
+                WindowChange::Menu(at) => {
+                    badge = None;
+                    menu = None;
+                    if at.is_some() {
+                        match window.panel(at, popup::menu(&pin, (w, h), &commands, false)) {
+                            Ok(view) => menu = Some(view),
+                            Err(e) => {
+                                pin.menu = false;
+                                eprintln!("[shotori] pin menu: {e}");
+                            }
+                        }
+                    }
+                }
                 WindowChange::Input => {}
                 WindowChange::Alpha => {
                     opacity = f32::from(pin.opacity) / 100.;
@@ -237,6 +319,30 @@ pub fn pin(mut pin: pins::Pin) -> Result<()> {
                 WindowChange::Swap => unsafe { shotori_resize(window.handle, 0., 0.) },
                 WindowChange::None => {}
             }
+        }
+        if let Some(panel) = &menu {
+            if (e.kind == 1 && e.key == 27)
+                || matches!(e.kind, 2 | 5)
+                || !unsafe { shotori_panel_active(panel.handle) }
+            {
+                menu = None;
+                pin.menu = false;
+                continue;
+            }
+        } else if let Ok(label) = notices.try_recv() {
+            if let Err(err) = Badge::show(
+                &mut badge,
+                label,
+                |panel| window.panel(None, panel),
+                |win, size| {
+                    unsafe { shotori_panel_move(win.handle, window.panel_bounds(None, size)) };
+                    Ok(())
+                },
+            ) {
+                eprintln!("[shotori] pin badge: {err}");
+            }
+        } else if badge.as_ref().is_some_and(Badge::expired) {
+            badge = None;
         }
         pin.pump_edit()?;
         if pin.editing.is_some()

@@ -10,14 +10,41 @@ uses 272-point cards, with a sequential worker decoding previews at up to
 clear action requires confirmation through NSH. A history card's context
 menu uses `reveal_path` on the original PNG. Failures go to the history
 status field. AppKit uses a floating window.
-The pin's `on_context_menu` handler calls NSH's `desktop::popup_menu`.
-The platform presents the localized items in a GTK PopoverMenu, a Win32
-popup menu or an AppKit NSMenu. The menu can extend beyond the pin.
-Editing and click-through mode suppress the popup. While it is open the
-host suspends pin shortcuts, dragging and zoom. Await the popup's close
-notification even when no item was chosen so Escape and outside clicks
-restore input. Verify by dismissing the menu, dragging the pin and
-opening the menu again to start annotation.
+
+## Floating controls
+
+The image sends a context request in local logical coordinates.
+`pins/popup.rs` supplies the NSH view shared by all hosts. The top strip
+contains transforms, annotation, filters, collapse and click-through.
+Reset shows the zoom relative to the expanded base. Opacity steps keep
+the menu open. Other commands release its input guard before dispatch.
+The lower rows use the same bindings as the pin, with a separate restore
+button beside history. Editing and click-through suppress the menu.
+
+The host owns the panel separately from the raster. `model::pin::popup_origin`
+flips the menu at the right and bottom edges. The badge centers above the
+pin with an eight-point gap, then falls below or inside the output. The
+badge has no input region, does not inherit image opacity and remains
+readable at 5% zoom. Only the menu takes keyboard input. Escape, an outside
+press or owner teardown closes it.
+
+- GTK uses overlay-layer windows on the matched monitor. A transparent
+  backing surface catches outside presses on that output. Paint its clear
+  buffer so the compositor maps it. The compositor owns visual effects.
+  Annotation briefly requests focus after popup dismissal.
+- Win32 uses owned topmost popups, a nonactivating layered badge and the
+  nearest monitor's work area. The menu requests the NSH system backdrop.
+- AppKit attaches an NSPanel to the image and uses the screen's visible
+  frame. With no named palette or menu color overrides, resolve system
+  colors on the main thread and request glass with a blur fallback.
+  A named light or dark half stays in effect for its appearance.
+
+Verify `pin_popups_use_display_limits_instead_of_the_image_clip` and
+`opacity_keeps_the_menu_and_other_actions_release_input_first`. For a
+desktop pass, shrink a pin to 5%, open the menu, adjust opacity twice,
+reset zoom, dismiss outside, then annotate and cancel with Escape.
+
+## Image operations
 
 Quarter turns
 swap the window dimensions. Flips and rotations reuse the model's
@@ -33,7 +60,7 @@ current pin, flattening any color effects. Escape discards the edit.
 Transforms and committed edits refresh the existing history raster. A missing
 entry stays deleted. A failed write is reported and leaves the live pin usable.
 
-The shared shortcut map and system context menu dispatch the same commands.
+The shared shortcut map and floating menu dispatch the same commands.
 R and Shift+R rotate in opposite directions, H and V flip, G and I toggle
 effects, brackets change opacity by ten points, and the arrow keys move by
 one logical pixel or ten with Shift. A or Space opens annotation mode.
@@ -48,8 +75,8 @@ round trips, repositioning, fractional coordinates and degenerate sizes.
 For a compositor check, zoom twice near a corner, reverse both steps,
 then drag and zoom again without moving after release.
 A separate one-slot channel carries feedback without evicting a pending
-frame. A generation check prevents the 1.2 second timer for a previous
-message from hiding a newer badge.
+frame. Repeated zoom updates reuse the mounted badge and extend its
+deadline to 1.2 seconds after the latest update.
 Ctrl+O and Ctrl+Q run recognition on worker threads. T shows a center-cropped
 thumbnail while keeping the full raster and zoom. A quarter turn while
 collapsed swaps the saved dimensions. Double-click uses the pin preference.

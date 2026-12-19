@@ -20,6 +20,43 @@ pub const MIN_VISIBLE: f32 = 24.;
 
 pub use crate::geometry::clamp_to;
 
+/// Position in output-local logical units. A menu follows the context
+/// click, while the badge remains legible even on a one-pixel pin.
+pub fn popup_origin(
+    screen: (i32, i32),
+    pin: (i32, i32, i32, i32),
+    cursor: Option<(f32, f32)>,
+    popup: (i32, i32),
+) -> (i32, i32) {
+    let (x, y, w, h) = pin;
+    let (pw, ph) = popup;
+    let (left, top) = if let Some((dx, dy)) = cursor {
+        let cx = x + dx.round() as i32;
+        let cy = y + dy.round() as i32;
+        (
+            if cx + pw > screen.0 { cx - pw } else { cx },
+            if cy + ph > screen.1 { cy - ph } else { cy },
+        )
+    } else {
+        let above = y - ph - 8;
+        let below = y + h + 8;
+        (
+            x + (w - pw) / 2,
+            if above >= 0 {
+                above
+            } else if below + ph <= screen.1 {
+                below
+            } else {
+                y + 8
+            },
+        )
+    };
+    (
+        left.clamp(0, (screen.0 - pw).max(0)),
+        top.clamp(0, (screen.1 - ph).max(0)),
+    )
+}
+
 /// Preserve the same image fraction across wheel ticks. Recomputing it from
 /// rounded window coordinates on every tick accumulates pixel drift.
 #[derive(Default)]
@@ -339,7 +376,8 @@ pub fn center_square_crop(w: u32, h: u32, rgba: &[u8]) -> (u32, u32, Vec<u8>) {
 mod tests {
     use super::{
         COLLAPSED_SIDE, apply_color_effects, center_square_crop, collapse_bounds, expand_bounds,
-        flip_rgba_horizontal, flip_rgba_vertical, rotate_rgba_ccw, rotate_rgba_cw, snap_pin_origin,
+        flip_rgba_horizontal, flip_rgba_vertical, popup_origin, rotate_rgba_ccw, rotate_rgba_cw,
+        snap_pin_origin,
     };
     use ::geometry::{Bounds, point, px, size};
 
@@ -349,6 +387,26 @@ mod tests {
             .flat_map(|i| [i * 10 + 1, i * 10 + 2, i * 10 + 3, 255 - i])
             .collect();
         (2, 3, pixels)
+    }
+
+    #[test]
+    fn pin_popups_use_display_limits_instead_of_the_image_clip() {
+        let screen = (800, 600);
+        let badge = (80, 32);
+        assert_eq!(
+            popup_origin(screen, (400, 200, 1, 1), None, badge),
+            (361, 160)
+        );
+        assert_eq!(popup_origin(screen, (-5, 1, 10, 12), None, badge), (0, 21));
+        assert_eq!(
+            popup_origin(screen, (799, 599, 1, 1), None, badge),
+            (720, 559)
+        );
+        assert_eq!(
+            popup_origin(screen, (750, 580, 50, 20), Some((48.5, 19.)), (270, 300)),
+            (529, 299)
+        );
+        assert_eq!(popup_origin((1, 0), (0, 0, 1, 1), None, badge), (0, 0));
     }
 
     #[test]

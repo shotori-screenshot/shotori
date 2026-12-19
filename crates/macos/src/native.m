@@ -227,9 +227,71 @@ void shotori_scroll_frame(void *base, void *grip, const Rect *edges, Rect chip,
     }
 }
 
+@interface ShotoriPinPanel : NSPanel
+@end
+@implementation ShotoriPinPanel
+- (BOOL)canBecomeKeyWindow { return !self.ignoresMouseEvents; }
+@end
+
+bool shotori_panel_colors(uint32_t *colors) {
+    @autoreleasepool {
+        NSAppearance *appearance = NSApp.effectiveAppearance;
+        [appearance performAsCurrentDrawingAppearance:^{
+            NSArray *tokens = @[NSColor.windowBackgroundColor, NSColor.labelColor,
+                NSColor.secondaryLabelColor, NSColor.controlAccentColor, NSColor.separatorColor];
+            for (NSUInteger i = 0; i < tokens.count; i++) {
+                NSColor *c = [tokens[i] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+                colors[i] = ((uint32_t)round(c.redComponent * 255) << 24)
+                          | ((uint32_t)round(c.greenComponent * 255) << 16)
+                          | ((uint32_t)round(c.blueComponent * 255) << 8)
+                          | (uint32_t)round(c.alphaComponent * 255);
+            }
+        }];
+        return [[appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,
+            NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
+    }
+}
+
+Rect shotori_panel_anchor(void *owner, Rect *pin) {
+    NSWindow *w = (__bridge NSWindow *)owner;
+    NSRect work = (w.screen ?: NSScreen.mainScreen).visibleFrame;
+    NSRect f = w.frame;
+    *pin = (Rect){NSMinX(f)-NSMinX(work), NSMaxY(work)-NSMaxY(f), NSWidth(f), NSHeight(f)};
+    return (Rect){NSMinX(work),NSMaxY(work),NSWidth(work),NSHeight(work)};
+}
+
+void *shotori_panel_open(void *owner, void *view, Rect r, bool badge) {
+    @autoreleasepool {
+        NSWindow *w = (__bridge NSWindow *)owner;
+        NSRect bounds = NSMakeRect(r.x, r.y, r.width, r.height);
+        ShotoriPinPanel *panel = [[ShotoriPinPanel alloc] initWithContentRect:bounds
+            styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+        panel.releasedWhenClosed = NO;
+        panel.opaque = NO;
+        panel.backgroundColor = NSColor.clearColor;
+        panel.hasShadow = YES;
+        panel.ignoresMouseEvents = badge;
+        panel.acceptsMouseMovedEvents = !badge;
+        panel.level = w.level;
+        panel.hidesOnDeactivate = !badge;
+        panel.contentView = (__bridge NSView *)view;
+        [w addChildWindow:panel ordered:NSWindowAbove];
+        if (badge) [panel orderFront:nil];
+        else [panel makeKeyAndOrderFront:nil];
+        return (__bridge_retained void *)panel;
+    }
+}
+bool shotori_panel_active(void *handle) {
+    return [(__bridge NSWindow *)handle isKeyWindow];
+}
+void shotori_panel_move(void *handle, Rect r) {
+    [(__bridge NSWindow *)handle setFrame:NSMakeRect(r.x,r.y,r.width,r.height) display:YES];
+}
+
 void shotori_close(void *handle) {
     @autoreleasepool {
         NSWindow *w = (__bridge_transfer NSWindow *)handle;
+        [w.parentWindow removeChildWindow:w];
         [w close];
     }
 }
@@ -301,6 +363,15 @@ void shotori_next(ShotoriEvent *out) {
             untilDate:[NSDate dateWithTimeIntervalSinceNow:0.025] inMode:NSDefaultRunLoopMode dequeue:YES];
         pendingInput = e;
         if (!e) return;
+        if ([e.window isKindOfClass:ShotoriPinPanel.class]) {
+            if (e.type == NSEventTypeKeyDown && e.keyCode == 53) {
+                out->kind = 1;
+                out->key = 27;
+                return;
+            }
+            [NSApp sendEvent:e];
+            return;
+        }
         if ([e.window isKindOfClass:ShotoriWindow.class]) {
             ShotoriWindow *w = (ShotoriWindow *)e.window;
             out->slot = (int)w.slot;

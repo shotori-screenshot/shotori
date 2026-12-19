@@ -425,6 +425,11 @@ fn resize_pin(win: &gtk::Window, pin: &super::pins::Pin, w: i32, h: i32) {
     win.set_default_size(w.max(1), h.max(1));
 }
 fn ghost_region(win: &gtk::Window, enabled: bool) {
+    if enabled {
+        win.add_css_class("shotori-ghost")
+    } else {
+        win.remove_css_class("shotori-ghost")
+    }
     use super::pins::CHIP;
     use gtk::cairo::{RectangleInt, Region};
     if let Some(surface) = win.surface() {
@@ -462,6 +467,7 @@ impl PinDrag {
     }
 }
 
+mod pin_popup;
 type MountedPin = (
     gtk::Window,
     Rc<AppView>,
@@ -478,6 +484,15 @@ impl Board {
     pub fn new() -> Result<Self> {
         gtk::init()?;
         ensure!(gtk4_layer_shell::is_supported(), "pin requires layer shell");
+        let css = gtk::CssProvider::new();
+        css.load_from_string(
+            "window.shotori-pin-popup {background: transparent; box-shadow: none;}",
+        );
+        gtk::style_context_add_provider_for_display(
+            &gdk::Display::default().context("no display")?,
+            &css,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
         Ok(Self {
             closed: Default::default(),
             pins: vec![],
@@ -532,6 +547,9 @@ impl Board {
         let mut pin = pin;
         let closed = self.closed.clone();
         let (root, inbox, commands) = pin.attach();
+        let panels = pin_popup::Panels::attach(&win, pin.subscribe(), &commands);
+        let menu_tx = commands.downgrade();
+        let menu_peers = self.windows.clone();
         let pin = Rc::new(RefCell::new(pin));
         let window = win.downgrade();
         let state = pin.clone();
@@ -544,6 +562,18 @@ impl Board {
                 let weak = Rc::downgrade(&state);
                 let mut state = state.borrow_mut();
                 match state.apply(cmd) {
+                    Ok(super::pins::WindowChange::Menu(at)) => {
+                        let Some(tx) = menu_tx.upgrade() else { break };
+                        let unlock = menu_peers
+                            .borrow()
+                            .iter()
+                            .filter_map(|w| w.upgrade())
+                            .any(|w| w.has_css_class("shotori-ghost"));
+                        if let Err(e) = panels.menu(&win, at, &state, &tx, unlock) {
+                            state.menu = false;
+                            eprintln!("[shotori] pin menu: {e}");
+                        }
+                    }
                     Ok(Close) => {
                         let mut stack = closed.borrow_mut();
                         if stack.len() >= 24 {
@@ -594,6 +624,21 @@ impl Board {
                 if matches!(cmd, super::pins::Command::Annotate(..))
                     && let Some(session) = state.editing.as_ref()
                 {
+                    // A dismissed layer-shell popup does not restore focus to
+                    // its owner. Request it for one round trip so the first
+                    // editing shortcut works before a click on the image.
+                    if !win.is_active() {
+                        win.set_keyboard_mode(KeyboardMode::Exclusive);
+                        let owner = win.downgrade();
+                        glib::timeout_add_local_once(
+                            std::time::Duration::from_millis(60),
+                            move || {
+                                if let Some(owner) = owner.upgrade() {
+                                    owner.set_keyboard_mode(KeyboardMode::OnDemand);
+                                }
+                            },
+                        );
+                    }
                     let edits = session.inbox.clone();
                     glib::MainContext::default().spawn_local(async move {
                         while let Ok(action) = edits.recv().await {

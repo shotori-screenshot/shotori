@@ -7,6 +7,11 @@
 # override on top of that base. Colors are opaque #RRGGBB or #RRGGBBAA.
 base = "shotori-dark" # shotori-dark (default) | shotori-light | capsule-{light,dark} | catppuccin-{frappe,macchiato,mocha,latte} | dracula | gruvbox-{dark,light} | nord | rose-pine{-dawn} | tokyo-night{-day} | solarized-light | github-light
 
+# macOS pin menus and badges use system colors and material when no
+# base or menu color override is set. When following the desktop, each
+# unnamed half uses native styling unless menu colors are overridden.
+# A named palette keeps its colors. Linux delegates effects to the compositor.
+
 # Follow the desktop appearance instead (issue #66): the overlay,
 # toolbar and pins use the `light` palette on light desktops and the
 # `dark` palette on dark ones, and re-skin when the desktop switches.

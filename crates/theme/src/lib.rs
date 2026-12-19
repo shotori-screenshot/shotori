@@ -717,6 +717,17 @@ static PAIR: RwLock<Option<(Theme, Theme)>> = RwLock::new(None);
 /// is installed.
 static APPEARANCE: RwLock<WindowAppearance> = RwLock::new(WindowAppearance::Light);
 
+// A named palette must win over AppKit materials even if its current
+// RGB values happen to match the defaults. Preserve each half separately.
+#[cfg(any(target_os = "macos", test))]
+static NATIVE_PINS: RwLock<[bool; 2]> = RwLock::new([true, true]);
+
+#[cfg(any(target_os = "macos", test))]
+pub fn native_pin_style() -> bool {
+    let dark = load::Half::for_appearance(current_appearance()) == load::Half::Dark;
+    NATIVE_PINS.read().unwrap_or_else(|e| e.into_inner())[usize::from(dark)]
+}
+
 /// Resolve a whole `theme.toml` and install it: a fixed palette
 /// replaces [`ACTIVE`] and forgets any pair; a follow pair is stored and
 /// the half `appearance` selects is installed. Before the first window
@@ -724,6 +735,24 @@ static APPEARANCE: RwLock<WindowAppearance> = RwLock::new(WindowAppearance::Ligh
 /// — every window re-resolves its own at creation, so nothing is ever
 /// painted with the wrong half.
 pub fn install(file: &ThemeFile, appearance: WindowAppearance) -> Vec<String> {
+    #[cfg(any(target_os = "macos", test))]
+    {
+        let system = file.toolbar_bg.is_none()
+            && file.toolbar_text.is_none()
+            && file.toolbar_border.is_none()
+            && file.toolbar_selected.is_none()
+            && file.toolbar_hover.is_none()
+            && file.hint_text.is_none()
+            && file.accent.is_none();
+        *NATIVE_PINS.write().unwrap_or_else(|e| e.into_inner()) = if file.follow_system {
+            [
+                system && file.light.is_none(),
+                system && file.dark.is_none(),
+            ]
+        } else {
+            [system && file.base.is_none(); 2]
+        };
+    }
     if file.follow_system {
         let (light, dark, errors) = file.pair();
         *PAIR
@@ -826,6 +855,27 @@ fn contrast_ratio(a: f32, b: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pin_material_respects_named_palettes_and_color_overrides() {
+        let _guard = lock_global_for_test();
+        let mut file = ThemeFile::default();
+        assert!(install(&file, WindowAppearance::Dark).is_empty());
+        assert!(native_pin_style());
+        file.base = Some("dracula".into());
+        assert!(install(&file, WindowAppearance::Light).is_empty());
+        assert!(!native_pin_style());
+        file.follow_system = true;
+        file.dark = Some("nord".into());
+        assert!(install(&file, WindowAppearance::Light).is_empty());
+        assert!(native_pin_style());
+        follow_system(WindowAppearance::Dark);
+        assert!(!native_pin_style());
+        file.accent = Some("#ffeeaa".into());
+        assert!(install(&file, WindowAppearance::Light).is_empty());
+        assert!(!native_pin_style());
+        assert!(install(&ThemeFile::default(), WindowAppearance::default()).is_empty());
+    }
 
     #[test]
     fn follow_pair_installs_the_half_per_appearance() {
