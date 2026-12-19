@@ -163,12 +163,20 @@ fn range(path: &str) -> (i32, i32) {
         _ => (0, 100),
     }
 }
+fn motion_enabled(all: &toml::Table) -> bool {
+    !reduce_motion()
+        && !field(all, "capture.reduce_motion")
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(false)
+}
+
 fn control(
     e: Editor,
     path: &'static str,
     label: String,
     v: &toml::Value,
     p: &SettingsSurfaces,
+    animate: bool,
 ) -> AnyElement {
     let fg = p.sidebar_text;
     let muted = p.muted;
@@ -176,10 +184,16 @@ fn control(
     let bg = p.pill_bg;
     if let Some(b) = v.as_bool() {
         let active = signal(b);
+        let animate = animate && path != "capture.reduce_motion";
         return nsh_base::switch()
             .accessibility_label(label)
             .checked(move || active.get())
             .track_style(move |s| {
+                let s = if animate {
+                    s.transition_colors().duration(105_f32).ease_out()
+                } else {
+                    s
+                };
                 s.w(px(36.))
                     .h(px(20.))
                     .p(px(2.))
@@ -193,10 +207,15 @@ fn control(
                     })
             })
             .thumb_style(move |s| {
+                let s = if animate {
+                    s.transition_transform().duration(120_f32).ease_out()
+                } else {
+                    s
+                };
                 s.size(px(16.))
                     .rounded(px(8.))
                     .bg(fg)
-                    .ml(move || px(if active.get() { 16. } else { 0. }))
+                    .translate_x(move || px(if active.get() { 16. } else { 0. }))
             })
             .on_change(move |v: &bool| {
                 if path == "follow_system" {
@@ -545,6 +564,7 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces, title: &str) -> Res
     for part in &doc.sections {
         all.extend(toml::from_str::<toml::Table>(part)?);
     }
+    let animate = motion_enabled(&all);
     if index == 1 {
         body = body
             .child(tools::layout(e, &all, p)?)
@@ -657,7 +677,7 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces, title: &str) -> Res
                 }
                 row = row.child(colors);
             } else {
-                row = row.child(control(e.clone(), path, label, value, p));
+                row = row.child(control(e.clone(), path, label, value, p, animate));
             }
             card = card.child(row);
         }

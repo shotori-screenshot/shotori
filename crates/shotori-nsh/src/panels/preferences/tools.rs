@@ -93,10 +93,7 @@ pub(super) fn layout(e: &Editor, all: &toml::Table, p: &SettingsSurfaces) -> Res
     let preview = signal(None::<Reorder>);
     let count = items.len();
     let highlight = p.selected_card_bg;
-    let animate = !reduce_motion()
-        && !field(all, "capture.reduce_motion")
-            .and_then(toml::Value::as_bool)
-            .unwrap_or(false);
+    let animate = motion_enabled(all);
     let origin = signal((0_f32, 0_f32));
     for (i, item) in items.iter().enumerate() {
         let editor = e.clone();

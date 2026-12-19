@@ -28,7 +28,10 @@ a fresh viewport. Theme changes, reloads and resets rebuild the content
 inside that viewport so the same section keeps its scroll position.
 Ordinary switches and default color choices update local signals after
 a successful write. The switch track, thumb and checked state read the
-same signal. Search filters the navigation rows without remounting its
+same signal. Track colors ease over 105 ms and the thumb translates over
+120 ms without changing layout. The motion preference itself switches
+immediately. Either system or app reduced motion skips both transitions.
+Search filters the navigation rows without remounting its
 input or the page.
 
 Standalone settings and history windows on macOS install Capture and Dock
