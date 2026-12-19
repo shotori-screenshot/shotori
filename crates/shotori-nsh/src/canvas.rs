@@ -18,6 +18,7 @@ pub struct Scene {
     pub crosshair: Option<[f32; 2]>,
     pub loupe: Option<model::session::Loupe>,
     pub eraser: Option<model::session::EraserChrome>,
+    pub hover: bool,
     pub rect: [f32; 4],
     pub bar: Option<super::bar::Bar>,
     pub(super) preview: preview::Layers,
@@ -107,6 +108,7 @@ impl Component for Canvas {
         let eraser = signal(None::<model::session::EraserChrome>);
         let source = src.clone();
         let c = ui::theme::c();
+        let hover = signal(false);
         let rect = signal([0f32; 4]);
         let field = signal(None::<super::editing::Field>);
         let bar = super::bar::render::Mounted::new();
@@ -119,6 +121,7 @@ impl Component for Canvas {
                 crosshair.set(next.crosshair);
                 loupe.set(next.loupe);
                 eraser.set(next.eraser);
+                hover.set(next.hover);
                 rect.set(next.rect);
                 bar.update(next.bar);
                 layers.update(next.preview);
@@ -157,6 +160,7 @@ impl Component for Canvas {
                     .h(move || px(rect.get()[3] - rect.get()[1]))
                     .left(move || px(rect.get()[2])),
             )
+            .child(dynamic(move || hover.get().then(|| hud::hover_frame(rect))))
             .child(dynamic(move || chrome.get().render().into_element()))
             .child(dynamic(move || {
                 crosshair.get().map(|[x, y]| {

@@ -37,6 +37,9 @@ native press → drag → output-local mask updates → release → toolbar → 
 Each NSH engine receives the frozen RGBA buffer by shared ownership. A
 single-slot channel per view replaces stale drag positions. Four dimming
 rectangles surround the intersection of the selection and that screen.
+The hover outline and four small inverse corner masks share that rectangle
+and a radius capped at half the shorter side. Each mask uses the theme's
+dim color and opacity. Committed crops keep square corners.
 An empty intersection dims the whole screen. Motion outside the press
 window stays valid until release. A click can snap to a window or a detected
 region. The detector runs in the background and hands results to the next

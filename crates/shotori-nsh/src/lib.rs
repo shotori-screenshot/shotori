@@ -197,9 +197,8 @@ impl Session {
             let field = self.field(&self.outputs[index].name);
             let out = &mut self.outputs[index];
             let name = &out.name;
-            let bounds = editor
-                .local_bounds(name)
-                .or_else(|| editor.hover_bounds(name));
+            let selection = editor.local_bounds(name);
+            let bounds = selection.or_else(|| editor.hover_bounds(name));
             let rect = bounds
                 .map(|r| {
                     [
@@ -251,6 +250,7 @@ impl Session {
                 loupe: editor.local_loupe(name),
                 eraser: editor.eraser_chrome(name),
                 rect,
+                hover: selection.is_none() && bounds.is_some(),
                 bar: out.bar.clone(),
                 preview: self.preview.project(editor.local_bounds(name), origin),
             };
