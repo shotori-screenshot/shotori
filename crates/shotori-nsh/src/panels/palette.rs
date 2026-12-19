@@ -19,7 +19,6 @@ pub struct SettingsSurfaces {
     pub pill_bg: Hsla,
     pub pill_hover: Hsla,
     pub card_shadow: Vec<BoxShadow>,
-    pub selected_shadow: Vec<BoxShadow>,
 }
 
 pub fn surfaces() -> SettingsSurfaces {
@@ -103,10 +102,6 @@ pub fn surfaces() -> SettingsSurfaces {
         vec![shadow(1., 1.5, 0., 0x0a), shadow(4., 7., -1., 0x10)]
     };
     let selected_card_bg = card_bg.blend(primary.opacity(if dark { 0.14 } else { 0.10 }));
-    let selected_shadow = vec![BoxShadow {
-        color: primary.opacity(if dark { 0.22 } else { 0.16 }).into(),
-        ..shadow(2., 6., 0., 0)
-    }];
     SettingsSurfaces {
         primary,
         muted,
@@ -121,7 +116,6 @@ pub fn surfaces() -> SettingsSurfaces {
         pill_bg,
         pill_hover,
         card_shadow,
-        selected_shadow,
     }
 }
 fn color(value: u32) -> Hsla {

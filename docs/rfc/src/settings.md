@@ -3,7 +3,7 @@
 The NSH preferences window uses the groups in `panels/schema.rs`.
 The schema separates a field's presentation page from its TOML section.
 For example, the motion switch on Appearance writes `capture.reduce_motion`.
-The sidebar, three-column theme previews and contrast-adjusted surfaces
+The sidebar, responsive theme previews and contrast-adjusted surfaces
 live in `panels/preferences/sidebar.rs`, `panels/preferences.rs` and
 `panels/palette.rs`. After a successful save the sidebar eases between
 60 and 232 points over 180 ms using NSH display frames. Width, search
@@ -11,6 +11,11 @@ height and label opacity share one progress value. Reversing starts at
 the displayed width. A hidden search field leaves the focus order but
 keeps its query. The page stays mounted. Compare both directions and
 reopen the window to verify persistence. Reduced motion skips the frames.
+
+The gallery draws a miniature sidebar, text and accent button from each
+built-in palette. The three-column grid wraps below 208 points per tile.
+Only the preview scales on hover, and reduced motion skips this feedback.
+Check long palette names with both sidebar widths and system following.
 
 Section changes move a single selection background behind the buttons
 over 175 ms. The buttons report local positions so filtering and the
