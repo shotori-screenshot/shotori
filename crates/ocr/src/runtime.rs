@@ -1,9 +1,9 @@
 //! Select an explicit library before any ORT call. Never search the working
 //! directory or pass an unverified cache file to the operating system loader.
 
-use super::{DownloadProgress, check_cancelled, install_download, sha256_file};
+use super::{DownloadProgress, check_cancelled, sha256_file};
 use anyhow::{Context, Result, bail, ensure};
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
@@ -150,10 +150,18 @@ impl Package {
             .send()?
             .error_for_status()?
             .take(self.size + 1);
-        let staging = tempfile::tempdir_in(parent)?;
-        let archive = staging.path().join("runtime.archive");
-        install_download(&mut response, &archive, Some(self.archive_sha), progress)?;
-        self.extract(&mut std::fs::File::open(archive)?, &dest, progress)?;
+        // Closing the setup process can interrupt a blocking read before
+        // destructors run. Let the OS discard the anonymous staging file.
+        let mut archive = tempfile::tempfile_in(parent)?;
+        super::copy_download(&mut response, &mut archive, progress, true)?;
+        archive.rewind()?;
+        ensure!(
+            super::sha256_reader(&mut archive)? == self.archive_sha,
+            "ONNX Runtime archive checksum mismatch"
+        );
+        check_cancelled(progress)?;
+        archive.rewind()?;
+        self.extract(&mut archive, &dest, progress)?;
         Ok(())
     }
 }

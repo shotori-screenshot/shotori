@@ -578,21 +578,7 @@ fn write_verified(
         .prefix(".shotori-model-")
         .suffix(".part")
         .tempfile_in(dest.parent().context("model path has no parent")?)?;
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        check_cancelled(progress)?;
-        let n = reader.read(&mut buf).context("reading download chunk")?;
-        // Cancellation may happen while read is blocked, including its EOF.
-        check_cancelled(progress)?;
-        if n == 0 {
-            break;
-        }
-        temp.write_all(&buf[..n])
-            .context("writing download chunk")?;
-        if count_transfer {
-            progress.bytes.fetch_add(n as u64, Ordering::Relaxed);
-        }
-    }
+    copy_download(reader, &mut temp, progress, count_transfer)?;
     temp.flush().context("flushing model download")?;
     if let Some(expected) = expected_sha256 {
         anyhow::ensure!(
@@ -608,13 +594,40 @@ fn write_verified(
     Ok(())
 }
 
+fn copy_download(
+    reader: &mut impl std::io::Read,
+    out: &mut impl std::io::Write,
+    progress: &DownloadProgress,
+    count_transfer: bool,
+) -> anyhow::Result<()> {
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        check_cancelled(progress)?;
+        let n = reader.read(&mut buf).context("reading download chunk")?;
+        // Cancellation may happen while read is blocked, including its EOF.
+        check_cancelled(progress)?;
+        if n == 0 {
+            break;
+        }
+        out.write_all(&buf[..n]).context("writing download chunk")?;
+        if count_transfer {
+            progress.bytes.fetch_add(n as u64, Ordering::Relaxed);
+        }
+    }
+    Ok(())
+}
+
 fn sha256_file(path: &std::path::Path) -> anyhow::Result<String> {
+    let mut file = std::fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+    sha256_reader(&mut file)
+}
+
+fn sha256_reader(f: &mut std::fs::File) -> anyhow::Result<String> {
     use sha2::{Digest, Sha256};
-    let mut f = std::fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
-        let n = std::io::Read::read(&mut f, &mut buf)?;
+        let n = std::io::Read::read(f, &mut buf)?;
         if n == 0 {
             break;
         }
