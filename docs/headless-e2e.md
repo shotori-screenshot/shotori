@@ -100,6 +100,15 @@ Reopen the panel and confirm that the saved value persists. To test
 conflict handling, edit the temporary file while the panel is open.
 Verify that saving refuses to overwrite the concurrent change.
 
+For a scroll regression check, open `settings desktop` in a 1600 × 1000
+isolated output at scale 1. Scroll to the bottom and capture the frame
+before and after toggling snap to screen edges. The switch track and
+thumb should change in place. Compare the row label positions, excluding
+the fading scrollbar. Change the zoom step and double-click action, then
+collapse the sidebar. The same rows should stay visible. Switch to
+Appearance, scroll down and select another visible palette. Verify the
+colors change without jumping to the page title.
+
 ## Why the `niri msg action spawn` wrapper
 
 The agent's sandbox masks `/dev/dri`, so a Vulkan client started from inside it

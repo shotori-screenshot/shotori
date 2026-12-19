@@ -180,17 +180,23 @@ fn control(
             .accessibility_label(label)
             .checked(move || active.get())
             .track_style(move |s| {
-                s.w(px(36.)).h(px(20.)).p(px(2.)).rounded(px(10.)).bg(if b {
-                    primary
-                } else {
-                    fg.opacity(0.18)
-                })
+                s.w(px(36.))
+                    .h(px(20.))
+                    .p(px(2.))
+                    .rounded(px(10.))
+                    .bg(move || {
+                        if active.get() {
+                            primary
+                        } else {
+                            fg.opacity(0.18)
+                        }
+                    })
             })
             .thumb_style(move |s| {
                 s.size(px(16.))
                     .rounded(px(8.))
                     .bg(fg)
-                    .ml(px(if b { 16. } else { 0. }))
+                    .ml(move || px(if active.get() { 16. } else { 0. }))
             })
             .on_change(move |v: &bool| {
                 if path == "follow_system" {
@@ -199,7 +205,6 @@ fn control(
                     e.set(path, *v);
                     if e.status.get().is_empty() {
                         active.set(*v);
-                        e.revision.update(|n| *n += 1);
                     }
                 }
             })
@@ -617,6 +622,7 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces, title: &str) -> Res
                     p,
                 ));
             } else if path.ends_with("_color_index") {
+                let selected = signal(value.as_integer());
                 let mut colors = view().flex_row().gap_2();
                 if let Some(values) = field(&all, "toolbar.colors").and_then(toml::Value::as_array)
                 {
@@ -628,7 +634,7 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces, title: &str) -> Res
                             continue;
                         };
                         let editor = e.clone();
-                        let active = value.as_integer() == Some(n as i64);
+                        let index = n as i64;
                         colors = colors.child(
                             nsh_base::button()
                                 .size(px(26.))
@@ -637,14 +643,15 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces, title: &str) -> Res
                                 .items_center()
                                 .justify_center()
                                 .on_press(move || {
-                                    editor.set(path, n as i64);
-                                    editor.revision.update(|v| *v += 1)
+                                    editor.set(path, index);
+                                    if editor.status.get().is_empty() {
+                                        selected.set(Some(index));
+                                    }
                                 })
-                                .child(if active {
-                                    view().child(icon("check", 16.))
-                                } else {
-                                    view()
-                                }),
+                                .child(when(
+                                    move || selected.get() == Some(index),
+                                    || icon("check", 16.),
+                                )),
                         );
                     }
                 }
@@ -784,7 +791,8 @@ pub(super) fn body() -> impl IntoElement {
         status,
         revision,
     };
-    view().flex_1().child(dynamic(move || {
+    let page_editor = e.clone();
+    let nav = dynamic(move || {
         revision.get();
         let p = surfaces();
         let collapsed = toml::from_str::<toml::Table>(&e.doc.borrow().sections[0])
@@ -851,7 +859,7 @@ pub(super) fn body() -> impl IntoElement {
                             .h(px(28.))
                             .text_color(p.sidebar_text)
                             .placeholder(tr("settings.preferences.search"))
-                            .default_value(query.get())
+                            .default_value(query.get_untracked())
                             .on_change(move |s: &str| query.set(s.to_owned())),
                     ),
             );
@@ -868,7 +876,7 @@ pub(super) fn body() -> impl IntoElement {
             "info",
         ];
         let side = p.clone();
-        nav = nav.child(dynamic(move || {
+        nav.child(dynamic(move || {
             let mut rows = view().flex_1().gap(px(4.));
             let q = query.get();
             let i = current.get();
@@ -910,30 +918,41 @@ pub(super) fn body() -> impl IntoElement {
                 rows = rows.child(b);
             }
             rows
-        }));
-        let ed = e.clone();
-        let fg = p.sidebar_text;
-        view()
-            .flex_row()
-            .flex_1()
-            .bg(p.canvas_bg)
-            .p(px(12.))
-            .child(nav)
-            .child(
-                view()
-                    .flex_1()
-                    .child(dynamic(move || {
-                        let i = current.get();
-                        let body = page_view(&ed, i, &p, sections[i].0).unwrap_or_else(|err| {
-                            text(err.to_string()).text_color(fg).into_element()
-                        });
-                        scroll()
-                            .flex_1()
-                            .child(view().items_center().px(px(32.)).child(body))
-                    }))
-                    .child(text(move || status.get()).text_color(fg)),
-            )
-    }))
+        }))
+    });
+    let palette = nsh_core::element::computed(move || {
+        revision.get();
+        let p = surfaces();
+        (p.canvas_bg, p.sidebar_text)
+    });
+    view()
+        .flex_row()
+        .flex_1()
+        .bg(move || palette.get().0)
+        .p(px(12.))
+        .child(nav)
+        .child(
+            view()
+                .flex_1()
+                .child(dynamic(move || {
+                    // Only navigation starts a fresh scroll position. Even a
+                    // full palette or document refresh replaces just the body.
+                    let i = current.get();
+                    let editor = page_editor.clone();
+                    scroll()
+                        .flex_1()
+                        .child(view().items_center().px(px(32.)).child(dynamic(move || {
+                            revision.get();
+                            let p = surfaces();
+                            page_view(&editor, i, &p, sections[i].0).unwrap_or_else(|err| {
+                                text(err.to_string())
+                                    .text_color(p.sidebar_text)
+                                    .into_element()
+                            })
+                        })))
+                }))
+                .child(text(move || status.get()).text_color(move || palette.get().1)),
+        )
 }
 
 fn selection(

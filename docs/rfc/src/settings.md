@@ -13,6 +13,14 @@ previous selection visible. The theme picker adds `color_eye_dropper`
 only where the system can sample screen colors. On macOS the sidebar
 uses AppKit's sidebar material.
 
+The active section owns its scroll container. Changing sections creates
+a fresh viewport. Theme changes, reloads and resets rebuild the content
+inside that viewport so the same section keeps its scroll position.
+Ordinary switches and default color choices update local signals after
+a successful write. The switch track, thumb and checked state read the
+same signal. Search filters the navigation rows without remounting its
+input or the page.
+
 Standalone settings and history windows on macOS install Capture and Dock
 commands through NSH. Standard application, editing and window roles
 come from NSH. Panel links and paths use `open_url` and `open_path`.
