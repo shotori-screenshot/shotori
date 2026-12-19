@@ -450,9 +450,16 @@ fn ghost_region(win: &gtk::Window, enabled: bool) {
 struct PinDrag {
     left: i32,
     top: i32,
+    moved: bool,
 }
 
 impl PinDrag {
+    fn track(&mut self, dx: f64, dy: f64) -> bool {
+        // A deliberate short move must still work on a 56-point thumbnail.
+        self.moved |= dx.hypot(dy) >= 3.;
+        self.moved
+    }
+
     fn position(self, dx: f64, dy: f64) -> (i32, i32) {
         (
             self.left.saturating_add(dx.round() as i32),
@@ -678,19 +685,29 @@ impl Board {
                     .map(|win| PinDrag {
                         left: win.margin(Edge::Left),
                         top: win.margin(Edge::Top),
+                        moved: false,
                     }),
             );
         });
         let window = win.downgrade();
         let anchor = start.clone();
         let state = pin.clone();
-        drag.connect_drag_update(move |_, dx, dy| {
+        drag.connect_drag_update(move |gesture, dx, dy| {
             let pin = state.borrow();
             if pin.ghost || pin.menu || pin.editing.is_some() {
                 anchor.set(None);
                 return;
             }
-            if let (Some(origin), Some(win)) = (anchor.get(), window.upgrade()) {
+            if let (Some(mut origin), Some(win)) = (anchor.get(), window.upgrade()) {
+                // GestureClick still emits released after motion. Claim the
+                // sequence so a dragged thumbnail cannot also expand.
+                if !origin.moved {
+                    if !origin.track(dx, dy) {
+                        return;
+                    }
+                    anchor.set(Some(origin));
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                }
                 origin.apply(&win, dx, dy);
             }
         });
@@ -701,7 +718,7 @@ impl Board {
         let zoom_pointer = track_pointer(&win);
         let cursor = zoom_pointer.clone();
         drag.connect_drag_end(move |gesture, dx, dy| {
-            let (Some(origin), Some(win)) = (start.take(), window.upgrade()) else {
+            let (Some(mut origin), Some(win)) = (start.take(), window.upgrade()) else {
                 return;
             };
             let state = state.borrow();
@@ -713,6 +730,9 @@ impl Board {
                     f64::from(origin.left) + x + dx,
                     f64::from(origin.top) + y + dy,
                 )));
+            }
+            if !origin.track(dx, dy) {
+                return;
             }
             // The release can carry a final offset after coalesced motion.
             origin.apply(&win, dx, dy);
@@ -979,10 +999,23 @@ mod tests {
     }
 
     #[test]
+    fn pin_drag_ignores_jitter_and_stays_claimed_after_returning_to_origin() {
+        let mut drag = PinDrag {
+            left: 0,
+            top: 0,
+            moved: false,
+        };
+        assert!(!drag.track(1., -2.));
+        assert!(drag.track(-3., 0.));
+        assert!(drag.track(0., 0.));
+    }
+
+    #[test]
     fn pin_offsets_are_absolute_from_the_press_even_after_repeated_motion() {
         let drag = PinDrag {
             left: 185,
             top: 203,
+            moved: false,
         };
         for (dx, dy, x, y) in [
             (45., 20., 230, 223),

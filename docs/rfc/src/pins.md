@@ -74,6 +74,11 @@ The shared shortcut map and floating menu dispatch the same commands.
 R and Shift+R rotate in opposite directions, H and V flip, G and I toggle
 effects, brackets change opacity by ten points, and the arrow keys move by
 one logical pixel or ten with Shift. A or Space opens annotation mode.
+On GTK, three logical points of movement claim the drag sequence and
+suppress click actions even after returning to the press point. Verify
+that dragging a collapsed thumbnail preserves its size, then click to
+expand. Below the threshold, pointer jitter does not move the window.
+
 The wheel uses the configured step and the pointer as the zoom anchor.
 Wayland axis events carry no position. GTK tracks the pointer in logical
 output coordinates on entry, motion and drag release, ignoring synthetic
