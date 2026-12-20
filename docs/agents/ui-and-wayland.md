@@ -50,6 +50,8 @@ On Linux, keep one fullscreen Top layer per populated output in
 `linux/pin_surface.rs`. Keep fractional image rectangles in output space.
 Use the same back-to-front list for the NSH rows in `canvas/pin_board.rs`,
 reverse hit testing and the GTK input union. Exclude the focus glow.
+Key `pin_board` rows only by pin ID so focus, lock and z-order changes never
+remount `ImageSrc::rgba`, and stage replacement rasters in the hidden slot.
 Zoom changes destination geometry while keeping the source raster fixed.
 
 Keep pin actions in `pins.rs` and the unlock hit area aligned with the NSH
