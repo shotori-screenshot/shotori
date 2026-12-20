@@ -232,13 +232,18 @@ strip below or above with space for the grip. If neither fits, use
 another output when available. A full single-output sample leaves no
 external pixels for strokes or a panel. Keyboard actions still work.
 
-Before growth, the grip requests a sampling hold. The worker rejects
-requests while paused or locked. Once acknowledged, vertical movement
+The grip requests a sampling hold. The worker rejects requests while
+paused or after horizontal growth. Once acknowledged, vertical movement
 updates the frame and side panel together. A horizontal strip constrains
 travel to avoid overlap. Release publishes the new region and drops the
 hold. Allow 100 ms for the compositor to retire the old frame before
-refreshing the seed, including when a save is queued. The first accepted
-motion locks the axis and hides the grip. Escape releases any hold.
+sampling, including when a save is queued. Before growth, replace the
+seed. After vertical growth, keep the axis locked and match the released
+viewport as a normal scroll step. Only a held drag can authorize this
+change in vertical origin. A failed match leaves the canvas intact so
+the user can drag back into range. Unexpected geometry changes still
+deliver the last valid canvas. Escape releases any hold.
+Test both ends with `vertical_drag_after_growth_keeps_old_rows_and_adds_only_new_rows`.
 
 The preview uses the available image area after reserving the action
 row, headers and rail. The image starts at the top. Bitmap and viewport

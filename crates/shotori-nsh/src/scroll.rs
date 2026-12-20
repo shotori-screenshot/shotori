@@ -156,7 +156,8 @@ impl Controller {
         self.frame.begin(&self.controls);
     }
     pub fn frame_changed(&mut self) -> bool {
-        self.frame.tick(!self.update.locked && !self.paused)
+        self.frame
+            .tick(!self.paused && (!self.update.horizontal || !self.update.locked))
     }
     pub fn key(&mut self, key: &str, ctrl: bool) {
         // A release can precede the next native timer tick. The worker

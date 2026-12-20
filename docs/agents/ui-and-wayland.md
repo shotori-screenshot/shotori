@@ -68,6 +68,9 @@ the panel and `scroll::Frame` for strip and grip geometry. Only the grip
 takes input on the transparent layer. Redraw the GTK drawing area itself
 when moving it. Invalidating only its parent can leave old strokes in the
 new sample. Keep the sampling hold until the shared rectangle is updated.
+Keep the grip available during vertical growth. The worker verifies overlap
+after release. Use the fixed preview well as the clip for both NSH image
+slots so a taller incoming frame cannot clear the visible image.
 
 On one Linux output, `linux/effects.rs` overlays a non-targetable GTK picture
 for supported live effects. Keep all pointer dispatch at window level.

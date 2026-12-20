@@ -32,9 +32,11 @@ Current session invariants (covered by unit tests in
 ## Live region and preview
 
 See [frame placement and input](rfc/src/scroll.md#window-placement-and-keyboard-ownership).
-Before the first accepted displacement the grip can move an unpaused
-region vertically. Movement refreshes the seed. Once locked, the region
-must stay fixed to preserve document coordinates. Verify sparse numeric
+Before the first accepted displacement, dragging the grip vertically
+refreshes the seed. During vertical capture, the grip stays available
+after growth. Release takes a fresh sample and matches it against the
+last accepted viewport. Drag back into overlap if the move was too large.
+Pausing or locking a horizontal sheet hides the grip. Verify sparse numeric
 columns by comparing the entire export with the source, including the
 newly exposed rows past the original viewport.
 

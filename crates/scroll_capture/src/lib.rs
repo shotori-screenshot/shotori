@@ -192,7 +192,7 @@ pub struct ScrollControls {
 
 impl ScrollControls {
     /// Motion must never draw over an in-flight sample. A closed reply
-    /// without an acknowledgement means scrolling already locked the seed.
+    /// without an acknowledgement means the worker declined the drag.
     pub fn hold_frame(&self) -> Option<Receiver<()>> {
         let (ready, held) = async_channel::bounded(1);
         self.tx.try_send(Cmd::HoldFrame(ready)).ok()?;

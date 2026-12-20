@@ -376,13 +376,17 @@ fn run_session(
             );
             return;
         }
+        let mut released = false;
         match cmds.try_recv() {
             Ok(Cmd::HoldFrame(ready)) => {
-                if paused || sheet.axis_locked() || ready.try_send(()).is_err() {
+                if paused
+                    || (sheet.axis_locked() && sheet.axis() == Axis::Horizontal)
+                    || ready.try_send(()).is_err()
+                {
                     continue;
                 }
                 // The UI owns the only receiver and drops it on release,
-                // cancellation or teardown. Refresh the seed before draining
+                // cancellation or teardown. Sample the release before draining
                 // a queued save, even for an immediate drag → save gesture.
                 while !ready.is_closed() && !events.is_closed() && !cmds.is_closed() {
                     std::thread::sleep(timings.poll);
@@ -390,6 +394,7 @@ fn run_session(
                 if events.is_closed() {
                     return;
                 }
+                released = true;
                 // Let the compositor retire the old strokes and grip.
                 std::thread::sleep(Duration::from_millis(100));
             }
@@ -466,6 +471,12 @@ fn run_session(
             || sampled.rect.height != geometry.rect.height
         {
             Fold::Refused(Refusal::TooSmall)
+        } else if released && sheet_was_locked && sampled.rect.x == geometry.rect.x {
+            // A vertical grip move exposes rows just like page scrolling.
+            // Trust the matcher, not the pointer delta: the page may also
+            // have moved while held. Refusals keep the old sheet anchor.
+            geometry = sampled;
+            sheet.push(&frame)
         } else if sheet.reseed(&frame).is_ok() {
             geometry = sampled;
             last_accept = Instant::now();
@@ -643,6 +654,53 @@ mod tests {
             axis,
             preview: PreviewGeometry::new(),
             effects: Default::default(),
+        }
+    }
+
+    #[test]
+    fn vertical_drag_after_growth_keeps_old_rows_and_adds_only_new_rows() {
+        // Start at row 50, scroll by 24, then drag. The last case lands
+        // on a blank area with no overlap and must preserve both frames.
+        for (end, first, last) in [(0, 24, 74), (80, 50, 104), (300, 50, 74)] {
+            let spec = spec(Axis::Vertical);
+            let rect = spec.rect.clone();
+            rect.lock().unwrap().y = 50;
+            let (controls, events, start) =
+                super::super::prepare_with(spec, SheetLimits::default(), |spec| {
+                    let shared = spec.rect.clone();
+                    let mut offsets = [0].into_iter().chain(std::iter::repeat_n(24, 50));
+                    Ok(move || {
+                        let r = *shared.lock().unwrap();
+                        let offset = offsets
+                            .next()
+                            .ok_or_else(|| anyhow::anyhow!("script exhausted"))?;
+                        let frame = if r.y == 300 {
+                            vec![255; (W * H * 4) as usize]
+                        } else {
+                            frame_at(r.y as u32 + offset)
+                        };
+                        RegionFrame::new(r, W, H, frame)
+                    })
+                });
+            start();
+            while !matches!(
+                events.recv_blocking().unwrap(),
+                ScrollEvent::Axis { locked: true, .. }
+            ) {}
+            let held = controls.hold_frame().unwrap();
+            held.recv_blocking().unwrap();
+            rect.lock().unwrap().y = end;
+            controls.finish();
+            drop(held);
+            let mut expected = frame_at(first);
+            expected.extend_from_slice(&frame_at(last)[((H - (last - first)) * W * 4) as usize..]);
+            loop {
+                if let ScrollEvent::Finished { rgba, .. } = events.recv_blocking().unwrap() {
+                    assert_eq!(rgba.len(), expected.len());
+                    assert!(rgba.as_ref() == &expected);
+                    break;
+                }
+            }
         }
     }
 
