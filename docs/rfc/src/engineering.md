@@ -58,6 +58,12 @@ tarballs and Debian archives, and publishes checksums. Only the GitHub Release j
 can write repository contents with its workflow token. Release actions
 are pinned to full commit SHAs and checkouts do not persist credentials.
 
+All Release runs, including manual backfills and dry runs, share one
+queue because different tags can update the same AUR repositories.
+Up to 100 runs can wait. Within a run the two architectures still build
+in parallel. Timeouts are 10 minutes for tag resolution, 90 per build,
+20 for GitHub publication and 30 for AUR publication.
+
 On a rerun, the publisher compares each same-name asset, including
 `SHA256SUMS`, byte for byte before uploading any missing files. A mismatch
 or failed download stops publication and blocks the dependent AUR job.
