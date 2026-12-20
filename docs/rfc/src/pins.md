@@ -258,3 +258,20 @@ of 0.68 and a final size of 1088 by 544. The centered offset is (96, 128).
 Add the output origin once. An explicit `--at` supplies a global origin
 instead. Run `cargo test --workspace image_pin_bounds_centers` and
 `cargo test --workspace one_owner_receives` for placement and owner acceptance.
+
+## Measuring the Linux surface trade-off
+
+The historical baseline used independent windows. The Linux-only
+`pin_p1` example mounts one fullscreen NSH tree on a private headless
+output. It holds the original image sources, changes the foreground
+rectangle through a one-slot channel and updates the input region to
+the union of the image rectangles. The remaining images are stationary.
+This fixture has no history, focus switching, editing or feedback panels.
+
+Use `scripts/pin-p1/run.py` from the source tree. It compares the example
+with a supplied pre-migration `shotori pin` executable. Moving a layer by its margins can reuse
+the same buffer. Count changed image bounds on presented compositor
+frames and, for the fullscreen case, require a changed buffer too.
+Check the drag endpoints against the source pixels and inspect GTK texture
+construction separately. The method, dependencies and limits are recorded
+in `docs/pin-performance.md`. P1 measurements describe the fixture, not the current board.

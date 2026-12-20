@@ -29,7 +29,10 @@ and taskbar coverage in addition to any GNU cross-check.
 mode supplies persistent devices for an otherwise empty seat.
 For high-refresh playback use `drag 200 150 1200 660 1000 3` in keep mode.
 The final argument requests a 3 ms sleep between samples. Protocol round
-trips and scheduling add overhead.
+trips and scheduling add overhead. For a faster wheel stream,
+`scroll 1 6 6` requests six one-line steps at 6 ms. The optional interval
+accepts 1–40 ms for both axes. Omitting it retains the 40 ms spacing and
+15 ms final delay. Test `keep_scroll_accepts_a_bounded_frame_interval`.
 
 Run `NSH_FPS=1 shotori` in the private Linux session to inspect GTK draw
 rate and frame cost in NSH's built-in panel. Repeat the gesture with

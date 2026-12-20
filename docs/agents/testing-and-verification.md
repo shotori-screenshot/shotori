@@ -114,3 +114,9 @@ verify delivery when the readings disagree.
   - Never run `pkill -f <pattern>` when `<pattern>` appears in your own
     shell command — kill exact PIDs (`kill $AP $SW`).
 
+### Comparing Wayland pin surfaces
+
+Use the private [pin performance harness](../pin-performance.md) for the
+Linux `pin_p1` example. The archived independent windows move by layer margins,
+so counting only client redraws understates their movement. The harness
+samples a private Sway output and keeps both probes out of the installed app.

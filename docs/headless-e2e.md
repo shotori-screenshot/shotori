@@ -23,6 +23,9 @@ the 256-step cap and 12 ms delay. Use `1000 3` for roughly three seconds of
 input at a requested rate above 240 Hz. Count actual pointer motions.
 Slow drags can repeat integer coordinates that the compositor coalesces.
 Measure initial selection and moving a finished selection separately.
+For wheel playback use `scroll LINES STEPS INTERVAL_MS` or `hscroll`.
+The last argument requests 1–40 ms between steps, including the delay
+after the final event. Without it, steps remain 40 ms apart with a 15 ms tail.
 
 In the private session below, prefix the `"$APP"` launch with `NSH_FPS=1`
 for NSH's frame-cost graph or `SHOTORI_DEBUG_FPS=1` for per-tool presentation

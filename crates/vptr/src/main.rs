@@ -33,7 +33,7 @@
 //!                         #   click | dclick | rclick X Y [W H]
 //!                         #   drag X1 Y1 X2 Y2 [STEPS [INTERVAL_MS]]
 //!                         #   down [left|right] | up [left|right]
-//!                         #   scroll | hscroll LINES [STEPS]
+//!                         #   scroll | hscroll LINES [STEPS [INTERVAL_MS]]
 //!                         #   mods shift|ctrl|alt|super|shift+alt|none
 //!                         #   key CHORD | CHORD
 //!                         #   extent W H | sleep MS
@@ -399,6 +399,7 @@ enum KeepCommand {
         axis: Axis,
         lines: f64,
         steps: u32,
+        interval_ms: Option<u64>,
     },
     Mods {
         codes: Vec<u32>,
@@ -587,8 +588,8 @@ fn parse_keep_command(
             }))
         }
         "scroll" | "hscroll" => {
-            if rest.is_empty() || rest.len() > 2 {
-                return Err("usage: scroll|hscroll LINES [STEPS]".into());
+            if rest.is_empty() || rest.len() > 3 {
+                return Err("usage: scroll|hscroll LINES [STEPS [INTERVAL_MS]]".into());
             }
             let lines = rest[0]
                 .parse::<f64>()
@@ -600,12 +601,26 @@ fn parse_keep_command(
             } else {
                 1
             };
+            let interval_ms = rest
+                .get(2)
+                .map(|s| {
+                    s.parse::<u64>()
+                        .ok()
+                        .filter(|ms| (1..=40).contains(ms))
+                        .ok_or("scroll interval must be 1..=40 ms")
+                })
+                .transpose()?;
             let axis = if head == "hscroll" {
                 Axis::HorizontalScroll
             } else {
                 Axis::VerticalScroll
             };
-            Ok(Some(KeepCommand::Scroll { axis, lines, steps }))
+            Ok(Some(KeepCommand::Scroll {
+                axis,
+                lines,
+                steps,
+                interval_ms,
+            }))
         }
         "mods" => {
             if rest.len() != 1 {
@@ -772,7 +787,12 @@ fn keep_devices(mut extent_w: u32, mut extent_h: u32) {
                 queue.roundtrip(&mut app).expect("roundtrip");
                 advance(&mut now_ms, 25);
             }
-            KeepCommand::Scroll { axis, lines, steps } => {
+            KeepCommand::Scroll {
+                axis,
+                lines,
+                steps,
+                interval_ms,
+            } => {
                 // wlroots drops `AxisSource::Wheel` frames that lack discrete
                 // steps (`delta_discrete == 0`). `axis_discrete` populates both
                 // `value` and `discrete` in one request; fractional sub-line
@@ -780,7 +800,9 @@ fn keep_devices(mut extent_w: u32, mut extent_h: u32) {
                 let value = lines * -15.0;
                 let discrete = -lines.round() as i32;
                 for step in 0..steps {
-                    if step > 0 {
+                    // Keep the historical 40 ms cadence and 15 ms tail when
+                    // replaying scripts that omit an explicit interval.
+                    if step > 0 && interval_ms.is_none() {
                         advance(&mut now_ms, 25);
                     }
                     if discrete != 0 {
@@ -792,7 +814,7 @@ fn keep_devices(mut extent_w: u32, mut extent_h: u32) {
                     }
                     ptr.frame();
                     queue.roundtrip(&mut app).expect("roundtrip");
-                    advance(&mut now_ms, 15);
+                    advance(&mut now_ms, interval_ms.unwrap_or(15));
                 }
             }
             KeepCommand::Mods { codes, mask } => {
@@ -1031,6 +1053,22 @@ mod tests {
     }
 
     #[test]
+    fn keep_scroll_accepts_a_bounded_frame_interval() {
+        assert_eq!(
+            parse_keep_command("scroll 1 6 6", 1920, 1080),
+            Ok(Some(KeepCommand::Scroll {
+                axis: Axis::VerticalScroll,
+                lines: 1.,
+                steps: 6,
+                interval_ms: Some(6)
+            }))
+        );
+        for ms in ["0", "41", "nan"] {
+            assert!(parse_keep_command(&format!("hscroll 1 6 {ms}"), 1920, 1080).is_err());
+        }
+    }
+
+    #[test]
     fn keep_parser_covers_pointer_drag_scroll_mods_and_legacy_chords() {
         assert_eq!(
             parse_keep_command("click 120 340", 1600, 1000),
@@ -1084,6 +1122,7 @@ mod tests {
                 axis: Axis::VerticalScroll,
                 lines: -3.0,
                 steps: 4,
+                interval_ms: None,
             }))
         );
         assert_eq!(
