@@ -219,17 +219,43 @@ jobs:
           )
           cat artifacts/SHA256SUMS
 
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" artifacts/* --clobber
-          else
+          release="$RUNNER_TEMP/release.json"
+          status=$(curl -sS -o "$release" -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$TAG")
+          if [[ "$status" == 404 ]]; then
             NOTES="docs/releases/${TAG}.md"
             if [ -f "$NOTES" ]; then
-              gh release create "${TAG}" artifacts/* \
-                --title "shotori ${TAG}" --notes-file "$NOTES"
+              notes=(--notes-file "$NOTES")
             else
-              gh release create "${TAG}" artifacts/* \
-                --title "shotori ${TAG}" --generate-notes
+              notes=(--generate-notes)
             fi
+            gh release create "$TAG" artifacts/* --verify-tag --title "shotori $TAG" "${notes[@]}"
+            exit 0
+          elif [[ "$status" != 200 ]]; then
+            echo "::error::Release lookup failed (HTTP $status)"
+            exit 1
+          fi
+
+          # Check every published file, including SHA256SUMS, before adding any.
+          missing=()
+          for file in artifacts/*; do
+            name=${file##*/}
+            id=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' "$release")
+            if [[ -z "$id" ]]; then
+              missing+=("$file")
+              continue
+            fi
+            gh api -H 'Accept: application/octet-stream' \
+              "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$RUNNER_TEMP/published"
+            if ! cmp -s "$file" "$RUNNER_TEMP/published"; then
+              echo "::error::Refusing to replace $name on $TAG. Publish changed files under a new tag."
+              exit 1
+            fi
+            echo "Skipping identical asset $name"
+          done
+          if (( ${#missing[@]} )); then
+            gh release upload "$TAG" "${missing[@]}"
           fi
 
   aur:
