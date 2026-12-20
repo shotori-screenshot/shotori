@@ -202,6 +202,7 @@ jobs:
         with:
           name: release-linux-${{ matrix.arch }}
           path: out/*
+          retention-days: 7
 
   github-release:
     permissions:

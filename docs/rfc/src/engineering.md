@@ -63,6 +63,8 @@ queue because different tags can update the same AUR repositories.
 Up to 100 runs can wait. Within a run the two architectures still build
 in parallel. Timeouts are 10 minutes for tag resolution, 90 per build,
 20 for GitHub publication and 30 for AUR publication.
+Actions retains intermediate Linux build artifacts for seven days.
+This limit does not apply to files published on GitHub Releases.
 
 On a rerun, the publisher compares each same-name asset, including
 `SHA256SUMS`, byte for byte before uploading any missing files. A mismatch
