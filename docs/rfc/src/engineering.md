@@ -83,7 +83,13 @@ runs with identical inputs. This check does not cover compiler output or
 changes to the runner's system libraries and packaging tools.
 
 AUR packaging uses the templates under `packaging/aur`. Inspect `scripts/build-deb.sh`
-for Debian layout and `scripts/install-desktop.sh` for local integration.
+for Debian layout. The three AUR recipes and the Debian builder call
+`scripts/install-desktop.sh /usr` with an existing package directory in
+`DESTDIR`. The helper stages the launcher and icons under `usr/share`.
+It rejects missing destinations and the filesystem root. Package managers
+refresh desktop and icon caches after installation. Without arguments or
+a staging directory, the helper installs under `~/.local/share` and warns
+if a cache refresh fails.
 Before any AUR push, the publisher downloads both release tarballs and
 checks their SHA256 sums against the corresponding local artifacts.
 A failed download or mismatch stops all three updates, including on
