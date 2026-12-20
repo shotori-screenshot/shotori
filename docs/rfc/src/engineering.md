@@ -54,7 +54,10 @@ windows and resident memory. Compare like build profiles and screen sizes.
 `.github/workflows/ci.yml` runs format checks, Clippy with and without
 the perf feature, tests and the RFC check. The release workflow resolves
 the source revision, builds Linux artifacts by architecture, packages
-tarballs and Debian archives, and publishes checksums. AUR packaging
+tarballs and Debian archives, and publishes checksums. Only the GitHub Release job
+can write repository contents with its workflow token. Release actions
+are pinned to full commit SHAs and checkouts do not persist credentials.
+AUR packaging
 uses the templates under `packaging/aur`. Inspect `scripts/build-deb.sh`
 for Debian layout and `scripts/install-desktop.sh` for local integration.
 Regenerate icon variants with `scripts/generate-icons.py` when the master
