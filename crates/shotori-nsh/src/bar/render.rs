@@ -281,37 +281,33 @@ impl Content {
                         };
                         size_control(p, *v, min, max, cell.hint.clone(), tx).into_element()
                     }
-                    // ColorSwatch alone has no hit slop. Keep the full button
-                    // target and let its non-interactive preview show the color.
-                    Paint::Color(color) => nsh_base::color_picker()
-                        .default_value(Hsla::from(rgba(*color)))
+                    // Paint opaque ink on the rounded surface itself. Clipping a
+                    // square child inside the border flattens the circle's sides.
+                    Paint::Color(color) => button()
+                        .accessibility_label(cell.hint.clone())
+                        .selected(active)
+                        .on_press(move || post(&tx, event.clone()))
+                        .size(px(28.))
+                        .rounded(px(14.))
+                        .items_center()
+                        .justify_center()
+                        .border_2()
+                        .border_color(rgba(if active { t.accent } else { 0 }))
+                        .hover(move |s| {
+                            s.border_color(rgba(if active {
+                                t.accent
+                            } else {
+                                theme::alpha(t.toolbar_text, 0x66)
+                            }))
+                        })
                         .child(
-                            button()
-                                .accessibility_label(cell.hint.clone())
-                                .selected(active)
-                                .on_press(move || post(&tx, event.clone()))
-                                .size(px(28.))
-                                .rounded(px(14.))
-                                .items_center()
-                                .justify_center()
-                                .border_2()
-                                .border_color(rgba(if active { t.accent } else { 0 }))
-                                .hover(move |s| {
-                                    s.border_color(rgba(if active {
-                                        t.accent
-                                    } else {
-                                        theme::alpha(t.toolbar_text, 0x66)
-                                    }))
-                                })
-                                .child(
-                                    view().pointer_events(PointerEvents::None).child(
-                                        nsh_base::color_swatch()
-                                            .size(px(18.))
-                                            .rounded(px(9.))
-                                            .border_1()
-                                            .border_color(rgba(t.swatch_border)),
-                                    ),
-                                ),
+                            view()
+                                .pointer_events(PointerEvents::None)
+                                .size(px(18.))
+                                .rounded(px(9.))
+                                .bg(rgba(*color))
+                                .border_1()
+                                .border_color(rgba(t.swatch_border)),
                         )
                         .into_element(),
                     paint => {

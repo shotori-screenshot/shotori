@@ -16,7 +16,11 @@ One NSH `ColorPicker` holds the draft across `Tabs`. A preset
 slider. HSL uses paired `ColorSlider` and numeric `ColorField` controls.
 Both pages share the hex editor and commit with Save. The system
 eyedropper appears only where the host reports support. Keep the toolbar
-button around its preview to preserve the larger hit target.
+button around its preview to preserve the larger hit target. Paint the
+opaque color directly on the rounded background of both the 18 px toolbar
+dot and the 26 px draft preview. A square fill clipped inside a bordered
+circle leaves flat edges. Inspect the white dot and active ring at 1× and
+1.25×. The grid presets keep their rounded square shape.
 Commit opaque RGBA through the active palette and apply the slot to the
 current tool or selected mark. A new pin editor reads the configured board.
 Test `swatch_picker_opens_only_for_the_current_color_and_dismisses_first`.
