@@ -27,7 +27,7 @@ before editing `crates/annotation/src/*`, `crates/model/src/session/annotations.
 | `crates/annotation/src/text.rs` | `cosmic-text` multilingual shaping, `TextStyle` (font, bold/italic, HSLA outline & background, padding, radius, `TextWrap`) |
 | `crates/annotation/src/spotlight.rs` | Rectangle/ellipse cutout regions, shared dimming mask/opacity, optional outline, wheel modifiers |
 | `crates/annotation/src/magnifier.rs` | Rectangular loupe source + destination lens, `1..=8` zoom, 4 `LensConnector` styles, shadow, antialiasing, annotation-sampling toggle |
-| `crates/annotation/src/eraser.rs` | Whole-object brush (`Eraser`) mark erasure bound to mark visibility/history |
+| `crates/annotation/src/eraser.rs` | Object brush and Alt cuts for solid pencil strokes, one history entry per sweep |
 | `crates/annotation/src/raster.rs` | Authoritative CPU RGBA8 pixel compositor shared by canvas caches and exported images, plus `BakedLayer` dual-matte sprite extraction for zero-reupload GPU drag planes |
 | `crates/shotori-nsh/src/bar.rs` | Tool grid, hit testing, size adjustments and swatches |
 
@@ -75,6 +75,10 @@ scales.
    - Magnifiers **never** recursively sample other magnifiers.
    - When annotation sampling is disabled, magnifiers sample the raw
      base capture.
+   - Keep the texture shortcut in `canvas/lens.rs` limited to the first
+     smooth, unshadowed rectangular lens on one screen. The source must
+     be the same immutable capture as the underlying image. Cover the
+     fallback for existing marks and the handoff on release.
    - Live drafts and committed magnifiers must follow the exact same
      sampling policy, and async raster jobs must never overwrite newer
      frames or flash stale spotlight/mark states.
@@ -101,6 +105,8 @@ tracked in [`docs/annotation-parity.md`](../annotation-parity.md):
 - **Whole-object eraser & grouped history**: erasing marks (brush or
   rectangle) and optional sequence renumbering record clean, reversible
   history entries (`UndoAnnotation` / `RedoAnnotation`).
+- **Alt + eraser** locks partial erasure on press. Only solid pencil strokes
+  split. Keep unrelated objects in order and restore the entire sweep on undo.
 - **Multi-selection rules**:
   - `Shift`-click toggles mark membership; `Select`-tool drag (or
     `Shift`-drag when no drawing tool is armed) sweeps a selection
@@ -118,7 +124,10 @@ tracked in [`docs/annotation-parity.md`](../annotation-parity.md):
 
 The NSH session projects paths, text sprites and a sampled backdrop in
 `canvas/preview.rs`. Keep drafts separate from committed ink. Preserve
-the full sampling order for lenses that include annotations.
+the full sampling order for lenses that include annotations. A leading simple
+lens may project later solid pencil strokes twice. Cache opaque stroke chunks
+separately and keep translucent joins on one path. See the
+[measured scenarios](../canvas-performance.md).
 Copy, save and pin include marks. Recognition calls `original_selection`
 to preserve the original image. The model also supports detached
 `crop_job` snapshots. Keep in-flight buffers immutable when editing.

@@ -1,5 +1,12 @@
 # Shotori UI strings. rust-i18n falls back to English.
 _version: 2
+diagnostics:
+  selection:
+    en: Selection
+    zh-CN: 框选
+  fps:
+    en: "%{tool}   %{fps} FPS   P95 %{p95} ms   P99 %{p99} ms"
+    zh-CN: "%{tool}   %{fps} FPS   P95 %{p95} ms   P99 %{p99} ms"
 save:
   picker_title:
     en: File dialog
@@ -1783,8 +1790,8 @@ toolbar:
     en: Brush size
     zh-CN: 画笔大小
   eraser:
-    en: Eraser
-    zh-CN: 橡皮擦
+    en: Eraser (Alt to cut solid pencil strokes)
+    zh-CN: 橡皮擦（按住 Alt 局部擦除实线画笔）
   swatch:
     red:
       en: Red

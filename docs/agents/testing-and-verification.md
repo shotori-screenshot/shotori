@@ -50,6 +50,8 @@ Headless Wayland sessions (`WLR_LIBINPUT_NO_DEVICES=1`) start `seat0` with
 
 | Variable | Accepted Values | Behavior |
 | --- | --- | --- |
+| `NSH_FPS` | `1` | NSH's built-in monitor for drawn FPS, frame cost, CPU and memory. See [Choosing a frame monitor](#choosing-a-frame-monitor). |
+| `SHOTORI_DEBUG_FPS` | `1` | Linux capture HUD with tool, presented FPS and P95/P99 intervals. Requires GDK presentation feedback. |
 | `SHOTORI_PERF_WARM` | `1` | Perf child only. Reopens an overlay in the same process to measure warm startup |
 | `SHOTORI_TEST_PIN_SOCKET` | socket path | Test child only. Connects to the isolated pin forwarding socket |
 | `SHOTORI_TEST_PALETTE_CHILD` | `1` | Internal marker for the palette test subprocess with an isolated config directory |
@@ -58,6 +60,31 @@ Headless Wayland sessions (`WLR_LIBINPUT_NO_DEVICES=1`) start `seat0` with
 | `SHOTORI_SCROLL_TEST_ARTIFACTS` | `/abs/path/dir` | Writes diagnostic PNGs from `crates/stitch/src/scene_tests.rs` |
 | `SHOTORI_NOTIFY_TIMEOUT_SECS` | `<seconds>` | Overrides notification child auto-exit timeout (`crates/notification/src/lib.rs`) |
 | `SHOTORI_PIN_HISTORY_DIR` | `/abs/path/dir` | Overrides the persistent pin history store directory (`$XDG_DATA_HOME/shotori/pin-history`) for isolated E2E runs |
+
+### Choosing a frame monitor
+
+Start with the built-in NSH panel for rendering cost. Use Shotori's Linux
+overlay to check how regularly frames reach the compositor's presentation
+stage. Both work with the release binary without the Cargo `perf` feature.
+Run each command separately inside the [private Sway session](../headless-e2e.md#high-refresh-drags).
+
+```sh
+NSH_FPS=1 shotori
+SHOTORI_DEBUG_FPS=1 shotori
+```
+
+- **NSH** shows GTK's drawn FPS, a frame-cost graph, mean and P95 frame
+  work in milliseconds, CPU and memory. NSH 0.10.1 reads the variable in
+  `nsh-platform-linux/src/app.rs` when creating the embedded `AppView`.
+- **Shotori** shows the active tool, presented FPS and P95/P99 gaps between
+  completed GDK presentation timestamps. It retains the last sample at
+  idle. Missing presentation feedback can leave the overlay blank.
+
+At 120 Hz the frame budget is 8.33 ms. A 2 ms draw can still be followed
+by a 16 ms presentation gap. Check the output mode with `swaymsg -t get_outputs`
+inside the isolated session. In one 120 Hz run the NSH panel reported
+60 Hz alongside 116 drawn FPS. Use Wayland presentation feedback to
+verify delivery when the readings disagree.
 
 ## 3. Mandatory Verification Gates by Change Type
 

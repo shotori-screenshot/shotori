@@ -67,6 +67,11 @@ takes input on the transparent layer. Redraw the GTK drawing area itself
 when moving it. Invalidating only its parent can leave old strokes in the
 new sample. Keep the sampling hold until the shared rectangle is updated.
 
+On one Linux output, `linux/effects.rs` overlays a non-targetable GTK picture
+for supported live effects. Keep all pointer dispatch at window level.
+The GTK picture uses GSK with a cached selection. An independent snapshot
+job returns exact pixels on release. See [performance checks](../canvas-performance.md).
+
 ## Desktop controls
 
 Use NSH `menu_button` for single-choice settings. In the capture and pin

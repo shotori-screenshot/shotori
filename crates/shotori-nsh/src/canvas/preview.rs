@@ -62,46 +62,29 @@ impl Fill {
 fn ink(shape: &Shape) -> Vec<Fill> {
     let color = shape.color;
     let b = shape.bounds;
-    if !shape.has_custom_geometry() {
-        match shape.kind {
-            ShapeKind::Rectangle => {
-                let ops = shape.strokes().map(|r| {
-                    PathOp::Rect(
-                        [r.left(), r.top(), r.size.width, r.size.height].map(|v| Const(v.into())),
-                    )
-                });
-                return vec![Fill {
-                    color,
-                    path: ops.into(),
-                    rule: FillRule::NonZero,
-                }];
+    if !shape.has_custom_geometry() && shape.kind == ShapeKind::Ellipse {
+        let (x, y) = (f32::from(b.center().x), f32::from(b.center().y));
+        let mut ops = Vec::new();
+        for inset in [0., shape.size()] {
+            let rx = f32::from(b.size.width) * 0.5 - inset;
+            let ry = f32::from(b.size.height) * 0.5 - inset;
+            if rx <= 0. || ry <= 0. {
+                break;
             }
-            ShapeKind::Ellipse => {
-                let (x, y) = (f32::from(b.center().x), f32::from(b.center().y));
-                let mut ops = Vec::new();
-                for inset in [0., shape.size()] {
-                    let rx = f32::from(b.size.width) * 0.5 - inset;
-                    let ry = f32::from(b.size.height) * 0.5 - inset;
-                    if rx <= 0. || ry <= 0. {
-                        break;
-                    }
-                    ops.push(PathOp::MoveTo(Const(x + rx), Const(y)));
-                    ops.push(PathOp::Ellipse {
-                        geometry: [x, y, rx, ry, 0.].map(Const),
-                        start: Const(0.),
-                        end: Const(std::f32::consts::TAU),
-                        ccw: false,
-                    });
-                    ops.push(PathOp::Close);
-                }
-                return vec![Fill {
-                    color,
-                    path: ops.into(),
-                    rule: FillRule::EvenOdd,
-                }];
-            }
-            _ => {}
+            ops.push(PathOp::MoveTo(Const(x + rx), Const(y)));
+            ops.push(PathOp::Ellipse {
+                geometry: [x, y, rx, ry, 0.].map(Const),
+                start: Const(0.),
+                end: Const(std::f32::consts::TAU),
+                ccw: false,
+            });
+            ops.push(PathOp::Close);
         }
+        return vec![Fill {
+            color,
+            path: ops.into(),
+            rule: FillRule::EvenOdd,
+        }];
     }
     let tint = |opacity: u32| (color & !255) | (((color & 255) * opacity + 127) / 255);
     let mut fills = Vec::new();
@@ -119,6 +102,10 @@ fn ink(shape: &Shape) -> Vec<Fill> {
 
 #[derive(Clone)]
 enum Content {
+    Rectangle {
+        width: f32,
+        color: u32,
+    },
     Ink(Vec<Fill>),
     Stroke {
         color: u32,
@@ -207,6 +194,30 @@ impl Cached {
     }
 }
 
+// Bound the raster surface even when the drag spans a whole monitor.
+// Adjacent chunks share a round cap. Translucent ink needs a single
+// coverage union to avoid dark seams, so it stays on one path.
+const SEGMENTS: usize = 96;
+
+fn stroke(points: &[Pt<Pixels>], color: u32, width: f32) -> Arc<Layer> {
+    let first = points[0];
+    let mut ops = Vec::with_capacity(points.len());
+    ops.push(PathOp::MoveTo(Const(first.x.into()), Const(first.y.into())));
+    let mut bounds = Area::new(first, Default::default());
+    for &p in &points[1..] {
+        bounds = bounds.union(&Area::new(p, Default::default()));
+        ops.push(PathOp::LineTo(Const(p.x.into()), Const(p.y.into())));
+    }
+    Arc::new(Layer {
+        bounds: bounds.dilate(geometry::px(width / 2. + 1.)),
+        content: Content::Stroke {
+            color,
+            width,
+            path: ops.into(),
+        },
+    })
+}
+
 fn build(previous: &Cached, shapes: &[&Shape], scale: f32) -> Vec<Arc<Layer>> {
     let mut layers = Vec::new();
     for (index, &shape) in shapes.iter().enumerate() {
@@ -234,30 +245,42 @@ fn build(previous: &Cached, shapes: &[&Shape], scale: f32) -> Vec<Arc<Layer>> {
                 }
             }
         }
+        // A native border avoids replaying a selection-sized transparent
+        // canvas just to change the four sides of an outline.
+        if shape.kind == ShapeKind::Rectangle && !shape.has_custom_geometry() {
+            layers.push(Arc::new(Layer {
+                bounds: shape.bounds,
+                content: Content::Rectangle {
+                    width: shape.strokes()[0].size.height.into(),
+                    color: shape.color,
+                },
+            }));
+            continue;
+        }
         // Cairo and Direct2D can stroke the sampled centerline directly.
         // Keep single dots and patterned lines on the shared outline path.
         if shape.kind == ShapeKind::Pencil
             && shape.line_style() == LineStyle::Solid
-            && let [first, rest @ ..] = shape.points.as_slice()
-            && rest.iter().any(|p| p != first)
+            && shape.points.windows(2).any(|pair| pair[0] != pair[1])
         {
-            let mut ops = Vec::with_capacity(shape.points.len());
-            ops.push(PathOp::MoveTo(Const(first.x.into()), Const(first.y.into())));
-            let mut bounds = Area::new(*first, Default::default());
-            for &p in rest {
-                bounds = bounds.union(&Area::new(p, Default::default()));
-                ops.push(PathOp::LineTo(Const(p.x.into()), Const(p.y.into())));
+            if shapes.len() == 1 && shape.color & 255 == 255 {
+                for start in (0..shape.points.len() - 1).step_by(SEGMENTS) {
+                    let end = (start + SEGMENTS + 1).min(shape.points.len());
+                    let points = &shape.points[start..end];
+                    if let [old] = previous.shapes.as_slice()
+                        && old.points.get(start..end) == Some(points)
+                        && (end == start + SEGMENTS + 1 || old.points.len() == end)
+                        && let Some(layer) = previous.layers.get(start / SEGMENTS)
+                        && matches!(layer.content, Content::Stroke { color, width, .. } if color == shape.color && width == shape.size())
+                    {
+                        layers.push(layer.clone());
+                    } else {
+                        layers.push(stroke(points, shape.color, shape.size()));
+                    }
+                }
+            } else {
+                layers.push(stroke(&shape.points, shape.color, shape.size()));
             }
-            let pad = geometry::px(shape.size() / 2. + 1.);
-            let bounds = bounds.dilate(pad);
-            layers.push(Arc::new(Layer {
-                bounds,
-                content: Content::Stroke {
-                    color: shape.color,
-                    width: shape.size(),
-                    path: ops.into(),
-                },
-            }));
             continue;
         }
         // Preserve the export engine's font shaping, outlines and badge
@@ -286,10 +309,42 @@ pub(crate) struct Cache {
     backdrop: Cached,
     fixed: Cached,
     draft: Cached,
+    mirror: Option<(Area, f32)>,
 }
 
 impl Cache {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn seed(
+        &mut self,
+        shapes: Vec<Shape>,
+        scale: f32,
+        area: Area,
+        crop: model::session::RasterSelection,
+    ) {
+        self.backdrop = Cached {
+            shapes,
+            scale,
+            area: Some(area),
+            layers: Arc::new(vec![Layer::pixels(
+                crop.bounds,
+                crop.width,
+                crop.height,
+                crop.rgba,
+            )]),
+        };
+    }
+
     pub(crate) fn update(&mut self, editor: &ScreenshotSession, output: &str, scale: f32) {
+        self.update_stack(editor, output, scale, false);
+    }
+
+    pub(crate) fn update_stack(
+        &mut self,
+        editor: &ScreenshotSession,
+        output: &str,
+        scale: f32,
+        native_draft: bool,
+    ) {
         let a = editor.annotations();
         // Crop edits hide the toolbar but still have a live clipping rectangle.
         let selection = editor.selection();
@@ -302,7 +357,52 @@ impl Cache {
             }
             return;
         }
-        let visible: Vec<_> = a.visible().collect();
+        let visible: Vec<_> = if native_draft {
+            a.committed().iter().collect()
+        } else {
+            a.visible().collect()
+        };
+        self.mirror = None;
+        // Only a leading lens followed by solid ink can be decomposed
+        // without changing the order of backdrop-dependent operations.
+        if let [lens, strokes @ ..] = visible.as_slice()
+            && lens.lens_samples_annotations()
+            && !strokes.is_empty()
+            && strokes
+                .iter()
+                .all(|s| s.kind == ShapeKind::Pencil && s.line_style() == LineStyle::Solid)
+            && editor.pin_anchor().is_none()
+            && editor.output_names().len() == 1
+            && let Some((border, radius, _)) = lens.simple_lens_geometry()
+            && let Some(dest) = lens.magnified_bounds()
+            && f32::from(dest.size.width.min(dest.size.height)) > 2. * border
+            && let Some(area) = selection.bounds()
+            && area.intersect(&lens.bounds) == lens.bounds
+        {
+            self.backdrop.update(&[*lens], scale, Some(area), |_| {
+                editor
+                    .preview_backdrop(output, 1)
+                    .map(|r| Layer::pixels(r.bounds, r.width, r.height, r.rgba))
+                    .into_iter()
+                    .collect()
+            });
+            let zoom = lens.size();
+            let offset = dest.origin - lens.bounds.origin * zoom;
+            let projected: Vec<_> = strokes
+                .iter()
+                .map(|s| s.scaled_for_display(zoom, offset))
+                .collect();
+            let refs: Vec<_> = projected.iter().collect();
+            self.fixed
+                .update(&refs, scale, None, |old| build(old, &refs, scale));
+            self.draft
+                .update(strokes, scale, None, |old| build(old, strokes, scale));
+            self.mirror = Some((
+                dest.dilate(geometry::px(-border)),
+                (radius - border).max(0.),
+            ));
+            return;
+        }
         // A lens may sample even marks created after it. Other effects
         // read only the preceding layers, so ink above them remains live.
         let split = if visible.iter().any(|s| s.lens_samples_annotations()) {
@@ -332,17 +432,18 @@ impl Cache {
             .update(draft, scale, None, |old| build(old, draft, scale));
     }
     pub(crate) fn project(&self, clip: Option<Area>, origin: Pt<Pixels>) -> Layers {
-        let group = |cache: &Cached| {
+        let group = |cache: &Cached, mask| {
             clip.filter(|_| !cache.layers.is_empty()).map(|clip| Group {
                 clip,
                 origin,
                 layers: cache.layers.clone(),
+                mask,
             })
         };
         Layers([
-            group(&self.backdrop),
-            group(&self.fixed),
-            group(&self.draft),
+            group(&self.backdrop, None),
+            group(&self.fixed, self.mirror),
+            group(&self.draft, None),
         ])
     }
 }
@@ -352,6 +453,7 @@ pub(crate) struct Layers([Option<Group>; 3]);
 
 #[derive(Clone)]
 struct Group {
+    mask: Option<(Area, f32)>,
     clip: Area,
     origin: Pt<Pixels>,
     layers: Arc<Vec<Arc<Layer>>>,
@@ -359,7 +461,8 @@ struct Group {
 
 impl PartialEq for Group {
     fn eq(&self, other: &Self) -> bool {
-        self.clip == other.clip
+        self.mask == other.mask
+            && self.clip == other.clip
             && self.origin == other.origin
             && Arc::ptr_eq(&self.layers, &other.layers)
     }
@@ -369,20 +472,35 @@ impl Group {
     fn render(&self, loading: Option<(Mounted, usize)>) -> impl IntoElement {
         let mut clip = self.clip;
         clip.origin += self.origin;
+        let outer = clip;
+        let (clip, radius) = self.mask.unwrap_or((outer, 0.));
         let mut plane = view()
             .absolute()
-            .left(px(self.clip.left().into()))
-            .top(px(self.clip.top().into()))
+            .left(px((clip.left() - outer.left()).into()))
+            .top(px((clip.top() - outer.top()).into()))
             .w(px(clip.size.width.into()))
             .h(px(clip.size.height.into()))
+            .rounded(px(radius))
             .overflow_hidden();
         for layer in self.layers.iter() {
             let b = layer.bounds;
-            let hit = b.intersect(&clip);
+            let hit = b.intersect(&clip).intersect(&outer);
             if f32::from(hit.size.width) <= 0. || f32::from(hit.size.height) <= 0. {
                 continue;
             }
             match &layer.content {
+                Content::Rectangle { width, color } => {
+                    plane = plane.child(
+                        view()
+                            .absolute()
+                            .left(px((b.left() - clip.left()).into()))
+                            .top(px((b.top() - clip.top()).into()))
+                            .w(px(b.size.width.into()))
+                            .h(px(b.size.height.into()))
+                            .border(px(*width))
+                            .border_color(rgba(*color)),
+                    );
+                }
                 Content::Ink(_) | Content::Stroke { .. } => {
                     // Bound the native canvas to the dirty extent on this
                     // monitor. A full-screen Cairo surface is costly to replay.
@@ -428,7 +546,14 @@ impl Group {
                 }
             }
         }
-        plane
+        view()
+            .absolute()
+            .left(px(self.clip.left().into()))
+            .top(px(self.clip.top().into()))
+            .w(px(outer.size.width.into()))
+            .h(px(outer.size.height.into()))
+            .overflow_hidden()
+            .child(plane)
     }
 }
 
@@ -555,6 +680,70 @@ mod tests {
                 a.end();
             }
         });
+    }
+
+    #[test]
+    fn long_strokes_reuse_only_unchanged_opaque_chunks() {
+        let mut editor = session();
+        draw(&mut editor, ShapeKind::Pencil, false);
+        let mut s = editor.annotations().draft_shape().unwrap().clone();
+        s.color |= 255;
+        s.points = (0..=SEGMENTS + 4)
+            .map(|x| point(px(x as f32), px(20.)))
+            .collect();
+        let mut cache = Cached::default();
+        let update =
+            |c: &mut Cached, s: &Shape| c.update(&[s], 1.25, None, |old| build(old, &[s], 1.25));
+        update(&mut cache, &s);
+        let prev = cache.layers.clone();
+        assert_eq!(prev.len(), 2);
+        s.points.push(point(px(105.), px(30.)));
+        update(&mut cache, &s);
+        assert!(Arc::ptr_eq(&prev[0], &cache.layers[0]));
+        assert!(!Arc::ptr_eq(&prev[1], &cache.layers[1]));
+        s.points[3].y = px(24.);
+        update(&mut cache, &s);
+        assert!(!Arc::ptr_eq(&prev[0], &cache.layers[0]));
+        s.color -= 1;
+        update(&mut cache, &s);
+        assert_eq!(cache.layers.len(), 1);
+    }
+
+    #[test]
+    fn lens_mirror_reuses_backdrop_and_exits_on_mixed_ink() -> anyhow::Result<()> {
+        use crate::{Input, tests::selected_session};
+        let (mut s, _screens) = selected_session()?;
+        s.key("g", false, false, false)?;
+        s.input(0, Input::Press, 100., 90.)?;
+        s.input(0, Input::Motion, 200., 160.)?;
+        s.input(0, Input::Release, 200., 160.)?;
+        let base = s.preview.backdrop.layers.clone();
+        s.key("b", false, false, false)?;
+        s.input(0, Input::Press, 110., 100.)?;
+        s.input(0, Input::Motion, 180., 140.)?;
+        assert!(s.preview.mirror.is_some());
+        assert!(Arc::ptr_eq(&base, &s.preview.backdrop.layers));
+        s.input(0, Input::Release, 180., 140.)?;
+        assert!(Arc::ptr_eq(&base, &s.preview.backdrop.layers));
+        s.key("h", false, false, false)?;
+        s.input(0, Input::Press, 130., 130.)?;
+        assert!(s.preview.mirror.is_none());
+        assert!(!Arc::ptr_eq(&base, &s.preview.backdrop.layers));
+        Ok(())
+    }
+
+    #[test]
+    fn simple_rectangle_preserves_stroke_and_clip_at_fractional_scale() {
+        let mut editor = session();
+        draw(&mut editor, ShapeKind::Rectangle, false);
+        let mut cache = Cache::default();
+        cache.update(&editor, "pin", 1.25);
+        let layer = &cache.draft.layers[0];
+        let shape = editor.annotations().draft_shape().unwrap();
+        assert_eq!(layer.bounds, shape.bounds);
+        assert!(
+            matches!(layer.content, Content::Rectangle {width,color} if width == shape.size() && color == shape.color)
+        );
     }
 
     #[test]

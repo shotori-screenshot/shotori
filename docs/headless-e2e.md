@@ -14,6 +14,23 @@ scene inputs on first use. It installs the fixed save path
 and optional sheet logger at startup. A fixed path overrides automatic
 saving. These hooks also support release-mode reviews and the perf harness.
 
+## High-refresh drags
+
+Set a matching Sway mode (for example `mode --custom 3072x1920@120Hz scale 2`)
+and use logical dimensions for vptr. In keep mode `drag X1 Y1 X2 Y2 STEPS INTERVAL_MS`
+allows 1–4096 steps and 1–12 ms between moves. Omitting the interval retains
+the 256-step cap and 12 ms delay. Use `1000 3` for roughly three seconds of
+input at a requested rate above 240 Hz. Count actual pointer motions.
+Slow drags can repeat integer coordinates that the compositor coalesces.
+Measure initial selection and moving a finished selection separately.
+
+In the private session below, prefix the `"$APP"` launch with `NSH_FPS=1`
+for NSH's frame-cost graph or `SHOTORI_DEBUG_FPS=1` for per-tool presentation
+intervals. See [Choosing a frame monitor](agents/testing-and-verification.md#choosing-a-frame-monitor).
+For an independent check, repeat the gesture with both panels off and
+`WAYLAND_DEBUG=client` enabled. Compare consecutive
+`wp_presentation_feedback.presented` timestamps for the same overlay surface.
+
 ## The whole thing
 
 Run it from the compositor's session (see "Why the `niri msg action spawn`
@@ -221,3 +238,5 @@ sheet, then over the preview to look back. Drag the rail and click Follow.
 The document must only move during the first step. Compare all exported
 rows against the source. Also test a wide selection, a full output with
 and without a secondary display, and switching axis before the first fold.
+
+See [measured canvas scenarios](canvas-performance.md) for a repeatable drag sequence and the Wayland trace parser.

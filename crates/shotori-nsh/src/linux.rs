@@ -11,6 +11,10 @@ use std::{
     rc::Rc,
 };
 
+mod effects;
+pub(super) use effects::Effects;
+mod fps;
+
 type Pointer = Rc<Cell<Option<(f64, f64)>>>;
 
 fn track_pointer(win: &gtk::Window) -> (Pointer, gtk::EventControllerMotion) {
@@ -146,7 +150,18 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
         win.set_default_size(w as i32, h as i32);
         win.set_cursor_from_name(Some("crosshair"));
         let app = AppView::new(Default::default());
-        win.set_child(Some(&app.widget()));
+        let content = if state.borrow().outputs.len() == 1 {
+            let (layer, content) = Effects::attach(&app.widget(), screen.frame.clone());
+            state.borrow_mut().effects = Some(layer);
+            content
+        } else {
+            app.widget()
+        };
+        if *ui::e2e::FPS {
+            fps::attach(&win, &content, &state);
+        } else {
+            win.set_child(Some(&content));
+        }
         app.load(App::Rust(screen.root));
         let quit = main.clone();
         win.connect_close_request(move |_| {
@@ -230,6 +245,7 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
             if state.route_control(index, &event, x, y) {
                 return glib::Propagation::Proceed;
             }
+            let previous = state.last_drag;
             match state.input(index, event, x, y) {
                 Ok(false) => {}
                 Ok(true) => quit.quit(),
@@ -237,6 +253,16 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
                     failure.replace(Some(err));
                     quit.quit();
                 }
+            }
+            // The NSH receiver runs after input dispatch. Invalidate now so GTK
+            // schedules the next frame without waiting for the async scene.
+            // Duplicate synthetic motion must not keep a stationary drag alive.
+            if matches!(event, Input::Motion)
+                && previous != state.last_drag
+                && state.pressed == Some(index)
+                && let Some(widget) = ctrl.widget()
+            {
+                widget.queue_draw();
             }
             if e.event_type() == gdk::EventType::MotionNotify {
                 glib::Propagation::Proceed

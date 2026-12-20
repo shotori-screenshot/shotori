@@ -1,5 +1,8 @@
 use geometry::*;
 use std::sync::LazyLock;
+pub static FPS: LazyLock<bool> =
+    LazyLock::new(|| std::env::var("SHOTORI_DEBUG_FPS").as_deref() == Ok("1"));
+
 /// Install non-UI overrides before dispatching a capture or pin command.
 /// The sheet only receives a sink, keeping file I/O outside the matcher.
 pub fn init() {

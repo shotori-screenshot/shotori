@@ -1,5 +1,6 @@
 //! Native Shell paints one immutable RGBA image and four reactive dimming strips.
 pub(super) mod hud;
+pub(super) mod lens;
 pub(super) mod preview;
 use nsh_core::{
     element::{AnyValue, ImageSrc, NoEvent, PropError, PropSpec, Root, TsTypes},
@@ -21,6 +22,7 @@ pub struct Scene {
     pub hover: bool,
     pub rect: [f32; 4],
     pub bar: Option<super::bar::Bar>,
+    pub(super) lens: Option<lens::Draft>,
     pub(super) preview: preview::Layers,
 }
 
@@ -137,6 +139,8 @@ impl Component for Canvas {
         let loupe = signal(None::<model::session::Loupe>);
         let eraser = signal(None::<model::session::EraserChrome>);
         let source = src.clone();
+        let lens_image = src.clone();
+        let draft = signal(None::<lens::Draft>);
         let c = ui::theme::c();
         let hover = signal(false);
         let rect = signal([0f32; 4]);
@@ -171,6 +175,7 @@ impl Component for Canvas {
                     }
                 }
                 bar.update(next.bar);
+                draft.set(next.lens);
                 layers.update(next.preview);
             }
         });
@@ -179,6 +184,9 @@ impl Component for Canvas {
             .cursor(move || chrome.get().cursor)
             .child(image(src).w_full().h_full().object_fit(ResizeMode::Stretch))
             .child(layers.render())
+            .child(dynamic(move || {
+                draft.get().map(|d| d.render(lens_image.clone(), w, h))
+            }))
             .child(
                 shade()
                     .top_0()
