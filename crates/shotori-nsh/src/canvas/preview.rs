@@ -6,6 +6,7 @@ use model::session::ScreenshotSession;
 use nsh_core::{
     canvas::{FillRule, LineCap, LineJoin, Num::Const, Path, PathOp},
     element::ImageSrc,
+    geometry::{DevicePixels, Size},
     prelude::*,
 };
 use std::sync::Arc;
@@ -365,7 +366,7 @@ impl PartialEq for Group {
 }
 
 impl Group {
-    fn render(&self) -> impl IntoElement {
+    fn render(&self, loading: Option<(Mounted, usize)>) -> impl IntoElement {
         let mut clip = self.clip;
         clip.origin += self.origin;
         let mut plane = view()
@@ -395,8 +396,28 @@ impl Group {
                     );
                 }
                 Content::Pixels { source, .. } => {
+                    let mut pixels = image(source.clone());
+                    if let Some((mounted, index)) = loading {
+                        let frame = self.clone();
+                        let failed = self.clone();
+                        pixels = pixels
+                            .opacity(move || {
+                                if mounted.backdrops.get().front == index {
+                                    1_f32
+                                } else {
+                                    0.
+                                }
+                            })
+                            .on_load(move |_: &Size<DevicePixels>| {
+                                mounted.loaded(index, &frame, true);
+                            })
+                            .on_error(move |message: &str| {
+                                eprintln!("[shotori] backdrop load failed: {message}");
+                                mounted.loaded(index, &failed, false);
+                            });
+                    }
                     plane = plane.child(
-                        image(source.clone())
+                        pixels
                             .absolute()
                             .left(px((b.left() - clip.left()).into()))
                             .top(px((b.top() - clip.top()).into()))
@@ -411,24 +432,98 @@ impl Group {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct Mounted([Signal<Option<Group>>; 3]);
-impl Mounted {
-    pub(super) fn new() -> Self {
-        Self(std::array::from_fn(|_| signal(None)))
-    }
-    pub(super) fn update(self, layers: Layers) {
-        for (slot, next) in self.0.into_iter().zip(layers.0) {
-            if slot.get() != next {
-                slot.set(next);
-            }
+// A sampled backdrop is one crop-sized image. Replacing it on every
+// motion can cancel every load until the pointer stops (#110). Keep a
+// visible slot and let one hidden load finish, coalescing newer requests.
+#[derive(Default, Clone, PartialEq)]
+struct Backdrops {
+    slots: [Option<Group>; 2],
+    front: usize,
+    queued: Option<Group>,
+}
+
+impl Backdrops {
+    fn request(&mut self, next: Option<Group>) {
+        let Some(next) = next else {
+            *self = Self::default();
+            return;
+        };
+        if self
+            .slots
+            .iter()
+            .flatten()
+            .any(|g| g.clip != next.clip || g.origin != next.origin)
+        {
+            *self = Self::default();
+        }
+        let back = 1 - self.front;
+        self.queued = None;
+        if self.slots[self.front].as_ref() == Some(&next) {
+            self.slots[back] = None;
+        } else if self.slots[back].is_none() {
+            self.slots[back] = Some(next);
+        } else if self.slots[back].as_ref() != Some(&next) {
+            self.queued = Some(next);
         }
     }
+
+    fn loaded(&mut self, index: usize, frame: &Group, success: bool) {
+        if index == self.front || self.slots[index].as_ref() != Some(frame) {
+            return;
+        }
+        if success {
+            self.front = index;
+        }
+        self.slots[1 - self.front] = self.queued.take();
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Mounted {
+    backdrops: Signal<Backdrops>,
+    slots: [Signal<Option<Group>>; 4],
+}
+
+impl Mounted {
+    pub(super) fn new() -> Self {
+        Self {
+            backdrops: signal(Backdrops::default()),
+            slots: std::array::from_fn(|_| signal(None)),
+        }
+    }
+
+    // Separate signals keep the loaded image mounted when its opacity
+    // changes. Rebuilding both views on a swap would trigger another load.
+    fn publish(self, state: Backdrops) {
+        for (slot, frame) in self.slots.iter().zip(&state.slots) {
+            slot.set(frame.clone());
+        }
+        self.backdrops.set(state);
+    }
+
+    fn loaded(self, index: usize, frame: &Group, success: bool) {
+        let mut state = self.backdrops.get_untracked();
+        state.loaded(index, frame, success);
+        self.publish(state);
+    }
+
+    pub(super) fn update(self, layers: Layers) {
+        let Layers([backdrop, fixed, draft]) = layers;
+        let mut state = self.backdrops.get_untracked();
+        state.request(backdrop);
+        self.publish(state);
+        self.slots[2].set(fixed);
+        self.slots[3].set(draft);
+    }
+
     pub(super) fn render(self) -> impl IntoElement {
         let mut stack = view().absolute().top_0().left_0().w_full().h_full();
-        for slot in self.0 {
+        for (index, slot) in self.slots.into_iter().enumerate() {
             stack = stack.child(dynamic(move || {
-                slot.get().map(|group| group.render().into_element())
+                slot.get().map(|group| {
+                    let loading = (index < 2).then_some((self, index));
+                    group.render(loading).into_element()
+                })
             }));
         }
         stack
@@ -460,6 +555,68 @@ mod tests {
                 a.end();
             }
         });
+    }
+
+    #[test]
+    fn spotlight_drag_keeps_loaded_frame_and_coalesces_motion() {
+        let mut editor = session();
+        let area = editor.selection().bounds().unwrap();
+        draw(&mut editor, ShapeKind::Spotlight, false);
+        let mut cache = Cache::default();
+        let [first, second, skipped, last] = [40., 50., 60., 70.].map(|x| {
+            editor.edit_annotations(|a| {
+                a.drag_to(point(px(x), px(45.)), area, false);
+            });
+            cache.update(&editor, "pin", 1.25);
+            let Layers([backdrop, _, _]) = cache.project(Some(area), area.origin);
+            backdrop.unwrap()
+        });
+        let mut state = Backdrops::default();
+        state.request(Some(first.clone()));
+        state.request(Some(second.clone()));
+        state.loaded(1, &first, true);
+        state.request(Some(skipped));
+        state.request(Some(last.clone()));
+        assert!(state.slots[state.front].as_ref() == Some(&first));
+        assert!(state.slots[0].as_ref() == Some(&second));
+        state.loaded(0, &second, true);
+        assert!(state.slots[state.front].as_ref() == Some(&second));
+        assert!(state.slots[1].as_ref() == Some(&last));
+        state.loaded(1, &first, true);
+        assert_eq!(state.front, 0);
+        state.loaded(1, &last, true);
+        assert!(state.slots[state.front].as_ref() == Some(&last));
+        assert!(state.slots[0].is_none());
+        let Content::Pixels { rgba, .. } = &last.layers[0].content else {
+            panic!("expected a sampled spotlight");
+        };
+        assert_eq!(rgba.as_slice(), editor.crop("pin").unwrap().2);
+    }
+
+    #[test]
+    fn failed_or_stale_load_cannot_replace_or_resurrect_a_backdrop() {
+        let mut editor = session();
+        draw(&mut editor, ShapeKind::Spotlight, true);
+        let mut cache = Cache::default();
+        cache.update(&editor, "pin", 1.25);
+        let Layers([frame, _, _]) = cache.project(editor.selection().bounds(), Default::default());
+        let first = frame.unwrap();
+        let mut other = first.clone();
+        other.layers = Arc::new(first.layers.as_ref().clone());
+        let mut state = Backdrops::default();
+        state.request(Some(first.clone()));
+        state.loaded(1, &first, true);
+        state.request(Some(other.clone()));
+        state.loaded(0, &other, false);
+        assert!(state.slots[state.front].as_ref() == Some(&first));
+        state.request(Some(other.clone()));
+        state.request(Some(first.clone()));
+        state.loaded(0, &other, true);
+        assert!(state.slots[state.front].as_ref() == Some(&first));
+        state.request(Some(other.clone()));
+        state.request(None);
+        state.loaded(0, &other, true);
+        assert!(state.slots.iter().all(Option::is_none));
     }
 
     #[test]

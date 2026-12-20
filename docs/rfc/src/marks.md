@@ -174,6 +174,16 @@ replace the image before the native loader displays it.
 
 The frozen frame stays mounted. A separate image composites the ordered
 marks through the last filter, spotlight, multiply highlight or lens.
+During rapid spotlight drags, replacing that image before each native
+load finishes can expose the undimmed capture for the entire gesture.
+`Backdrops` keeps the visible image mounted while a second slot loads.
+Further motion replaces only the queued request. A successful load swaps
+the visible slot, and a failed load leaves the previous image visible.
+Clearing the effect or changing the clip or output origin drops both
+slots. A late callback must match the pending group before it can swap.
+Check `spotlight_drag_keeps_loaded_frame_and_coalesces_motion` and
+sample a point outside all cutouts throughout a second drag.
+
 A lens that samples annotations needs the entire stack, including later
 marks. Changing that sampled stack, the selection bounds or scale can
 therefore still cost a synchronous full crop. Ordinary marks above it
