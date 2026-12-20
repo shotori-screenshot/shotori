@@ -91,7 +91,13 @@ list cannot silently decide which frames belong to this session.
    advertise multiple buffers. Wait for `buffer_done`, then copy once.
    Dispatch must flush again because a received event can enqueue the
    request that completes the frame. The ten-second deadline expires
-   unfinished frames individually.
+   unfinished frames individually. The shared capture, scrolling and
+   clipboard wait loop can wake on a partial Wayland message. If the read
+   returns `WouldBlock`, poll again with the time left on the original
+   deadline. Disconnects and protocol errors still fail immediately.
+   `fragmented_sync_reply_survives_a_dispatch_deadline` withholds the
+   callback serial until the first wait expires, then completes the reply
+   on the same connection.
 3. Drop the connection before conversion. Consume the mappings one at a
    time. A failed conversion skips that display. No usable frame fails the
    operation. Keep a diagnostic for partial failure.
