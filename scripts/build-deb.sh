@@ -111,7 +111,7 @@ Maintainer: mengh04 <mengh04@users.noreply.github.com>
 Homepage: https://shotori.mengh04.top
 Installed-Size: ${INSTALLED_SIZE}
 Depends: ${DEPENDS}
-Recommends: xdg-desktop-portal
+Recommends: xdg-desktop-portal, mesa-vulkan-drivers | vulkan-driver
 Description: Wayland-native screenshot tool with annotations, pins, and OCR
  Shotori freezes all Wayland outputs into pixel-accurate overlays with
  re-editable vector and optical annotations, floating always-on-top pins,

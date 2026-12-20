@@ -62,8 +62,10 @@ with Rust 1.97.0 before running the stable checks. Linux CI also compiles
 pkg-config probe without requiring an installed runtime or running OCR.
 The release workflow resolves
 the source revision, builds Linux artifacts by architecture, packages
-tarballs and Debian archives, and publishes checksums. Only the GitHub Release job
-can write repository contents with its workflow token. Release actions
+tarballs and Debian archives, publishes checksums and attaches GitHub build
+provenance attestations for every tarball and Debian package. Only the GitHub
+Release job can write repository contents, mint OIDC tokens or publish
+attestations with its workflow token. Release actions
 are pinned to full commit SHAs and checkouts do not persist credentials.
 
 All Release runs, including manual backfills and dry runs, share one
@@ -86,7 +88,9 @@ runs with identical inputs. This check does not cover compiler output or
 changes to the runner's system libraries and packaging tools.
 
 AUR packaging uses the templates under `packaging/aur`. Inspect `scripts/build-deb.sh`
-for Debian layout. The three AUR recipes and the Debian builder call
+for Debian layout, which recommends `xdg-desktop-portal` and
+`mesa-vulkan-drivers | vulkan-driver` alongside the detected shared-library
+dependencies. The three AUR recipes and the Debian builder call
 `scripts/install-desktop.sh /usr` with an existing package directory in
 `DESTDIR`. The helper stages the launcher and icons under `usr/share`.
 It rejects missing destinations and the filesystem root. Package managers
