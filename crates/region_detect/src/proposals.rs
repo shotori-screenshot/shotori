@@ -17,7 +17,7 @@ pub(super) struct Proposal {
 }
 
 /// A run of edge pixels along one scanline.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Segment {
     fixed: i32,
     start: i32,
@@ -1134,4 +1134,197 @@ pub(super) fn merge_candidate(
         return;
     }
     candidates.push(candidate);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::edges::EdgeField;
+    use super::super::image::{GrayImage, RgbaView};
+    use super::super::{IntRect, RegionCandidate, Sources};
+    use super::{
+        Segment, border_sides, extract_segments, inset_support, interior_density, merge_candidate,
+        nearly_same_rect, refine_rect, scale_rect,
+    };
+
+    fn draw_box_rgba(width: i32, height: i32, rect: IntRect, bg: [u8; 4], fg: [u8; 4]) -> Vec<u8> {
+        let mut data = vec![0u8; (width as usize) * (height as usize) * 4];
+        for y in 0..height {
+            for x in 0..width {
+                let pixel = if rect.contains_point(x, y) { fg } else { bg };
+                let idx = (y as usize * width as usize + x as usize) * 4;
+                data[idx..idx + 4].copy_from_slice(&pixel);
+            }
+        }
+        data
+    }
+
+    #[test]
+    fn extract_segments_bridges_small_gaps_rejects_dashes_and_deduplicates() {
+        let mut edges = GrayImage::new(80, 40);
+
+        // Row y=10: solid 30px segment with one 2px gap (28/30 = 93% active -> kept).
+        for x in 10..40 {
+            if x != 24 && x != 25 {
+                edges.set(x, 10, 255);
+            }
+        }
+        // Row y=11: slightly shorter parallel duplicate within fixed±2, start/end±5 -> collapsed.
+        for x in 12..38 {
+            edges.set(x, 11, 255);
+        }
+        // Row y=25: periodic dashed chain (2px on, 2px off -> 50% active < 85% -> rejected).
+        for x in 10..50 {
+            if (x - 10) % 4 < 2 {
+                edges.set(x, 25, 255);
+            }
+        }
+        // Row y=32: shorter than min_len=20 -> rejected.
+        for x in 10..22 {
+            edges.set(x, 32, 255);
+        }
+
+        let segs = extract_segments(&edges, false, 20, 16);
+        assert_eq!(
+            segs,
+            vec![Segment {
+                fixed: 10,
+                start: 10,
+                end: 40,
+            }]
+        );
+    }
+
+    #[test]
+    fn extract_segments_respects_max_keep_and_vertical_axis() {
+        let mut edges = GrayImage::new(40, 60);
+        for (x, len) in [(5, 30), (15, 45), (25, 20)] {
+            for y in 5..(5 + len) {
+                edges.set(x, y, 255);
+            }
+        }
+        // Sorted longest first and capped at max_keep=2.
+        let segs = extract_segments(&edges, true, 15, 2);
+        assert_eq!(
+            segs,
+            vec![
+                Segment {
+                    fixed: 15,
+                    start: 5,
+                    end: 50,
+                },
+                Segment {
+                    fixed: 5,
+                    start: 5,
+                    end: 35,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn scale_rect_rounds_each_edge_to_nearest_pixel() {
+        let r = IntRect::new(10, 15, 110, 95);
+        assert_eq!(scale_rect(r, 640, 360, 640, 360), r);
+        // 1.5x scaling: 10*1.5=15, 15*1.5=22.5->23, 110*1.5=165, 95*1.5=142.5->143
+        assert_eq!(
+            scale_rect(r, 200, 200, 300, 300),
+            IntRect::new(15, 23, 165, 143)
+        );
+    }
+
+    #[test]
+    fn merge_candidate_unions_sources_for_near_duplicates_but_keeps_nested_rects() {
+        let outer = IntRect::new(10, 10, 110, 110);
+        let shifted = IntRect::new(12, 11, 111, 109);
+        let nested = IntRect::new(10, 10, 60, 110); // 50% area -> NOT a duplicate
+
+        assert!(nearly_same_rect(outer, shifted, 3));
+        assert!(!nearly_same_rect(outer, nested, 3));
+
+        let mut list = vec![RegionCandidate {
+            rect: outer,
+            quality: 0.6,
+            sources: Sources::CONTOUR,
+        }];
+        merge_candidate(
+            &mut list,
+            RegionCandidate {
+                rect: shifted,
+                quality: 0.9,
+                sources: Sources::LINES,
+            },
+            3,
+        );
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].rect, shifted);
+        assert_eq!(list[0].quality, 0.9);
+        assert!(list[0].sources.has(Sources::CONTOUR));
+        assert!(list[0].sources.has(Sources::LINES));
+
+        merge_candidate(
+            &mut list,
+            RegionCandidate {
+                rect: nested,
+                quality: 0.8,
+                sources: Sources::SPLIT,
+            },
+            3,
+        );
+        assert_eq!(list.len(), 2);
+    }
+
+    #[test]
+    fn border_and_interior_metrics_distinguish_hollow_box_and_handle_tiny_rects() {
+        let mut vertical = GrayImage::new(80, 80);
+        let mut horizontal = GrayImage::new(80, 80);
+        let mut combined = GrayImage::new(80, 80);
+        let box_rect = IntRect::new(10, 10, 60, 50);
+
+        for y in box_rect.top..box_rect.bottom {
+            vertical.set(box_rect.left, y, 255);
+            vertical.set(box_rect.right - 1, y, 255);
+            combined.set(box_rect.left, y, 255);
+            combined.set(box_rect.right - 1, y, 255);
+        }
+        for x in box_rect.left..box_rect.right {
+            horizontal.set(x, box_rect.top, 255);
+            horizontal.set(x, box_rect.bottom - 1, 255);
+            combined.set(x, box_rect.top, 255);
+            combined.set(x, box_rect.bottom - 1, 255);
+        }
+
+        let field = EdgeField {
+            vertical,
+            horizontal,
+            combined,
+            threshold: 16,
+        };
+        let sides = border_sides(&field, box_rect);
+        assert!(
+            sides.iter().all(|&s| s > 0.95),
+            "expected crisp 4-side support: {sides:?}"
+        );
+        assert_eq!(interior_density(&field.combined, box_rect), 0.0);
+        assert_eq!(inset_support(&field, box_rect), 0.0);
+
+        // Tiny rects smaller than inset guards return 0 without panicking.
+        let tiny = IntRect::new(10, 10, 15, 15);
+        assert_eq!(interior_density(&field.combined, tiny), 0.0);
+        assert_eq!(inset_support(&field, tiny), 0.0);
+    }
+
+    #[test]
+    fn refine_rect_snaps_to_crisp_boundary_and_refuses_collapse() {
+        let target = IntRect::new(24, 20, 96, 84);
+        let data = draw_box_rgba(120, 110, target, [20, 20, 20, 255], [235, 235, 235, 255]);
+        let view = RgbaView::new(&data, 120, 110).unwrap();
+
+        // Off by 2..3 px on every side -> refine_rect recovers exact pixel edges.
+        let estimate = IntRect::new(21, 23, 98, 81);
+        assert_eq!(refine_rect(&view, estimate, 4, 16), target);
+
+        // A collapsed (<8px) rect falls back to the input estimate safely.
+        let small = IntRect::new(30, 30, 35, 35);
+        assert_eq!(refine_rect(&view, small, 4, 16), small);
+    }
 }

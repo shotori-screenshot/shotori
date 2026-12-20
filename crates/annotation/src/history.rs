@@ -441,3 +441,215 @@ impl Annotations {
         effect
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Annotations, Shape, ShapeKind, ShapeParameters};
+    use super::{HistoryEffect, HistoryEntry};
+    use ::geometry::{Bounds, Pixels, point, px, size};
+
+    fn rect_bounds(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+    }
+
+    fn rect_shape(x: f32, width: f32) -> Shape {
+        Shape {
+            kind: ShapeKind::Rectangle,
+            number: None,
+            text: None,
+            text_style: Default::default(),
+            bounds: rect_bounds(x, 10., 40., 30.),
+            color: 0xff00_00ff,
+            parameters: ShapeParameters::new(ShapeKind::Rectangle, width),
+            points: Vec::new(),
+        }
+    }
+
+    fn number_shape(x: f32, n: u32) -> Shape {
+        Shape {
+            kind: ShapeKind::Number,
+            number: Some(n),
+            text: None,
+            text_style: Default::default(),
+            bounds: rect_bounds(x, 20., 32., 32.),
+            color: 0xff00_00ff,
+            parameters: ShapeParameters::new(ShapeKind::Number, 32.),
+            points: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn selection_history_ignores_noop_and_roundtrips_undo_redo() {
+        let mut a = Annotations::default();
+        let before = rect_bounds(0., 0., 100., 80.);
+        let after = rect_bounds(20., 15., 140., 90.);
+
+        a.record_selection(before, before);
+        assert!(matches!(a.undo(), HistoryEffect::None));
+
+        a.record_selection(before, after);
+        assert!(matches!(a.undo(), HistoryEffect::Selection(b) if b == before));
+        assert!(matches!(a.redo(), HistoryEffect::Selection(b) if b == after));
+
+        // A new edit invalidates the redo branch.
+        assert!(matches!(a.undo(), HistoryEffect::Selection(b) if b == before));
+        a.record_add(rect_shape(5., 3.));
+        assert!(matches!(a.redo(), HistoryEffect::None));
+    }
+
+    #[test]
+    fn remove_shapes_renumbers_in_descending_order_and_undoes_cleanly() {
+        let mut a = Annotations {
+            renumber_on_delete: true,
+            number_override: Some(5),
+            ..Default::default()
+        };
+        for (i, n) in (1..=4).enumerate() {
+            a.record_placement(number_shape(i as f32 * 40., n), true);
+        }
+
+        // Duplicate and out-of-bounds indices are ignored; indices 1 and 2 (#2 and #3) delete together.
+        assert!(!a.remove_shapes(vec![99], false));
+        assert!(a.remove_shapes(vec![2, 1, 2, 10], false));
+
+        let remaining: Vec<Option<u32>> = a.committed().iter().map(|s| s.number).collect();
+        assert_eq!(remaining, vec![Some(1), Some(2)]);
+        assert_eq!(a.number_override, Some(3));
+
+        // One undo restores both deleted badges, original numbers, and cursor override.
+        a.undo();
+        let restored: Vec<Option<u32>> = a.committed().iter().map(|s| s.number).collect();
+        assert_eq!(restored, vec![Some(1), Some(2), Some(3), Some(4)]);
+        assert_eq!(a.number_override, Some(5));
+
+        // Redo reapplies both deletions and renumbering identically.
+        a.redo();
+        let redone: Vec<Option<u32>> = a.committed().iter().map(|s| s.number).collect();
+        assert_eq!(redone, vec![Some(1), Some(2)]);
+        assert_eq!(a.number_override, Some(3));
+    }
+
+    #[test]
+    fn merged_eraser_sweep_collapses_into_one_undo_redo_step() {
+        let mut a = Annotations::default();
+        a.record_add(rect_shape(0., 2.));
+        a.record_add(rect_shape(50., 4.));
+        a.record_add(rect_shape(100., 6.));
+
+        // Two consecutive brush-sweep removals merge into a single history entry.
+        assert!(a.remove_shapes(vec![2], true));
+        assert!(a.remove_shapes(vec![0], true));
+        assert_eq!(a.committed().len(), 1);
+        assert_eq!(a.committed()[0].size(), 4.);
+
+        // One undo restores BOTH swept shapes in their original order.
+        a.undo();
+        let widths: Vec<f32> = a.committed().iter().map(Shape::size).collect();
+        assert_eq!(widths, vec![2., 4., 6.]);
+
+        // Redo removes both again in a single step.
+        a.redo();
+        let widths: Vec<f32> = a.committed().iter().map(Shape::size).collect();
+        assert_eq!(widths, vec![4.]);
+    }
+
+    #[test]
+    fn edit_selected_drag_merges_multi_selection_ticks_without_drift() {
+        let mut a = Annotations::default();
+        a.record_add(rect_shape(0., 2.));
+        a.record_add(rect_shape(50., 5.));
+        a.selected = vec![0, 1];
+
+        // Multiple drag ticks re-derive from the pre-drag snapshot and share one EditMany entry.
+        for delta in [1., 3., 6.] {
+            a.edit_selected_drag(|s| {
+                let mut next = s.clone();
+                if let ShapeParameters::Geometry { width, .. } = &mut next.parameters {
+                    *width += delta;
+                }
+                next
+            });
+        }
+        assert_eq!(a.committed()[0].size(), 8.);
+        assert_eq!(a.committed()[1].size(), 11.);
+
+        a.undo();
+        assert_eq!(a.committed()[0].size(), 2.);
+        assert_eq!(a.committed()[1].size(), 5.);
+
+        a.redo();
+        assert_eq!(a.committed()[0].size(), 8.);
+        assert_eq!(a.committed()[1].size(), 11.);
+    }
+
+    #[test]
+    fn add_many_remove_all_and_number_cursor_roundtrip() {
+        let mut a = Annotations::default();
+        let batch = vec![rect_shape(0., 2.), rect_shape(40., 3.)];
+        a.shapes.extend(batch.clone());
+        a.history.push(HistoryEntry::AddMany {
+            shapes: batch.clone(),
+            number_before: None,
+            number_after: Some(7),
+        });
+        a.number_override = Some(7);
+
+        a.history.push(HistoryEntry::NumberCursor {
+            before: Some(7),
+            after: Some(12),
+        });
+        a.number_override = Some(12);
+
+        let cleared = std::mem::take(&mut a.shapes);
+        a.history.push(HistoryEntry::RemoveAll { shapes: cleared });
+        assert!(a.committed().is_empty());
+
+        // Unwind RemoveAll -> NumberCursor -> AddMany.
+        a.undo();
+        assert_eq!(a.committed(), batch.as_slice());
+        a.undo();
+        assert_eq!(a.number_override, Some(7));
+        a.undo();
+        assert!(a.committed().is_empty());
+        assert_eq!(a.number_override, None);
+
+        // Redo all three back to empty list with cursor 12.
+        a.redo();
+        assert_eq!(a.committed(), batch.as_slice());
+        assert_eq!(a.number_override, Some(7));
+        a.redo();
+        assert_eq!(a.number_override, Some(12));
+        a.redo();
+        assert!(a.committed().is_empty());
+    }
+
+    #[test]
+    fn active_text_edit_blocks_undo_and_redo_and_undo_clears_selection() {
+        let mut a = Annotations {
+            auto_select: true,
+            ..Default::default()
+        };
+        a.record_add(rect_shape(0., 2.));
+        assert_eq!(a.selected, vec![0]);
+
+        // Structural immunity while a text edit is open.
+        a.text_original = Some((0, rect_shape(0., 2.)));
+        a.undo();
+        assert_eq!(a.committed().len(), 1);
+        a.text_original = None;
+
+        // Undo clears selection so stale indices cannot outlive removal.
+        a.undo();
+        assert!(a.committed().is_empty());
+        assert!(a.selected.is_empty());
+
+        a.text_original = Some((0, rect_shape(0., 2.)));
+        a.redo();
+        assert!(a.committed().is_empty());
+        a.text_original = None;
+
+        a.redo();
+        assert_eq!(a.committed().len(), 1);
+        assert!(a.selected.is_empty());
+    }
+}
