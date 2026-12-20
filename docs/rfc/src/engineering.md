@@ -52,7 +52,10 @@ windows and resident memory. Compare like build profiles and screen sizes.
 ## From source to packages
 
 `.github/workflows/ci.yml` runs format checks, Clippy with and without
-the perf feature, tests and the RFC check. The release workflow resolves
+the perf feature, tests and the RFC check. Linux CI also compiles
+`shotori` with `system-onnxruntime` enabled. This checks the optional
+pkg-config probe without requiring an installed runtime or running OCR.
+The release workflow resolves
 the source revision, builds Linux artifacts by architecture, packages
 tarballs and Debian archives, and publishes checksums. Only the GitHub Release job
 can write repository contents with its workflow token. Release actions

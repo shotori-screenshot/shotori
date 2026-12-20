@@ -110,6 +110,9 @@ jobs:
       - name: Check the standalone Wayland backend
         run: cargo check --locked -p wayland --no-default-features
 
+      - name: Check system ONNX Runtime support
+        run: cargo check --locked -p shotori --features system-onnxruntime
+
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
