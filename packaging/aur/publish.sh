@@ -162,12 +162,16 @@ publish_one() {
         old_pkgver=$(sed -n 's/^pkgver=//p' PKGBUILD | head -n1)
         old_pkgrel=$(sed -n 's/^pkgrel=//p' PKGBUILD | head -n1)
         old_pkgrel=${old_pkgrel:-1}
-        if [ "$old_pkgver" = "$new_pkgver" ]; then
-            render_pkgbuild "$pkg" "$new_pkgver" "$old_pkgrel" "$WORK_DIR/${pkg}.candidate"
+        # VCS builds derive their version from the checkout. Compare the
+        # recipe at its published version so a new tag alone never triggers a push.
+        if [[ "$pkg" == shotori-git || "$old_pkgver" == "$new_pkgver" ]]; then
+            render_pkgbuild "$pkg" "$old_pkgver" "$old_pkgrel" "$WORK_DIR/${pkg}.candidate"
             if cmp -s PKGBUILD "$WORK_DIR/${pkg}.candidate"; then
-                echo "No changes for ${pkg} ${new_pkgver}-${old_pkgrel}; skipping push."
+                echo "No packaging changes for ${pkg} ${old_pkgver}-${old_pkgrel}; skipping push."
                 return 0
             fi
+        fi
+        if [ "$old_pkgver" = "$new_pkgver" ]; then
             new_pkgrel=$((old_pkgrel + 1))
         fi
     fi

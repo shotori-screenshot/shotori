@@ -16,7 +16,7 @@ on:
         type: boolean
         default: true
       publish_aur:
-        description: "Publish shotori, shotori-bin, and shotori-git to AUR (requires tag)"
+        description: "Publish AUR packages (shotori-git only on packaging changes, requires tag)"
         required: false
         type: boolean
         default: true
@@ -290,7 +290,7 @@ jobs:
           path: artifact
           merge-multiple: true
 
-      - name: Push shotori, shotori-bin, and shotori-git to AUR
+      - name: Publish stable AUR packages and any changed VCS recipe
         env:
           AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
           TAG: ${{ needs.resolve.outputs.tag }}

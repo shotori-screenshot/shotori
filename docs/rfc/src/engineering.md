@@ -71,6 +71,11 @@ changes to the runner's system libraries and packaging tools.
 
 AUR packaging uses the templates under `packaging/aur`. Inspect `scripts/build-deb.sh`
 for Debian layout and `scripts/install-desktop.sh` for local integration.
+The publisher updates `shotori` and `shotori-bin` for new releases. For
+`shotori-git`, it compares the template with the AUR recipe using the
+published `pkgver` and `pkgrel`. A new tag alone skips the push because
+`pkgver()` derives the version at build time. A changed recipe uses the
+new version or increments `pkgrel` for a same-version update.
 Regenerate icon variants with `scripts/generate-icons.py` when the master
 asset changes.
 
