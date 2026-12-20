@@ -50,13 +50,24 @@ echo "  source:  ${SHA_SRC}"
 echo "  x86_64:  ${SHA_X86}"
 echo "  aarch64: ${SHA_ARM}"
 
+verify_release_asset() {
+    local arch=$1 expected=$2
+    local name="shotori-${TAG}-${arch}.tar.gz"
+    local url="https://github.com/shotori-screenshot/shotori/releases/download/${TAG}/${name}"
+    local actual
+    echo "Verifying published asset: $url"
+    curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "$url" -o "$WORK_DIR/$name"
+    actual=$(sha256sum "$WORK_DIR/$name" | cut -d' ' -f1)
+    if [[ "$actual" != "$expected" ]]; then
+        echo "::error::SHA256 mismatch for $name (expected $expected, got $actual)" >&2
+        return 1
+    fi
+}
+
 if [ "$DRY_RUN" != "1" ]; then
-    # Verify both binary release URLs are live before pointing AUR at them.
-    for arch in x86_64 aarch64; do
-        BIN_URL="https://github.com/shotori-screenshot/shotori/releases/download/${TAG}/shotori-${TAG}-${arch}.tar.gz"
-        echo "Verifying release asset URL: $BIN_URL"
-        curl -fsIL --retry 5 --retry-delay 3 --retry-all-errors "$BIN_URL" >/dev/null
-    done
+    # AUR-only reruns may have rebuilt different bytes for an existing tag.
+    verify_release_asset x86_64 "$SHA_X86"
+    verify_release_asset aarch64 "$SHA_ARM"
 
     if [ -z "${AUR_SSH_KEY:-}" ]; then
         echo "::error::AUR_SSH_KEY is not set — add it in repo Settings → Secrets and variables → Actions" >&2
