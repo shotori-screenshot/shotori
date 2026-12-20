@@ -53,7 +53,7 @@ impl Annotations {
     }
 
     /// Drawing only picks the current selection; idle mode also picks other marks.
-    /// Text keeps existing text selectable for double-click editing.
+    /// Text also picks existing text for dragging and double-click editing.
     pub fn interaction_hit_test(&self, p: Point<Pixels>) -> Option<usize> {
         self.selected
             .iter()
@@ -83,9 +83,6 @@ impl Annotations {
             return None;
         }
         let ix = self.interaction_hit_test(p)?;
-        if !matches!(self.tool, None | Some(ShapeKind::Select)) && !self.is_selected(ix) {
-            return None;
-        }
         Some(if self.is_selected(ix) {
             ShapeHover::Move
         } else {
@@ -562,10 +559,11 @@ impl Annotations {
         }
     }
 
-    /// Idle interaction selects marks; a newly placed selection stays editable.
-    /// Explicitly activating a drawing tool clears selection and draws over ink.
+    /// Text picks existing labels even with automatic selection disabled.
+    /// Other drawing tools only pick their active selection.
     pub fn parks_click_select(&self) -> bool {
-        matches!(self.tool, None | Some(ShapeKind::Select)) || !self.selected.is_empty()
+        matches!(self.tool, None | Some(ShapeKind::Select | ShapeKind::Text))
+            || !self.selected.is_empty()
     }
 
     /// Step the selected shape's size through its OWN preset ladder —

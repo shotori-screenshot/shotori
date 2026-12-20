@@ -65,6 +65,20 @@ impl Session {
             || (self.text.is_some() && key != "escape" && (key != "enter" || shift))
     }
     pub(super) fn field_hit(&self, index: usize, x: f32, y: f32) -> bool {
+        // The input needs the remaining crop for wrapping. Only the shaped
+        // lines own pointer input, or blank space swallows canvas clicks.
+        if let Some(edit) = &self.text
+            && edit.badge.is_none()
+        {
+            return edit.output == index
+                && self.outputs.get(index).is_some_and(|output| {
+                    let p = self.editor.to_global(&output.name, point(px(x), px(y)));
+                    self.editor
+                        .annotations()
+                        .editing_text()
+                        .is_some_and(|shape| shape.bounds.contains(&p))
+                });
+        }
         self.outputs
             .get(index)
             .and_then(|o| self.field(&o.name))

@@ -274,7 +274,15 @@ impl Session {
                 self.paint()?;
                 return Ok(false);
             }
+            let editing_text = self.text.as_ref().is_some_and(|edit| edit.badge.is_none());
             self.finish_input(true);
+            if editing_text && matches!(event, Input::Press) {
+                // A click away commits once. Starting another input here would
+                // cover the just-committed mark and intercept its next drag.
+                self.last_press = None;
+                self.paint()?;
+                return Ok(false);
+            }
         }
         let output = self.outputs.get(index).context("unknown press window")?;
         let name = &output.name;
@@ -416,20 +424,32 @@ impl Session {
                     }
                 }
                 if self.editor.annotations().tool() == Some(ShapeKind::Text)
+                    && self
+                        .editor
+                        .annotations()
+                        .interaction_hit_test(global)
+                        .is_none()
+                    && self
+                        .editor
+                        .annotations()
+                        .selected()
+                        .is_none_or(|shape| shape.handle_at(global).is_none())
                     && let Some(bounds) =
                         self.editor
                             .text_bounds(name, p, self.editor.annotations().text_size())
                 {
-                    if self.editor.annotations().hit_test(global).is_none() {
-                        self.edit_id += 1;
-                        self.text = Some(editing::Editing {
-                            output: index,
-                            bounds,
-                            value: String::new(),
-                            badge: None,
-                            id: self.edit_id,
-                        });
-                    }
+                    self.editor.edit_annotations(|a| a.deselect());
+                    // Hover motion would otherwise resize the text draft like
+                    // a rectangle between the insertion point and the pointer.
+                    self.editor.set_blocked(true);
+                    self.edit_id += 1;
+                    self.text = Some(editing::Editing {
+                        output: index,
+                        bounds,
+                        value: String::new(),
+                        badge: None,
+                        id: self.edit_id,
+                    });
                 } else {
                     self.last_drag = None;
                     self.pressed = Some(index);
@@ -938,6 +958,46 @@ mod tests {
         assert!(s.editor.annotations().committed().is_empty());
         Ok(())
     }
+    #[test]
+    fn text_hover_preserves_layout_and_click_away_allows_drag() -> Result<()> {
+        for (x, y) in [(90., 85.), (375., 235.)] {
+            let (mut s, _screens) = selected_session()?;
+            s.act("text")?;
+            s.input(0, Input::Press, 150., 130.)?;
+            s.input(0, Input::Release, 150., 130.)?;
+            s.change_text(s.text.as_ref().unwrap().id, "hello".into());
+            let original = s.editor.annotations().editing_text().unwrap().bounds;
+            assert!(s.field_hit(0, 175., 145.));
+            assert!(!s.route_control(0, &Input::Motion, x, y));
+            s.input(0, Input::Motion, x, y)?;
+            assert_eq!(
+                s.editor.annotations().editing_text().unwrap().bounds,
+                original
+            );
+            s.input(0, Input::Press, x, y)?;
+            s.input(0, Input::Release, x, y)?;
+            assert!(s.text.is_none());
+            assert!(!s.editor.blocked());
+            assert_eq!(s.editor.annotations().tool(), Some(ShapeKind::Text));
+            if x > 150. {
+                s.editor.edit_annotations(|a| a.deselect());
+            }
+            s.input(0, Input::Press, 175., 145.)?;
+            s.input(0, Input::Motion, 245., 195.)?;
+            s.input(0, Input::Release, 245., 195.)?;
+            let marks = s.editor.annotations().committed();
+            assert_eq!(marks.len(), 1);
+            assert_eq!(
+                marks[0].bounds.origin,
+                original.origin + point(px(70.), px(50.))
+            );
+            assert_eq!(marks[0].bounds.size, original.size);
+            s.act("undo")?;
+            assert_eq!(s.editor.annotations().committed()[0].bounds, original);
+        }
+        Ok(())
+    }
+
     #[test]
     fn badge_double_click_rejects_invalid_input_and_groups_undo() -> Result<()> {
         let (mut s, _screens) = selected_session()?;

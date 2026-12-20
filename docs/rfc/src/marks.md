@@ -133,7 +133,14 @@ and `cargo test --workspace all_angle_constraints_clip_length_without_changing_d
   composition. Its glyphs are transparent during text edits. The model
   paints the shaped preview. Keep the input mounted across updates to
   preserve composition, and reject updates with stale edit IDs. Enter
-  commits and Escape cancels. Double-click a text mark or number to edit.
+  commits and Escape cancels. New text blocks canvas motion just like a
+  re-edit. Otherwise hovering can resize the draft as a rectangle. The
+  input uses the remaining crop for wrapping, but only the shaped box
+  captures text selection. Clicking outside commits without opening a
+  second field. The text tool can then drag existing labels even with
+  auto-selection off. Double-click a text mark or number to edit.
+  Check `text_hover_preserves_layout_and_click_away_allows_drag` for both
+  directions of pointer travel and undo.
   Invalid or zero badge values restore the original on commit. A valid
   change records one undo operation. Verify IME behavior per native host.
 - `spotlight.rs` preserves the union of the cutouts. Two overlapping
