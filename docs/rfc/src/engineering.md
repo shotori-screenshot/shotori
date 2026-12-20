@@ -51,8 +51,11 @@ windows and resident memory. Compare like build profiles and screen sizes.
 
 ## From source to packages
 
-`.github/workflows/ci.yml` runs format checks, Clippy with and without
-the perf feature, tests and the RFC check. All workspace members inherit
+`.github/workflows/ci.yml` runs format checks, locked Clippy with and without
+the perf feature, locked workspace tests and the RFC check. Each CI job sets a
+timeout (`15` minutes for the RFC build, `30` for portable cross-checks, `45`
+for Windows and `60` for Linux), and pull-request runs cancel superseded
+commits on the same PR while `main` runs stay queued. All workspace members inherit
 Rust 1.97 as their minimum version. Linux CI checks the locked workspace
 with Rust 1.97.0 before running the stable checks. Linux CI also compiles
 `shotori` with `system-onnxruntime` enabled. This checks the optional
