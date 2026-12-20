@@ -75,6 +75,10 @@ Before any AUR push, the publisher downloads both release tarballs and
 checks their SHA256 sums against the corresponding local artifacts.
 A failed download or mismatch stops all three updates, including on
 AUR-only reruns. Dry runs skip these binary downloads.
+The publisher trusts only the pinned Ed25519 host key for AUR SSH.
+If it changes, publication stops. Verify the replacement fingerprint
+against an official Arch Linux announcement before updating the key in
+`packaging/aur/publish.sh`.
 The publisher updates `shotori` and `shotori-bin` for new releases. For
 `shotori-git`, it compares the template with the AUR recipe using the
 published `pkgver` and `pkgrel`. A new tag alone skips the push because

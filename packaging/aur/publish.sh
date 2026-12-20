@@ -83,8 +83,17 @@ Host aur.archlinux.org
     User aur
     IdentityFile /root/.ssh/aur
     IdentitiesOnly yes
+    StrictHostKeyChecking yes
+    UserKnownHostsFile /root/.ssh/aur_known_hosts
+    GlobalKnownHostsFile none
+    UpdateHostKeys no
+    HostKeyAlgorithms ssh-ed25519
 EOF
-    ssh-keyscan -t ed25519 aur.archlinux.org >> /root/.ssh/known_hosts
+    # Verify rotations against Arch's published fingerprint before changing this pin.
+    # https://archlinux.org/news/aur-migration-new-ssh-hostkeys/
+    cat > /root/.ssh/aur_known_hosts <<'EOF'
+aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN
+EOF
     git config --global user.name "shotori-release-bot"
     git config --global user.email "mengh04@users.noreply.github.com"
     # AUR strictly requires the branch to be named `master`.
