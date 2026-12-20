@@ -172,6 +172,19 @@ A pure translation at the same scale moves the text or badge bounds
 without changing the image key. Otherwise rapid pointer updates can
 replace the image before the native loader displays it.
 
+A plain rectangular outline uses a native border with the same clamped
+width as the four raster strips. Styled outlines keep their vector paths.
+While drawing the first smooth rectangular lens on one capture, the
+preview clips a scaled copy of the mounted image to the destination.
+Its offset is the negative source origin times zoom. The model supplies
+the connector endpoint and border geometry. No selection pixels need
+to be copied for each motion. Pins, multi-output captures, existing
+marks, shadows, ellipse masks, nearest sampling and specialized connectors
+use the full compositor. Release always restores the sampled backdrop.
+Check `reversed_drag_uses_texture_until_release_then_samples_committed_marks`
+and run the ignored `benchmark_lens_scene` in release mode to isolate CPU
+preparation from actual frame presentation.
+
 The frozen frame stays mounted. A separate image composites the ordered
 marks through the last filter, spotlight, multiply highlight or lens.
 During rapid spotlight drags, replacing that image before each native
@@ -184,7 +197,37 @@ slots. A late callback must match the pending group before it can swap.
 Check `spotlight_drag_keeps_loaded_frame_and_coalesces_motion` and
 sample a point outside all cutouts throughout a second drag.
 
-A lens that samples annotations needs the entire stack, including later
+### Incremental ink and sampled effects
+
+A leading smooth rectangular sampling lens on one output can keep its
+sampled backdrop while solid pencil strokes change. Draw those strokes
+in creation order twice, first scaled into the rounded inner destination
+and then at their normal positions above the lens. Pins, clipped sources
+and mixed stacks use the general compositor. A single opaque solid path
+shares the last point of each 96-segment chunk with the next. Reuse a chunk
+only if its vertices, width and color still match. Keep translucent ink
+on a single path so joins cannot accumulate opacity. Point comparisons and
+projection still scale with stroke length. See
+`long_strokes_reuse_only_unchanged_opaque_chunks` and
+`lens_mirror_reuses_backdrop_and_exits_on_mixed_ink`.
+
+Linux single-output editing uses a non-interactive GTK picture above NSH
+for multiply highlights and rectangular mosaic or blur drafts without
+sampling lenses. Cache an RGBA crop keyed by committed marks and selection.
+GSK blends the stroke, enlarges a CPU-averaged cell map with nearest sampling,
+or blurs the source texture. Crop-aligned cells and blur edges can change
+on commit. `mosaic_map_rounds_channels_and_retains_partial_cells` checks
+the reduced texture. Backend choice still determines GPU execution.
+
+On release the GTK host keeps the last draft mounted while a GIO worker
+runs `crop_job` for the new mark, including a first texture-backed lens.
+`PreviewReady` wakes the session. A matching stack and crop with no draft
+can seed the sampled image cache. An intervening publish consumes the
+pending receiver, so late work cannot restore a deleted mark. Missing or
+failed results use the synchronous path. Check immediate undo, a new
+gesture before completion and both live and settled pixels.
+
+In the general case a sampling lens needs the entire stack, including later
 marks. Changing that sampled stack, the selection bounds or scale can
 therefore still cost a synchronous full crop. Ordinary marks above it
 and the active draft have independent NSH signals. Moving the draft
@@ -200,7 +243,10 @@ text drag image identity, cache reuse, undo and export checks at fractional scal
 result at one. For a mosaic tile sum each channel times alpha, then
 divide by the sum of alpha with integer rounding. Opaque red, opaque blue
 and a transparent gap give RGB (128, 0, 128) on the two visible pixels.
-Leave the gap transparent. Skip a tile whose total alpha is zero.
+Compute the rounded color once per tile. A fully opaque tile can fill
+whole RGBA rows. Mixed tiles retain each alpha and the hidden RGB of gaps.
+Skip a tile whose total alpha is zero. Check
+`mosaic_preserves_partial_alpha_and_hidden_rgb` for the mixed case.
 
 For one channel c and pixel alpha a, let T contain the pixels of one
 tile. The integer implementation adds half the denominator before division.

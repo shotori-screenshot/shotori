@@ -31,7 +31,7 @@
 //!                         # (default desktop extent W×H = 1920×1080):
 //!                         #   move X Y [W H]
 //!                         #   click | dclick | rclick X Y [W H]
-//!                         #   drag X1 Y1 X2 Y2 [STEPS]
+//!                         #   drag X1 Y1 X2 Y2 [STEPS [INTERVAL_MS]]
 //!                         #   down [left|right] | up [left|right]
 //!                         #   scroll | hscroll LINES [STEPS]
 //!                         #   mods shift|ctrl|alt|super|shift+alt|none
@@ -393,6 +393,7 @@ enum KeepCommand {
         w: u32,
         h: u32,
         steps: u32,
+        interval_ms: u64,
     },
     Scroll {
         axis: Axis,
@@ -544,8 +545,8 @@ fn parse_keep_command(
             }))
         }
         "drag" => {
-            if rest.len() != 4 && rest.len() != 5 {
-                return Err("usage: drag X1 Y1 X2 Y2 [STEPS]".into());
+            if !(4..=6).contains(&rest.len()) {
+                return Err("usage: drag X1 Y1 X2 Y2 [STEPS [INTERVAL_MS]]".into());
             }
             let x1 = rest[0]
                 .parse::<f64>()
@@ -562,11 +563,20 @@ fn parse_keep_command(
             let steps = if let Some(s) = rest.get(4) {
                 s.parse::<u32>()
                     .map_err(|_| format!("bad STEPS {s:?}"))?
-                    .clamp(1, 256)
+                    .clamp(1, if rest.len() == 6 { 4096 } else { 256 })
             } else {
                 16
             };
+            let interval_ms = match rest.get(5) {
+                Some(ms) => ms
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|n| (1..=12).contains(n))
+                    .ok_or("drag interval must be 1..=12 ms")?,
+                None => 12,
+            };
             Ok(Some(KeepCommand::Drag {
+                interval_ms,
                 x1,
                 y1,
                 x2,
@@ -728,6 +738,7 @@ fn keep_devices(mut extent_w: u32, mut extent_h: u32) {
                 advance(&mut now_ms, 20);
             }
             KeepCommand::Drag {
+                interval_ms,
                 x1,
                 y1,
                 x2,
@@ -753,7 +764,7 @@ fn keep_devices(mut extent_w: u32, mut extent_h: u32) {
                     ptr.motion_absolute(now_ms, x, y, w, h);
                     ptr.frame();
                     queue.roundtrip(&mut app).expect("roundtrip");
-                    advance(&mut now_ms, 12);
+                    advance(&mut now_ms, interval_ms);
                 }
                 advance(&mut now_ms, 25);
                 ptr.button(now_ms, BTN_LEFT, ButtonState::Released);
@@ -1064,6 +1075,7 @@ mod tests {
                 w: 1600,
                 h: 1000,
                 steps: 24,
+                interval_ms: 12,
             }))
         );
         assert_eq!(
@@ -1100,6 +1112,15 @@ mod tests {
 
     #[test]
     fn keep_parser_rejects_malformed_lines_cleanly() {
+        assert!(matches!(
+            parse_keep_command("drag 1 2 3 4 1000 3", 1600, 1000),
+            Ok(Some(KeepCommand::Drag {
+                steps: 1000,
+                interval_ms: 3,
+                ..
+            }))
+        ));
+        assert!(parse_keep_command("drag 1 2 3 4 1000 0", 1600, 1000).is_err());
         assert!(parse_keep_command("drag 1 2 3", 1600, 1000).is_err());
         assert!(parse_keep_command("click nope 10", 1600, 1000).is_err());
         assert!(parse_keep_command("mods bogus", 1600, 1000).is_err());

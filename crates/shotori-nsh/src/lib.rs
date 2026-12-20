@@ -103,6 +103,8 @@ struct Output {
     bar: Option<bar::Bar>,
 }
 struct Session {
+    #[cfg(target_os = "linux")]
+    effects: Option<linux::Effects>,
     preview: canvas::preview::Cache,
     controls: bar::State,
     inbox: async_channel::Receiver<bar::Action>,
@@ -169,6 +171,8 @@ impl Session {
             dispatch,
             inbox,
             controls: Default::default(),
+            #[cfg(target_os = "linux")]
+            effects: None,
             preview: Default::default(),
             detectors: None,
             outputs,
@@ -198,8 +202,24 @@ impl Session {
             .filter(|o| editor.local_bounds(&o.name).is_some())
             .map(|o| o.scale)
             .fold(0., f32::max);
-        self.preview
-            .update(editor, &self.outputs[0].name, export_scale);
+        let lens = match self.outputs.as_slice() {
+            [out] => canvas::lens::Draft::collect(editor, &out.name),
+            _ => None,
+        };
+        #[cfg(target_os = "linux")]
+        let native = self.effects.as_mut().is_some_and(|e| {
+            e.finish(editor, &mut self.preview, export_scale);
+            e.update(editor, lens.is_some())
+        });
+        #[cfg(not(target_os = "linux"))]
+        let native = false;
+        if native {
+            self.preview
+                .update_stack(editor, &self.outputs[0].name, export_scale, true);
+        } else if lens.is_none() {
+            self.preview
+                .update(editor, &self.outputs[0].name, export_scale);
+        }
         for index in 0..self.outputs.len() {
             let field = self.field(&self.outputs[index].name);
             let out = &mut self.outputs[index];
@@ -259,7 +279,12 @@ impl Session {
                 rect,
                 hover: selection.is_none() && bounds.is_some(),
                 bar: out.bar.clone(),
-                preview: self.preview.project(editor.local_bounds(name), origin),
+                lens,
+                preview: if lens.is_some() {
+                    Default::default()
+                } else {
+                    self.preview.project(editor.local_bounds(name), origin)
+                },
             };
             out.tx
                 .force_send(scene)
@@ -481,7 +506,18 @@ impl Session {
             }
             Input::Release => {
                 self.pressed = None;
+                #[cfg(target_os = "linux")]
+                let count = self.editor.annotations().committed().len();
                 self.editor.pointer_up_with(name, p, self.shift, self.alt);
+                #[cfg(target_os = "linux")]
+                if self.editor.annotations().committed().len() == count + 1
+                    && self
+                        .effects
+                        .as_mut()
+                        .is_some_and(|e| e.refine(&self.editor, self.dispatch.clone()))
+                {
+                    return Ok(false);
+                }
             }
         }
         self.paint()?;

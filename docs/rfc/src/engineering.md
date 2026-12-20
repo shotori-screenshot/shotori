@@ -27,6 +27,16 @@ and taskbar coverage in addition to any GNU cross-check.
 `cargo build --workspace` includes two developer tools.
 `crates/vptr` injects real virtual keyboard and pointer events. Its keep
 mode supplies persistent devices for an otherwise empty seat.
+For high-refresh playback use `drag 200 150 1200 660 1000 3` in keep mode.
+The final argument requests a 3 ms sleep between samples. Protocol round
+trips and scheduling add overhead.
+
+Run `NSH_FPS=1 shotori` in the private Linux session to inspect GTK draw
+rate and frame cost in NSH's built-in panel. Repeat the gesture with
+`SHOTORI_DEBUG_FPS=1 shotori` for the [Linux frame overlay](startup.md),
+which measures intervals between presentations. Both work in release builds.
+At 120 Hz, compare each measurement against an 8.33 ms budget.
+
 `crates/scrollprobe` compares full and regional protocol traces with the
 library path. A missing copy after buffer negotiation can be distinguished
 from a bad pointer transform before investigating sheet math.

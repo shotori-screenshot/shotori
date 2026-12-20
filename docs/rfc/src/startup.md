@@ -49,6 +49,16 @@ region. The background detector signals the host action queue per output.
 GTK wakes its receiver, AppKit drains on its bounded event loop, and Win32
 posts a wake message to the capture thread. A changed stationary hover
 publishes a new scene without waiting for input or rebuilding the toolbar.
+GTK queues a draw immediately when the press window accepts a new drag
+sample. This lets the frame clock schedule paint while NSH receives the
+latest scene. Repeated coordinates with unchanged modifiers leave the
+clock idle. The optional Linux `SHOTORI_DEBUG_FPS=1` overlay reads completed
+GDK presentation timestamps after paint. It groups intervals by active
+toolbar tool, resets after gaps over 500 ms and shows the most recent
+half-second sample with nearest-rank P95 and P99 intervals. Missing
+presentation feedback leaves it blank. The label ignores pointer input
+and never enters the export buffer.
+
 On Wayland the first pointer enter can seed hover before any motion.
 Until the compositor supplies a position, the overlay has no hover target.
 See [candidate selection](regions.md) for the press and wheel rules. Failed copies keep the selection available for retry.

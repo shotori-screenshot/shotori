@@ -45,6 +45,11 @@ pub(super) enum HistoryEntry {
     /// snapshot as ONE step, so the selection the user built does not
     /// come back half-undone.
     EditMany { edits: Vec<ShapeEdit> },
+    /// A cut can split one stroke into several editable marks.
+    Cut {
+        before: Vec<Shape>,
+        after: Vec<Shape>,
+    },
     /// Z-order change across the committed stack.
     Reorder {
         before: Vec<Shape>,
@@ -295,6 +300,9 @@ impl Annotations {
             self.eraser = None;
             return effect;
         }
+        if let Some(g) = &mut self.eraser {
+            g.bounds.clear();
+        }
         if let Some(entry) = self.history.pop() {
             match &entry {
                 HistoryEntry::Selection { before, .. } => {
@@ -328,7 +336,7 @@ impl Annotations {
                         }
                     }
                 }
-                HistoryEntry::Reorder { before, .. } => {
+                HistoryEntry::Reorder { before, .. } | HistoryEntry::Cut { before, .. } => {
                     self.shapes = before.clone();
                 }
                 HistoryEntry::Remove {
@@ -408,7 +416,7 @@ impl Annotations {
                         }
                     }
                 }
-                HistoryEntry::Reorder { after, .. } => {
+                HistoryEntry::Reorder { after, .. } | HistoryEntry::Cut { after, .. } => {
                     self.shapes = after.clone();
                 }
                 HistoryEntry::Remove {

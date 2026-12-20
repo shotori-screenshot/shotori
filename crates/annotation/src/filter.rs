@@ -218,14 +218,22 @@ fn rasterize_rect(
                 if sum[3] == 0 {
                     continue;
                 }
+                // The tile shares one rounded RGB value. Opaque tiles can
+                // fill whole pixels, but mixed tiles must retain each alpha.
+                let [r, g, b, alpha] = sum;
+                let channel = |c: u64| ((c + alpha / 2) / alpha) as u8;
+                let rgb = [channel(r), channel(g), channel(b)];
+                let opaque = alpha == 255 * (end_x - x) as u64 * (end_y - y) as u64;
                 for row in y..end_y {
-                    for col in x..end_x {
-                        let pixel = &mut rgba[(row * stride + col) * 4..][..4];
-                        if pixel[3] == 0 {
-                            continue;
-                        }
-                        for c in 0..3 {
-                            pixel[c] = ((sum[c] + sum[3] / 2) / sum[3]) as u8;
+                    let start = (row * stride + x) * 4;
+                    let pixels = rgba[start..start + (end_x - x) * 4].as_chunks_mut::<4>().0;
+                    if opaque {
+                        pixels.fill([rgb[0], rgb[1], rgb[2], 255]);
+                    } else {
+                        for pixel in pixels {
+                            if pixel[3] != 0 {
+                                pixel[..3].copy_from_slice(&rgb);
+                            }
                         }
                     }
                 }
@@ -350,6 +358,24 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn mosaic_preserves_partial_alpha_and_hidden_rgb() {
+        let mut data = [7, 19, 23, 0].repeat(12 * 12);
+        let first = (2 * 12 + 2) * 4;
+        data[first..first + 8].copy_from_slice(&[0, 60, 30, 64, 120, 0, 90, 128]);
+        rasterize(
+            &shape(ShapeKind::Mosaic),
+            &mut data,
+            12,
+            12,
+            point(px(0.), px(0.)),
+            1.,
+        );
+        assert_eq!(
+            &data[first..first + 12],
+            &[80, 20, 70, 64, 80, 20, 70, 128, 7, 19, 23, 0]
+        );
     }
     #[test]
     fn blur_matches_naive_alpha_weighted_reference() {

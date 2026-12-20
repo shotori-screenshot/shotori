@@ -36,6 +36,8 @@ use ui::toolbar;
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Action {
     RegionsReady,
+    #[cfg(target_os = "linux")]
+    PreviewReady,
     None,
     Command(String),
     Pin(Bounds<Pixels>, u32, u32, std::sync::Arc<Vec<u8>>),
@@ -456,6 +458,13 @@ impl super::Session {
     pub(super) fn execute(&mut self, action: Action) -> anyhow::Result<bool> {
         // Deliver analysis independently of pointer events. This is not a
         // toolbar interaction and must never dismiss a picker or steal a grab.
+        #[cfg(target_os = "linux")]
+        if let Action::PreviewReady = action {
+            if self.effects.as_ref().is_some_and(|e| e.pending()) {
+                self.paint()?;
+            }
+            return Ok(false);
+        }
         if let Action::RegionsReady = action {
             let mut changed = false;
             if let Some(rx) = &self.detectors {

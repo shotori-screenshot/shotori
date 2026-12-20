@@ -105,10 +105,13 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/shotori-nsh/src/bar/row.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/canvas.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/canvas/hud.rs` | [From command to window](startup.md) |
+| `crates/shotori-nsh/src/canvas/lens.rs` | [Painting and editing marks](marks.md) |
 | `crates/shotori-nsh/src/canvas/preview.rs` | [Painting and editing marks](marks.md) |
 | `crates/shotori-nsh/src/editing.rs` | [Painting and editing marks](marks.md) |
 | `crates/shotori-nsh/src/lib.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/linux.rs` | [From command to window](startup.md) |
+| `crates/shotori-nsh/src/linux/effects.rs` | [Painting and editing marks](marks.md) |
+| `crates/shotori-nsh/src/linux/fps.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/linux/pin_edit.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/shotori-nsh/src/linux/pin_popup.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/shotori-nsh/src/linux/scroll_frame.rs` | [Stitching a scrolling page](scroll.md) |

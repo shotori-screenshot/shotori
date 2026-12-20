@@ -121,7 +121,20 @@ bounds. An outside click that never became a replacement therefore
 leaves redo intact. During a text edit, the original mark is parked at
 an index. Canvas undo refuses to shift that index under the editor.
 
-The eraser removes marks as it travels. Removing B and D from [A,B,C,D]
+The eraser locks its mode on press. Solid pencils have a cached per-sweep
+bounding box around their vertices padded by half the stroke width and
+a small tolerance. Distant samples skip polygon construction. Changes in
+shape count, cuts and mid-sweep undo invalidate those bounds.
+
+Alt with the eraser cuts only solid pencil strokes. Interpolate samples
+at one quarter of the brush radius and intersect each candidate segment
+with a circle expanded by half the stroke width to allow for round caps.
+Keep the outside runs as separate shapes at the original stack position.
+A single `Cut` history entry holds the before and after stacks. Check
+`alt_cut_splits_sparse_strokes_and_undo_restores_the_entire_sweep` and
+`alt_cut_misses_preserve_history_and_dots_can_be_removed`.
+
+The ordinary eraser removes marks as it travels. Removing B and D from [A,B,C,D]
 deletes index 3 before index 1. Undo reverses those removals so both
 indices are valid again. A sweep merges later hits into the open removal
 entry. Ending or cancelling the sweep closes it. Use Undo to restore

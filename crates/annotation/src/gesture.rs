@@ -10,7 +10,8 @@ use super::{Annotations, Draft, INK_RESAMPLE_STEP, INK_SMOOTHING_RADIUS, Shape, 
 use ::geometry::{Bounds, Pixels, Point, point, px, size};
 
 impl Annotations {
-    pub fn begin(&mut self, p: Point<Pixels>, selection: Bounds<Pixels>, same_number: bool) {
+    pub fn begin(&mut self, p: Point<Pixels>, selection: Bounds<Pixels>, alt: bool) {
+        let same_number = alt;
         if !self.enabled() || self.tool == Some(ShapeKind::Text) || !selection.contains(&p) {
             return;
         }
@@ -23,11 +24,9 @@ impl Annotations {
         }
         self.pressed = true;
         if self.tool == Some(ShapeKind::Eraser) {
-            // Object eraser (issue #14): whole-shape deletion, no draft
-            // shape, no pixel mask. A new gesture never merges into the
-            // previous sweep's history entry.
+            // Lock the mode until release, even when Alt changes mid-sweep.
             self.eraser_entry_open = false;
-            self.eraser = Some(EraserGesture { last: p });
+            self.eraser = Some(EraserGesture::new(p, alt));
             self.erase_sample(p);
             return;
         }
@@ -138,15 +137,18 @@ impl Annotations {
         square: bool,
         centered: bool,
     ) -> bool {
-        // Copy the gesture out (it is `Copy`) — the sampling below
-        // needs `&mut self` for the removals themselves.
-        if let Some(EraserGesture { last }) = self.eraser {
+        if let Some(gesture) = &self.eraser {
+            let last = gesture.last;
             // Brush sweep: interpolate along the segment since the
             // last sample — two pointer events far apart must still
             // erase every piece of ink between them.
             let end = line_endpoint(last, p, selection, false);
             let radius = self.erase_radius();
-            let step = radius.max(2.);
+            let step = if gesture.cut {
+                radius * 0.25
+            } else {
+                radius.max(2.)
+            };
             let (dx, dy) = (f32::from(end.x - last.x), f32::from(end.y - last.y));
             let span = dx.hypot(dy);
             let steps = (span / step).ceil().max(1.) as usize;
@@ -159,7 +161,9 @@ impl Annotations {
                 );
                 changed |= self.erase_sample(sample);
             }
-            self.eraser = Some(EraserGesture { last: end });
+            if let Some(gesture) = &mut self.eraser {
+                gesture.last = end;
+            }
             return changed;
         }
         let Some(draft) = self.draft.as_mut() else {

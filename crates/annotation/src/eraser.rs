@@ -1,19 +1,93 @@
-//! The object eraser (issues #14, #41): whole-shape deletion by brush
-//! sweep. Unlike drawing tools it carries no draft shape and never masks
-//! pixels — the gesture state is the sweep itself, and its only output is
-//! whole-mark removals folded into one reversible
-//! [`super::history::HistoryEntry::Remove`] step per gesture.
+//! Ordinary sweeps remove touched objects. Alt sweeps cut solid pencil
+//! centerlines into independently editable strokes, in original z-order.
 
-use super::{Annotations, ShapeKind};
-use ::geometry::{Pixels, Point};
+use super::{Annotations, LineStyle, Shape, ShapeKind, history::HistoryEntry};
+use ::geometry::{Bounds, Pixels, Point, px};
 
-/// A brush object-eraser gesture in flight (issues #14, #41).
-/// `last` is the previous sample; the segment to the next one is
-/// interpolated so a fast flick cannot jump over thin ink between two
-/// pointer events.
-#[derive(Clone, Copy)]
+type Pt = Point<Pixels>;
 pub(super) struct EraserGesture {
-    pub(super) last: Point<Pixels>,
+    pub(super) last: Pt,
+    pub(super) cut: bool,
+    pub(super) bounds: Vec<Option<Bounds<Pixels>>>,
+}
+
+impl EraserGesture {
+    pub(super) fn new(last: Pt, cut: bool) -> Self {
+        Self {
+            last,
+            cut,
+            bounds: Vec::new(),
+        }
+    }
+}
+
+// Only solid pencil capsules have this simple conservative envelope.
+// Other shapes retain their exact marker, filter or lens hit tests.
+fn envelope(s: &Shape) -> Option<Bounds<Pixels>> {
+    if s.kind != ShapeKind::Pencil || s.line_style() != LineStyle::Solid {
+        return None;
+    }
+    let mut b = Bounds::new(*s.points.first()?, Default::default());
+    for &p in &s.points {
+        b = b.union(&Bounds::new(p, Default::default()));
+    }
+    Some(b.dilate(px(s.size() / 2. + 0.01)))
+}
+
+// Intersect every segment with the circle expanded by the new round
+// caps. Sparse strokes may cross twice with both vertices outside.
+fn cut(s: &Shape, center: Pt, radius: f32) -> Option<Vec<Shape>> {
+    let r = radius + s.size() / 2.;
+    let dot = |u: Pt, v: Pt| f32::from(u.x) * f32::from(v.x) + f32::from(u.y) * f32::from(v.y);
+    let first = *s.points.first()?;
+    let outside = |p: Pt| dot(p - center, p - center) >= r * r;
+    let mut changed = !outside(first);
+    let mut parts = Vec::new();
+    let mut run = Vec::new();
+    if !changed {
+        run.push(first);
+    }
+    let flush = |run: &mut Vec<Pt>, parts: &mut Vec<Shape>| {
+        if let Some(&start) = run.first() {
+            let mut part = s.clone();
+            part.points = std::mem::take(run);
+            part.bounds.origin = start;
+            parts.push(part);
+        }
+    };
+    for pair in s.points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let d = b - a;
+        let len2 = dot(d, d);
+        if len2 == 0. {
+            continue;
+        }
+        let t = dot(center - a, d) / len2;
+        let delta = a + d * t - center;
+        let depth = r * r - dot(delta, delta);
+        if depth > 0. {
+            let dt = (depth / len2).sqrt();
+            let (lo, hi) = (t - dt, t + dt);
+            if lo < 1. && hi > 0. {
+                changed = true;
+                if lo > 0. {
+                    run.push(a + d * lo);
+                }
+                flush(&mut run, &mut parts);
+                if hi < 1. {
+                    run.push(a + d * hi);
+                }
+            }
+        }
+        if outside(b) {
+            run.push(b);
+        }
+    }
+    if !changed {
+        return None;
+    }
+    flush(&mut run, &mut parts);
+    Some(parts)
 }
 
 impl Annotations {
@@ -24,21 +98,50 @@ impl Annotations {
         self.size_of(ShapeKind::Eraser) / 2.
     }
 
-    /// One brush sample: delete every shape whose visible ink the
-    /// circle at `p` touches. Removals happen live as the brush sweeps
-    /// and fold into ONE [`super::history::HistoryEntry::Remove`] per
-    /// gesture — opened on the first removal, extended afterwards — so
-    /// a single Undo restores the entire sweep.
-    pub(super) fn erase_sample(&mut self, p: Point<Pixels>) -> bool {
+    pub(super) fn erase_sample(&mut self, p: Pt) -> bool {
         let radius = self.erase_radius();
-        let indices: Vec<usize> = self
-            .shapes
-            .iter()
-            .enumerate()
-            .filter(|(_, shape)| super::select::shape_erased(shape, p, radius))
-            .map(|(ix, _)| ix)
-            .collect();
-        self.remove_shapes(indices, true)
+        let Some(gesture) = &mut self.eraser else {
+            return false;
+        };
+        if gesture.bounds.len() != self.shapes.len() {
+            gesture.bounds = self.shapes.iter().map(envelope).collect();
+        }
+        let mut indices = Vec::new();
+        let mut cuts = Vec::new();
+        for (i, (shape, bounds)) in self.shapes.iter().zip(&gesture.bounds).enumerate() {
+            if bounds.is_some_and(|b| !b.dilate(px(radius)).contains(&p)) {
+                continue;
+            }
+            if gesture.cut {
+                if bounds.is_some()
+                    && let Some(parts) = cut(shape, p, radius)
+                {
+                    cuts.push((i, parts));
+                }
+            } else if super::select::shape_erased(shape, p, radius) {
+                indices.push(i);
+            }
+        }
+        if cuts.is_empty() {
+            return self.remove_shapes(indices, true);
+        }
+        gesture.bounds.clear();
+        if !self.eraser_entry_open || !matches!(self.history.last(), Some(HistoryEntry::Cut { .. }))
+        {
+            self.history.push(HistoryEntry::Cut {
+                before: self.shapes.clone(),
+                after: Vec::new(),
+            });
+            self.redo.clear();
+            self.eraser_entry_open = true;
+        }
+        for (i, parts) in cuts.into_iter().rev() {
+            self.shapes.splice(i..=i, parts);
+        }
+        if let Some(HistoryEntry::Cut { after, .. }) = self.history.last_mut() {
+            after.clone_from(&self.shapes);
+        }
+        true
     }
 }
 
@@ -58,6 +161,55 @@ mod tests {
         a.drag_to(point(px(x1), px(y1)), selection(), false);
         a.end();
         a.toggle(ShapeKind::Rectangle);
+    }
+
+    #[test]
+    fn alt_cut_splits_sparse_strokes_and_undo_restores_the_entire_sweep() {
+        let mut a = Annotations::default();
+        let p = |x| point(px(x), px(60.));
+        draw_rectangle(&mut a, 10., 20., 210., 60.);
+        a.toggle(ShapeKind::Pencil);
+        a.begin(p(10.), selection(), false);
+        a.drag_to(p(210.), selection(), false);
+        a.end();
+        let original = a.committed().to_vec();
+        a.toggle(ShapeKind::Eraser);
+        a.set_tool_size(16.);
+        a.begin(p(80.), selection(), true);
+        a.drag_to(p(120.), selection(), false);
+        a.end();
+        let parts = a.committed().to_vec();
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[0], original[0]);
+        assert!(parts[1].points.last().unwrap().x <= px(72.01));
+        assert!(parts[2].points[0].x >= px(127.99));
+        assert_eq!(a.hit_test(p(20.)), Some(1));
+        assert_eq!(a.hit_test(p(180.)), Some(2));
+        a.undo();
+        assert_eq!(a.committed(), original);
+        a.redo();
+        assert_eq!(a.committed(), parts);
+        a.delete_shape(1);
+        assert_eq!(a.committed()[1], parts[2]);
+    }
+
+    #[test]
+    fn alt_cut_misses_preserve_history_and_dots_can_be_removed() {
+        let mut a = Annotations::default();
+        let dot = point(px(60.), px(60.));
+        a.toggle(ShapeKind::Pencil);
+        a.begin(dot, selection(), false);
+        a.end();
+        a.toggle(ShapeKind::Eraser);
+        let n = a.history.len();
+        a.begin(point(px(10.), px(10.)), selection(), true);
+        a.end();
+        assert_eq!(a.history.len(), n);
+        a.begin(dot, selection(), true);
+        a.end();
+        assert!(a.committed().is_empty());
+        a.undo();
+        assert_eq!(a.committed().len(), 1);
     }
 
     #[test]

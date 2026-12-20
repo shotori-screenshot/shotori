@@ -59,6 +59,23 @@ impl Shape {
         self.lens().is_some_and(|lens| lens.annotations)
     }
 
+    /// Border, radius and optional endpoint for a texture-backed rectangular draft.
+    pub fn simple_lens_geometry(&self) -> Option<(f32, f32, Option<Point<Pixels>>)> {
+        let lens = self.lens()?;
+        if lens.ellipse
+            || !lens.smooth
+            || lens.shadow
+            || !matches!(lens.connector, LensConnector::Center | LensConnector::None)
+        {
+            return None;
+        }
+        let dest = self.magnified_bounds()?;
+        let end = (lens.connector == LensConnector::Center
+            && dest.center() != self.bounds.center())
+        .then(|| boundary_towards(dest, self.bounds.center(), false));
+        Some((lens.border, LENS_RADIUS, end))
+    }
+
     pub fn lens_source_outline(&self) -> Option<Shape> {
         let lens = self.lens()?;
         let mut outline = self.clone();
