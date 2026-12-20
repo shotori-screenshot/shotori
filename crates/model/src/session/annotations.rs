@@ -473,6 +473,7 @@ impl ScreenshotSession {
                     if (press_alt || alt) && !shift {
                         if let Some((cloned, before)) = self.annotations.begin_clone_drag() {
                             self.moving = Some(MoveDrag {
+                                movement_bounds: group_movement_bounds(&before),
                                 before,
                                 press,
                                 cloned: Some(cloned),
@@ -490,6 +491,7 @@ impl ScreenshotSession {
                             .collect();
                         if !before.is_empty() {
                             self.moving = Some(MoveDrag {
+                                movement_bounds: group_movement_bounds(&before),
                                 before,
                                 press,
                                 cloned: None,
@@ -513,7 +515,7 @@ impl ScreenshotSession {
                         self.annotations.move_selected_lens(delta);
                         return true;
                     }
-                    let Some(ink) = group_movement_bounds(&drag.before) else {
+                    let Some(ink) = drag.movement_bounds else {
                         return false;
                     };
                     let clamped_delta =

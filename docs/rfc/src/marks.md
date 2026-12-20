@@ -174,7 +174,7 @@ replace the image before the native loader displays it.
 
 A plain rectangular outline uses a native border with the same clamped
 width as the four raster strips. Styled outlines keep their vector paths.
-While drawing the first smooth rectangular lens on one capture, the
+While drawing or moving a lone smooth rectangular lens on one capture, the
 preview clips a scaled copy of the mounted image to the destination.
 Its offset is the negative source origin times zoom. The model supplies
 the connector endpoint and border geometry. No selection pixels need
@@ -213,14 +213,16 @@ projection still scale with stroke length. See
 
 Linux single-output editing uses a non-interactive GTK picture above NSH
 for multiply highlights and rectangular mosaic or blur drafts without
-sampling lenses. Cache an RGBA crop keyed by committed marks and selection.
+sampling lenses. A single moving effect can use the same picture when
+it is topmost. Exclude it from both NSH and the sampled input. Cache an
+RGBA crop keyed by the marks underneath and the selection.
 GSK blends the stroke, enlarges a CPU-averaged cell map with nearest sampling,
 or blurs the source texture. Crop-aligned cells and blur edges can change
 on commit. `mosaic_map_rounds_channels_and_retains_partial_cells` checks
 the reduced texture. Backend choice still determines GPU execution.
 
 On release the GTK host keeps the last draft mounted while a GIO worker
-runs `crop_job` for the new mark, including a first texture-backed lens.
+runs `crop_job` for the new or moved mark, including a first texture-backed lens.
 `PreviewReady` wakes the session. A matching stack and crop with no draft
 can seed the sampled image cache. An intervening publish consumes the
 pending receiver, so late work cannot restore a deleted mark. Missing or
@@ -231,7 +233,28 @@ In the general case a sampling lens needs the entire stack, including later
 marks. Changing that sampled stack, the selection bounds or scale can
 therefore still cost a synchronous full crop. Ordinary marks above it
 and the active draft have independent NSH signals. Moving the draft
-leaves the lower planes mounted. Removing the last mark clears all three.
+leaves the lower planes mounted. Removing the last mark clears all planes.
+
+### Moving one committed mark
+
+The model computes the movement limits once from the press snapshots to
+avoid rebuilding freehand outlines for clamping. The first body motion
+partitions ordinary ink into lower, moving and upper
+groups. Consecutive samples offset the moving viewport in global coordinates.
+This preserves the original path or sprite and the two static NSH subtrees.
+Keys, release and new gestures recompute the scene. Preparing the split and
+restoring the stack can still visit every mark. Group moves and handle edits
+use the general path.
+
+When moving ink below a local filter, collect one conservative bounding box
+for all intervening marks through the final filter. While disjoint, rotate
+only the preview references and call `preview_layers` without the moving ink.
+Contact restores ordered sampling. Empty space between distant obstacles
+can also trigger this fallback. Never cross a spotlight or lens this way.
+The model order, export and undo remain unchanged.
+`moving_middle_ink_translates_only_its_plane` checks group identity and undo.
+`moving_under_mosaic_rejoins_sampled_stack_on_contact` checks contact pixels,
+separation and cancellation.
 
 Copy and save use the original model rasterizer and never read the canvas.
 Run `cargo test -p shotori-nsh canvas::preview` for live crop clipping,
@@ -342,7 +365,18 @@ starts the shaft at (56, 40) with width 2. A tip no farther than 18
 from the center produces no arrow. When the full ink bounds cross the
 crop, `drag_number_tip` bisects the center-to-pointer segment 24 times
 to constrain the tip while leaving the badge at the press position.
-Check `cargo test --workspace number_pointer`. Rotated text has distinct edit and
+During creation and tip edits in the ordinary ink stack, NSH keeps
+`number_badge()` mounted above the vector pointer. Its sprite excludes the
+tip so that moving the pointer cannot restart asynchronous image loading.
+Adjacent tip motions reuse both surrounding groups and only update the
+arrow. A different badge, scale or crop requires a fresh stack.
+Crossing the minimum distance hides only the pointer. Preserve higher
+marks above both layers. A badge in a sampled prefix stays in the ordered
+composite. Release and cancellation return to the model stack.
+Check `cargo test --workspace number_pointer`. Use live frames during the
+drag to catch flicker that a settled screenshot misses.
+
+Rotated text has distinct edit and
 paint geometry. Verify the upright editor, rotated picking and restored
 ink bounds with `cargo test --workspace rotated_text_updates`.
 

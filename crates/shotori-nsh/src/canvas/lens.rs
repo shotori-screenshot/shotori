@@ -1,4 +1,4 @@
-//! During creation a single smooth lens can reuse the already resident capture.
+//! During creation or translation a single smooth lens can reuse the already resident capture.
 //! Keep sampled ink, monitor gaps and pin transparency on the export compositor.
 use geometry::{Bounds, Pixels, Point};
 use nsh_core::{element::ImageSrc, prelude::*};
@@ -19,8 +19,12 @@ pub(crate) struct Draft {
 impl Draft {
     pub(crate) fn collect(editor: &model::session::ScreenshotSession, name: &str) -> Option<Self> {
         let marks = editor.annotations();
-        let shape = marks.draft_shape()?;
-        if !marks.committed().is_empty() || editor.pin_anchor().is_some() {
+        let shape = match marks.committed() {
+            [] => marks.draft_shape()?,
+            [only] if editor.is_body_moving() => only,
+            _ => return None,
+        };
+        if editor.pin_anchor().is_some() {
             return None;
         }
         let (border, radius, connector) = shape.simple_lens_geometry()?;
@@ -133,6 +137,23 @@ mod tests {
             );
         });
         assert!(s.editor.annotations().draft_shape().is_some());
+        assert!(Draft::collect(&s.editor, "display-0").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn translating_a_single_lens_reuses_capture_until_release() -> Result<()> {
+        let (mut s, _screens) = selected_session()?;
+        s.key("g", false, false, false)?;
+        s.input(0, Input::Press, 100., 100.)?;
+        s.input(0, Input::Motion, 180., 160.)?;
+        s.input(0, Input::Release, 180., 160.)?;
+        s.key("v", false, false, false)?;
+        s.input(0, Input::Press, 140., 130.)?;
+        s.input(0, Input::Motion, 170., 150.)?;
+        let live = Draft::collect(&s.editor, "display-0").unwrap();
+        assert_eq!(live.source.left(), geometry::px(130.));
+        s.input(0, Input::Release, 170., 150.)?;
         assert!(Draft::collect(&s.editor, "display-0").is_none());
         Ok(())
     }

@@ -128,7 +128,10 @@ impl Layer {
     fn pixels(bounds: Area, width: u32, height: u32, rgba: Vec<u8>) -> Arc<Self> {
         // Each rgba() call allocates a fresh NSH image key. Recreating it
         // on every motion can drop the image before its load completes.
-        let rgba = Arc::new(rgba);
+        Self::shared_pixels(bounds, width, height, Arc::new(rgba))
+    }
+
+    fn shared_pixels(bounds: Area, width: u32, height: u32, rgba: Arc<Vec<u8>>) -> Arc<Self> {
         Arc::new(Self {
             bounds,
             content: Content::Pixels {
@@ -304,15 +307,84 @@ fn build(previous: &Cached, shapes: &[&Shape], scale: f32) -> Vec<Arc<Layer>> {
     layers
 }
 
+// Valid only across consecutive body-motion events. Moving ordinary ink
+// over a sampled prefix is safe until its bounds touch any skipped layer.
+struct MovePlane {
+    index: usize,
+    native: bool,
+    obstacle: Option<Area>,
+    offset: Pt<Pixels>,
+}
+
+impl MovePlane {
+    fn prepare(
+        visible: &mut [&Shape],
+        split: &mut usize,
+        index: usize,
+        native: bool,
+    ) -> Option<Self> {
+        let mut obstacle = None;
+        if !native {
+            let active = *visible.get(index)?;
+            if !active.is_source_over_layerable() {
+                return None;
+            }
+            if index < *split {
+                // Only local filters can commute with disjoint ink. Also
+                // include intervening ink to preserve its stacking order.
+                for shape in &visible[index + 1..*split] {
+                    if matches!(shape.kind, ShapeKind::Spotlight | ShapeKind::Magnifier) {
+                        return None;
+                    }
+                    let bounds = shape.raster_dirty_bounds();
+                    obstacle = Some(obstacle.map_or(bounds, |old: Area| old.union(&bounds)));
+                }
+                if !Self::clear_of(obstacle, active) {
+                    return None;
+                }
+                // Only reorder preview references. Export and hit testing
+                // keep the original model indices.
+                visible[index..*split].rotate_left(1);
+                *split -= 1;
+            }
+        }
+        Some(Self {
+            index,
+            native,
+            obstacle,
+            offset: Default::default(),
+        })
+    }
+
+    fn clear_of(obstacle: Option<Area>, shape: &Shape) -> bool {
+        obstacle.is_none_or(|b| {
+            let hit = b.intersect(&shape.raster_dirty_bounds());
+            f32::from(hit.size.width) <= 0. || f32::from(hit.size.height) <= 0.
+        })
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Cache {
     backdrop: Cached,
     fixed: Cached,
     draft: Cached,
+    badge: Cached,
+    above: Cached,
+    moving: Option<MovePlane>,
     mirror: Option<(Area, f32)>,
 }
 
 impl Cache {
+    fn clear_extra_planes(&mut self) {
+        if !self.badge.shapes.is_empty() {
+            self.badge = Cached::default();
+        }
+        if !self.above.shapes.is_empty() {
+            self.above = Cached::default();
+        }
+    }
+
     #[cfg(target_os = "linux")]
     pub(crate) fn seed(
         &mut self,
@@ -334,8 +406,73 @@ impl Cache {
         };
     }
 
+    #[cfg(test)]
     pub(crate) fn update(&mut self, editor: &ScreenshotSession, output: &str, scale: f32) {
         self.update_stack(editor, output, scale, false);
+    }
+
+    fn update_arrow(&mut self, shape: &Shape, scale: f32) {
+        let arrow = shape.number_arrow();
+        let refs = arrow.as_ref();
+        self.draft.update(refs.as_slice(), scale, None, |old| {
+            build(old, refs.as_slice(), scale)
+        });
+    }
+
+    /// Only the pointer changes between adjacent samples. A sampled
+    /// badge has no independent sprite and must use the ordered stack.
+    pub(crate) fn update_number_pointer(&mut self, editor: &ScreenshotSession, scale: f32) -> bool {
+        let [cached] = self.badge.shapes.as_slice() else {
+            return false;
+        };
+        let marks = editor.annotations();
+        let shape = match editor.handle_drag_anchor() {
+            Some((ShapeKind::Number, _)) => marks.selected(),
+            None => marks.draft_shape(),
+            _ => None,
+        };
+        let Some(shape) = shape else { return false };
+        if self.badge.scale != scale
+            || self.backdrop.area != editor.selection().bounds()
+            || shape.number_badge().as_ref() != Some(cached)
+        {
+            return false;
+        }
+        self.update_arrow(shape, scale);
+        true
+    }
+
+    pub(crate) fn translate_move(
+        &mut self,
+        editor: &ScreenshotSession,
+        scale: f32,
+        native: bool,
+    ) -> bool {
+        let Some(plane) = &mut self.moving else {
+            return false;
+        };
+        let a = editor.annotations();
+        if native != plane.native
+            || a.selected_indices() != [plane.index]
+            || self.backdrop.scale != scale
+            || self.backdrop.area != editor.selection().bounds()
+        {
+            return false;
+        }
+        if native {
+            return true;
+        }
+        let Some(shape) = a.committed().get(plane.index) else {
+            return false;
+        };
+        if !MovePlane::clear_of(plane.obstacle, shape) {
+            return false;
+        }
+        let [original] = self.draft.shapes.as_slice() else {
+            return false;
+        };
+        plane.offset = shape.bounds.origin - original.bounds.origin;
+        true
     }
 
     pub(crate) fn update_stack(
@@ -346,19 +483,29 @@ impl Cache {
         native_draft: bool,
     ) {
         let a = editor.annotations();
+        self.moving = None;
         // Crop edits hide the toolbar but still have a live clipping rectangle.
         let selection = editor.selection();
         if !(selection.is_selected() || selection.is_editing()) || a.visible().next().is_none() {
             if !self.fixed.shapes.is_empty()
                 || !self.draft.shapes.is_empty()
                 || !self.backdrop.shapes.is_empty()
+                || !self.badge.shapes.is_empty()
+                || !self.above.shapes.is_empty()
             {
                 *self = Self::default();
             }
             return;
         }
-        let visible: Vec<_> = if native_draft {
-            a.committed().iter().collect()
+        let moving = match a.selected_indices() {
+            &[index] if editor.is_body_moving() && a.draft_shape().is_none() => Some(index),
+            _ => None,
+        };
+        let mut visible: Vec<_> = if native_draft {
+            a.committed()
+                .iter()
+                .take(moving.unwrap_or(a.committed().len()))
+                .collect()
         } else {
             a.visible().collect()
         };
@@ -379,6 +526,7 @@ impl Cache {
             && let Some(area) = selection.bounds()
             && area.intersect(&lens.bounds) == lens.bounds
         {
+            self.clear_extra_planes();
             self.backdrop.update(&[*lens], scale, Some(area), |_| {
                 editor
                     .preview_backdrop(output, 1)
@@ -405,7 +553,8 @@ impl Cache {
         }
         // A lens may sample even marks created after it. Other effects
         // read only the preceding layers, so ink above them remains live.
-        let split = if visible.iter().any(|s| s.lens_samples_annotations()) {
+        let sampling_lens = visible.iter().any(|s| s.lens_samples_annotations());
+        let mut split = if sampling_lens {
             visible.len()
         } else {
             visible
@@ -413,6 +562,11 @@ impl Cache {
                 .rposition(|s| !s.is_source_over_layerable())
                 .map_or(0, |i| i + 1)
         };
+        if let Some(index) = moving
+            && !sampling_lens
+        {
+            self.moving = MovePlane::prepare(&mut visible, &mut split, index, native_draft);
+        }
         let (sampled, rest) = visible.split_at(split);
         self.backdrop
             .update(sampled, scale, editor.selection().bounds(), |_| {
@@ -420,12 +574,60 @@ impl Cache {
                     return vec![];
                 }
                 editor
-                    .preview_backdrop(output, split)
+                    .preview_layers(output, sampled.iter().copied())
                     .map(|r| Layer::pixels(r.bounds, r.width, r.height, r.rgba))
                     .into_iter()
                     .collect()
             });
-        let (fixed, draft) = rest.split_at(a.committed().len().saturating_sub(split));
+        // The pointer changes on every sample. Replacing a combined RGBA
+        // image can cancel every load until release. Keep the badge mounted
+        // above a vector arrow, just as the export paints the badge last.
+        let tip = editor
+            .handle_drag_anchor()
+            .filter(|(kind, _)| *kind == ShapeKind::Number)
+            .and_then(|_| a.selected_index());
+        let active = tip.or_else(|| a.draft_shape().map(|_| a.committed().len()));
+        if let Some(index) = active.and_then(|i| i.checked_sub(split))
+            && let Some(shape) = rest.get(index)
+            && let Some(badge) = shape.number_badge()
+        {
+            let lower = &rest[..index];
+            let upper = &rest[index + 1..];
+            self.fixed
+                .update(lower, scale, None, |old| build(old, lower, scale));
+            self.above
+                .update(upper, scale, None, |old| build(old, upper, scale));
+            self.badge
+                .update(&[&badge], scale, None, |old| build(old, &[&badge], scale));
+            self.update_arrow(shape, scale);
+            return;
+        }
+        self.clear_extra_planes();
+        let (fixed, draft) = if native_draft {
+            (rest, &[][..])
+        } else if let Some(plane) = &self.moving {
+            let (lower, live) = rest.split_at(plane.index.saturating_sub(split));
+            let (active, upper) = live.split_at(1);
+            self.above
+                .update(upper, scale, None, |old| build(old, upper, scale));
+            (lower, active)
+        } else {
+            rest.split_at(a.committed().len().saturating_sub(split))
+        };
+        // Moving a lone sprite between planes must preserve its loaded
+        // image key on both pickup and release. build checks translation
+        // and content before it reuses the source.
+        if (fixed.is_empty()
+            && draft.len() == 1
+            && self.fixed.shapes.len() == 1
+            && self.draft.shapes.is_empty())
+            || (draft.is_empty()
+                && fixed.len() == 1
+                && self.draft.shapes.len() == 1
+                && self.fixed.shapes.is_empty())
+        {
+            std::mem::swap(&mut self.fixed, &mut self.draft);
+        }
         self.fixed
             .update(fixed, scale, None, |old| build(old, fixed, scale));
         self.draft
@@ -440,16 +642,48 @@ impl Cache {
                 mask,
             })
         };
+        let mut draft = group(&self.draft, None);
+        if let (Some(plane), Some(group)) = (&self.moving, &mut draft) {
+            // Move the viewport through the original paths and sprites.
+            group.origin -= plane.offset;
+        }
         Layers([
             group(&self.backdrop, None),
             group(&self.fixed, self.mirror),
-            group(&self.draft, None),
+            draft,
+            group(&self.badge, None),
+            group(&self.above, None),
         ])
     }
 }
 
 #[derive(Default, Clone)]
-pub(crate) struct Layers([Option<Group>; 3]);
+pub(crate) struct Layers([Option<Group>; 5]);
+
+impl Layers {
+    // Keep the well fixed while the fitted bitmap grows. Changing the clip
+    // would discard the visible slot before NSH finishes the next load.
+    pub(super) fn scroll(
+        well: (f32, f32),
+        width: u32,
+        height: u32,
+        rgba: Arc<Vec<u8>>,
+    ) -> (Self, (f32, f32, f32)) {
+        use geometry::{point, px, size};
+        let (w, h) = well;
+        let scale = (w / width as f32).min(h / height as f32);
+        let (sw, sh) = (width as f32 * scale, height as f32 * scale);
+        let bounds = Area::new(point(px((w - sw) / 2.), px(0.)), size(px(sw), px(sh)));
+        let mut layers = Self::default();
+        layers.0[0] = Some(Group {
+            mask: None,
+            clip: Area::new(Default::default(), size(px(w), px(h))),
+            origin: Default::default(),
+            layers: Arc::new(vec![Layer::shared_pixels(bounds, width, height, rgba)]),
+        });
+        (layers, (sw, sh, scale))
+    }
+}
 
 #[derive(Clone)]
 struct Group {
@@ -606,7 +840,7 @@ impl Backdrops {
 #[derive(Clone, Copy)]
 pub(super) struct Mounted {
     backdrops: Signal<Backdrops>,
-    slots: [Signal<Option<Group>>; 4],
+    slots: [Signal<Option<Group>>; 6],
 }
 
 impl Mounted {
@@ -633,12 +867,14 @@ impl Mounted {
     }
 
     pub(super) fn update(self, layers: Layers) {
-        let Layers([backdrop, fixed, draft]) = layers;
+        let Layers([backdrop, fixed, draft, badge, above]) = layers;
         let mut state = self.backdrops.get_untracked();
         state.request(backdrop);
         self.publish(state);
         self.slots[2].set(fixed);
         self.slots[3].set(draft);
+        self.slots[4].set(badge);
+        self.slots[5].set(above);
     }
 
     pub(super) fn render(self) -> impl IntoElement {
@@ -733,6 +969,156 @@ mod tests {
     }
 
     #[test]
+    fn number_pointer_keeps_badge_mounted_until_release_and_cancel() -> anyhow::Result<()> {
+        use crate::{Input, tests::selected_session};
+        let (mut s, _screens) = selected_session()?;
+        s.act("number")?;
+        s.input(0, Input::Press, 125., 120.)?;
+        let badge = s.preview.badge.layers.clone();
+        assert!(matches!(badge[0].content, Content::Pixels { .. }));
+        for x in [180., 245., 126., 260.] {
+            s.input(0, Input::Motion, x, 120.)?;
+            assert!(Arc::ptr_eq(&badge, &s.preview.badge.layers));
+            assert_eq!(s.preview.draft.layers.is_empty(), x == 126.);
+            if let Some(layer) = s.preview.draft.layers.first() {
+                assert!(matches!(layer.content, Content::Ink(_)));
+            }
+        }
+        s.input(0, Input::Release, 260., 120.)?;
+        assert!(s.preview.badge.layers.is_empty());
+        assert!(
+            s.editor.annotations().committed()[0]
+                .number_arrow()
+                .is_some()
+        );
+        let committed = s.editor.crop("display-0").unwrap();
+        s.act("select")?;
+        s.editor.edit_annotations(|a| {
+            a.select_index(0);
+        });
+        s.input(0, Input::Press, 260., 120.)?;
+        s.input(0, Input::Motion, 275., 155.)?;
+        let editing = s.preview.badge.layers.clone();
+        assert_eq!(editing.len(), 1);
+        let frame = crate::canvas::hud::Chrome::collect(&s.editor, "display-0");
+        assert!(!s.preview.update_number_pointer(&s.editor, 1.25));
+        assert!(s.preview.update_number_pointer(&s.editor, 1.));
+        let arrow = s.preview.draft.layers.clone();
+        s.input(0, Input::Motion, 290., 190.)?;
+        let moved = crate::canvas::hud::Chrome::collect(&s.editor, "display-0");
+        assert!(frame.crop == moved.crop && frame != moved);
+        assert!(!Arc::ptr_eq(&arrow, &s.preview.draft.layers));
+        assert_eq!(
+            s.preview.draft.shapes[0],
+            s.editor.annotations().committed()[0]
+                .number_arrow()
+                .unwrap()
+        );
+        assert!(Arc::ptr_eq(&editing, &s.preview.badge.layers));
+        s.key("escape", false, false, false)?;
+        assert!(!s.preview.update_number_pointer(&s.editor, 1.));
+        assert!(s.preview.badge.layers.is_empty());
+        assert_eq!(committed, s.editor.crop("display-0").unwrap());
+        Ok(())
+    }
+
+    #[test]
+    fn moving_middle_ink_translates_only_its_plane() -> anyhow::Result<()> {
+        use crate::{Input, tests::selected_session};
+        let (mut s, _screens) = selected_session()?;
+        s.key("r", false, false, false)?;
+        for x in [90., 210., 330.] {
+            s.input(0, Input::Press, x, 100.)?;
+            s.input(0, Input::Motion, x + 80., 180.)?;
+            s.input(0, Input::Release, x + 80., 180.)?;
+        }
+        s.key("v", false, false, false)?;
+        let original = s.editor.crop("display-0").unwrap();
+        s.input(0, Input::Press, 211., 140.)?;
+        s.input(0, Input::Motion, 231., 145.)?;
+        let project = |s: &crate::Session| {
+            s.preview
+                .project(s.editor.selection().bounds(), Default::default())
+                .0
+        };
+        let before = project(&s);
+        s.input(0, Input::Motion, 301., 165.)?;
+        let after = project(&s);
+        for i in [1, 2, 4] {
+            assert!(Arc::ptr_eq(
+                &before[i].as_ref().unwrap().layers,
+                &after[i].as_ref().unwrap().layers
+            ));
+            assert_eq!(before[i] == after[i], i != 2);
+        }
+        assert_eq!(after[2].as_ref().unwrap().origin, point(px(-70.), px(-20.)));
+        s.input(0, Input::Release, 301., 165.)?;
+        assert!(s.preview.moving.is_none() && s.preview.above.layers.is_empty());
+        assert_eq!(s.preview.fixed.shapes, s.editor.annotations().committed());
+        assert_ne!(original, s.editor.crop("display-0").unwrap());
+        s.act("undo")?;
+        assert_eq!(original, s.editor.crop("display-0").unwrap());
+        Ok(())
+    }
+
+    #[test]
+    fn moving_under_mosaic_rejoins_sampled_stack_on_contact() -> anyhow::Result<()> {
+        use crate::{Input, tests::selected_session};
+        let (mut s, _screens) = selected_session()?;
+        for (key, y) in [("r", 90.), ("m", 220.)] {
+            s.key(key, false, false, false)?;
+            s.input(0, Input::Press, 120., y)?;
+            s.input(0, Input::Motion, 260., y + 60.)?;
+            s.input(0, Input::Release, 260., y + 60.)?;
+        }
+        s.key("v", false, false, false)?;
+        s.input(0, Input::Press, 121., 120.)?;
+        s.input(0, Input::Motion, 135., 120.)?;
+        let pixels = s.preview.backdrop.layers.clone();
+        assert_eq!(s.preview.backdrop.shapes.len(), 1);
+        s.input(0, Input::Motion, 160., 120.)?;
+        assert!(Arc::ptr_eq(&pixels, &s.preview.backdrop.layers));
+        s.input(0, Input::Motion, 160., 240.)?;
+        assert!(s.preview.moving.is_none() && s.preview.draft.layers.is_empty());
+        let Content::Pixels { rgba, .. } = &s.preview.backdrop.layers[0].content else {
+            panic!("expected ordered composite");
+        };
+        assert_eq!(rgba.as_slice(), s.editor.crop("display-0").unwrap().2);
+        s.input(0, Input::Motion, 175., 120.)?;
+        assert!(s.preview.moving.is_some());
+        s.key("escape", false, false, false)?;
+        assert!(s.preview.moving.is_none());
+        assert_eq!(
+            s.preview.backdrop.shapes,
+            s.editor.annotations().committed()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn native_move_excludes_only_the_active_filter() -> anyhow::Result<()> {
+        use crate::{Input, tests::selected_session};
+        let (mut s, _screens) = selected_session()?;
+        for key in ["r", "m"] {
+            s.key(key, false, false, false)?;
+            s.input(0, Input::Press, 120., 100.)?;
+            s.input(0, Input::Motion, 260., 180.)?;
+            s.input(0, Input::Release, 260., 180.)?;
+        }
+        s.key("v", false, false, false)?;
+        s.input(0, Input::Press, 180., 140.)?;
+        s.input(0, Input::Motion, 210., 150.)?;
+        let mut cache = Cache::default();
+        cache.update_stack(&s.editor, "display-0", 1., true);
+        assert_eq!(cache.fixed.shapes, &s.editor.annotations().committed()[..1]);
+        assert!(cache.draft.layers.is_empty() && cache.backdrop.layers.is_empty());
+        assert!(cache.translate_move(&s.editor, 1., true));
+        assert!(!cache.translate_move(&s.editor, 1.25, true));
+        assert!(!cache.translate_move(&s.editor, 1., false));
+        Ok(())
+    }
+
+    #[test]
     fn simple_rectangle_preserves_stroke_and_clip_at_fractional_scale() {
         let mut editor = session();
         draw(&mut editor, ShapeKind::Rectangle, false);
@@ -747,6 +1133,25 @@ mod tests {
     }
 
     #[test]
+    fn growing_scroll_image_keeps_the_visible_frame_until_loaded() {
+        let [first, next] = [10, 30].map(|height| {
+            let pixels = Arc::new(vec![255; 20 * height * 4]);
+            let (Layers([image, ..]), _) = Layers::scroll((100., 100.), 20, height as u32, pixels);
+            image.unwrap()
+        });
+        let mut state = Backdrops::default();
+        state.request(Some(first.clone()));
+        state.loaded(1, &first, true);
+        state.request(Some(next.clone()));
+        assert!(state.slots[state.front].as_ref() == Some(&first));
+        state.loaded(0, &next, false);
+        assert!(state.slots[state.front].as_ref() == Some(&first));
+        state.request(Some(next.clone()));
+        state.loaded(0, &next, true);
+        assert!(state.slots[state.front].as_ref() == Some(&next));
+    }
+
+    #[test]
     fn spotlight_drag_keeps_loaded_frame_and_coalesces_motion() {
         let mut editor = session();
         let area = editor.selection().bounds().unwrap();
@@ -757,7 +1162,7 @@ mod tests {
                 a.drag_to(point(px(x), px(45.)), area, false);
             });
             cache.update(&editor, "pin", 1.25);
-            let Layers([backdrop, _, _]) = cache.project(Some(area), area.origin);
+            let Layers([backdrop, ..]) = cache.project(Some(area), area.origin);
             backdrop.unwrap()
         });
         let mut state = Backdrops::default();
@@ -788,7 +1193,7 @@ mod tests {
         draw(&mut editor, ShapeKind::Spotlight, true);
         let mut cache = Cache::default();
         cache.update(&editor, "pin", 1.25);
-        let Layers([frame, _, _]) = cache.project(editor.selection().bounds(), Default::default());
+        let Layers([frame, ..]) = cache.project(editor.selection().bounds(), Default::default());
         let first = frame.unwrap();
         let mut other = first.clone();
         other.layers = Arc::new(first.layers.as_ref().clone());
@@ -855,10 +1260,14 @@ mod tests {
         editor.pointer_move("pin", start + delta, false);
         assert!(editor.is_body_moving());
         cache.update(&editor, "pin", 1.25);
-        let moved = &cache.fixed.layers[0];
+        let moved = &cache.draft.layers[0];
         assert_eq!(moved.bounds.origin, layer.bounds.origin + delta);
         assert!(matches!(&moved.content, Content::Pixels { source: next, .. } if next == source));
         editor.pointer_up("pin", start + delta, false);
+        cache.update(&editor, "pin", 1.25);
+        assert!(
+            matches!(&cache.fixed.layers[0].content, Content::Pixels { source: next, .. } if next == source)
+        );
         assert!(editor.begin_text_edit(0));
         editor.preview_text(editor.annotations().committed()[0].bounds, "Bye".into());
         cache.update(&editor, "pin", 1.25);

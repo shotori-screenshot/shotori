@@ -249,9 +249,12 @@ The preview uses the available image area after reserving the action
 row, headers and rail. The image starts at the top. Bitmap and viewport
 events both carry camera changes, so even a replaced intermediate event
 leaves the rail and highlighted viewport aligned with the latest image.
-Keep the image node mounted. A status-only change reuses the same pixel
-buffer and must not allocate a new NSH texture key. Replacing the texture
-while updating the waiting label could leave an empty preview.
+A status-only change reuses the same pixel buffer. NSH clears an image
+when its source changes, before the replacement finishes loading. Keep
+the visible image mounted while a second slot loads the next frame.
+Coalesce pending frames and swap only on success. Both slots use the
+same well clip even when the fitted bitmap grows. See
+`growing_scroll_image_keeps_the_visible_frame_until_loaded`.
 
 Scrolling over the image sends 18 rows per wheel line (40 points).
 The preview slider sends normalized positions through `peek_ratio`.

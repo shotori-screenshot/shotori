@@ -42,6 +42,9 @@ struct MoveDrag {
     /// Every shape that moves, primary last; each with its press-time
     /// snapshot.
     before: Vec<(usize, annotation::Shape)>,
+    /// Computing freehand outlines can tessellate a whole stroke. Every
+    /// motion clamps against the same press-time ink.
+    movement_bounds: Option<Bounds<Pixels>>,
     press: Point<Pixels>,
     /// Present when Alt+drag cloned the selection so release records one
     /// `AddMany` step and Escape removes the uncommitted clones.

@@ -126,7 +126,13 @@ The NSH session projects paths, text sprites and a sampled backdrop in
 `canvas/preview.rs`. Keep drafts separate from committed ink. Preserve
 the full sampling order for lenses that include annotations. A leading simple
 lens may project later solid pencil strokes twice. Cache opaque stroke chunks
-separately and keep translucent joins on one path. See the
+separately and keep translucent joins on one path.
+For single-mark translation, retain the lower and upper groups and offset
+the live viewport. Only consecutive body motions can reuse this split.
+Rejoin the sampled stack when the moving mark touches a skipped layer.
+Keep GTK effect previews above all other marks.
+Keep the number sprite mounted while its arrow tip changes. Check live
+frames during both creation and handle dragging before testing release. See the
 [measured scenarios](../canvas-performance.md).
 Copy, save and pin include marks. Recognition calls `original_selection`
 to preserve the original image. The model also supports detached

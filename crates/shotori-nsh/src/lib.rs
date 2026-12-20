@@ -193,7 +193,12 @@ impl Session {
         self.publish(true)
     }
     fn publish(&mut self, refresh: bool) -> Result<()> {
+        self.publish_frame(refresh, false)
+    }
+
+    fn publish_frame(&mut self, refresh: bool, continuing_drag: bool) -> Result<()> {
         let editor = &self.editor;
+        let continuing_move = continuing_drag && editor.is_body_moving();
         // The host only paints its intersection, but the chip describes the
         // whole export, including higher-density neighbors.
         let export_scale = self
@@ -209,16 +214,18 @@ impl Session {
         #[cfg(target_os = "linux")]
         let native = self.effects.as_mut().is_some_and(|e| {
             e.finish(editor, &mut self.preview, export_scale);
-            e.update(editor, lens.is_some())
+            e.update(editor, lens.is_some(), continuing_move)
         });
         #[cfg(not(target_os = "linux"))]
         let native = false;
-        if native {
+        let retained = if continuing_move {
+            self.preview.translate_move(editor, export_scale, native)
+        } else {
+            continuing_drag && self.preview.update_number_pointer(editor, export_scale)
+        };
+        if lens.is_none() && !retained {
             self.preview
-                .update_stack(editor, &self.outputs[0].name, export_scale, true);
-        } else if lens.is_none() {
-            self.preview
-                .update(editor, &self.outputs[0].name, export_scale);
+                .update_stack(editor, &self.outputs[0].name, export_scale, native);
         }
         for index in 0..self.outputs.len() {
             let field = self.field(&self.outputs[index].name);
@@ -504,15 +511,32 @@ impl Session {
                 if self.last_drag.replace(sample) == Some(sample) {
                     return Ok(false);
                 }
+                // Only adjacent motion samples can reuse a split. Keys, actions,
+                // release and a fresh press all publish a full scene.
+                let continuing = self.editor.is_body_moving()
+                    || matches!(
+                        self.editor.handle_drag_anchor(),
+                        Some((ShapeKind::Number, _))
+                    )
+                    || self
+                        .editor
+                        .annotations()
+                        .draft_shape()
+                        .is_some_and(|s| s.kind == ShapeKind::Number);
                 self.editor.pointer_move_with(name, p, self.shift, self.alt);
+                self.publish_frame(true, continuing)?;
+                return Ok(false);
             }
             Input::Release => {
                 self.pressed = None;
                 #[cfg(target_os = "linux")]
-                let count = self.editor.annotations().committed().len();
+                let (count, moving) = (
+                    self.editor.annotations().committed().len(),
+                    self.editor.is_body_moving(),
+                );
                 self.editor.pointer_up_with(name, p, self.shift, self.alt);
                 #[cfg(target_os = "linux")]
-                if self.editor.annotations().committed().len() == count + 1
+                if (moving || self.editor.annotations().committed().len() == count + 1)
                     && self
                         .effects
                         .as_mut()

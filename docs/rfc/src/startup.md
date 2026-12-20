@@ -138,7 +138,10 @@ cases are tested in `bar/row.rs`.
 The size label uses the global bounds and the highest participating scale.
 The loupe uses the local frozen frame and shared placement math. Its
 8-unit corner radius clips the magnified image and crosshair together
-at all three sizes without changing the sampled point.
+at all three sizes without changing the sampled point. A visibility signal
+mounts the loupe once per gesture. Position signals move its frame and
+source together. The crop border and its handles have their own signal
+so editing a mark does not rebuild them.
 [NSH preview layers](marks.md#native-preview-layers) share the frozen frame
 and clip drawing to each output. Export rasterizes the model independently. Press Enter to copy or
 Escape to unwind the current tool or selection. The editor returns a

@@ -25,11 +25,16 @@ Native desktop visual acceptance remains required for every implemented row.
 
 User-selected interaction requirements take precedence over reference defaults:
 
+- Moving a single mark preserves its layer order. Check crossing a filter,
+  returning to clear space, cancelling, releasing and undoing. Compare settled
+  pixels with export as the live GTK preview can approximate filter edges.
 - Escape dismisses the innermost active interaction before leaving annotation or capture
 - Switching tools, deleting or clearing marks cancels uncommitted move/handle geometry
   before changing the mark list; releasing the old drag cannot modify another mark
 - Font-menu confirmation or cancellation returns focus to the canvas or the active text
   editor; undo and typing continue without another canvas click
+- The sequence badge stays visible when drawing or adjusting its arrow,
+  including when the pointer moves back inside the badge.
 - Inline sequence editing previews valid positive values while canvas gestures remain
   blocked; invalid input retains the last preview and restores the original on commit
 - Right click finishes a live polyline before a subsequent click can exit drawing

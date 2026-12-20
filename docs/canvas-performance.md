@@ -43,6 +43,66 @@ coalescing and cannot isolate rendering speed. An immediate Ctrl+Z after
 creating a large lens restored the byte-identical pre-drag screenshot,
 and Ctrl+Y brought the lens back.
 
+## Moving committed marks
+
+The same output and selection were used for a three-second translation
+of the bottom rectangle from (201,250) to (751,415) with 1000 steps at
+3 ms. The stationary grid starts at y=545. Counts include the moving
+rectangle. These are individual release runs of 0.21.2 and the first
+retained-plane implementation, before caching press-time movement bounds.
+
+| Rectangles | Previous FPS | Retained FPS | Previous P95 gap (ms) | Retained P95 gap (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 101.3 | 115.0 | 17.17 | 9.00 |
+| 10 | 116.7 | 115.7 | 8.78 | 9.12 |
+| 50 | 110.7 | 117.0 | 9.48 | 8.66 |
+| 100 | 88.7 | 113.3 | 16.87 | 9.27 |
+
+Replacing the grid with a single mosaic at (130,560) to (1260,720)
+isolates the effect of ordering. Moving the rectangle underneath delivered
+114.7 and 116.7 FPS, compared with 118.0 and 115.0 above. All four settled
+screenshots matched. The earlier instrumented build rebuilt a full crop
+256 and 257 times underneath and zero times above. Its corresponding
+rates were 80.3, 79.0 underneath and 112.3, 117.7 above. Logging adds cost.
+
+In separate runs, draw from (200,150) to (700,400), switch to Select,
+then drag from (450,275) to (1000,555). Multiply moved from 45.7 to 114.3
+FPS and mosaic from 59.3 to 115.0. A smaller lens drawn from (180,200)
+to (380,320) and dragged from (280,260) to (780,495) went from 39.0 to
+114.7 FPS. The large lens reaches the crop edge partway and stops moving,
+so its presentation count is unsuitable for measuring continuous movement.
+These results do not cover overlapping filters or multi-selection.
+
+## Number pointer input cadence
+
+For a dark solid background, create a number with N from (250,230)
+to (1080,610), press V, click the badge and wait 650 ms before dragging
+its tip to (800,320). For a body move, drag from (250,230) to (650,530).
+Keep the precision loupe enabled. Use 1000 steps at 3 ms. Compare like
+gestures on the same path. Capture live pixels separately from timing.
+
+With `vptr keep 1536 960`, rounding each coordinate to a whole logical
+pixel leaves 890, 490 and 500 pointer motions respectively. In the
+original 86.3 FPS tip run, 145 consecutive input gaps exceeded 8.33 ms
+in the first three seconds. For a separate subpixel control, use
+`vptr keep 24576 15360` and multiply **all** click and drag coordinates
+by 16, including the initial selection. Leave step count and interval
+unchanged. The route stays the same, but 1000 distinct positions reach
+Wayland. Do not attribute differences between the two workloads to
+renderer changes. Check the number stays visible and the precision
+loupe tracks the tip during motion, then compare settled screenshots.
+
+With the same badge selected, repeat the tip adjustment three times,
+returning the tip between runs. Medians from the original badge fix
+and the retained loupe, crop and pointer update are below. The input
+count covers each full gesture. Timing uses the first three seconds.
+All twelve settled screenshots matched byte for byte.
+
+| Pointer coordinates | Motions | Previous FPS | Retained FPS | Previous P95 gap (ms) | Retained P95 gap (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Whole logical pixels | 490 | 89.7 | 97.3 | 25.18 | 24.80 |
+| 1/16 logical pixel | 1000 | 113.3 | 118.3 | 16.53 | 8.53 |
+
 ## Where the work went
 
 Separate instrumented builds timed GTK session input including scene

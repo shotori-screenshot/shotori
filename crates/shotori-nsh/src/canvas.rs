@@ -137,9 +137,15 @@ impl Component for Canvas {
         }
         platform::boot_mark("overlay first render");
         let chrome = signal(hud::Chrome::default());
+        let crop = signal(hud::CropChrome::default());
         let label = signal(None::<String>);
         let crosshair = signal(None::<[f32; 2]>);
-        let loupe = signal(None::<model::session::Loupe>);
+        // Keep the capture and crosshair mounted as the handle moves.
+        let loupe_visible = signal(false);
+        let loupe = signal([0_f32; 4]);
+        let cfg = model::settings::current();
+        let side = cfg.capture().loupe_size.side_px();
+        let zoom = f32::from(cfg.capture().loupe_zoom);
         let eraser = signal(None::<model::session::EraserChrome>);
         let source = src.clone();
         let lens_image = src.clone();
@@ -155,10 +161,25 @@ impl Component for Canvas {
             let mut motion: Option<Spawned<()>> = None;
             while let Ok(next) = rx.recv().await {
                 field.set(next.field);
+                crop.set(next.chrome.crop);
                 chrome.set(next.chrome);
                 label.set(next.label);
                 crosshair.set(next.crosshair);
-                loupe.set(next.loupe);
+                if let Some(lens) = next.loupe {
+                    let bounds = ui::hud::loupe_frame_sized(
+                        lens.focus,
+                        lens.outward,
+                        geometry::size(geometry::px(w), geometry::px(h)),
+                        side,
+                    );
+                    loupe.set([
+                        bounds.left().into(),
+                        bounds.top().into(),
+                        side / 2. - f32::from(lens.focus.x) * zoom,
+                        side / 2. - f32::from(lens.focus.y) * zoom,
+                    ]);
+                }
+                loupe_visible.set(next.loupe.is_some());
                 eraser.set(next.eraser);
                 let was_hover = hover.get_untracked();
                 if next.rect != target || next.hover != was_hover {
@@ -220,6 +241,7 @@ impl Component for Canvas {
             )
             .child(dynamic(move || hover.get().then(|| hud::hover_frame(rect))))
             .child(dynamic(move || chrome.get().render().into_element()))
+            .child(dynamic(move || crop.get().render().into_element()))
             .child(dynamic(move || {
                 crosshair.get().map(|[x, y]| {
                     view()
@@ -253,20 +275,11 @@ impl Component for Canvas {
                     .map(|value| hud::selection_label(value, rect.get(), w, h))
             }))
             .child(dynamic(move || {
-                loupe.get().map(|lens| {
-                    let cfg = model::settings::current();
-                    let side = cfg.capture().loupe_size.side_px();
-                    let zoom = f32::from(cfg.capture().loupe_zoom);
-                    let bounds = ui::hud::loupe_frame_sized(
-                        lens.focus,
-                        lens.outward,
-                        geometry::size(geometry::px(w), geometry::px(h)),
-                        side,
-                    );
+                loupe_visible.get().then(|| {
                     view()
                         .absolute()
-                        .left(px(f32::from(bounds.left())))
-                        .top(px(f32::from(bounds.top())))
+                        .left(move || px(loupe.get()[0]))
+                        .top(move || px(loupe.get()[1]))
                         .w(px(side))
                         .h(px(side))
                         .rounded(px(8.))
@@ -277,8 +290,8 @@ impl Component for Canvas {
                         .child(
                             image(source.clone())
                                 .absolute()
-                                .left(px(side / 2. - f32::from(lens.focus.x) * zoom))
-                                .top(px(side / 2. - f32::from(lens.focus.y) * zoom))
+                                .left(move || px(loupe.get()[2]))
+                                .top(move || px(loupe.get()[3]))
                                 .w(px(w * zoom))
                                 .h(px(h * zoom))
                                 .object_fit(ResizeMode::Stretch),
@@ -341,9 +354,11 @@ fn pin_editor(src: ImageSrc, rx: async_channel::Receiver<Scene>) -> impl IntoEle
     let field = signal(None::<super::editing::Field>);
     let layers = preview::Mounted::new();
     let chrome = signal(hud::Chrome::default());
+    let crop = signal(hud::CropChrome::default());
     let eraser = signal(None::<model::session::EraserChrome>);
     spawn(async move {
         while let Ok(scene) = rx.recv().await {
+            crop.set(scene.chrome.crop);
             chrome.set(scene.chrome);
             field.set(scene.field);
             eraser.set(scene.eraser);
@@ -357,6 +372,7 @@ fn pin_editor(src: ImageSrc, rx: async_channel::Receiver<Scene>) -> impl IntoEle
         .child(image(src).w_full().h_full().object_fit(ResizeMode::Stretch))
         .child(layers.render())
         .child(dynamic(move || chrome.get().render().into_element()))
+        .child(dynamic(move || crop.get().render().into_element()))
         .child(dynamic(move || eraser.get().map(eraser_ring)))
         .child(dynamic(move || {
             field.get().map(|f| f.render().into_element())
@@ -537,12 +553,6 @@ pub fn progress(
     Root::new::<Progress>(move || Native(Subscriber(Some(rx.clone()), Some(tx.clone()), w, h)))
 }
 struct Progress;
-struct Sample(Arc<Vec<u8>>);
-impl AsRef<[u8]> for Sample {
-    fn as_ref(&self) -> &[u8] {
-        self.0.as_slice()
-    }
-}
 impl Component for Progress {
     type Props = Native<Subscriber>;
     type Event = NoEvent;
@@ -551,7 +561,7 @@ impl Component for Progress {
         let label = signal(String::new());
         let status = signal(String::new());
         let buttons = signal((false, false, false, false));
-        let sample = signal(ImageSrc::rgba(1, 1, [0u8; 4]));
+        let sample = preview::Mounted::new();
         let fit = signal((0f32, 0f32, 0f32));
         let camera = signal(Camera::default());
         let (iw, ih) = preview_size(w, h);
@@ -577,9 +587,9 @@ impl Component for Progress {
                             .is_some_and(|old| Arc::ptr_eq(old, &bytes))
                     {
                         previous = Some(bytes.clone());
-                        let scale = (iw / w as f32).min(ih / h as f32);
-                        fit.set((w as f32 * scale, h as f32 * scale, scale));
-                        sample.set(ImageSrc::rgba(w, h, Sample(bytes)));
+                        let (layers, layout) = preview::Layers::scroll((iw, ih), w, h, bytes);
+                        sample.update(layers);
+                        fit.set(layout);
                     }
                 }
             });
@@ -662,16 +672,12 @@ impl Component for Progress {
                             .h(px(ih))
                             .items_center()
                             .overflow_hidden()
+                            .child(sample.render())
                             .child(
                                 view()
                                     .w(move || px(fit.get().0))
                                     .h(move || px(fit.get().1))
                                     .overflow_hidden()
-                                    .child(
-                                        image(move || sample.get())
-                                            .size_full()
-                                            .object_fit(ResizeMode::Contain),
-                                    )
                                     .child(dynamic(move || {
                                         let (sw, sh, scale) = fit.get();
                                         let (o, n) = camera.get().viewport?;

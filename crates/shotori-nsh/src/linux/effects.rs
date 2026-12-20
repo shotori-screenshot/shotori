@@ -114,9 +114,14 @@ impl Effects {
         }
     }
 
-    pub(crate) fn update(&mut self, editor: &ScreenshotSession, lens: bool) -> bool {
+    pub(crate) fn update(
+        &mut self,
+        editor: &ScreenshotSession,
+        lens: bool,
+        continuing: bool,
+    ) -> bool {
         self.lens = lens;
-        let next = self.paint(editor);
+        let next = self.paint(editor, continuing);
         let active = next.is_some();
         if active || self.picture.paintable().is_some() {
             self.picture.set_paintable(next.as_ref());
@@ -124,14 +129,22 @@ impl Effects {
         active
     }
 
-    fn paint(&mut self, editor: &ScreenshotSession) -> Option<gdk::Paintable> {
+    fn paint(&mut self, editor: &ScreenshotSession, continuing: bool) -> Option<gdk::Paintable> {
         let a = editor.annotations();
-        if editor.pin_anchor().is_some()
-            || a.committed().iter().any(|s| s.lens_samples_annotations())
-        {
+        if editor.pin_anchor().is_some() {
             return None;
         }
-        let shape = a.draft_shape()?;
+        // The GTK picture sits above the NSH stack. Only the last
+        // committed mark can use it without changing z-order.
+        let (shape, under) = if editor.is_body_moving() {
+            let pair = a.committed().split_last()?;
+            if a.selected_indices() != [pair.1.len()] {
+                return None;
+            }
+            pair
+        } else {
+            (a.draft_shape()?, a.committed())
+        };
         let name = &self.frame.output_name;
         let origin = editor.screen_origin(name);
         let (w, h) = self.frame.logical_size_f32();
@@ -149,14 +162,18 @@ impl Effects {
             return None;
         }
         let area = editor.selection().bounds()?;
+        let reuse = continuing && self.picture.paintable().is_some();
+        if !reuse && under.iter().any(|s| s.lens_samples_annotations()) {
+            return None;
+        }
         if !self
             .base
             .as_ref()
-            .is_some_and(|b| b.marks == a.committed() && b.crop.bounds == area)
+            .is_some_and(|b| b.crop.bounds == area && (reuse || b.marks == under))
         {
             self.base = Some(Base {
-                marks: a.committed().to_vec(),
-                crop: editor.preview_backdrop(name, a.committed().len())?,
+                marks: under.to_vec(),
+                crop: editor.preview_backdrop(name, under.len())?,
                 source: None,
                 mosaic: None,
             });

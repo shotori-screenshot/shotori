@@ -7,9 +7,7 @@ use ui::theme;
 #[derive(Default, Clone, PartialEq)]
 pub(crate) struct Chrome {
     pub(super) cursor: Cursor,
-    crop: Option<Rect<Pixels>>,
-    handles: bool,
-    soft: bool,
+    pub(super) crop: CropChrome,
     polygons: Vec<[Pt<Pixels>; 4]>,
     nodes: Vec<(Pt<Pixels>, annotation::HandleRole)>,
     marquee: Option<Rect<Pixels>>,
@@ -19,18 +17,20 @@ impl Chrome {
         let sel = editor.selection();
         let mut result = Self {
             cursor: cursor(editor),
-            crop: sel.bounds().map(|mut b| {
-                b.origin -= editor.screen_origin(name);
-                b
-            }),
-            handles: sel.is_selected() || sel.is_editing(),
-            soft: editor.annotations().selected_count() != 0,
+            crop: CropChrome {
+                bounds: sel.bounds().map(|mut b| {
+                    b.origin -= editor.screen_origin(name);
+                    b
+                }),
+                handles: sel.is_selected() || sel.is_editing(),
+                soft: editor.annotations().selected_count() != 0,
+            },
             marquee: editor.marquee_bounds_local(name),
             ..Default::default()
         };
         if let Some(anchor) = editor.pin_anchor() {
-            result.crop = Some(anchor);
-            result.handles = false;
+            result.crop.bounds = Some(anchor);
+            result.crop.handles = false;
         }
         if let Some(corners) = editor.annotation_hover_bounds(name) {
             result.polygons.push(corners);
@@ -99,7 +99,24 @@ impl Chrome {
                 0.,
             ));
         }
-        if let Some(b) = self.crop {
+        layer
+    }
+}
+
+// A moving annotation changes its own frame and handles, but the crop
+// border and 24 handle circles usually stay unchanged for the whole drag.
+#[derive(Default, Clone, Copy, PartialEq)]
+pub(super) struct CropChrome {
+    bounds: Option<Rect<Pixels>>,
+    handles: bool,
+    soft: bool,
+}
+
+impl CropChrome {
+    pub(super) fn render(&self) -> impl IntoElement {
+        let t = theme::c();
+        let mut layer = view().absolute().left_0().top_0().w_full().h_full();
+        if let Some(b) = self.bounds {
             layer = layer
                 .child(box_at(b).border_1().border_color(rgba(t.accent)))
                 .child(

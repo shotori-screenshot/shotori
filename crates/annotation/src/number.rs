@@ -97,6 +97,16 @@ impl Shape {
         }
     }
 
+    /// Keep the badge image independent of its live pointer geometry.
+    pub fn number_badge(&self) -> Option<Self> {
+        if self.kind != ShapeKind::Number {
+            return None;
+        }
+        let mut badge = self.clone();
+        badge.set_number_tip(None);
+        Some(badge)
+    }
+
     /// Reuse the ordinary arrow outline for preview, export, picking and crop bounds.
     pub fn number_arrow(&self) -> Option<Shape> {
         let tip = self.number_tip()?;

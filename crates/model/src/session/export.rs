@@ -79,8 +79,16 @@ impl ScreenshotSession {
     /// Composite only through the last mark that reads the backdrop.
     /// Later source-over marks stay separate in the native preview.
     pub fn preview_backdrop(&self, output: &str, count: usize) -> Option<RasterSelection> {
+        self.preview_layers(output, self.annotations.visible().take(count))
+    }
+
+    /// Render a retained stack in paint order, excluding independent live layers.
+    pub fn preview_layers<'a>(
+        &self,
+        output: &str,
+        shapes: impl Iterator<Item = &'a annotation::Shape>,
+    ) -> Option<RasterSelection> {
         let mut crop = self.original_selection(output)?;
-        let shapes = self.annotations.visible().take(count);
         let rasterize = if self.pin_anchor.is_some() {
             annotation::Annotations::rasterize_pin_shapes
         } else {

@@ -77,6 +77,10 @@ for supported live effects. Keep all pointer dispatch at window level.
 The GTK picture uses GSK with a cached selection. An independent snapshot
 job returns exact pixels on release. See [performance checks](../canvas-performance.md).
 
+Keep the crop handles independent of moving annotation handles. Update
+the precision loupe through position signals while it stays visible.
+Compare both integer and fractional pointer input on slow drags.
+
 ## Desktop controls
 
 Use NSH `menu_button` for single-choice settings. In the capture and pin
