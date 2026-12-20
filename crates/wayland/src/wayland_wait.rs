@@ -7,7 +7,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 use wayland_client::{
     Connection, EventQueue,
-    backend::{Backend, ObjectData, ObjectId, protocol::Message},
+    backend::{Backend, ObjectData, ObjectId, WaylandError, protocol::Message},
     protocol::wl_display,
 };
 
@@ -82,9 +82,13 @@ pub(crate) fn dispatch_until<S: 'static>(
             Err(rustix::io::Errno::INTR) => continue,
             Err(e) => return Err(e.into()),
             Ok(0) => return Ok(false),
-            Ok(_) => {
-                guard.read()?;
-            }
+            // A readable socket may hold only part of a Wayland message.
+            // Keep the buffered prefix and poll again against the same deadline.
+            Ok(_) => match guard.read() {
+                Ok(_) => {}
+                Err(WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+                Err(e) => return Err(e.into()),
+            },
         }
     }
 }
@@ -96,6 +100,31 @@ mod tests {
         io::{Read, Write},
         os::unix::net::UnixStream,
     };
+
+    #[test]
+    fn fragmented_sync_reply_survives_a_dispatch_deadline() -> anyhow::Result<()> {
+        let (client, mut server) = UnixStream::pair()?;
+        let conn = Connection::from_socket(client)?;
+        let mut queue = conn.new_event_queue::<()>();
+        let sync = Arc::new(Sync::default());
+        let id = conn.send_request(
+            &conn.display(),
+            wl_display::Request::Sync {},
+            Some(sync.clone()),
+        )?;
+        conn.flush()?;
+        // Withhold the serial until the first wait returns. Separate writes
+        // alone can be coalesced before the client gets scheduled.
+        server.write_all(&id.protocol_id().to_ne_bytes())?;
+        server.write_all(&(12u32 << 16).to_ne_bytes())?;
+        let done = |_: &()| sync.done.load(Ordering::Relaxed);
+        let mut wait = |timeout| dispatch_until(&conn, &mut queue, &mut (), timeout, done);
+        assert!(!wait(Duration::from_millis(10))?);
+        server.write_all(&1u32.to_ne_bytes())?;
+        assert!(wait(Duration::from_secs(1))?);
+        Ok(())
+    }
+
     #[test]
     fn sync_dispatches_reply_and_idle_socket_expires() -> anyhow::Result<()> {
         let (client, mut server) = UnixStream::pair()?;

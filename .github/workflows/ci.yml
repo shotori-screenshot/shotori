@@ -101,6 +101,11 @@ jobs:
           echo "PKG_CONFIG_PATH=$RUNNER_TEMP/layer/lib/pkgconfig" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$RUNNER_TEMP/layer/lib" >> "$GITHUB_ENV"
 
+      - name: Check the minimum supported Rust version
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal --no-self-update
+          cargo +1.97.0 check --locked --workspace
+
       - name: Format
         run: cargo fmt --all --check
 
@@ -109,6 +114,9 @@ jobs:
 
       - name: Check the standalone Wayland backend
         run: cargo check --locked -p wayland --no-default-features
+
+      - name: Check system ONNX Runtime support
+        run: cargo check --locked -p shotori --features system-onnxruntime
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings

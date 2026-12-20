@@ -16,7 +16,7 @@ on:
         type: boolean
         default: true
       publish_aur:
-        description: "Publish shotori, shotori-bin, and shotori-git to AUR (requires tag)"
+        description: "Publish AUR packages (shotori-git only on packaging changes, requires tag)"
         required: false
         type: boolean
         default: true
@@ -24,9 +24,16 @@ on:
 permissions:
   contents: read
 
+# Different tags still update the same AUR repositories. Keep pending releases
+# instead of letting a third run replace the second one.
+concurrency:
+  group: shotori-release
+  queue: max
+
 jobs:
   resolve:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
@@ -119,6 +126,7 @@ jobs:
             arch: aarch64
             deb_arch: arm64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     steps:
       - name: Checkout target source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -194,6 +202,7 @@ jobs:
         with:
           name: release-linux-${{ matrix.arch }}
           path: out/*
+          retention-days: 7
 
   github-release:
     permissions:
@@ -201,6 +210,7 @@ jobs:
     if: needs.resolve.outputs.do_github_release == 'true'
     needs: [resolve, build]
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -275,6 +285,7 @@ jobs:
       (needs.github-release.result == 'success' || needs.github-release.result == 'skipped')
     needs: [resolve, build, github-release]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     container: archlinux:base-devel
     steps:
       - name: Checkout AUR packaging templates
@@ -290,7 +301,7 @@ jobs:
           path: artifact
           merge-multiple: true
 
-      - name: Push shotori, shotori-bin, and shotori-git to AUR
+      - name: Publish stable AUR packages and any changed VCS recipe
         env:
           AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
           TAG: ${{ needs.resolve.outputs.tag }}

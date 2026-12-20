@@ -50,13 +50,24 @@ echo "  source:  ${SHA_SRC}"
 echo "  x86_64:  ${SHA_X86}"
 echo "  aarch64: ${SHA_ARM}"
 
+verify_release_asset() {
+    local arch=$1 expected=$2
+    local name="shotori-${TAG}-${arch}.tar.gz"
+    local url="https://github.com/shotori-screenshot/shotori/releases/download/${TAG}/${name}"
+    local actual
+    echo "Verifying published asset: $url"
+    curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "$url" -o "$WORK_DIR/$name"
+    actual=$(sha256sum "$WORK_DIR/$name" | cut -d' ' -f1)
+    if [[ "$actual" != "$expected" ]]; then
+        echo "::error::SHA256 mismatch for $name (expected $expected, got $actual)" >&2
+        return 1
+    fi
+}
+
 if [ "$DRY_RUN" != "1" ]; then
-    # Verify both binary release URLs are live before pointing AUR at them.
-    for arch in x86_64 aarch64; do
-        BIN_URL="https://github.com/shotori-screenshot/shotori/releases/download/${TAG}/shotori-${TAG}-${arch}.tar.gz"
-        echo "Verifying release asset URL: $BIN_URL"
-        curl -fsIL --retry 5 --retry-delay 3 --retry-all-errors "$BIN_URL" >/dev/null
-    done
+    # AUR-only reruns may have rebuilt different bytes for an existing tag.
+    verify_release_asset x86_64 "$SHA_X86"
+    verify_release_asset aarch64 "$SHA_ARM"
 
     if [ -z "${AUR_SSH_KEY:-}" ]; then
         echo "::error::AUR_SSH_KEY is not set — add it in repo Settings → Secrets and variables → Actions" >&2
@@ -72,8 +83,17 @@ Host aur.archlinux.org
     User aur
     IdentityFile /root/.ssh/aur
     IdentitiesOnly yes
+    StrictHostKeyChecking yes
+    UserKnownHostsFile /root/.ssh/aur_known_hosts
+    GlobalKnownHostsFile none
+    UpdateHostKeys no
+    HostKeyAlgorithms ssh-ed25519
 EOF
-    ssh-keyscan -t ed25519 aur.archlinux.org >> /root/.ssh/known_hosts
+    # Verify rotations against Arch's published fingerprint before changing this pin.
+    # https://archlinux.org/news/aur-migration-new-ssh-hostkeys/
+    cat > /root/.ssh/aur_known_hosts <<'EOF'
+aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN
+EOF
     git config --global user.name "shotori-release-bot"
     git config --global user.email "mengh04@users.noreply.github.com"
     # AUR strictly requires the branch to be named `master`.
@@ -162,12 +182,16 @@ publish_one() {
         old_pkgver=$(sed -n 's/^pkgver=//p' PKGBUILD | head -n1)
         old_pkgrel=$(sed -n 's/^pkgrel=//p' PKGBUILD | head -n1)
         old_pkgrel=${old_pkgrel:-1}
-        if [ "$old_pkgver" = "$new_pkgver" ]; then
-            render_pkgbuild "$pkg" "$new_pkgver" "$old_pkgrel" "$WORK_DIR/${pkg}.candidate"
+        # VCS builds derive their version from the checkout. Compare the
+        # recipe at its published version so a new tag alone never triggers a push.
+        if [[ "$pkg" == shotori-git || "$old_pkgver" == "$new_pkgver" ]]; then
+            render_pkgbuild "$pkg" "$old_pkgver" "$old_pkgrel" "$WORK_DIR/${pkg}.candidate"
             if cmp -s PKGBUILD "$WORK_DIR/${pkg}.candidate"; then
-                echo "No changes for ${pkg} ${new_pkgver}-${old_pkgrel}; skipping push."
+                echo "No packaging changes for ${pkg} ${old_pkgver}-${old_pkgrel}; skipping push."
                 return 0
             fi
+        fi
+        if [ "$old_pkgver" = "$new_pkgver" ]; then
             new_pkgrel=$((old_pkgrel + 1))
         fi
     fi

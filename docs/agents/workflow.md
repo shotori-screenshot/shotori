@@ -58,6 +58,7 @@ Before declaring any code change ready or opening a commit/PR, run the
 checks enforced by `.github/workflows/ci.yml`:
 
 ```bash
+cargo +1.97.0 check --locked --workspace
 cargo check --locked -p wayland --no-default-features
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings

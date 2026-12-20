@@ -52,11 +52,24 @@ windows and resident memory. Compare like build profiles and screen sizes.
 ## From source to packages
 
 `.github/workflows/ci.yml` runs format checks, Clippy with and without
-the perf feature, tests and the RFC check. The release workflow resolves
+the perf feature, tests and the RFC check. All workspace members inherit
+Rust 1.97 as their minimum version. Linux CI checks the locked workspace
+with Rust 1.97.0 before running the stable checks. Linux CI also compiles
+`shotori` with `system-onnxruntime` enabled. This checks the optional
+pkg-config probe without requiring an installed runtime or running OCR.
+The release workflow resolves
 the source revision, builds Linux artifacts by architecture, packages
 tarballs and Debian archives, and publishes checksums. Only the GitHub Release job
 can write repository contents with its workflow token. Release actions
 are pinned to full commit SHAs and checkouts do not persist credentials.
+
+All Release runs, including manual backfills and dry runs, share one
+queue because different tags can update the same AUR repositories.
+Up to 100 runs can wait. Within a run the two architectures still build
+in parallel. Timeouts are 10 minutes for tag resolution, 90 per build,
+20 for GitHub publication and 30 for AUR publication.
+Actions retains intermediate Linux build artifacts for seven days.
+This limit does not apply to files published on GitHub Releases.
 
 On a rerun, the publisher compares each same-name asset, including
 `SHA256SUMS`, byte for byte before uploading any missing files. A mismatch
@@ -70,7 +83,26 @@ runs with identical inputs. This check does not cover compiler output or
 changes to the runner's system libraries and packaging tools.
 
 AUR packaging uses the templates under `packaging/aur`. Inspect `scripts/build-deb.sh`
-for Debian layout and `scripts/install-desktop.sh` for local integration.
+for Debian layout. The three AUR recipes and the Debian builder call
+`scripts/install-desktop.sh /usr` with an existing package directory in
+`DESTDIR`. The helper stages the launcher and icons under `usr/share`.
+It rejects missing destinations and the filesystem root. Package managers
+refresh desktop and icon caches after installation. Without arguments or
+a staging directory, the helper installs under `~/.local/share` and warns
+if a cache refresh fails.
+Before any AUR push, the publisher downloads both release tarballs and
+checks their SHA256 sums against the corresponding local artifacts.
+A failed download or mismatch stops all three updates, including on
+AUR-only reruns. Dry runs skip these binary downloads.
+The publisher trusts only the pinned Ed25519 host key for AUR SSH.
+If it changes, publication stops. Verify the replacement fingerprint
+against an official Arch Linux announcement before updating the key in
+`packaging/aur/publish.sh`.
+The publisher updates `shotori` and `shotori-bin` for new releases. For
+`shotori-git`, it compares the template with the AUR recipe using the
+published `pkgver` and `pkgrel`. A new tag alone skips the push because
+`pkgver()` derives the version at build time. A changed recipe uses the
+new version or increments `pkgrel` for a same-version update.
 Regenerate icon variants with `scripts/generate-icons.py` when the master
 asset changes.
 

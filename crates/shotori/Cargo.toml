@@ -2,6 +2,7 @@
 name = "shotori"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 publish.workspace = true
 description = "Screenshot and annotation tool for Wayland, Windows and macOS with scrolling capture, floating pins and local OCR, built with Native Shell (NSH)"
 license.workspace = true
