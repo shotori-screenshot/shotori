@@ -51,7 +51,8 @@ pub(super) fn navigation(
         let visible = nsh_core::element::computed(move || progress.get() > 0.);
         let fade = move || ((progress.get() - 0.35) / 0.65).clamp(0., 1.);
         let brand = view()
-            .h(px(36.))
+            .window_drag(true)
+            .h(px(HEADER_HEIGHT - 24.))
             .flex_row()
             .items_center()
             .mb(px(4.))
@@ -86,11 +87,15 @@ pub(super) fn navigation(
                 s.macos_backdrop(Some(backdrop))
                     .bg(p.sidebar_bg.opacity(0.58))
             })
-            .shadow(p.card_shadow.clone())
-            .rounded(px(18.))
-            .border_1()
+            .border_r_1()
             .border_color(p.hairline)
-            .p(px(11.))
+            .px(px(11.))
+            .pb(px(11.))
+            // Left-side system buttons can be wider than the collapsed rail.
+            .pt(|| {
+                let area = nsh_core::element::desktop::title_bar();
+                px(if area.left.0 > 0. { area.top.0 } else { 12. })
+            })
             .child(
                 brand.child(
                     nsh_base::button()

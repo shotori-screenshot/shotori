@@ -1,5 +1,17 @@
 # Settings, themes and input
 
+Settings, pin history and OCR setup use `panel_window` in `panels.rs`.
+It keeps the native window title and system buttons while NSH draws the
+56-point header. The host appearance follows the palette at launch and
+after settings edits so a light desktop can show legible controls over a
+dark canvas. Check both directions with opposite desktop and app themes.
+
+The settings heading stays outside the scroll view. The sidebar extends
+to the top and reserves the control row when buttons sit on the left,
+since they can span the entire collapsed sidebar. In private Sway, drag
+the heading, collapse the sidebar and switch pages. The title should
+follow the page and the toggle should stay clear of the system buttons.
+
 The NSH preferences window uses the groups in `panels/schema.rs`.
 The schema separates a field's presentation page from its TOML section.
 For example, the motion switch on Appearance writes `capture.reduce_motion`.
@@ -11,6 +23,16 @@ height and label opacity share one progress value. Reversing starts at
 the displayed width. A hidden search field leaves the focus order but
 keeps its query. The page stays mounted. Compare both directions and
 reopen the window to verify persistence. Reduced motion skips the frames.
+
+Copying a configuration path or diagnostic report and reloading from disk
+show a single NSH toast over the settings pane. The editor reserves its
+persistent status for errors because edit handlers check it for failure.
+Each toast owns a two-second timer. The notice signal uses
+`SignalEquals::Never` so copying twice replaces the timer even when the
+message is identical. In a private Sway session, copy twice one second
+apart, switch pages and check that the toast disappears two seconds after
+the second click without shifting the page. A failed reload must leave a
+readable error instead of a success confirmation.
 
 The gallery draws a miniature sidebar, text and accent button from each
 built-in palette. The three-column grid wraps below 208 points per tile.

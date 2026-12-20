@@ -18,6 +18,12 @@ clear action requires confirmation through NSH. A history card's context
 menu uses `reveal_path` on the original PNG. Failures go to the history
 status field. AppKit uses a floating window.
 
+The history window shares the [panel header](settings.md) with settings
+and OCR setup. Resize history across 560 points of usable header width
+after system controls and padding. Pin clipboard and refresh move together
+to the wrapping action row below that threshold. A store failure keeps a
+draggable header above the error.
+
 An OCR request keeps the pin frame on its worker. When components are
 missing, a re-executed `--ocr-setup` process owns the confirmation window
 on its main thread. The owner temporarily yields input and hides behind

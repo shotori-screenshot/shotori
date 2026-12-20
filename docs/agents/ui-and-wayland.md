@@ -80,6 +80,11 @@ Keep overflow containing a slider or color palette in the editor so the
 native pointer grab can span the gesture. Forward keys to an open system
 menu, including Escape and Enter. Check both dismissal and selection.
 
+Use `panels::panel_window` and `header` for standalone windows. NSH reserves
+space for native buttons inside the title bar. Keep its drag region outside
+the page scroll and sync the host appearance with the Shotori palette so
+native buttons retain contrast. Check both GTK decoration layouts.
+
 Use `alert_dialog` for confirmations in standalone panels. Commit only
 the affirmative action. Use `open_path`, `open_url` and `reveal_path`
 from live NSH views. Keep detached child commands in `launcher`.

@@ -25,6 +25,7 @@ pub(super) fn icon(name: &str, size: f32) -> impl IntoElement {
 struct Editor {
     doc: Doc,
     status: Signal<String>,
+    notice: Signal<Option<String>>,
     revision: Signal<u32>,
     palette_hover: Signal<bool>,
 }
@@ -557,18 +558,13 @@ fn theme_preview(
         )
 }
 
-fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces, title: &str) -> Result<AnyElement> {
+fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElement> {
     let mut body = view()
         .w_full()
         .max_w(px(840.))
         .gap(px(20.))
-        .py(px(40.))
-        .child(
-            text(tr(title))
-                .text_size(px(26.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.sidebar_text),
-        );
+        .pt(px(12.))
+        .pb(px(40.));
     if let Some(key) = match index {
         1 => Some("settings.capture.reset"),
         2 => Some("settings.annotation.reset"),
@@ -772,7 +768,17 @@ pub(super) fn body() -> impl IntoElement {
     let doc = match Document::load() {
         Ok(d) => Rc::new(RefCell::new(d)),
         Err(e) => {
-            return view().child(text(e.to_string()).text_color(rgba(theme::c().toolbar_text)));
+            let p = surfaces();
+            return view()
+                .flex_1()
+                .bg(p.canvas_bg)
+                .px_4()
+                .child(header(
+                    text(tr("settings.title"))
+                        .text_xl()
+                        .text_color(p.sidebar_text),
+                ))
+                .child(text(e.to_string()).text_color(p.sidebar_text));
         }
     };
     let sections = [
@@ -793,6 +799,8 @@ pub(super) fn body() -> impl IntoElement {
             .unwrap_or(0),
     );
     let status = signal(String::new());
+    // Identical consecutive confirmations must restart the timeout.
+    let notice = signal_with(None, SignalEquals::Never);
     let revision = signal(0u32);
     if cfg!(target_os = "macos") {
         let language = nsh_core::element::computed(move || {
@@ -808,9 +816,15 @@ pub(super) fn body() -> impl IntoElement {
     let e = Editor {
         doc,
         status,
+        notice,
         revision,
         palette_hover: signal(false),
     };
+    // Native caption buttons need the same contrast as the live preview.
+    effect(move || {
+        revision.get();
+        set_color_scheme(panel_appearance());
+    });
     let previous = std::cell::Cell::new(current.get_untracked());
     let page_editor = e.clone();
     let nav = sidebar::navigation(e, current, query, sections);
@@ -823,11 +837,23 @@ pub(super) fn body() -> impl IntoElement {
         .flex_row()
         .flex_1()
         .bg(move || palette.get().0)
-        .p(px(12.))
         .child(nav)
         .child(
             view()
                 .flex_1()
+                .child(
+                    view().window_drag(true).px(px(32.)).items_center().child(
+                        view().w_full().max_w(px(840.)).child(header(
+                            text(move || {
+                                revision.get();
+                                tr(sections[current.get()].0)
+                            })
+                            .text_xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || palette.get().1),
+                        )),
+                    ),
+                )
                 .child(dynamic(move || {
                     // Only navigation starts a fresh scroll position. Even a
                     // full palette or document refresh replaces just the body.
@@ -868,18 +894,43 @@ pub(super) fn body() -> impl IntoElement {
                                         if i == 8 {
                                             return about::page(&editor, &p, height).into_element();
                                         }
-                                        page_view(&editor, i, &p, sections[i].0).unwrap_or_else(
-                                            |err| {
-                                                text(err.to_string())
-                                                    .text_color(p.sidebar_text)
-                                                    .into_element()
-                                            },
-                                        )
+                                        page_view(&editor, i, &p).unwrap_or_else(|err| {
+                                            text(err.to_string())
+                                                .text_color(p.sidebar_text)
+                                                .into_element()
+                                        })
                                     },
                                 ))),
                         )
                 }))
-                .child(text(move || status.get()).text_color(move || palette.get().1)),
+                .child(text(move || status.get()).text_color(move || palette.get().1))
+                .child(dynamic(move || {
+                    let message = notice.get()?;
+                    // The timer belongs to this toast. Replacing it on a repeat
+                    // click cancels the old timeout, even across page changes.
+                    set_timeout(std::time::Duration::from_secs(2), move || notice.set(None));
+                    let p = surfaces();
+                    Some(
+                        view()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom(px(24.))
+                            .items_center()
+                            .child(
+                                nsh_base::toast()
+                                    .transition_status(nsh_base::ToastTransitionStatus::Present)
+                                    .accessibility_label(message.clone())
+                                    .on_dismiss_request(move || notice.set(None))
+                                    .rounded_xl()
+                                    .px_4()
+                                    .py_2()
+                                    .bg(p.sidebar_text)
+                                    .shadow_lg()
+                                    .child(text(message).text_sm().text_color(p.canvas_bg)),
+                            ),
+                    )
+                })),
         )
 }
 

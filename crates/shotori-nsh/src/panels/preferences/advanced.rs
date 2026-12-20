@@ -35,6 +35,7 @@ pub(super) fn restore_environment(doc: &Document) -> Result<()> {
 }
 pub(super) fn copy_diagnostics(e: &Editor) -> impl Fn() + use<> {
     let status = e.status;
+    let notice = e.notice;
     let doc = e.doc.clone();
     move || {
         let doc = doc.borrow();
@@ -62,25 +63,29 @@ pub(super) fn copy_diagnostics(e: &Editor) -> impl Fn() + use<> {
             snap_backend.unwrap_or("none"),
             doc.path.display()
         );
-        copy_text(status, report);
+        copy_text(status, notice, report);
     }
 }
 
-fn copy_text(status: Signal<String>, report: String) {
+fn copy_text(status: Signal<String>, notice: Signal<Option<String>>, report: String) {
+    let finish = move |result: Result<(), String>| match result {
+        Ok(()) => notice.set(Some(tr("settings.advanced.diag.copied"))),
+        Err(error) => {
+            notice.set(None);
+            status.set(error);
+        }
+    };
     // A Wayland offer needs our clipboard child to survive the panel.
     if cfg!(target_os = "linux") {
-        status.set(match clipboard::copy_text(report) {
-            Ok(()) => tr("settings.advanced.diag.copied"),
-            Err(e) => e.to_string(),
-        });
+        finish(clipboard::copy_text(report).map_err(|e| e.to_string()));
     } else {
         let result = nsh_core::element::set_clipboard_text(report);
         spawn(async move {
-            status.set(
+            finish(
                 if matches!(result.await, nsh_core::element::ClipboardWrite::Failed) {
-                    tr("common.copy_failed")
+                    Err(tr("common.copy_failed"))
                 } else {
-                    tr("settings.advanced.diag.copied")
+                    Ok(())
                 },
             );
         });
@@ -131,7 +136,8 @@ fn files(e: &Editor, doc: &Document, p: &SettingsSurfaces) -> impl IntoElement {
             Ok(d) => {
                 editor.doc.replace(d);
                 editor.revision.update(|n| *n += 1);
-                editor.status.set(tr("settings.advanced.reloaded"));
+                editor.status.set(String::new());
+                editor.notice.set(Some(tr("settings.advanced.reloaded")));
             }
             Err(err) => editor.status.set(err.to_string()),
         },
@@ -154,6 +160,7 @@ fn files(e: &Editor, doc: &Document, p: &SettingsSurfaces) -> impl IntoElement {
             .unwrap_or_else(|| path.clone());
         let full = path.display().to_string();
         let status = e.status;
+        let notice = e.notice;
         if index > 0 {
             group = group.child(divider(p));
         }
@@ -182,7 +189,7 @@ fn files(e: &Editor, doc: &Document, p: &SettingsSurfaces) -> impl IntoElement {
                                         .text_color(p.muted),
                                 )
                                 .child(icon("copy", 12.))
-                                .on_press(move || copy_text(status, full.clone())),
+                                .on_press(move || copy_text(status, notice, full.clone())),
                         ),
                 )
                 .child(action(p, "settings.advanced.open", true, move || {

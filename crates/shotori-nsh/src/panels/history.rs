@@ -21,10 +21,20 @@ pub(super) fn body() -> impl IntoElement {
     let reload = signal(0usize);
     let error = signal(String::new());
     let count = signal(0usize);
-    let base = view().flex_1().p_4().gap_3().bg(p.canvas_bg);
+    let base = view().flex_1().px_4().pb_4().gap_3().bg(p.canvas_bg);
+    let heading = view().flex_row().flex_1().items_center().gap_3().child(
+        text(i18n::t!("pin.history.title").into_owned())
+            .text_xl()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.sidebar_text),
+    );
     let store = match PinHistoryStore::default_store() {
         Ok(store) => Rc::new(store),
-        Err(e) => return base.child(text(e.to_string()).text_color(p.sidebar_text)),
+        Err(e) => {
+            return base
+                .child(header(heading))
+                .child(text(e.to_string()).text_color(p.sidebar_text));
+        }
     };
     let folder = store.dir().to_owned();
     let clear = store.clone();
@@ -194,41 +204,47 @@ pub(super) fn body() -> impl IntoElement {
         });
         cards
     });
-    let heading = view().flex_row().items_center().child(
-        text(i18n::t!("pin.history.title").into_owned())
-            .text_xl()
-            .text_color(p.sidebar_text)
-            .flex_1(),
-    );
+    // Measure after NSH reserves the native controls, including left-side layouts.
+    let wide = signal(false);
+    let quick_actions = move || {
+        view()
+            .flex_row()
+            .flex_wrap()
+            .gap_2()
+            .child(button(
+                i18n::t!("pin.history.pin_clipboard").into_owned(),
+                || launcher::launch_detached_args(&["pin", "--clipboard"]),
+            ))
+            .child(button(
+                i18n::t!("pin.history.refresh").into_owned(),
+                move || reload.update(|v| *v += 1),
+            ))
+    };
+    let heading = heading
+        .on_layout(move |frame: &Bounds<Points>| wide.set(frame.size.width.0 >= 560.))
+        .child(
+            text(move || i18n::t!("pin.history.subtitle", count = count.get()).into_owned())
+                .text_color(p.muted)
+                .truncate()
+                .flex_1(),
+        )
+        .child(dynamic(move || wide.get().then(quick_actions)));
+    let actions = view()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .child(dynamic(move || (!wide.get()).then(quick_actions)));
     #[cfg(target_os = "linux")]
-    let heading = heading.child(button(i18n::t!("pin.menu.unlock_all").into_owned(), || {
+    let actions = actions.child(button(i18n::t!("pin.menu.unlock_all").into_owned(), || {
         launcher::launch_detached_args(&["pin", "--unlock"])
     }));
-    base.child(heading)
+    base.child(header(heading))
         .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(
-                    text(move || {
-                        i18n::t!("pin.history.subtitle", count = count.get()).into_owned()
-                    })
-                    .text_color(p.muted)
-                    .flex_1(),
-                )
-                .child(button(
-                    i18n::t!("pin.history.pin_clipboard").into_owned(),
-                    || launcher::launch_detached_args(&["pin", "--clipboard"]),
-                ))
+            actions
                 .child(button(
                     i18n::t!("pin.history.open_folder").into_owned(),
                     move || open_path(folder.clone()),
-                ))
-                .child(button(
-                    i18n::t!("pin.history.refresh").into_owned(),
-                    move || reload.update(|v| *v += 1),
                 ))
                 .child(button(
                     i18n::t!("pin.history.clear_all").into_owned(),

@@ -5,6 +5,7 @@ use model::{
     pin_history::PinHistoryStore,
     settings::{self, Settings},
 };
+use nsh_core::desktop::{TitleBarControls, TitleBarOptions, TitleBarStyle, WindowAttributes};
 use nsh_core::element::input;
 use nsh_core::prelude::*;
 #[cfg(target_os = "linux")]
@@ -23,9 +24,18 @@ use ui::theme::{self, load};
 
 mod palette;
 mod preferences;
+fn panel_appearance() -> nsh_core::platform::Appearance {
+    use nsh_core::platform::Appearance;
+    if theme::c().is_dark() {
+        Appearance::Dark
+    } else {
+        Appearance::Light
+    }
+}
+
 fn launch(root: host::Root, title: String, size: (i32, i32)) -> i32 {
     let code = host::run_app(
-        host::AppSource::Rust(root),
+        host::AppSource::Rust(root.appearance(panel_appearance())),
         host::AppOptions {
             title,
             app_id: format!("top.mengh04.{}.panels", platform::APP_ID),
@@ -288,10 +298,27 @@ fn install_menus(history: bool) {
     desktop::set_dock_menu(commands());
 }
 
-#[component]
-fn Preferences() -> impl IntoElement {
+const HEADER_HEIGHT: f32 = 56.;
+
+fn panel_window() -> nsh_core::element::desktop::Window {
+    let mut bar = TitleBarOptions::default();
+    bar.style = TitleBarStyle::Hidden;
+    bar.controls = TitleBarControls::System;
+    bar.height = Some(px(HEADER_HEIGHT));
+    let mut attributes = WindowAttributes::default();
+    attributes.title_bar = Some(bar);
     nsh_core::element::desktop::window()
         .id("main")
+        .attributes(attributes)
+}
+
+fn header(content: impl IntoElement) -> impl IntoElement {
+    nsh_base::title_bar().h(px(HEADER_HEIGHT)).child(content)
+}
+
+#[component]
+fn Preferences() -> impl IntoElement {
+    panel_window()
         .title(i18n::t!("settings.title").into_owned())
         .default_size(nsh_core::Size::new(px(1120.), px(780.)))
         .content(preferences::body)
@@ -299,8 +326,7 @@ fn Preferences() -> impl IntoElement {
 #[component]
 fn History() -> impl IntoElement {
     install_menus(true);
-    nsh_core::element::desktop::window()
-        .id("main")
+    panel_window()
         .title(i18n::t!("pin.history.title").into_owned())
         .default_size(nsh_core::Size::new(px(940.), px(640.)))
         .content(history::body)
@@ -328,8 +354,7 @@ fn Setup() -> impl IntoElement {
     use nsh_core::element::desktop;
     use std::sync::{Arc, atomic::Ordering};
     use ui::labels::Label;
-    desktop::window()
-        .id("main")
+    panel_window()
         .title(i18n::t!("ocr.setup.title").into_owned())
         .default_size(nsh_core::Size::new(px(540.), px(280.)))
         .content(|| {
@@ -386,15 +411,16 @@ fn Setup() -> impl IntoElement {
             });
             view()
                 .flex_1()
-                .p_4()
+                .px_4()
+                .pb_4()
                 .gap_3()
                 .bg(rgba(c.toolbar_bg))
-                .child(
+                .child(header(
                     text(i18n::t!("ocr.setup.title").into_owned())
                         .text_xl()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgba(c.toolbar_text)),
-                )
+                ))
                 .child(text(prompt).text_color(rgba(c.toolbar_text)))
                 .child(
                     text(i18n::t!("ocr.setup.privacy").into_owned())
