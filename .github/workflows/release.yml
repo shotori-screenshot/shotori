@@ -173,13 +173,19 @@ jobs:
           DEB_ARCH: ${{ matrix.deb_arch }}
         run: |
           set -euo pipefail
+          # Backfills check out the target tag separately from the workflow revision.
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD)
+          export SOURCE_DATE_EPOCH
+          umask 022
           strip target/release/shotori
           mkdir -p dist/assets dist/scripts out
           cp target/release/shotori LICENSE dist/
           cp -r assets/app dist/assets/
           cp assets/shotori.desktop dist/assets/
           cp scripts/install-desktop.sh scripts/generate-icons.py dist/scripts/
-          tar -C dist -czf "out/shotori-${TAG}-${ARCH}.tar.gz" shotori LICENSE assets scripts
+          tar -C dist --sort=name --mtime="@$SOURCE_DATE_EPOCH" \
+            --owner=0 --group=0 --numeric-owner -cf - shotori LICENSE assets scripts |
+            gzip -n > "out/shotori-${TAG}-${ARCH}.tar.gz"
 
           SHOTORI_LAYER_ROOT="$RUNNER_TEMP" SHOTORI_SOURCE_ROOT="$PWD" bash .ci-packaging/scripts/build-deb.sh \
             target/release/shotori "${VERSION}" "${DEB_ARCH}" out

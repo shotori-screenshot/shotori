@@ -7,6 +7,12 @@
 # Example:
 #   scripts/build-deb.sh target/release/shotori 0.20.1 amd64 dist/
 set -euo pipefail
+umask 022
+
+if [[ -v SOURCE_DATE_EPOCH && ! "$SOURCE_DATE_EPOCH" =~ ^[0-9]+$ ]]; then
+    echo "error: SOURCE_DATE_EPOCH must be a non-negative Unix timestamp" >&2
+    exit 2
+fi
 
 if [ "$#" -ne 4 ]; then
     echo "Usage: $0 <binary> <version> <deb_arch> <output_dir>" >&2
@@ -113,6 +119,10 @@ Description: Wayland-native screenshot tool with annotations, pins, and OCR
 EOF
 
 OUT_DEB="${OUTPUT_DIR%/}/shotori_${VERSION}_${DEB_ARCH}.deb"
+# dpkg-deb caps newer timestamps but leaves older entries untouched.
+if [[ -v SOURCE_DATE_EPOCH ]]; then
+    find "$PKG_ROOT" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+fi
 dpkg-deb --root-owner-group --build "$PKG_ROOT" "$OUT_DEB"
 
 echo "Built $OUT_DEB"
