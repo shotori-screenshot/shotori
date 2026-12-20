@@ -61,7 +61,13 @@ are pinned to full commit SHAs and checkouts do not persist credentials.
 On a rerun, the publisher compares each same-name asset, including
 `SHA256SUMS`, byte for byte before uploading any missing files. A mismatch
 or failed download stops publication and blocks the dependent AUR job.
-Changed archives require a new tag, even if only their timestamps changed.
+Changed archives require a new tag. To keep reruns stable, both archive
+formats use the target commit time as `SOURCE_DATE_EPOCH` and root ownership.
+The tarball sorts directory entries and omits gzip timestamps and filenames.
+For standalone Debian builds, set `SOURCE_DATE_EPOCH` explicitly to normalize
+staged files and control metadata. Compare SHA256 sums from two packaging
+runs with identical inputs. This check does not cover compiler output or
+changes to the runner's system libraries and packaging tools.
 
 AUR packaging uses the templates under `packaging/aur`. Inspect `scripts/build-deb.sh`
 for Debian layout and `scripts/install-desktop.sh` for local integration.
