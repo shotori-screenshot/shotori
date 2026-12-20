@@ -126,7 +126,9 @@ Dragging a slider updates the mark without remounting the thumb.
 The end event completes the size edit. Narrow and fractional layout
 cases are tested in `bar/row.rs`.
 The size label uses the global bounds and the highest participating scale.
-The loupe uses the local frozen frame and shared placement math.
+The loupe uses the local frozen frame and shared placement math. Its
+8-unit corner radius clips the magnified image and crosshair together
+at all three sizes without changing the sampled point.
 [NSH preview layers](marks.md#native-preview-layers) share the frozen frame
 and clip drawing to each output. Export rasterizes the model independently. Press Enter to copy or
 Escape to unwind the current tool or selection. The editor returns a

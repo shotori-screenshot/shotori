@@ -258,6 +258,7 @@ impl Component for Canvas {
                         .top(px(f32::from(bounds.top())))
                         .w(px(side))
                         .h(px(side))
+                        .rounded(px(8.))
                         .overflow_hidden()
                         .bg(rgba(c.chip_bg))
                         .border_1()

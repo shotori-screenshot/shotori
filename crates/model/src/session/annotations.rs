@@ -860,7 +860,8 @@ impl ScreenshotSession {
         let origin = self.screen_origin(name);
         Some(
             self.annotations
-                .shape(ix)?
+                .shape(ix)
+                .filter(|shape| shape.kind != annotation::ShapeKind::Spotlight)?
                 .frame_corners()
                 .map(|p| p - origin),
         )

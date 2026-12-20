@@ -747,8 +747,13 @@ pub(super) fn shape_erased(shape: &Shape, p: Point<Pixels>, radius: f32) -> bool
             let Some(magnified) = shape.magnified_bounds() else {
                 return false;
             };
-            region_touched(magnified, lens.ellipse, p, radius)
-                || region_touched(shape.bounds, lens.ellipse, p, radius)
+            [magnified, shape.bounds].into_iter().any(|bounds| {
+                if lens.ellipse {
+                    region_touched(bounds, true, p, radius)
+                } else {
+                    super::magnifier::rect_depth(bounds, p) >= -radius
+                }
+            })
         }
         ShapeKind::Spotlight => match shape.parameters {
             super::ShapeParameters::Spotlight { ellipse, .. } => {

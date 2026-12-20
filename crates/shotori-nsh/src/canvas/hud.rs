@@ -37,7 +37,11 @@ impl Chrome {
         }
         let shapes = editor.selected_shapes_local(name);
         for shape in &shapes {
-            result.polygons.push(shape.frame_corners());
+            // The cutout already shows the spotlight edge. Keep its resize
+            // handles independent from the optional exported outline.
+            if shape.kind != annotation::ShapeKind::Spotlight {
+                result.polygons.push(shape.frame_corners());
+            }
             if shapes.len() == 1 {
                 result.nodes = shape.visible_handles(
                     editor.pointer_in(name),
@@ -283,4 +287,36 @@ pub(crate) fn cursor(session: &model::session::ScreenshotSession) -> Cursor {
         }
     }
     Cursor::Crosshair
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use geometry::{point, px, size};
+
+    #[test]
+    fn spotlight_keeps_handles_without_selected_or_hover_dashes() {
+        let mut editor = model::session::ScreenshotSession::for_pin(
+            160,
+            120,
+            vec![255; 160 * 120 * 4],
+            size(px(160.), px(120.)),
+            Default::default(),
+        );
+        let area = editor.selection().bounds().unwrap();
+        editor.edit_annotations(|a| {
+            a.toggle(annotation::ShapeKind::Spotlight);
+            a.begin(point(px(20.), px(20.)), area, false);
+            a.drag_to(point(px(100.), px(80.)), area, false);
+            a.end();
+            a.select_index(0);
+        });
+        let selected = Chrome::collect(&editor, "pin");
+        assert!(selected.polygons.is_empty());
+        assert_eq!(selected.nodes.len(), 4);
+        editor.finish_or_exit_annotation();
+        editor.pointer_move("pin", point(px(50.), px(50.)), false);
+        assert_eq!(editor.hovered_annotation(), Some(0));
+        assert!(Chrome::collect(&editor, "pin").polygons.is_empty());
+    }
 }

@@ -310,9 +310,17 @@ a 20 by 10 source at (170, 40) and 2× zoom needs a 40 by 20 destination.
 The right candidate clamps to x = 160 and covers the source. The left
 candidate at (114, 35) fits without overlap or correction and wins.
 Store the center offset so moving the lens preserves the sampled region.
+Rectangular lenses use a 6-unit corner radius on both regions, capped at
+half the shorter side. The signed distance to the rounded edge controls
+picking, border coverage and shadow falloff. A diagonal connector ends
+on the arc. Check `rounded_lens_keeps_corners_clear_and_connectors_on_the_arc`.
 Check `cargo test --workspace drawing_places_a_separate_image`.
 
 `spotlight.rs::rasterize` takes the strongest opacity across all regions.
 At 25% and 75%, an outside channel of 200 becomes 50. A pixel inside
 either cutout keeps its original value even where the two overlap.
-The mask preserves alpha. Check `cargo test --workspace regions_share_one_mask`.
+The mask preserves alpha. Hovering and selecting do not add a dashed
+frame around a spotlight. The resize handles and optional exported
+outline remain independent. Check
+`spotlight_keeps_handles_without_selected_or_hover_dashes`.
+Check `cargo test --workspace regions_share_one_mask`.

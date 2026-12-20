@@ -2,6 +2,8 @@
 use super::{Annotations, Shape, ShapeKind, ShapeParameters};
 use ::geometry::{Bounds, Pixels, Point, point, px, size};
 
+const LENS_RADIUS: f32 = 6.;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LensOption {
     Ellipse,
@@ -66,6 +68,11 @@ impl Shape {
             ShapeKind::Rectangle
         };
         outline.parameters = ShapeParameters::new(outline.kind, 1.);
+        if !lens.ellipse
+            && let ShapeParameters::Geometry { radius, .. } = &mut outline.parameters
+        {
+            *radius = corner_radius(self.bounds);
+        }
         Some(outline)
     }
 
@@ -144,12 +151,7 @@ impl Annotations {
         let Some(shape) = self.selected().filter(|s| s.kind == ShapeKind::Magnifier) else {
             return self.step_size(up);
         };
-        let ellipse = shape.lens().is_some_and(|lens| lens.ellipse);
-        let over_image = inside(shape.bounds, position, ellipse)
-            || shape
-                .magnified_bounds()
-                .is_some_and(|bounds| inside(bounds, position, ellipse));
-        over_image && self.step_size(up)
+        contains(shape, position) && self.step_size(up)
     }
 
     pub fn lens_shadow(&self) -> bool {
@@ -205,12 +207,30 @@ pub(super) fn contains(shape: &Shape, p: Point<Pixels>) -> bool {
     inside(bounds, p, lens.ellipse) || inside(shape.bounds, p, lens.ellipse)
 }
 
+fn corner_radius(bounds: Bounds<Pixels>) -> f32 {
+    LENS_RADIUS
+        .min(f32::from(bounds.size.width.min(bounds.size.height)) * 0.5)
+        .max(0.)
+}
+
+/// Signed inward distance. Both sides of the border share the corner center.
+pub(super) fn rect_depth(bounds: Bounds<Pixels>, p: Point<Pixels>) -> f32 {
+    let x = f32::from((p.x - bounds.left()).min(bounds.right() - p.x));
+    let y = f32::from((p.y - bounds.top()).min(bounds.bottom() - p.y));
+    let r = corner_radius(bounds);
+    if x < r && y < r {
+        r - (r - x).hypot(r - y)
+    } else {
+        x.min(y)
+    }
+}
+
 fn inside(bounds: Bounds<Pixels>, p: Point<Pixels>, ellipse: bool) -> bool {
     if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
         return false;
     }
     if !ellipse {
-        return bounds.contains(&p);
+        return rect_depth(bounds, p) >= 0.;
     }
     let delta = p - bounds.center();
     (f32::from(delta.x) / f32::from(bounds.size.width / 2.)).powi(2)
@@ -231,7 +251,22 @@ fn boundary_towards(bounds: Bounds<Pixels>, target: Point<Pixels>, ellipse: bool
     if divisor < 0.001 {
         bounds.center()
     } else {
-        bounds.center() + delta / divisor
+        let edge = delta / divisor;
+        let end = bounds.center() + edge;
+        if ellipse || rect_depth(bounds, end) >= 0. {
+            return end;
+        }
+        // A diagonal connector can otherwise stop short of the rounded corner.
+        let (mut lo, mut hi) = (0., 1.);
+        for _ in 0..16 {
+            let mid = (lo + hi) * 0.5;
+            if rect_depth(bounds, bounds.center() + edge * mid) >= 0. {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        bounds.center() + edge * lo
     }
 }
 
@@ -340,22 +375,28 @@ pub(super) fn rasterize(
         let rows = sample_axis(sy, h, lens.smooth);
         for (column, &(px, samples)) in columns.iter().enumerate() {
             let p = point(px, py);
-            if !inside(bounds, p, lens.ellipse) {
-                continue;
-            }
             let at = ((y * w + left) as usize + column) * 4;
             if rgba[at + 3] == 0 {
                 continue;
             }
-            if !inside(inner, p, lens.ellipse) {
-                for c in 0..3 {
-                    rgba[at + c] = ((color[c] as u32 * color[3] as u32
-                        + rgba[at + c] as u32 * (255 - color[3] as u32)
-                        + 127)
-                        / 255) as u8;
+            let (outer, image, depth) = if lens.ellipse {
+                if !inside(bounds, p, true) {
+                    continue;
                 }
+                (1., if inside(inner, p, true) { 1. } else { 0. }, 0.)
+            } else {
+                let depth = rect_depth(bounds, p);
+                let coverage = |d: f32| (d * scale + 0.5).clamp(0., 1.);
+                (
+                    coverage(depth),
+                    coverage(depth - lens.border),
+                    depth - lens.border,
+                )
+            };
+            if outer == 0. {
                 continue;
             }
+            let border = (outer - image) * f32::from(color[3]) / 255.;
             let mut total = [0.; 4];
             for (row, row_weight) in rows {
                 for (col, col_weight) in samples {
@@ -371,15 +412,22 @@ pub(super) fn rasterize(
                     total[3] += alpha;
                 }
             }
-            if total[3] > 0. {
-                let shade = if lens.shadow {
-                    lens_shade(bounds, inner, p, lens.ellipse)
+            let shade = if lens.shadow {
+                lens_shade(bounds, inner, p, lens.ellipse, depth)
+            } else {
+                1.
+            };
+            for c in 0..3 {
+                let base = f32::from(rgba[at + c]);
+                let sample = if total[3] > 0. {
+                    total[c] / total[3] * shade
                 } else {
-                    1.
+                    base
                 };
-                for c in 0..3 {
-                    rgba[at + c] = (total[c] / total[3] * shade).round() as u8;
-                }
+                rgba[at + c] = (base
+                    + (sample - base) * image
+                    + (f32::from(color[c]) - base) * border)
+                    .round() as u8;
             }
         }
     }
@@ -390,6 +438,7 @@ fn lens_shade(
     inner: Bounds<Pixels>,
     p: Point<Pixels>,
     ellipse: bool,
+    depth: f32,
 ) -> f32 {
     let delta = p - bounds.center();
     let edge = if ellipse {
@@ -397,13 +446,7 @@ fn lens_shade(
         let ry = f32::from(inner.size.height / 2.).max(0.001);
         (1. - (f32::from(delta.x) / rx).hypot(f32::from(delta.y) / ry)).max(0.) * rx.min(ry)
     } else {
-        f32::from(
-            (p.x - inner.left())
-                .min(inner.right() - p.x)
-                .min(p.y - inner.top())
-                .min(inner.bottom() - p.y),
-        )
-        .max(0.)
+        depth.max(0.)
     };
     1. - 0.22 * (1. - edge / 8.).clamp(0., 1.).powi(2)
 }
@@ -446,6 +489,44 @@ mod tests {
                 ..Lens::default()
             }),
             points: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn rounded_lens_keeps_corners_clear_and_connectors_on_the_arc() {
+        let mut shape = mark();
+        shape.move_lens(point(px(40.), px(0.)));
+        let dest = shape.magnified_bounds().unwrap();
+        let edge = boundary_towards(dest, dest.origin, false);
+        assert!(rect_depth(dest, edge).abs() < 0.001);
+        assert_eq!(
+            corner_radius(Bounds::new(dest.origin, size(px(1.), px(8.)))),
+            0.5
+        );
+        for scale in [1., 1.25, 2.] {
+            let w = (100. * scale) as u32;
+            let h = (80. * scale) as u32;
+            let original = [255; 4].repeat((w * h) as usize);
+            let mut pixels = original.clone();
+            rasterize(
+                &shape,
+                &mut pixels,
+                &original,
+                w,
+                h,
+                point(px(0.), px(0.)),
+                scale,
+            );
+            for bounds in [shape.bounds, dest] {
+                let x = (f32::from(bounds.left()) * scale) as u32;
+                let y = (f32::from(bounds.top()) * scale) as u32;
+                let at = |x| ((w * y + x) * 4) as usize;
+                let middle = (f32::from(bounds.center().x) * scale) as u32;
+                assert_eq!(&pixels[at(x)..at(x) + 4], &[255; 4]);
+                assert_eq!(&pixels[at(middle)..at(middle) + 4], &[255, 0, 0, 255]);
+                assert!(!contains(&shape, bounds.origin));
+                assert!(contains(&shape, bounds.center()));
+            }
         }
     }
 
