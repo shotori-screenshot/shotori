@@ -85,6 +85,23 @@ rejects oversized frames before allocation, important for a 5% pin.
 Check clipped inputs and fractional density in
 `pin_layer_keeps_clipped_source_pixels_and_rejects_invalid_sizes`.
 
+## Focus and input on Linux
+
+The first pin on each output creates a transparent Top layer anchored to
+all four edges, with on-demand keyboard focus and exclusive zone −1.
+The board releases it after the last pin on that output closes. There is
+no surface on unused outputs. The output owns a back-to-front list and
+passes its latest snapshot to `canvas/pin_board.rs` through a one-slot
+channel. Keyed NSH rows reuse the original raster across moves and zooms.
+
+GTK installs the union of integer image rectangles, excluding hidden
+owners and reducing locked images to their unlock chips. Presses search
+the same rectangles in reverse paint order. Raising the hit row changes
+both visual order and keyboard targeting. When the layer has focus,
+`pin.shadow` enables an accent glow on the front unlocked image.
+To verify, overlap two pins, activate the lower one, then click through
+its glow onto the other image. Check both the overlap color and glow.
+
 ## Device pixel alignment on Linux
 
 Layer-shell accepts integer logical margins and extents. At 2x, a
@@ -92,18 +109,11 @@ Layer-shell accepts integer logical margins and extents. At 2x, a
 an integer window height interpolates every row. A half-point origin
 can also move the entire image by one device pixel.
 
-`model::pin::PinInsets` encloses the output-local image in a transparent
-surface. Recover the source pixel edges at the capture ratio before
-projecting onto the Wayland scale in 120ths. For fractional scales,
-search up to twelve logical points
-for a common step on the logical and physical grids. It falls back to
-whole logical points if there is no short period. The compositor may
-still resample a surface at such scales. NSH positions the raster and
-border together inside the four insets. Zoom, reset, expansion, editing
-and history use the image dimensions without the transparent margins.
-Quarter turns transpose the insets. The original RGBA buffer stays intact.
-
-Run `layer_surface_preserves_odd_pixel_crops_and_fractional_origins`.
+Keep fractional positions and extents inside the fullscreen surface.
+`model::pin::native_rect` recovers source pixel edges at the capture
+ratio and projects native crops onto the Wayland scale in 120ths.
+Round each edge independently for the compositor input region.
+Run `integral_output_width_does_not_change_the_native_pin_extent`.
 For a compositor check at 2x, pin a textured background with
 `SHOTORI_DEBUG_SELECTION=104.5,37.5,571,549.5` and
 `SHOTORI_DEBUG_ACTION=pin`. Compare the output before and after.
@@ -113,22 +123,20 @@ and confirm the history entry has the expected raster and bounds.
 
 ## Image operations
 
-Quarter turns
-swap the window dimensions. Flips and rotations reuse the model's
+Quarter turns swap the image dimensions. Flips and rotations reuse the model's
 pixel transforms. Grayscale and inversion keep the unfiltered pixels
 until both effects are disabled. Copy and save use the displayed image.
 
 ## Temporary annotation layer
 
-Normal pins retain individual image-sized windows. Only the temporary
+Only the temporary
 editor mounts the annotation toolbar, stroke preview, eraser ring and text field.
 Paint the border over the image to keep its full allocation. At 100% zoom
 compare interior pixels before, during and after editing to detect resampling.
-On edit, sample the live window bounds relative to its current display
-in logical coordinates.
-Use the expanded size for a collapsed image. Hide only this owner while a
-temporary transparent surface covers the display. GTK keeps the owner
-mapped at zero opacity so the board can still find it. Use one exclusive
+On edit, use the output-local image rectangle on GTK or the live native
+window bounds relative to its display elsewhere. Use the expanded size
+for a collapsed image. Omit only the edited row from painting and input.
+Use one exclusive
 overlay per board, a topmost Win32 popup on `rcMonitor`, or a clear
 borderless AppKit window on `NSScreen.frame`. Closing the board or toggling
 visibility releases the GTK editor before changing any owner.
@@ -161,15 +169,19 @@ that dragging a collapsed thumbnail preserves its size, then click to
 expand. Below the threshold, pointer jitter does not move the window.
 
 The wheel uses the configured step and the pointer as the zoom anchor.
-Wayland axis events carry no position. GTK tracks the pointer in logical
-output coordinates on entry, motion and drag release, ignoring synthetic
-motion during layout. Without a known pointer it uses the pin center.
-Successive ticks use the last requested size because allocation can lag.
-Each axis projects the same image fraction onto the rounded new extent
-until the pointer or geometry changes. The model test checks off-center
-round trips, repositioning, fractional coordinates and degenerate sizes.
+Wayland axis events carry no position. GTK tracks the pointer in output
+coordinates. The model projects both axes about that point from the
+latest logical rectangle. The original raster and fullscreen allocation
+stay fixed even for offscreen geometry. Clamp to 5% through 100× and
+skip updates at the cap. Reset returns the image to its base size and
+brings it back on screen.
+Run `zoom_is_reversible_and_keeps_the_pointer_fixed_at_the_cap`.
 For a compositor check, zoom twice near a corner, reverse both steps,
 then drag and zoom again without moving after release.
+In headless Sway a layout-induced pointer motion can arrive without a
+frame before the next axis event. If GDK omits that detent, compare
+the Wayland trace with a second run that sends a framed virtual move
+at the same point. Do not synthesize a missing tick in the app.
 A separate one-slot channel carries feedback without evicting a pending
 frame. Repeated zoom updates reuse the mounted badge and extend its
 deadline to 1.2 seconds after the latest update.
@@ -177,18 +189,16 @@ Ctrl+O and Ctrl+Q run recognition on worker threads. T shows a center-cropped
 thumbnail while keeping the full raster and zoom. A quarter turn while
 collapsed swaps the saved dimensions. Double-click uses the pin preference.
 
-L leaves an 18-unit unlock button over the image. GTK installs a surface
-input region limited to the button. The Windows message timer updates
+L leaves an 18-unit unlock button over the image. Only the button contributes to the GTK
+input region for that pin. The Windows message timer updates
 the transparent layered-window style at the button boundary. AppKit
 uses the same test for `ignoresMouseEvents`. Only the Linux board accepts
 `pin --unlock` from a second process. It keeps up to 24 closed snapshots
 for Ctrl+Shift+T, then searches disk history for an entry that is not open.
-On Linux, record the layer surface's left and top margins when a drag
-begins. GTK reports the total logical offset since that press. Add each
-rounded offset to the recorded margins, including the final offset on
-release. Adding it to the current margins makes the distance depend on
-event frequency. The model then handles output and sibling snapping
-unless Alt is held. No display scale conversion is needed.
+On Linux, record the image origin and press position. Apply the total
+logical pointer displacement to that origin, including on release.
+Snap against this output and its sibling images on release unless Alt
+is held. The gesture stays on the original output.
 
 For a headless check, start at (185,203) and move the pointer by (45,20),
 (90,40) and (135,60) relative to the press. The final origin should be

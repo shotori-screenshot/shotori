@@ -10,6 +10,7 @@ pub(super) struct Layer {
     window: gtk::Window,
     app: Rc<AppView>,
     pin: Rc<RefCell<Pin>>,
+    restore: Box<dyn Fn(Option<geometry::Bounds<geometry::Pixels>>)>,
     slot: std::rc::Weak<RefCell<Option<Rc<Layer>>>>,
 }
 
@@ -19,14 +20,9 @@ impl Drop for Layer {
         self.app.stop();
         let mut pin = self.pin.borrow_mut();
         let finished = pin.editing.take().is_none();
-        if let Some(b) = pin.placement.take() {
-            let (x, y) = pin.insets.surface_origin(b.origin);
-            self.owner.set_margin(Edge::Left, x);
-            self.owner.set_margin(Edge::Top, y);
-            let (w, h) = pin.insets.surface_size(b.size);
-            self.owner.set_default_size(w, h);
-        }
-        self.owner.set_opacity(f64::from(pin.opacity) / 100.);
+        let placement = pin.placement.take();
+        drop(pin);
+        (self.restore)(placement);
         // Layer-shell does not restore keyboard focus after an exclusive
         // surface closes. Return it briefly for immediate save or re-edit.
         if finished && self.owner.is_visible() {
@@ -64,7 +60,13 @@ pub(super) fn cancel(slot: &Slot) {
     slot.take();
 }
 
-pub(super) fn open(slot: &Slot, owner: &gtk::Window, state: &Rc<RefCell<Pin>>) -> Result<()> {
+pub(super) fn open(
+    slot: &Slot,
+    owner: &gtk::Window,
+    state: &Rc<RefCell<Pin>>,
+    anchor: geometry::Bounds<geometry::Pixels>,
+    restore: impl Fn(Option<geometry::Bounds<geometry::Pixels>>) + 'static,
+) -> Result<()> {
     ensure!(
         slot.borrow().is_none() && owner.is_visible(),
         "pin editor unavailable"
@@ -72,12 +74,6 @@ pub(super) fn open(slot: &Slot, owner: &gtk::Window, state: &Rc<RefCell<Pin>>) -
     let monitor = owner.monitor().context("pin monitor disconnected")?;
     let bounds = monitor.geometry();
     let mut pin = state.borrow_mut();
-    let anchor = pin.insets.image(
-        owner.margin(Edge::Left),
-        owner.margin(Edge::Top),
-        owner.width(),
-        owner.height(),
-    );
     let density = pin.target.display_scale;
     let root = pin.begin_edit(
         anchor,
@@ -111,6 +107,7 @@ pub(super) fn open(slot: &Slot, owner: &gtk::Window, state: &Rc<RefCell<Pin>>) -
         app,
         pin: state.clone(),
         slot: Rc::downgrade(slot),
+        restore: Box::new(restore),
     });
     let weak = Rc::downgrade(&layer);
     let keys = gtk::EventControllerKey::new();
@@ -176,7 +173,6 @@ pub(super) fn open(slot: &Slot, owner: &gtk::Window, state: &Rc<RefCell<Pin>>) -
     });
     layer.app.load(App::Rust(root));
     slot.replace(Some(layer));
-    owner.set_opacity(0.);
     win.present();
     Ok(())
 }

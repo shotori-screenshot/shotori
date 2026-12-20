@@ -7,6 +7,8 @@ use crate::pins::{
 };
 use async_channel::{Receiver, Sender};
 
+type Rect = geometry::Bounds<geometry::Pixels>;
+
 struct Floating {
     window: gtk::Window,
     app: Rc<AppView>,
@@ -59,13 +61,16 @@ fn outside(monitor: &gdk::Monitor, tx: &Sender<Command>) -> gtk::Window {
 }
 
 impl Floating {
-    fn place(&self, owner: &gtk::Window, at: Option<(f32, f32)>, size: (i32, i32)) {
+    fn place(&self, rect: Rect, at: Option<(f32, f32)>, size: (i32, i32)) {
         let Some(monitor) = self.window.monitor() else {
             return;
         };
         let bounds = monitor.geometry();
-        let (w, h) = owner.default_size();
-        let pos = (owner.margin(Edge::Left), owner.margin(Edge::Top), w, h);
+        let pos = if at.is_some() {
+            (0, 0, bounds.width(), bounds.height())
+        } else {
+            model::pin::input_rect(rect)
+        };
         let (x, y) = model::pin::popup_origin((bounds.width(), bounds.height()), pos, at, size);
         self.window.set_margin(Edge::Left, x);
         self.window.set_margin(Edge::Top, y);
@@ -74,6 +79,7 @@ impl Floating {
     }
     fn open(
         owner: &gtk::Window,
+        rect: Rect,
         panel: Panel,
         menu: Option<((f32, f32), &Sender<Command>)>,
     ) -> Result<Self> {
@@ -108,7 +114,7 @@ impl Floating {
             app,
             outside,
         };
-        overlay.place(owner, menu.map(|m| m.0), panel.size);
+        overlay.place(rect, menu.map(|m| m.0), panel.size);
         overlay.app.load(App::Rust(panel.root));
         overlay.window.present();
         Ok(overlay)
@@ -123,20 +129,10 @@ pub(super) struct Panels {
 impl Panels {
     pub fn attach(
         owner: &gtk::Window,
+        rect: Rc<Cell<Rect>>,
         rx: Receiver<Option<String>>,
-        tx: &Sender<Command>,
     ) -> Rc<Self> {
         let panels = Rc::new(Self::default());
-        let weak = Rc::downgrade(&panels);
-        let close = tx.clone();
-        owner.connect_unmap(move |_| {
-            if let Some(active) = weak.upgrade() {
-                active.badge.take();
-                if active.menu.take().is_some() {
-                    popup::dismiss(&close);
-                }
-            }
-        });
         let window = owner.downgrade();
         let weak = Rc::downgrade(&panels);
         glib::MainContext::default().spawn_local(async move {
@@ -155,9 +151,9 @@ impl Panels {
                 if let Err(e) = Badge::show(
                     &mut active.badge.borrow_mut(),
                     label,
-                    |panel| Floating::open(&owner, panel, None),
+                    |panel| Floating::open(&owner, rect.get(), panel, None),
                     |win, sz| {
-                        win.place(&owner, None, sz);
+                        win.place(rect.get(), None, sz);
                         Ok(())
                     },
                 ) {
@@ -180,26 +176,33 @@ impl Panels {
         });
         panels
     }
+    pub fn hide(&self, tx: &Sender<Command>) {
+        self.badge.take();
+        if self.menu.take().is_some() {
+            popup::dismiss(tx);
+        }
+    }
+
     pub fn menu(
         &self,
         owner: &gtk::Window,
         at: Option<(f32, f32)>,
         pin: &crate::pins::Pin,
+        rect: Rect,
         tx: &Sender<Command>,
         unlock: bool,
     ) -> Result<()> {
         self.badge.take();
         self.menu.take();
         if let Some(pos) = at {
-            let image = pin.insets.image(0, 0, owner.width(), owner.height());
             let panel = popup::menu(
                 pin,
-                (image.size.width.into(), image.size.height.into()),
+                (rect.size.width.into(), rect.size.height.into()),
                 tx,
                 unlock,
             );
             self.menu
-                .replace(Some(Floating::open(owner, panel, Some((pos, tx)))?));
+                .replace(Some(Floating::open(owner, rect, panel, Some((pos, tx)))?));
         }
         Ok(())
     }

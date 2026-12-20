@@ -50,10 +50,9 @@ pub(super) enum WindowChange {
 }
 pub const CHIP: i32 = 18;
 pub struct Pin {
-    pub insets: model::pin::PinInsets,
     pub menu: bool,
     commands: Option<async_channel::WeakSender<Command>>,
-    setting_up: bool,
+    pub(super) setting_up: bool,
     pub collapsed: Option<model::pin::CollapsedPin>,
     pub ghost: bool,
     history_id: Option<String>,
@@ -63,6 +62,7 @@ pub struct Pin {
     invert: bool,
     original: Option<Vec<u8>>,
     member: Membership,
+    #[cfg(any(not(target_os = "linux"), test))]
     updates: Option<async_channel::Sender<canvas::Scene>>,
     pub frame: Arc<Capture>,
     pub opacity: u8,
@@ -134,7 +134,6 @@ impl Pin {
             rgba: spec.rgba,
         });
         Ok(Self {
-            insets: Default::default(),
             menu: false,
             collapsed: None,
             ghost: false,
@@ -145,6 +144,7 @@ impl Pin {
             invert: false,
             original: None,
             member: Default::default(),
+            #[cfg(any(not(target_os = "linux"), test))]
             updates: None,
             commands: None,
             setting_up: false,
@@ -166,12 +166,11 @@ impl Pin {
     }
 
     #[cfg(target_os = "linux")]
-    pub fn snapshot(&mut self, left: i32, top: i32, width: i32, height: i32) -> PinSpec {
-        self.rect = self.insets.image(
-            self.target.logical_pos.0 + left,
-            self.target.logical_pos.1 + top,
-            width,
-            height,
+    pub fn snapshot(&mut self, local: Bounds<Pixels>) -> PinSpec {
+        self.rect = local;
+        self.rect.origin += point(
+            px(self.target.logical_pos.0 as f32),
+            px(self.target.logical_pos.1 as f32),
         );
         if let Some(saved) = self.collapsed {
             self.rect.size = saved.expanded_size;
@@ -187,6 +186,18 @@ impl Pin {
         spec.history_id = self.history_id.clone();
         spec
     }
+    pub fn connect(
+        &mut self,
+    ) -> (
+        async_channel::Receiver<Command>,
+        async_channel::Sender<Command>,
+    ) {
+        let (actions, inbox) = async_channel::unbounded();
+        self.commands = Some(actions.downgrade());
+        (inbox, actions)
+    }
+
+    #[cfg(any(not(target_os = "linux"), test))]
     pub fn attach(
         &mut self,
     ) -> (
@@ -196,13 +207,12 @@ impl Pin {
     ) {
         let (tx, rx) = async_channel::bounded(1);
         self.updates = Some(tx);
-        let (actions, inbox) = async_channel::unbounded();
-        self.commands = Some(actions.downgrade());
+        let (inbox, actions) = self.connect();
         (
             canvas::pin(
                 self.frame.clone(),
                 rx,
-                canvas::PinControls::Image(actions.clone(), self.insets),
+                canvas::PinControls::Image(actions.clone()),
             ),
             inbox,
             actions,
@@ -213,7 +223,7 @@ impl Pin {
         self.member.subscribe()
     }
 
-    fn badge(&self, label: String) {
+    pub(super) fn badge(&self, label: String) {
         if self.menu {
             return;
         }
@@ -225,6 +235,7 @@ impl Pin {
     pub fn opacity_badge(&self) {
         self.badge(format!("{}%", self.opacity));
     }
+    #[cfg(not(target_os = "linux"))]
     pub fn zoom(&self, width: f32, lines: f32) -> f32 {
         let base = f32::from(self.rect.size.width).max(1.);
         let step = 1. + f32::from(settings::current().pin().zoom_step.clamp(5, 50)) / 100.;
@@ -293,35 +304,31 @@ impl Pin {
             Collapse => Command::Collapse,
         })
     }
+    pub fn display_frame(&self) -> Arc<Capture> {
+        if self.collapsed.is_some() {
+            let f = &self.frame;
+            let (width, height, rgba) = model::pin::center_square_crop(f.width, f.height, &f.rgba);
+            Arc::new(Capture {
+                output_name: f.output_name.clone(),
+                identity: f.identity,
+                logical_pos: f.logical_pos,
+                scale: f.scale,
+                transform: f.transform,
+                logical_size: None,
+                width,
+                height,
+                rgba,
+            })
+        } else {
+            self.frame.clone()
+        }
+    }
     fn refresh(&self) -> Result<()> {
+        #[cfg(any(not(target_os = "linux"), test))]
         if let Some(tx) = &self.updates {
-            let pin = if self.collapsed.is_some() {
-                let f = &self.frame;
-                let (width, height, rgba) =
-                    model::pin::center_square_crop(f.width, f.height, &f.rgba);
-                Arc::new(Capture {
-                    output_name: f.output_name.clone(),
-                    identity: f.identity,
-                    logical_pos: f.logical_pos,
-                    scale: f.scale,
-                    transform: f.transform,
-                    logical_size: None,
-                    width,
-                    height,
-                    rgba,
-                })
-            } else {
-                self.frame.clone()
-            };
+            let pin = self.display_frame();
             tx.force_send(canvas::Scene {
-                pin: Some((
-                    pin,
-                    if self.collapsed.is_some() {
-                        Default::default()
-                    } else {
-                        self.insets
-                    },
-                )),
+                pin: Some(pin),
                 ghost: self.ghost,
                 ..Default::default()
             })
@@ -519,7 +526,6 @@ impl Pin {
                 };
                 self.badge(label.into_owned());
                 if matches!(cmd, RotateLeft | RotateRight) {
-                    self.insets.transpose();
                     std::mem::swap(&mut self.rect.size.width, &mut self.rect.size.height);
                     self.persist(true);
                     if let Some(saved) = &mut self.collapsed {
@@ -660,11 +666,6 @@ impl Pin {
                 );
             self.rect.size.width += (crop.bounds.size.width - old.size.width) / zoom;
             self.rect.size.height += (crop.bounds.size.height - old.size.height) / zoom;
-            #[cfg(target_os = "linux")]
-            {
-                self.insets =
-                    model::pin::PinInsets::enclosing(crop.bounds, self.target.display_scale);
-            }
             self.placement = Some(crop.bounds);
             self.frame = Arc::new(Capture {
                 output_name: previous.output_name.clone(),

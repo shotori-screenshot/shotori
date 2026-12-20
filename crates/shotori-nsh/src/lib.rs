@@ -266,7 +266,9 @@ impl Session {
                     )
                 });
             let scene = canvas::Scene {
+                #[cfg(any(not(target_os = "linux"), test))]
                 pin: None,
+                #[cfg(any(not(target_os = "linux"), test))]
                 ghost: false,
                 field,
                 chrome: canvas::hud::Chrome::collect(editor, name),

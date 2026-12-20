@@ -46,9 +46,11 @@ and use `bar.rs` for both painting and hit-testing. Capture RGBA bytes
 can be shared directly with NSH. Preserve channel order and round each
 edge independently for fractional scales.
 
-On Linux, use `model::pin::PinInsets` to convert between the layer surface
-and the image. Keep the fractional offsets for the image, border, edit
-anchor and history. Stretching to the whole window resamples odd crops.
+On Linux, keep one fullscreen Top layer per populated output in
+`linux/pin_surface.rs`. Keep fractional image rectangles in output space.
+Use the same back-to-front list for the NSH rows in `canvas/pin_board.rs`,
+reverse hit testing and the GTK input union. Exclude the focus glow.
+Zoom changes destination geometry while keeping the source raster fixed.
 
 Keep pin actions in `pins.rs` and the unlock hit area aligned with the NSH
 button using `pins::CHIP`. The pin's context menu and feedback badge use
@@ -56,8 +58,8 @@ button using `pins::CHIP`. The pin's context menu and feedback badge use
 Release menu input on dismissal and before dispatching a one-shot action.
 Leave Linux menu and badge effects to the compositor.
 `linux/pin_edit.rs` owns the board's temporary exclusive annotation layer.
-Keep the original pin mapped and invisible during edits. Use live margins
-and allocation for the anchor, and `ScreenshotSession::render_pin` for
+Omit the edited row from paint and input. Use its live image rectangle
+for the anchor and `ScreenshotSession::render_pin` for
 native-resolution export. Dismiss the layer before hiding or closing pins.
 Input regions and native window movement belong
 in the platform adapters. Scroll preview controls feed the existing capture

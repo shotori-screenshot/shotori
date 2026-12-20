@@ -7,89 +7,24 @@
 
 use ::geometry::{Bounds, Pixels, Point, Size, point, px, size};
 
-/// Layer-shell takes whole logical coordinates. Keep the sub-point part
-/// inside the surface so NSH can still place both image edges on device pixels.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct PinInsets {
-    pub left: f32,
-    pub top: f32,
-    pub right: f32,
-    pub bottom: f32,
-}
-
-impl PinInsets {
-    /// An integral logical output width can make the capture ratio slightly
-    /// different from the Wayland surface scale. Recover device edges before
-    /// projecting a native crop onto the surface. Leave resized pins alone.
-    pub fn native_rect(rect: Bounds<Pixels>, scale: f32, raster: (u32, u32)) -> Bounds<Pixels> {
-        let surface = (scale * 120.).round() / 120.;
-        if surface == scale || !surface.is_finite() || surface <= 0. {
-            return rect;
-        }
-        let project = |edge: Pixels| px((f32::from(edge) * scale).round() / surface);
-        let native =
-            |length: Pixels, pixels: u32| (f32::from(length) * scale - pixels as f32).abs() < 0.001;
-        if !native(rect.size.width, raster.0) || !native(rect.size.height, raster.1) {
-            return rect;
-        }
-        Bounds::from_corners(
-            point(project(rect.left()), project(rect.top())),
-            point(project(rect.right()), project(rect.bottom())),
-        )
+/// An integral logical output width can make the capture ratio slightly
+/// different from the Wayland surface scale. Recover device edges before
+/// projecting a native crop onto the surface. Leave resized pins alone.
+pub fn native_rect(rect: Bounds<Pixels>, scale: f32, raster: (u32, u32)) -> Bounds<Pixels> {
+    let surface = (scale * 120.).round() / 120.;
+    if surface == scale || !surface.is_finite() || surface <= 0. {
+        return rect;
     }
-
-    /// Work relative to the output. At 1.25x a whole point can still fall
-    /// between device pixels. Align the surface to both grids when they
-    /// meet nearby, so the compositor need not rescale the backing buffer.
-    pub fn enclosing(rect: Bounds<Pixels>, scale: f32) -> Self {
-        // Bound transparent input margins even for arbitrary output ratios.
-        // Wayland reports preferred scales in 120ths. The capture ratio can
-        // differ slightly because the logical output size itself is integral.
-        let units = (scale * 120.).round() as u32;
-        let step = (1..=12)
-            .find(|n| (units % 120 * n).is_multiple_of(120))
-            .unwrap_or(1) as f32;
-        let axis = |start: Pixels, end: Pixels| {
-            let (a, b) = (f32::from(start), f32::from(end));
-            (a - (a / step).floor() * step, (b / step).ceil() * step - b)
-        };
-        let (left, right) = axis(rect.left(), rect.right());
-        let (top, bottom) = axis(rect.top(), rect.bottom());
-        Self {
-            left,
-            top,
-            right,
-            bottom,
-        }
+    let project = |edge: Pixels| px((f32::from(edge) * scale).round() / surface);
+    let native =
+        |length: Pixels, pixels: u32| (f32::from(length) * scale - pixels as f32).abs() < 0.001;
+    if !native(rect.size.width, raster.0) || !native(rect.size.height, raster.1) {
+        return rect;
     }
-
-    pub fn surface_origin(self, origin: Point<Pixels>) -> (i32, i32) {
-        (
-            (f32::from(origin.x) - self.left).round() as i32,
-            (f32::from(origin.y) - self.top).round() as i32,
-        )
-    }
-
-    pub fn surface_size(self, image: Size<Pixels>) -> (i32, i32) {
-        let w = f32::from(image.width) + self.left + self.right;
-        let h = f32::from(image.height) + self.top + self.bottom;
-        (w.round().max(1.) as i32, h.round().max(1.) as i32)
-    }
-
-    pub fn image(self, x: i32, y: i32, w: i32, h: i32) -> Bounds<Pixels> {
-        Bounds::new(
-            point(px(x as f32 + self.left), px(y as f32 + self.top)),
-            size(
-                px((w as f32 - self.left - self.right).max(f32::EPSILON)),
-                px((h as f32 - self.top - self.bottom).max(f32::EPSILON)),
-            ),
-        )
-    }
-
-    pub fn transpose(&mut self) {
-        std::mem::swap(&mut self.left, &mut self.top);
-        std::mem::swap(&mut self.right, &mut self.bottom);
-    }
+    Bounds::from_corners(
+        point(project(rect.left()), project(rect.top())),
+        point(project(rect.right()), project(rect.bottom())),
+    )
 }
 
 /// Magnetic snap radius (logical px) when aligning against output edges.
@@ -142,30 +77,62 @@ pub fn popup_origin(
     )
 }
 
-/// Preserve the same image fraction across wheel ticks. Recomputing it from
-/// rounded window coordinates on every tick accumulates pixel drift.
-#[derive(Default)]
-pub struct ZoomAxis {
-    anchor: Option<(f64, f64)>,
+/// The fullscreen host keeps the raster fixed. Project both axes from the
+/// same floating-point anchor and only round when painting or routing input.
+pub fn zoom_at(
+    rect: Bounds<Pixels>,
+    cursor: Point<Pixels>,
+    base: Size<Pixels>,
+    lines: f32,
+    step: u8,
+) -> Bounds<Pixels> {
+    let width = f32::from(base.width);
+    let before = f32::from(rect.size.width);
+    if !lines.is_finite() || width <= 0. || before <= 0. || base.height <= px(0.) {
+        return rect;
+    }
+    let step = 1. + f32::from(step.clamp(5, 50)) / 100.;
+    let z = (before / width * step.powf(lines)).clamp(0.05, 100.);
+    let z = if (z - 1.).abs() < 0.00001 { 1. } else { z };
+    let next = size(base.width * z, base.height * z);
+    if next == rect.size {
+        return rect;
+    }
+    let factor = f32::from(next.width) / before;
+    Bounds::new(
+        point(
+            cursor.x - (cursor.x - rect.left()) * factor,
+            cursor.y - (cursor.y - rect.top()) * factor,
+        ),
+        next,
+    )
 }
 
-impl ZoomAxis {
-    /// All coordinates are relative to the pin's output. A move or an
-    /// unrelated resize invalidates the previous projection.
-    pub fn origin(&mut self, origin: i32, pointer: f64, before: i32, after: i32) -> i32 {
-        if before <= 0 || after <= 0 {
-            return origin;
-        }
-        let project =
-            |fraction: f64, extent: i32| (pointer - fraction * f64::from(extent)).round() as i32;
-        let fraction = match self.anchor {
-            Some((last, fraction)) if last == pointer && project(fraction, before) == origin => {
-                fraction
-            }
-            _ => (pointer - f64::from(origin)) / f64::from(before),
-        };
-        self.anchor = Some((pointer, fraction));
-        project(fraction, after)
+/// Wayland input regions have integer edges. Use half-open pixel centers
+/// for both the compositor region and the in-process hit test.
+pub fn input_rect(rect: Bounds<Pixels>) -> (i32, i32, i32, i32) {
+    let edge = |p: Pixels| f32::from(p).round() as i32;
+    let x = edge(rect.left());
+    let y = edge(rect.top());
+    (
+        x,
+        y,
+        (edge(rect.right()) - x).max(1),
+        (edge(rect.bottom()) - y).max(1),
+    )
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PinDrag {
+    pub start: Point<Pixels>,
+    pub origin: Point<Pixels>,
+    pub moved: bool,
+}
+impl PinDrag {
+    pub fn update(&mut self, cursor: Point<Pixels>) -> Option<Point<Pixels>> {
+        let delta = cursor - self.start;
+        self.moved |= f32::from(delta.x).hypot(f32::from(delta.y)) >= 3.;
+        self.moved.then_some(self.origin + delta)
     }
 }
 
@@ -467,66 +434,17 @@ mod tests {
     use ::geometry::{Bounds, point, px, size};
 
     #[test]
-    fn layer_surface_preserves_odd_pixel_crops_and_fractional_origins() {
-        for (scale, x, y, w, h) in [
-            (1., 23, 37, 301, 205),
-            (2., 208, 74, 1142, 1099),
-            (2., 209, 75, 1142, 1099),
-            (2., -1, 1, 1, 1),
-            (1.25, 129, 49, 714, 687),
-            (1.5, 155, 56, 857, 824),
-        ] {
-            let logical = |n: i32| px(n as f32 / scale);
-            let rect = Bounds::new(point(logical(x), logical(y)), size(logical(w), logical(h)));
-            let mut inset = super::PinInsets::enclosing(rect, scale);
-            let (l, t) = inset.surface_origin(rect.origin);
-            let (sw, sh) = inset.surface_size(rect.size);
-            assert!(sw > 0 && sh > 0);
-            for n in [l, t, sw, sh] {
-                assert_eq!((n as f32 * scale).fract(), 0.);
-            }
-            let image = inset.image(l, t, sw, sh);
-            let pixel = |n: ::geometry::Pixels| (f32::from(n) * scale).round() as i32;
-            assert_eq!(
-                [
-                    pixel(image.left()),
-                    pixel(image.top()),
-                    pixel(image.right()),
-                    pixel(image.bottom())
-                ],
-                [x, y, x + w, y + h]
-            );
-            inset.transpose();
-            let rotated = inset.image(t, l, sh, sw);
-            assert_eq!(
-                (pixel(rotated.size.width), pixel(rotated.size.height)),
-                (h, w)
-            );
-        }
-        assert_eq!(
-            super::PinInsets::default().surface_size(size(px(0.), px(0.))),
-            (1, 1)
-        );
-    }
-
-    #[test]
     fn integral_output_width_does_not_change_the_native_pin_extent() {
         let capture = 1800. / 1028.;
         let rect = Bounds::new(
             point(px(181. / capture), px(69. / capture)),
             size(px(1000. / capture), px(962. / capture)),
         );
-        let native = super::PinInsets::native_rect(rect, capture, (1000, 962));
+        let native = super::native_rect(rect, capture, (1000, 962));
         assert_eq!((f32::from(native.right()) * 1.75).round(), 1181.);
         assert_eq!((f32::from(native.bottom()) * 1.75).round(), 1031.);
-        assert_eq!(
-            super::PinInsets::native_rect(rect, capture, (800, 600)),
-            rect
-        );
-        assert_eq!(
-            super::PinInsets::native_rect(native, capture, (1000, 962)),
-            native
-        );
+        assert_eq!(super::native_rect(rect, capture, (800, 600)), rect);
+        assert_eq!(super::native_rect(native, capture, (1000, 962)), native);
     }
 
     fn sample_2x3() -> (u32, u32, Vec<u8>) {
@@ -558,22 +476,47 @@ mod tests {
     }
 
     #[test]
-    fn wheel_zoom_preserves_the_image_point_under_the_pointer() {
-        let mut axis = super::ZoomAxis::default();
-        assert_eq!(axis.origin(185, 300., 750, 840), 171);
-        assert_eq!(axis.origin(171, 300., 840, 941), 156);
-        assert_eq!(axis.origin(156, 300., 941, 750), 185);
-        assert_eq!(axis.origin(100, 300., 750, 840), 76);
-        assert_eq!(axis.origin(203, 485., 375, 420), 169);
-        for (origin, pointer, before, after) in
-            [(3, 30.75, 31, 94), (-100, 55.5, 160, 1), (0, 0.75, 1, 6)]
-        {
-            let new = axis.origin(origin, pointer, before, after);
-            let local = pointer - f64::from(origin);
-            let projected = f64::from(new) + local * f64::from(after) / f64::from(before);
-            assert!((projected - pointer).abs() <= 0.5);
+    fn zoom_is_reversible_and_keeps_the_pointer_fixed_at_the_cap() {
+        let base = size(px(571.), px(549.5));
+        let start = Bounds::new(point(px(104.5), px(37.5)), base);
+        let pointer = point(px(130.), px(413.25));
+        let mut rect = start;
+        for lines in [1., -1.].into_iter().cycle().take(100) {
+            rect = super::zoom_at(rect, pointer, base, lines, 12);
         }
-        assert_eq!(axis.origin(60, 75., 0, 10), 60);
+        assert_eq!(rect.size, base);
+        assert!((f32::from(rect.left() - start.left())).abs() < 0.01);
+        assert!((f32::from(rect.top() - start.top())).abs() < 0.01);
+        let big = super::zoom_at(start, pointer, base, 1000., 12);
+        assert_eq!(big.size.width, px(57100.));
+        assert_eq!(big.left() + (pointer.x - start.left()) * 100., pointer.x);
+        assert_eq!(super::zoom_at(big, pointer, base, 1., 12), big);
+        assert_eq!(super::zoom_at(big, pointer, base, f32::NAN, 12), big);
+        assert_eq!(
+            super::input_rect(Bounds::new(
+                point(px(-2.6), px(3.1)),
+                size(px(1.2), px(0.1))
+            )),
+            (-3, 3, 2, 1)
+        );
+    }
+
+    #[test]
+    fn drag_preserves_fractional_origin_and_claims_the_return_trip() {
+        let origin = point(px(3.5), px(9.75));
+        let mut drag = super::PinDrag {
+            start: point(px(20.), px(30.)),
+            origin,
+            moved: false,
+        };
+        assert_eq!(drag.update(point(px(21.), px(28.))), None);
+        for _ in 0..2 {
+            assert_eq!(
+                drag.update(point(px(30.), px(25.))),
+                Some(point(px(13.5), px(4.75)))
+            );
+        }
+        assert_eq!(drag.update(drag.start), Some(origin));
     }
 
     #[test]
