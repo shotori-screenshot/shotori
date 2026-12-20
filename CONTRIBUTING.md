@@ -9,7 +9,7 @@ and logs for private information before posting them on the
 
 ## Getting set up
 
-Use current stable Rust and a native toolchain for your host.
+Use current stable Rust and a native toolchain for your host. The workspace supports Rust 1.97 and newer.
 
 - **Windows** — use the MSVC toolchain, Visual Studio C++ Build Tools and
   a Windows SDK with `fxc.exe`. CI builds the app and tests the native helpers.
@@ -47,6 +47,7 @@ option and offline deployments.
 Run the Linux workspace checks locally. CI also checks portable crates, Windows startup and the [RFC book](docs/rfc/src/index.md).
 
 ```sh
+cargo +1.97.0 check --locked --workspace
 cargo check --locked -p wayland --no-default-features
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings

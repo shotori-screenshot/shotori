@@ -52,7 +52,9 @@ windows and resident memory. Compare like build profiles and screen sizes.
 ## From source to packages
 
 `.github/workflows/ci.yml` runs format checks, Clippy with and without
-the perf feature, tests and the RFC check. Linux CI also compiles
+the perf feature, tests and the RFC check. All workspace members inherit
+Rust 1.97 as their minimum version. Linux CI checks the locked workspace
+with Rust 1.97.0 before running the stable checks. Linux CI also compiles
 `shotori` with `system-onnxruntime` enabled. This checks the optional
 pkg-config probe without requiring an installed runtime or running OCR.
 The release workflow resolves

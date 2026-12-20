@@ -43,6 +43,7 @@ homepage = "https://shotori.mengh04.top"
 repository = "https://github.com/shotori-screenshot/shotori"
 version = "0.21.2"
 edition = "2024"
+rust-version = "1.97"
 license = "MIT"
 publish = false
 

@@ -101,6 +101,11 @@ jobs:
           echo "PKG_CONFIG_PATH=$RUNNER_TEMP/layer/lib/pkgconfig" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$RUNNER_TEMP/layer/lib" >> "$GITHUB_ENV"
 
+      - name: Check the minimum supported Rust version
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal --no-self-update
+          cargo +1.97.0 check --locked --workspace
+
       - name: Format
         run: cargo fmt --all --check
 
