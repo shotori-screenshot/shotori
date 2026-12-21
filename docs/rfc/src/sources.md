@@ -93,6 +93,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/record/src/mux.rs` | [Recording a region to H.264](record.md) |
 | `crates/record/src/session.rs` | [Recording a region to H.264](record.md) |
 | `crates/region_detect/src/edges.rs` | [Finding regions under the pointer](regions.md) |
+| `crates/region_detect/src/evaluation.rs` | [Finding regions under the pointer](regions.md) |
 | `crates/region_detect/src/image.rs` | [Finding regions under the pointer](regions.md) |
 | `crates/region_detect/src/lib.rs` | [Finding regions under the pointer](regions.md) |
 | `crates/region_detect/src/proposals.rs` | [Finding regions under the pointer](regions.md) |
@@ -148,6 +149,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/shotori-nsh/src/pins/manager.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/shotori-nsh/src/pins/popup.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/shotori-nsh/src/record.rs` | [Recording a region to H.264](record.md) |
+| `crates/shotori-nsh/src/regions.rs` | [Finding regions under the pointer](regions.md) |
 | `crates/shotori-nsh/src/scroll.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/shotori-nsh/src/windows.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/windows/pin_edit.rs` | [Keeping a pin on screen](pins.md) |
@@ -190,6 +192,8 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/unix_system/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/unix_system/src/process.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/vptr/src/main.rs` | [Building and verifying Shotori](engineering.md) |
+| `crates/wayland/src/a11y.rs` | [Finding regions under the pointer](regions.md) |
+| `crates/wayland/src/a11y/discovery.rs` | [Finding regions under the pointer](regions.md) |
 | `crates/wayland/src/capture/driver.rs` | [Freezing the desktop](capture.md) |
 | `crates/wayland/src/capture/mod.rs` | [Freezing the desktop](capture.md) |
 | `crates/wayland/src/capture/shm.rs` | [Freezing the desktop](capture.md) |

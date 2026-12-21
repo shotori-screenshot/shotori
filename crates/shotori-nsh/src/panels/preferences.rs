@@ -27,6 +27,8 @@ struct Editor {
     status: Signal<String>,
     notice: Signal<Option<String>>,
     revision: Signal<u32>,
+    #[cfg(target_os = "linux")]
+    bus: Signal<Option<desktop::a11y::A11yBusStatus>>,
     palette_hover: Signal<bool>,
 }
 impl Editor {
@@ -676,6 +678,23 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
             } else {
                 field(&all, path).context(path)?
             };
+            #[cfg(target_os = "linux")]
+            if path == "capture.a11y_region" {
+                let bus = e.bus;
+                row = row.child(
+                    text(move || {
+                        use desktop::a11y::A11yBusStatus::*;
+                        match bus.get() {
+                            Some(Enabled) => tr("settings.capture.a11y_region.enabled"),
+                            Some(Disabled) => tr("settings.capture.a11y_region.disabled"),
+                            Some(Unavailable) => tr("settings.capture.a11y_region.unavailable"),
+                            None => String::new(),
+                        }
+                    })
+                    .text_sm()
+                    .text_color(p.sidebar_text),
+                );
+            }
             row = row.child(view().flex_1());
             if index == 5 {
                 row = row.child(controls::shortcut(
@@ -818,7 +837,29 @@ pub(super) fn body() -> impl IntoElement {
         });
     }
     let query = signal(String::new());
+    #[cfg(target_os = "linux")]
+    let bus = {
+        let status = signal(None);
+        let (tx, rx) = async_channel::bounded(1);
+        if let Err(err) = std::thread::Builder::new()
+            .name("shotori-bus-status".into())
+            .spawn(move || {
+                // The settings window may close while the bus is answering.
+                match tx.send_blocking(desktop::a11y::query_bus_status()) {
+                    Ok(()) | Err(async_channel::SendError(_)) => {}
+                }
+            })
+        {
+            eprintln!("[shotori] AT-SPI status unavailable: {err}");
+        }
+        spawn(async move {
+            status.set(Some(rx.recv().await.unwrap_or_default()));
+        });
+        status
+    };
     let e = Editor {
+        #[cfg(target_os = "linux")]
+        bus,
         doc,
         status,
         notice,

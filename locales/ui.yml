@@ -132,8 +132,8 @@ settings:
         zh-CN: 语言
     smart_region:
       title:
-        en: Smart region selection
-        zh-CN: 智能选区
+        en: Pixel-based region selection
+        zh-CN: 像素智能选区
       body:
         en: Highlight detected regions on hover and select them with a click
         zh-CN: 悬停高亮区域，点击选中
@@ -620,6 +620,22 @@ settings:
       large:
         en: Large (220 px)
         zh-CN: 大（220 px）
+    a11y_region:
+      enabled:
+        en: AT-SPI enabled
+        zh-CN: AT-SPI 已启用
+      disabled:
+        en: AT-SPI disabled
+        zh-CN: AT-SPI 未启用
+      unavailable:
+        en: AT-SPI unavailable
+        zh-CN: AT-SPI 不可用
+      title:
+        en: Select controls and web elements
+        zh-CN: 识别控件与网页元素
+      body:
+        en: Use Linux accessibility (AT-SPI2) to locate visible controls in supported apps
+        zh-CN: 使用 Linux 辅助功能（AT-SPI2）定位受支持应用中的可见控件
     window_snap:
       title:
         en: Window snapping

@@ -102,6 +102,15 @@ list cannot silently decide which frames belong to this session.
    time. A failed conversion skips that display. No usable frame fails the
    operation. Keep a diagnostic for partial failure.
 
+### Restoring temporary effects
+
+KWin blur changes use a synchronous handoff. If capture times out before
+the worker reports a successful unload, the worker requests restoration
+itself. Only the receiver of an acknowledged unload owns the normal
+restore action. The timeout test releases a delayed worker after the
+caller has stopped waiting. Restoration is best effort if the process
+exits or the compositor disconnects.
+
 ## From native words to rows
 
 `crates/wayland/src/capture/shm.rs` checks format and stride. The shared orientation functions

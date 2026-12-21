@@ -44,6 +44,8 @@ pub mod benchmark {
 pub mod capture;
 pub mod effects;
 pub mod pin;
+#[cfg(target_os = "linux")]
+pub use wayland::a11y;
 pub mod windowsnap;
 pub mod diagnostics {
     pub use platform::diagnostics::Session;

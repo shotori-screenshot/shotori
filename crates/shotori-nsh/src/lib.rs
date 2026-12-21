@@ -16,6 +16,8 @@ mod canvas;
 mod editing;
 mod pins;
 mod record;
+#[cfg(target_os = "linux")]
+mod regions;
 mod scroll;
 pub use pins::pin;
 pub mod panels;
@@ -40,7 +42,11 @@ pub enum Exit {
     Record(RecordLaunchSpec),
 }
 
-pub fn edit(frames: Vec<Arc<Capture>>, editor: ScreenshotSession) -> Result<Option<Exit>> {
+pub fn edit(
+    frames: Vec<Arc<Capture>>,
+    editor: ScreenshotSession,
+    anchors: Vec<platform::windowsnap::SnapRect>,
+) -> Result<Option<Exit>> {
     platform::boot_mark("nsh run entered");
     let (mut session, screens) = Session::prepare(frames, editor)?;
     let scene = &*ui::e2e::SCENE;
@@ -55,7 +61,13 @@ pub fn edit(frames: Vec<Arc<Capture>>, editor: ScreenshotSession) -> Result<Opti
         }
         ui::e2e::debug_editing_scene(&mut session.editor, &out.name);
     }
-    if settings::current().smart_region() {
+    let pixels = settings::current().smart_region();
+    let semantic = settings::current().semantic_regions() && !anchors.is_empty();
+    #[cfg(target_os = "linux")]
+    let discovery = semantic
+        .then(|| regions::discover(anchors, session.first_pointer.clone()))
+        .flatten();
+    if pixels || semantic {
         let frames: Vec<_> = screens.iter().map(|s| s.frame.clone()).collect();
         let (tx, rx) = std::sync::mpsc::channel();
         session.detectors = Some(rx);
@@ -65,19 +77,52 @@ pub fn edit(frames: Vec<Arc<Capture>>, editor: ScreenshotSession) -> Result<Opti
         if let Err(err) = std::thread::Builder::new()
             .name("shotori-regions".into())
             .spawn(move || {
+                let publish = |f: &Capture, detector| {
+                    let delivered = tx.send((f.output_name.clone(), detector)).is_ok()
+                        && dispatch.try_send(bar::Action::RegionsReady).is_ok();
+                    #[cfg(windows)]
+                    if delivered {
+                        wake();
+                    }
+                    delivered
+                };
+                #[cfg(target_os = "linux")]
+                let mut pending = Vec::new();
                 for f in frames {
                     if f.width < 3 || f.height < 3 {
                         continue;
                     }
-                    let detector =
-                        model::regiondetect::RegionDetector::analyze(&f.rgba, f.width, f.height);
-                    if tx.send((f.output_name.clone(), detector)).is_err()
-                        || dispatch.try_send(bar::Action::RegionsReady).is_err()
-                    {
-                        break;
+                    if pixels {
+                        let detector = model::regiondetect::RegionDetector::analyze(
+                            &f.rgba, f.width, f.height,
+                        );
+                        #[cfg(target_os = "linux")]
+                        if discovery.is_some() {
+                            pending.push((f.clone(), detector.clone()));
+                        }
+                        if !publish(&f, detector) {
+                            return;
+                        }
+                    } else {
+                        #[cfg(target_os = "linux")]
+                        pending.push((
+                            f.clone(),
+                            model::regiondetect::RegionDetector::empty(
+                                f.width as i32,
+                                f.height as i32,
+                            ),
+                        ));
                     }
-                    #[cfg(windows)]
-                    wake();
+                }
+                #[cfg(target_os = "linux")]
+                if let Some(rx) = discovery
+                    && let Ok(items) = rx.recv()
+                {
+                    for (f, mut detector) in pending {
+                        if regions::merge(&f, &mut detector, &items) && !publish(&f, detector) {
+                            return;
+                        }
+                    }
                 }
             })
         {
@@ -113,6 +158,8 @@ struct Session {
     controls: bar::State,
     inbox: async_channel::Receiver<bar::Action>,
     dispatch: async_channel::Sender<bar::Action>,
+    #[cfg(target_os = "linux")]
+    first_pointer: Arc<std::sync::OnceLock<geometry::Point<Pixels>>>,
     detectors: Option<std::sync::mpsc::Receiver<(String, model::regiondetect::RegionDetector)>>,
     editor: ScreenshotSession,
     outputs: Vec<Output>,
@@ -180,6 +227,8 @@ impl Session {
             #[cfg(target_os = "linux")]
             effects: None,
             preview: Default::default(),
+            #[cfg(target_os = "linux")]
+            first_pointer: Default::default(),
             detectors: None,
             outputs,
             pressed: None,
@@ -515,6 +564,9 @@ impl Session {
             }
             Input::Motion if self.pressed.is_none() => {
                 let before = canvas::hud::cursor(&self.editor);
+                #[cfg(target_os = "linux")]
+                self.first_pointer
+                    .get_or_init(|| self.editor.to_global(name, p));
                 let moved = self.editor.pointer_move_with(name, p, self.shift, self.alt);
                 if !self.editor.hover_at(name, p)
                     && !moved

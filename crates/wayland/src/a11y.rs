@@ -1,0 +1,749 @@
+//! # AT-SPI2 semantic region discovery
+//!
+//! Queries running applications over the Linux AT-SPI2 D-Bus (`org.a11y.Bus`)
+//! and maps their visible widget/DOM bounding boxes into Shotori's
+//! desktop-global logical coordinate space.
+//!
+//! ## Why Wayland needs compositor anchoring
+//!
+//! Native Wayland clients are isolated from global output coordinates, so
+//! `Component.GetExtents(SCREEN)` often reports `(0, 0)`-based or surface-local
+//! positions. Here we anchor each AT-SPI2 top-level frame to a compositor
+//! [`SnapRect`] (via PID + title/app-id matching) and calibrate a per-window
+//! [`WindowTransform`] using `CoordType::Window` (or `CoordType::Screen` for
+//! XWayland when its origin matches `SnapRect`), automatically detecting
+//! logical-vs-physical scale factors across HiDPI outputs.
+
+use geometry::{Bounds, Pixels, point, px, size};
+
+use platform::windowsnap::SnapRect;
+
+/// Status of the Linux desktop AT-SPI2 accessibility bus (`org.a11y.Status`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum A11yBusStatus {
+    /// Desktop AT-SPI2 bus is reachable and `IsEnabled` is true.
+    Enabled,
+    /// Desktop AT-SPI2 bus is reachable, but `IsEnabled` is false.
+    Disabled,
+    /// AT-SPI2 bus service is unavailable or platform is not Linux.
+    #[default]
+    Unavailable,
+}
+
+/// Semantic category of an AT-SPI2 node mapped to Shotori selection concepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum A11yRole {
+    Control,
+    Container,
+    Image,
+    TextBlock,
+    Document,
+    Other,
+}
+
+/// A visible UI or DOM region discovered from the accessibility tree, in
+/// desktop-global logical coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct A11yRegion {
+    pub bounds: Bounds<Pixels>,
+    pub role: A11yRole,
+    pub depth: u16,
+    /// Owning compositor window's `(focused, recency)` Z-order rank so buried
+    /// background windows cannot punch through foreground non-A11Y windows.
+    pub z_rank: (bool, u64),
+}
+
+/// Result of a bounded AT-SPI2 discovery pass.
+#[derive(Clone, Debug, Default)]
+pub struct A11yQueryResult {
+    pub regions: Vec<A11yRegion>,
+    pub matched_windows: usize,
+    pub visited_nodes: usize,
+    pub elapsed_ms: u64,
+    pub bus_status: A11yBusStatus,
+}
+
+/// Check whether the desktop AT-SPI2 bus is enabled in the current session.
+pub fn query_bus_status() -> A11yBusStatus {
+    discovery::query_bus_status()
+}
+
+/// The overlay can supply its first pointer sample while discovery is already
+/// running. Never wait for input: stationary launches may have no sample.
+pub fn query_near_pointer(
+    snaps: &[SnapRect],
+    pointer: &std::sync::OnceLock<geometry::Point<Pixels>>,
+) -> A11yQueryResult {
+    discovery::query_visible_regions(snaps, pointer)
+}
+
+/// Normalize an application identifier or accessible name for fuzzy fallback
+/// matching (lowercase, strip `.desktop` suffix and reverse-DNS prefixes).
+fn normalize_app_token(raw: &str) -> String {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    let no_desktop = trimmed.strip_suffix(".desktop").unwrap_or(&trimmed);
+    let tail = no_desktop.rsplit('.').next().unwrap_or(no_desktop);
+    tail.strip_suffix("-browser")
+        .or_else(|| tail.strip_suffix("-bin"))
+        .unwrap_or(tail)
+        .to_owned()
+}
+
+/// Metadata of one active AT-SPI2 top-level frame used for global matching
+/// against visible compositor [`SnapRect`] windows.
+#[derive(Clone, Debug)]
+struct FrameCandidate {
+    app_pid: Option<u32>,
+    app_name: String,
+    title: String,
+    extents_win: (i32, i32, i32, i32),
+    extents_scr: (i32, i32, i32, i32),
+}
+
+fn frame_positive_size(frame: &FrameCandidate) -> Option<(f32, f32)> {
+    if frame.extents_win.2 > 0 && frame.extents_win.3 > 0 {
+        Some((frame.extents_win.2 as f32, frame.extents_win.3 as f32))
+    } else if frame.extents_scr.2 > 0 && frame.extents_scr.3 > 0 {
+        Some((frame.extents_scr.2 as f32, frame.extents_scr.3 as f32))
+    } else {
+        None
+    }
+}
+
+/// Classify how closely a frame's reported extents match a compositor snap's
+/// unclipped size: `2` = ~1:1 logical match, `1` = uniform HiDPI scale match,
+/// `0` = aspect-ratio mismatch or missing size.
+fn frame_size_tier(frame: &FrameCandidate, snap: &SnapRect) -> u8 {
+    let Some((fw, fh)) = frame_positive_size(frame) else {
+        return 0;
+    };
+    let sw = f32::from(snap.unclipped_bounds.size.width).max(1.0);
+    let sh = f32::from(snap.unclipped_bounds.size.height).max(1.0);
+    let rx = sw / fw;
+    let ry = sh / fh;
+    let max_r = rx.max(ry);
+    let min_r = rx.min(ry);
+    if (0.35..=3.0).contains(&max_r) && (max_r - min_r) <= 0.08 * max_r {
+        if (0.90..=1.12).contains(&rx) && (0.90..=1.12).contains(&ry) {
+            2
+        } else {
+            1
+        }
+    } else {
+        0
+    }
+}
+
+/// Globally match active AT-SPI2 frames to compositor [`SnapRect`] windows,
+/// highest confidence first.
+///
+/// Doing global best-first assignment (rather than greedy `GetChildren` order)
+/// prevents an inactive-workspace or scrolled-out frame from the same process
+/// from stealing the visible window's slot before the real visible frame is
+/// inspected. Returns `(frame_ix, snap_ix)` pairs ordered focused/recent first.
+fn match_frames_to_snaps(frames: &[FrameCandidate], snaps: &[SnapRect]) -> Vec<(usize, usize)> {
+    use std::cmp::Reverse;
+
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    struct MatchScore {
+        pid_hit: bool,
+        title_tier: u8,
+        size_tier: u8,
+        focused: bool,
+        recency: u64,
+        frame_order: Reverse<usize>,
+        snap_order: Reverse<usize>,
+    }
+
+    let mut scored: Vec<(MatchScore, usize, usize)> = Vec::new();
+
+    for (frame_ix, frame) in frames.iter().enumerate() {
+        let app_tok = normalize_app_token(&frame.app_name);
+        let frame_title_lc = frame.title.trim().to_ascii_lowercase();
+        for (snap_ix, snap) in snaps.iter().enumerate() {
+            let pid_hit = frame.app_pid.is_some() && snap.pid == frame.app_pid;
+            let id_tok = normalize_app_token(&snap.app_id);
+            let id_hit = !app_tok.is_empty()
+                && !id_tok.is_empty()
+                && (id_tok == app_tok || id_tok.contains(&app_tok) || app_tok.contains(&id_tok));
+            if !pid_hit && !id_hit {
+                continue;
+            }
+
+            let snap_title_lc = snap.title.trim().to_ascii_lowercase();
+            let title_tier: u8 = if !frame_title_lc.is_empty() && !snap_title_lc.is_empty() {
+                if frame_title_lc == snap_title_lc {
+                    3
+                } else if snap_title_lc.contains(&frame_title_lc)
+                    || frame_title_lc.contains(&snap_title_lc)
+                {
+                    2
+                } else {
+                    0
+                }
+            } else {
+                1
+            };
+            let size_tier = frame_size_tier(frame, snap);
+
+            // Reject frames whose non-empty title is completely unrelated AND
+            // whose aspect ratio does not match (typical of off-workspace
+            // windows from multi-window apps like Ghostty or Firefox).
+            if title_tier == 0 && size_tier == 0 {
+                continue;
+            }
+
+            scored.push((
+                MatchScore {
+                    pid_hit,
+                    title_tier,
+                    size_tier,
+                    focused: snap.focused,
+                    recency: snap.recency,
+                    frame_order: Reverse(frame_ix),
+                    snap_order: Reverse(snap_ix),
+                },
+                frame_ix,
+                snap_ix,
+            ));
+        }
+    }
+
+    scored.sort_by_key(|a| Reverse(a.0));
+
+    let mut used_frames = vec![false; frames.len()];
+    let mut used_snaps = vec![false; snaps.len()];
+    let mut matches = Vec::new();
+    for (_, frame_ix, snap_ix) in scored {
+        if used_frames[frame_ix] || used_snaps[snap_ix] {
+            continue;
+        }
+        used_frames[frame_ix] = true;
+        used_snaps[snap_ix] = true;
+        matches.push((frame_ix, snap_ix));
+    }
+
+    // Traverse focused / most-recent windows first so they claim the budget.
+    matches.sort_by(|&(_, a), &(_, b)| {
+        (snaps[b].focused, snaps[b].recency)
+            .cmp(&(snaps[a].focused, snaps[a].recency))
+            .then_with(|| a.cmp(&b))
+    });
+    matches
+}
+
+/// AT-SPI2 coordinate mode used to query children of a matched window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CoordSpace {
+    Screen = 0,
+    Window = 1,
+}
+
+/// Mapping from AT-SPI2 component coordinates to desktop-global logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct WindowTransform {
+    coord_space: CoordSpace,
+    origin_x: f32,
+    origin_y: f32,
+    scale_x: f32,
+    scale_y: f32,
+}
+
+impl WindowTransform {
+    fn map_rect(&self, x: i32, y: i32, w: i32, h: i32) -> Option<Bounds<Pixels>> {
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        Some(Bounds {
+            origin: point(
+                px(self.origin_x + x as f32 * self.scale_x),
+                px(self.origin_y + y as f32 * self.scale_y),
+            ),
+            size: size(px(w as f32 * self.scale_x), px(h as f32 * self.scale_y)),
+        })
+    }
+}
+
+/// Calibrate how an AT-SPI2 frame's extents map onto a compositor [`SnapRect`].
+///
+/// Checks whether `frame_scr` already matches `snap` in global coordinates
+/// (typical for XWayland) vs `frame_win` (typical for native Wayland where
+/// screen origin is `(0, 0)` or CSD-offset). Also detects physical-vs-logical
+/// coordinate scaling when AT-SPI2 reports scaled toolkit pixels.
+fn calibrate_window_transform(
+    frame_win: (i32, i32, i32, i32),
+    frame_scr: (i32, i32, i32, i32),
+    snap: Bounds<Pixels>,
+) -> WindowTransform {
+    let snap_x = f32::from(snap.origin.x);
+    let snap_y = f32::from(snap.origin.y);
+    let snap_w = f32::from(snap.size.width).max(1.0);
+    let snap_h = f32::from(snap.size.height).max(1.0);
+
+    // Prefer Window coordinates when available and positive in size; fall back
+    // to Screen coordinates only when Window extents are invalid.
+    let (coord_space, fw, fh) = if frame_win.2 > 0 && frame_win.3 > 0 {
+        // If `frame_scr` matches the global snap origin (e.g. XWayland on a
+        // non-zero monitor or floating window), Screen coords map 1:1 with
+        // fewer CSD-offset surprises.
+        let (sx, sy, sw, sh) = frame_scr;
+        let scr_scale_x = if sw > 0 { snap_w / sw as f32 } else { 1.0 };
+        let scr_scale_y = if sh > 0 { snap_h / sh as f32 } else { 1.0 };
+        let scr_matches_origin = sw > 0
+            && sh > 0
+            && (sx as f32 * scr_scale_x - snap_x).abs() <= 4.0
+            && (sy as f32 * scr_scale_y - snap_y).abs() <= 4.0
+            && (snap_x.abs() > 2.0 || snap_y.abs() > 2.0);
+        if scr_matches_origin {
+            (CoordSpace::Screen, sw, sh)
+        } else {
+            (CoordSpace::Window, frame_win.2, frame_win.3)
+        }
+    } else {
+        (CoordSpace::Screen, frame_scr.2.max(1), frame_scr.3.max(1))
+    };
+
+    let rx = snap_w / fw.max(1) as f32;
+    let ry = snap_h / fh.max(1) as f32;
+    // Detect uniform HiDPI mismatch (e.g. 1.5x or 2.0x physical-to-logical, or
+    // vice versa). Small differences inside 0.90..=1.10 are usually CSD shadow
+    // margins and stay 1:1.
+    let (scale_x, scale_y) =
+        if (rx - ry).abs() <= 0.08 && !(0.90..=1.10).contains(&((rx + ry) * 0.5)) {
+            let s = (rx + ry) * 0.5;
+            (s, s)
+        } else {
+            (1.0, 1.0)
+        };
+
+    let (raw_ox, raw_oy) = match coord_space {
+        CoordSpace::Window => (frame_win.0, frame_win.1),
+        CoordSpace::Screen => (frame_scr.0, frame_scr.1),
+    };
+    let origin_x = match coord_space {
+        CoordSpace::Window => snap_x - raw_ox as f32 * scale_x,
+        CoordSpace::Screen => {
+            if (raw_ox as f32 * scale_x - snap_x).abs() <= 48.0 {
+                0.0
+            } else {
+                snap_x - raw_ox as f32 * scale_x
+            }
+        }
+    };
+    let origin_y = match coord_space {
+        CoordSpace::Window => snap_y - raw_oy as f32 * scale_y,
+        CoordSpace::Screen => {
+            if (raw_oy as f32 * scale_y - snap_y).abs() <= 48.0 {
+                0.0
+            } else {
+                snap_y - raw_oy as f32 * scale_y
+            }
+        }
+    };
+
+    WindowTransform {
+        coord_space,
+        origin_x,
+        origin_y,
+        scale_x,
+        scale_y,
+    }
+}
+
+/// Bounds of all compositor windows stacked strictly ABOVE `snaps[owner_ix]`.
+fn higher_z_occluders(snaps: &[SnapRect], owner_ix: usize) -> Vec<Bounds<Pixels>> {
+    let owner = &snaps[owner_ix];
+    snaps
+        .iter()
+        .enumerate()
+        .filter(|&(idx, other)| {
+            idx != owner_ix
+                && ((other.focused, other.recency) > (owner.focused, owner.recency)
+                    || ((other.focused, other.recency) == (owner.focused, owner.recency)
+                        && rect_area(other.bounds()) < rect_area(owner.bounds())))
+        })
+        .map(|(_, other)| other.bounds())
+        .collect()
+}
+
+fn rect_area(b: Bounds<Pixels>) -> f32 {
+    f32::from(b.size.width).max(0.0) * f32::from(b.size.height).max(0.0)
+}
+
+fn nearly_same_bounds(a: Bounds<Pixels>, b: Bounds<Pixels>, tol: f32) -> bool {
+    (f32::from(a.origin.x) - f32::from(b.origin.x)).abs() <= tol
+        && (f32::from(a.origin.y) - f32::from(b.origin.y)).abs() <= tol
+        && (f32::from(a.right()) - f32::from(b.right())).abs() <= tol
+        && (f32::from(a.bottom()) - f32::from(b.bottom())).abs() <= tol
+}
+
+/// Clip extracted AT-SPI2 regions to `owner_snap.bounds()`, reject tiny/full-window
+/// duplicates, drop regions occluded by higher-Z windows, and deduplicate
+/// near-identical boxes (keeping deeper/more specific nodes).
+fn clip_and_filter_regions(
+    raw: Vec<A11yRegion>,
+    owner_snap: &SnapRect,
+    occluders: &[Bounds<Pixels>],
+) -> Vec<A11yRegion> {
+    let mut kept: Vec<A11yRegion> = Vec::new();
+    for mut item in raw {
+        let clipped = item.bounds.intersect(&owner_snap.bounds());
+        let w = f32::from(clipped.size.width);
+        let h = f32::from(clipped.size.height);
+        if w < 8.0 || h < 8.0 {
+            continue;
+        }
+        // The outer window frame itself is already represented by `SnapRect`.
+        if nearly_same_bounds(clipped, owner_snap.bounds(), 3.0) {
+            continue;
+        }
+        // Even a narrow overlap can steal a click from the foreground app.
+        // Keep this check independent of selectable window candidates.
+        let occluded = occluders
+            .iter()
+            .any(|occ| rect_area(clipped.intersect(occ)) > 0.);
+        if occluded {
+            continue;
+        }
+        item.bounds = clipped;
+
+        if let Some(existing) = kept
+            .iter_mut()
+            .find(|other| nearly_same_bounds(other.bounds, item.bounds, 2.0))
+        {
+            if item.depth > existing.depth
+                || (item.depth == existing.depth && item.role == A11yRole::Control)
+            {
+                *existing = item;
+            }
+        } else {
+            kept.push(item);
+        }
+    }
+    kept
+}
+
+/// Compute `(next_effective_depth, next_raw_depth)` when descending through a
+/// node during BFS. Pure pass-through wrappers (missing/invalid extents, or
+/// bounds identical to the parent or outer window — common in 20+ layer
+/// GTK4/Adwaita widget trees and Firefox `DOCUMENT_WEB`) do not consume
+/// effective depth, while `raw_depth` still enforces a hard upper bound.
+fn next_traversal_depth(
+    effective_depth: u16,
+    raw_depth: u16,
+    node_bounds: Option<Bounds<Pixels>>,
+    parent_bounds: Option<Bounds<Pixels>>,
+    window_bounds: Bounds<Pixels>,
+) -> (u16, u16) {
+    let pass_through = match node_bounds {
+        None => true,
+        Some(gb) => {
+            nearly_same_bounds(gb, window_bounds, 2.0)
+                || parent_bounds.is_some_and(|pb| nearly_same_bounds(gb, pb, 2.0))
+        }
+    };
+    let next_eff = if pass_through {
+        effective_depth
+    } else {
+        effective_depth.saturating_add(1)
+    };
+    (next_eff, raw_depth.saturating_add(1))
+}
+
+mod discovery;
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        A11yRegion, A11yRole, CoordSpace, FrameCandidate, SnapRect, calibrate_window_transform,
+        clip_and_filter_regions, higher_z_occluders, match_frames_to_snaps, next_traversal_depth,
+    };
+    use geometry::{Bounds, point, px, size};
+
+    fn snap(
+        rect: (f32, f32, f32, f32),
+        app_id: &str,
+        pid: Option<u32>,
+        title: &str,
+        focused: bool,
+        recency: u64,
+    ) -> SnapRect {
+        SnapRect::from_xywh(
+            rect.0,
+            rect.1,
+            rect.2,
+            rect.3,
+            app_id.to_owned(),
+            focused,
+            recency,
+        )
+        .with_identity(pid, title.to_owned())
+    }
+
+    fn frame(
+        pid: Option<u32>,
+        app_name: &str,
+        title: &str,
+        win_size: (i32, i32),
+    ) -> FrameCandidate {
+        FrameCandidate {
+            app_pid: pid,
+            app_name: app_name.to_owned(),
+            title: title.to_owned(),
+            extents_win: (0, 0, win_size.0, win_size.1),
+            extents_scr: (0, 0, win_size.0, win_size.1),
+        }
+    }
+
+    #[test]
+    fn frame_matching_prefers_exact_pid_and_title_then_app_id_fallback() {
+        let snaps = vec![
+            snap(
+                (0., 0., 800., 900.),
+                "firefox",
+                Some(100),
+                "Docs — Mozilla Firefox",
+                false,
+                10,
+            ),
+            snap(
+                (800., 0., 800., 900.),
+                "firefox",
+                Some(100),
+                "Inbox — Mozilla Firefox",
+                true,
+                20,
+            ),
+            snap(
+                (1600., 0., 600., 500.),
+                "org.gnome.Nautilus",
+                Some(200),
+                "Files",
+                false,
+                5,
+            ),
+        ];
+        let frames = vec![
+            frame(Some(100), "firefox", "Docs — Mozilla Firefox", (800, 900)),
+            frame(Some(100), "firefox", "Inbox", (800, 900)),
+            frame(None, "nautilus", "Files", (600, 500)),
+        ];
+
+        let matches = match_frames_to_snaps(&frames, &snaps);
+        // Focused Inbox window is ordered first for traversal budget.
+        assert_eq!(matches, vec![(1, 1), (0, 0), (2, 2)]);
+    }
+
+    #[test]
+    fn off_workspace_frame_never_steals_visible_window_slot() {
+        // Live Ghostty regression: AT-SPI2 lists an inactive-workspace 2016x1086
+        // frame BEFORE the active-workspace 1000x1086 frame sharing the same PID.
+        let snaps = vec![snap(
+            (1032., 50., 1000., 1086.),
+            "com.mitchellh.ghostty",
+            Some(427_306),
+            "jb ~/W/s/mantle",
+            true,
+            50,
+        )];
+        let frames = vec![
+            frame(
+                Some(427_306),
+                "Unnamed",
+                "Other Workspace Tab",
+                (2016, 1086),
+            ),
+            frame(Some(427_306), "Unnamed", "jb ~/W/s/mantle", (1000, 1086)),
+            frame(Some(427_306), "Unnamed", "Scrolled Off Tab", (2016, 1086)),
+        ];
+        assert_eq!(match_frames_to_snaps(&frames, &snaps), vec![(1, 0)]);
+
+        // Even if only the mismatched off-workspace frame exists, both title and
+        // aspect ratio disagree so it must be rejected rather than mis-anchored.
+        let only_offscreen = vec![frames[0].clone()];
+        assert!(match_frames_to_snaps(&only_offscreen, &snaps).is_empty());
+    }
+
+    #[test]
+    fn frame_matching_tiebreak_prefers_earlier_snap_index() {
+        let snaps = vec![
+            snap((0., 0., 500., 400.), "app", Some(7), "", false, 0),
+            snap((500., 0., 500., 400.), "app", Some(7), "", false, 0),
+        ];
+        let frames = vec![frame(Some(7), "app", "", (500, 400))];
+        assert_eq!(match_frames_to_snaps(&frames, &snaps), vec![(0, 0)]);
+    }
+
+    #[test]
+    fn calibrates_wayland_window_coords_fractional_hidpi_and_xwayland_screen_coords() {
+        // Native Wayland on a second monitor (origin 1600, 100), logical size 1000x700,
+        // while AT-SPI2 reports 1.5x toolkit coordinates (1500x1050) and a CSD origin offset.
+        let wayland_snap = Bounds::new(point(px(1600.), px(100.)), size(px(1000.), px(700.)));
+        let tf = calibrate_window_transform((18, 24, 1500, 1050), (0, 0, 1500, 1050), wayland_snap);
+        assert_eq!(tf.coord_space, CoordSpace::Window);
+        let btn = tf.map_rect(168, 174, 150, 45).expect("valid button");
+        assert!((f32::from(btn.origin.x) - 1700.0).abs() < 0.5);
+        assert!((f32::from(btn.origin.y) - 200.0).abs() < 0.5);
+        assert!((f32::from(btn.size.width) - 100.0).abs() < 0.5);
+        assert!((f32::from(btn.size.height) - 30.0).abs() < 0.5);
+
+        // XWayland window at (200, 150) where Screen extents already report global coords.
+        let xw_snap = Bounds::new(point(px(200.), px(150.)), size(px(800.), px(600.)));
+        let tf_xw = calibrate_window_transform((0, 0, 800, 600), (200, 150, 800, 600), xw_snap);
+        assert_eq!(tf_xw.coord_space, CoordSpace::Screen);
+        let panel = tf_xw.map_rect(220, 190, 300, 200).expect("valid panel");
+        assert_eq!(
+            panel,
+            Bounds::new(point(px(220.), px(190.)), size(px(300.), px(200.)))
+        );
+    }
+
+    #[test]
+    fn partially_scrolled_window_calibrates_on_unclipped_bounds_and_clips_to_visible() {
+        // Niri tile scrolled 200px past the left edge of the monitor: unclipped
+        // window is (-200, 50, 1000, 800), visible clipped rect is (0, 50, 800, 800).
+        let scrolled = snap((0., 50., 800., 800.), "firefox", Some(42), "Page", true, 10)
+            .with_unclipped_bounds(-200., 50., 1000., 800.);
+        let tf = calibrate_window_transform(
+            (0, 0, 1000, 800),
+            (0, 0, 1000, 800),
+            scrolled.unclipped_bounds,
+        );
+        // A button at window-local x=300 sits at global x=100 (not x=300!).
+        let btn = tf.map_rect(300, 100, 120, 40).expect("valid button");
+        assert_eq!(
+            btn,
+            Bounds::new(point(px(100.), px(150.)), size(px(120.), px(40.)))
+        );
+        let kept = clip_and_filter_regions(
+            vec![A11yRegion {
+                bounds: btn,
+                role: A11yRole::Control,
+                depth: 3,
+                z_rank: (true, 10),
+            }],
+            &scrolled,
+            &[],
+        );
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].bounds, btn);
+    }
+
+    #[test]
+    fn pass_through_wrappers_and_missing_extents_do_not_consume_effective_depth() {
+        let win = Bounds::new(point(px(0.), px(0.)), size(px(1000.), px(1086.)));
+        // Repeated full-window GTK4/Adwaita containers keep effective_depth flat.
+        let mut eff = 1;
+        let mut raw = 1;
+        for _ in 0..22 {
+            (eff, raw) = next_traversal_depth(eff, raw, Some(win), Some(win), win);
+        }
+        assert_eq!(eff, 1);
+        assert_eq!(raw, 23);
+
+        // Missing/invalid extents container (e.g. Firefox DOCUMENT_WEB) also stays flat.
+        let (eff2, raw2) = next_traversal_depth(eff, raw, None, Some(win), win);
+        assert_eq!(eff2, 1);
+        assert_eq!(raw2, 24);
+
+        // A genuine sub-region increments effective depth.
+        let sub = Bounds::new(point(px(40.), px(120.)), size(px(200.), px(40.)));
+        let (eff3, raw3) = next_traversal_depth(eff2, raw2, Some(sub), Some(win), win);
+        assert_eq!(eff3, 2);
+        assert_eq!(raw3, 25);
+    }
+
+    #[test]
+    fn clipping_removes_occluded_degenerate_and_full_window_duplicates() {
+        let snaps = vec![
+            snap(
+                (0., 0., 1000., 800.),
+                "firefox",
+                Some(10),
+                "Page",
+                false,
+                10,
+            ),
+            snap(
+                (300., 200., 500., 400.),
+                "dialog",
+                Some(20),
+                "Modal",
+                true,
+                50,
+            ),
+        ];
+        let occluders = higher_z_occluders(&snaps, 0);
+        assert_eq!(occluders.len(), 1);
+
+        let raw = vec![
+            // Full window duplicate → dropped
+            A11yRegion {
+                bounds: snaps[0].bounds(),
+                role: A11yRole::Container,
+                depth: 1,
+                z_rank: (false, 10),
+            },
+            // Only the final pixel column is behind the dialog. The
+            // background button must not capture clicks in that column.
+            A11yRegion {
+                bounds: Bounds::new(point(px(181.), px(300.)), size(px(120.), px(40.))),
+                role: A11yRole::Control,
+                depth: 4,
+                z_rank: (false, 10),
+            },
+            // Covered by modal dialog → dropped
+            A11yRegion {
+                bounds: Bounds::new(point(px(400.), px(300.)), size(px(120.), px(40.))),
+                role: A11yRole::Control,
+                depth: 4,
+                z_rank: (false, 10),
+            },
+            // Visible button outside dialog, partially clipped on left → kept
+            A11yRegion {
+                bounds: Bounds::new(point(px(-10.), px(50.)), size(px(100.), px(32.))),
+                role: A11yRole::Control,
+                depth: 3,
+                z_rank: (false, 10),
+            },
+            // Duplicate near-identical rect at higher depth replaces shallower container
+            A11yRegion {
+                bounds: Bounds::new(point(px(1.), px(50.)), size(px(90.), px(32.))),
+                role: A11yRole::Control,
+                depth: 5,
+                z_rank: (false, 10),
+            },
+        ];
+
+        let kept = clip_and_filter_regions(raw, &snaps[0], &occluders);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].depth, 5);
+        assert_eq!(
+            kept[0].bounds,
+            Bounds::new(point(px(1.), px(50.)), size(px(90.), px(32.)))
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires a private compositor with an accessible test application"]
+fn live_control_probe() {
+    use std::time::{Duration, Instant};
+    let snapshot = crate::windowsnap::snapshot(Instant::now() + Duration::from_secs(1)).unwrap();
+    let pointer = std::sync::OnceLock::from(point(px(210.), px(270.)));
+    let result = query_near_pointer(&snapshot.rects, &pointer);
+    eprintln!(
+        "windows={} matched={} visited={} regions={} elapsed={} ms status={:?}",
+        snapshot.rects.len(),
+        result.matched_windows,
+        result.visited_nodes,
+        result.regions.len(),
+        result.elapsed_ms,
+        result.bus_status
+    );
+    // The 180 x 60 primary button is offset by Chromium window decorations.
+    assert!(result.regions.iter().any(|r| r.role == A11yRole::Control
+        && (120.0..=130.0).contains(&f32::from(r.bounds.left()))
+        && r.bounds.size == size(px(180.), px(60.))));
+}

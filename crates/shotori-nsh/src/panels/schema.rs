@@ -68,6 +68,12 @@ pub(super) const GROUPS: &[Group] = &[
                 "settings.general.smart_region.title",
                 "settings.general.smart_region.body",
             ),
+            #[cfg(target_os = "linux")]
+            (
+                "capture.a11y_region",
+                "settings.capture.a11y_region.title",
+                "settings.capture.a11y_region.body",
+            ),
             (
                 "capture.window_snap",
                 "settings.capture.window_snap.title",

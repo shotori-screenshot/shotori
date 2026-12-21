@@ -23,6 +23,9 @@ sidebar_collapsed = false
 [capture]
 # Snap hover and click to compositor windows (niri, sway, Hyprland).
 window_snap = true
+# Linux only. Read AT-SPI2 bounds for visible controls. Compositor geometry
+# still anchors controls when window snapping is off.
+a11y_region = true
 
 # Temporarily disable compositor window transparency and background blur while
 # capturing the screen, then restore immediately. Uses built-in compositor

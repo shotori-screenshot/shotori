@@ -255,6 +255,10 @@ impl Settings {
         self.smart_region
     }
 
+    pub fn semantic_regions(&self) -> bool {
+        cfg!(target_os = "linux") && self.capture.a11y_region
+    }
+
     pub fn set_smart_region(&mut self, enabled: bool) {
         self.smart_region = enabled;
     }
@@ -1026,6 +1030,13 @@ mod tests {
         let (back, errors) = Settings::load(Some(&path));
         assert!(errors.is_empty());
         assert!(!back.smart_region());
+        assert!(back.capture().a11y_region);
+        s.capture_mut().a11y_region = false;
+        s.save(&path).unwrap();
+        let (disabled, errors) = Settings::load(Some(&path));
+        assert!(errors.is_empty());
+        assert!(!disabled.capture().a11y_region);
+        assert!(disabled.capture().window_snap);
         // The factory default is enabled, and an absent key (a
         // preference file written before the key existed) loads as
         // enabled — turning the feature off is an explicit act.
