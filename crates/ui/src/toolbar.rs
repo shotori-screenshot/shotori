@@ -181,6 +181,14 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         icon: include_str!("../../../assets/icons/scroll.svg"),
     },
     ButtonMeta {
+        button: model::settings::ToolbarButton::Record,
+        debug_id: "tb-record",
+        label_key: "toolbar.record",
+        key_id: Some("record"),
+        shortcut: "Ctrl+R",
+        icon: include_str!("../../../assets/icons/record.svg"),
+    },
+    ButtonMeta {
         button: model::settings::ToolbarButton::Save,
         debug_id: "tb-save",
         label_key: "toolbar.save",

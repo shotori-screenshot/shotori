@@ -15,6 +15,7 @@ struct File {
     notify: capture::NotifyFile,
     pin: capture::PinFile,
     scroll: capture::ScrollFile,
+    record: capture::RecordFile,
     /// Per-command keystroke overrides (`[keys]`, id → keystroke —
     /// see `actions::CONFIGURABLE_KEYS`). Absent = all factory.
     keys: Option<std::collections::BTreeMap<String, String>>,
@@ -200,6 +201,7 @@ impl Settings {
         let notify = file.notify.resolve(path, &mut errors);
         let pin = file.pin.resolve(path, &mut errors);
         let scroll = file.scroll.resolve(path, &mut errors);
+        let record = file.record.resolve(path, &mut errors);
         // [keys]: resolved against the registry — unknown ids,
         // unparseable keystrokes and duplicates degrade per entry with
         // a warning (same contract as the other fields).
@@ -235,6 +237,7 @@ impl Settings {
                 notify,
                 pin,
                 scroll,
+                record,
                 annotation_colors,
                 keys,
                 custom_actions,
@@ -309,6 +312,7 @@ impl Settings {
         self.notify.write_toml(table, path)?;
         self.pin.write_toml(table, path)?;
         self.scroll.write_toml(table, path)?;
+        self.record.write_toml(table, path)?;
         {
             let ocr = table
                 .entry("ocr")

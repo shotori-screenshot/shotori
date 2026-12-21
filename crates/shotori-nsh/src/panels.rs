@@ -130,7 +130,7 @@ struct Document {
 fn page(key: &str) -> usize {
     match key {
         "language" | "sidebar_collapsed" => 0,
-        "capture" | "toolbar" | "scroll" | "smart_region" | "custom_actions" => 1,
+        "capture" | "toolbar" | "scroll" | "record" | "smart_region" | "custom_actions" => 1,
         "annotation" | "annotation_auto_select" => 2,
         "export" => 3,
         "notify" | "pin" => 4,

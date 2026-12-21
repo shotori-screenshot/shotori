@@ -30,6 +30,7 @@ pub enum ToolbarButton {
     Save,
     Pin,
     Scroll,
+    Record,
     Cancel,
     Copy,
     Settings,
@@ -49,7 +50,7 @@ impl ToolbarButton {
     /// Every button, in factory/display order. The settings palette
     /// lists and the factory row both iterate this — one order
     /// everywhere.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Select,
         Self::Rectangle,
         Self::Ellipse,
@@ -69,6 +70,7 @@ impl ToolbarButton {
         Self::Qr,
         Self::Pin,
         Self::Scroll,
+        Self::Record,
         Self::Save,
         Self::Copy,
         Self::Settings,
@@ -98,6 +100,7 @@ impl ToolbarButton {
             Self::Save => "save",
             Self::Pin => "pin",
             Self::Scroll => "scroll",
+            Self::Record => "record",
             Self::Cancel => "cancel",
             Self::Copy => "copy",
             Self::Settings => "settings",
@@ -126,7 +129,9 @@ impl ToolbarButton {
             | Self::Eraser
             | Self::Text
             | Self::Clear => ToolbarCluster::Tools,
-            Self::Ocr | Self::Qr | Self::Save | Self::Pin | Self::Scroll => ToolbarCluster::Actions,
+            Self::Ocr | Self::Qr | Self::Save | Self::Pin | Self::Scroll | Self::Record => {
+                ToolbarCluster::Actions
+            }
             Self::Cancel | Self::Copy => ToolbarCluster::Confirm,
             // app-level, not selection-level — groups with the confirm
             // end of the bar and the palette's Actions section
@@ -188,7 +193,7 @@ impl ToolbarItem {
 /// group ending in Copy, then a group break before the gear-and-
 /// cancel pair. A fresh install, "Reset to defaults" and legacy
 /// `hidden`-format migration all land here.
-pub const DEFAULT_ROW: [ToolbarItem; 23] = [
+pub const DEFAULT_ROW: [ToolbarItem; 24] = [
     ToolbarItem::Button(ToolbarButton::Rectangle),
     ToolbarItem::Button(ToolbarButton::Ellipse),
     ToolbarItem::Button(ToolbarButton::Line),
@@ -207,6 +212,7 @@ pub const DEFAULT_ROW: [ToolbarItem; 23] = [
     ToolbarItem::Button(ToolbarButton::Qr),
     ToolbarItem::Button(ToolbarButton::Pin),
     ToolbarItem::Button(ToolbarButton::Scroll),
+    ToolbarItem::Button(ToolbarButton::Record),
     ToolbarItem::Button(ToolbarButton::Save),
     ToolbarItem::Button(ToolbarButton::Copy),
     ToolbarItem::Separator,
@@ -247,13 +253,13 @@ mod tests {
     #[test]
     fn factory_row_is_the_maintainer_default() {
         let row = Settings::default().row().to_vec();
-        // tools | ocr qr pin scroll save copy | settings cancel — two
+        // tools | ocr qr pin scroll record save copy | settings cancel — two
         // group breaks, cancel (not the gear) closes the row
-        assert_eq!(row.len(), 23);
+        assert_eq!(row.len(), 24);
         assert_eq!(row[0], ToolbarItem::Button(ToolbarButton::Rectangle));
         assert_eq!(row[13], ToolbarItem::Separator);
-        assert_eq!(row[20], ToolbarItem::Separator);
-        assert_eq!(row[21], ToolbarItem::Button(ToolbarButton::Settings));
+        assert_eq!(row[21], ToolbarItem::Separator);
+        assert_eq!(row[22], ToolbarItem::Button(ToolbarButton::Settings));
         assert_eq!(
             *row.last().unwrap(),
             ToolbarItem::Button(ToolbarButton::Cancel)
@@ -265,7 +271,7 @@ mod tests {
                 !matches!(button, ToolbarButton::Select | ToolbarButton::Spotlight)
             );
         }
-        assert_eq!(Settings::default().row1_button_count(), 21);
+        assert_eq!(Settings::default().row1_button_count(), 22);
         assert_eq!(Settings::default().row1_separator_count(), 2);
     }
 

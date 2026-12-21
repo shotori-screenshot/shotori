@@ -35,6 +35,10 @@ pub fn copy_text(text: String) -> anyhow::Result<()> {
     backend().copy_text(&text)
 }
 
+pub fn copy_file(path: &std::path::Path) -> anyhow::Result<()> {
+    backend().copy_file(path)
+}
+
 pub fn read_clipboard() -> anyhow::Result<ClipboardData> {
     use platform::clipboard::Format::*;
     backend().read(&[Png, Webp, Jpeg, Bmp, Tiff, Text])

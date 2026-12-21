@@ -132,10 +132,10 @@ text_outline = false
 # are hidden (their keyboard shortcuts keep working). "separator" is
 # the thin vertical group break; any number may appear.
 #
-# Known button ids (all 23):
+# Known button ids (all 24):
 #   select, rectangle, ellipse, line, polyline, arrow, number,
 #   pencil, highlighter, mosaic, magnifier, spotlight, eraser, text,
-#   clear, ocr, qr, pin, scroll, save, copy, settings, cancel
+#   clear, ocr, qr, pin, scroll, record, save, copy, settings, cancel
 #
 # Custom actions are referenced as "custom:<id>" (defined below under
 # `[[custom_actions]]` or discovered from `~/.config/shotori/actions/`).
@@ -146,7 +146,7 @@ items = [
   "rectangle", "ellipse", "line", "polyline", "arrow",
   "number", "pencil", "highlighter", "mosaic", "magnifier",
   "eraser", "text", "clear", "separator",
-  "ocr", "qr", "pin", "scroll", "save", "copy", "separator",
+  "ocr", "qr", "pin", "scroll", "record", "save", "copy", "separator",
   "settings", "cancel",
 ]
 
@@ -204,6 +204,16 @@ transparency_mode = "auto"
 # enter_command = ""
 # exit_command = ""
 
+[record]
+# Maximum target frame rate for zero-copy H.264 recording (1..=240).
+fps = 60
+
+# Include the pointer cursor in recorded frames.
+show_cursor = true
+
+# Optional automatic stop limit in seconds (0 = unlimited, max 86400).
+max_duration_secs = 0
+
 [ocr]
 # On first use, approve installation of missing ONNX Runtime and model
 # files into the cache directory ($XDG_DATA_HOME/shotori/ocr-models,
@@ -235,6 +245,7 @@ pin = "ctrl-p"
 ocr = "ctrl-o"
 qr = "ctrl-q"
 scroll = "ctrl-l"
+record = "ctrl-r"
 select_screen = "ctrl-a"
 # Selection fine-tuning: Ctrl+<arrow> grows the matching edge by 1 px,
 # Ctrl+Shift+<arrow> shrinks it. Plain/Shift+<arrow> (nudge the whole

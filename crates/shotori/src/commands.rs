@@ -1,4 +1,4 @@
-//! # CLI subcommand runners (`full`, `ocr`, `qr`, `pin`, `outputs`) and shared
+//! # CLI subcommand runners (`full`, `ocr`, `qr`, `pin`, `record`, `outputs`) and shared
 //! selection-target resolution
 //!
 //! Kept separate from `main.rs` so the binary entry point stays focused on
@@ -18,7 +18,8 @@ use desktop::pin;
 use geometry::*;
 
 use cli::{
-    FullArgs, OcrArgs, OutputsArgs, PinArgs, PointSpec, QrArgs, RegionSpec, SelectionTarget,
+    FullArgs, OcrArgs, OutputsArgs, PinArgs, PointSpec, QrArgs, RecordArgs, RegionSpec,
+    SelectionTarget,
 };
 use desktop::capture::{self, Capture, DisplayGeometry, OutputInfo};
 use desktop::windowsnap::{self, CompositorSnapshot};
@@ -601,6 +602,541 @@ fn run_pin_spec(spec: pin::PinSpec, layout: Vec<DisplayGeometry>) -> i32 {
     }
 }
 
+#[cfg(target_os = "linux")]
+mod record_signal {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const SIGINT: i32 = 2;
+    const SIGTERM: i32 = 15;
+    const SIG_IGN: usize = 1;
+    const SIG_ERR: usize = usize::MAX;
+    static STOP: AtomicBool = AtomicBool::new(false);
+
+    extern "C" fn on_signal(_: i32) {
+        STOP.store(true, Ordering::Relaxed);
+    }
+
+    unsafe extern "C" {
+        fn signal(sig: i32, handler: usize) -> usize;
+        fn siginterrupt(sig: i32, flag: i32) -> i32;
+    }
+
+    fn install_one(sig: i32) {
+        // Check previous disposition so backgrounded `SIG_IGN` stays ignored,
+        // and request SA_RESTART via POSIX siginterrupt (zero struct-ABI risk).
+        let handler = on_signal as *const () as usize;
+        let prev = unsafe { signal(sig, handler) };
+        if prev == SIG_IGN {
+            unsafe {
+                signal(sig, SIG_IGN);
+            }
+        } else if prev != SIG_ERR {
+            unsafe {
+                siginterrupt(sig, 0);
+            }
+        }
+    }
+
+    pub fn install() {
+        STOP.store(false, Ordering::Relaxed);
+        install_one(SIGINT);
+        install_one(SIGTERM);
+    }
+
+    pub fn requested() -> bool {
+        STOP.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn default_record_filename() -> String {
+    chrono::Local::now()
+        .format("shotori_%Y-%m-%d_%H-%M-%S.mp4")
+        .to_string()
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn resolve_record_path(path: Option<&Path>) -> std::path::PathBuf {
+    match path {
+        Some(p) if p.is_dir() => p.join(default_record_filename()),
+        Some(p) => p.to_path_buf(),
+        None => std::env::current_dir()
+            .unwrap_or_else(|_| std::path::PathBuf::from("."))
+            .join(default_record_filename()),
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn dominant_output(infos: &[OutputInfo], bounds: Bounds<Pixels>) -> Option<&OutputInfo> {
+    let x1 = f32::from(bounds.left());
+    let y1 = f32::from(bounds.top());
+    let x2 = f32::from(bounds.right());
+    let y2 = f32::from(bounds.bottom());
+    infos
+        .iter()
+        .filter_map(|o| {
+            let ox1 = o.logical_pos.0 as f32;
+            let oy1 = o.logical_pos.1 as f32;
+            let ox2 = ox1 + o.logical_size.0 as f32;
+            let oy2 = oy1 + o.logical_size.1 as f32;
+            let iw = (x2.min(ox2) - x1.max(ox1)).max(0.);
+            let ih = (y2.min(oy2) - y1.max(oy1)).max(0.);
+            let area = iw * ih;
+            (area > 0.).then_some((area, o))
+        })
+        .max_by(|(a, _), (b, _)| a.total_cmp(b))
+        .map(|(_, o)| o)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn resolve_record_target(
+    infos: &[OutputInfo],
+    explicit: Option<&SelectionTarget>,
+    snapshot: &CompositorSnapshot,
+) -> anyhow::Result<(String, platform::record::RecordRegion)> {
+    let pick_output = |name: &str| -> Result<&OutputInfo, TargetError> {
+        infos
+            .iter()
+            .find(|o| o.name == name)
+            .ok_or_else(|| TargetError::UnknownOutput {
+                requested: name.to_owned(),
+                available: infos.iter().map(|o| o.name.clone()).collect(),
+            })
+    };
+    let full_output = |info: &OutputInfo| {
+        let region = platform::record::RecordRegion {
+            x: 0,
+            y: 0,
+            width: info.logical_size.0,
+            height: info.logical_size.1,
+        };
+        anyhow::ensure!(
+            region.width >= platform::record::RecordRegion::MIN_DIM
+                && region.height >= platform::record::RecordRegion::MIN_DIM,
+            "output {} ({}x{}) is smaller than minimum recording size {}x{}",
+            info.name,
+            region.width,
+            region.height,
+            platform::record::RecordRegion::MIN_DIM,
+            platform::record::RecordRegion::MIN_DIM
+        );
+        Ok((info.name.clone(), region))
+    };
+
+    match explicit {
+        None => {
+            let info = snapshot
+                .focused_output
+                .as_deref()
+                .and_then(|name| pick_output(name).ok())
+                .or_else(|| {
+                    snapshot
+                        .focused_window()
+                        .and_then(|w| dominant_output(infos, model::windowsnap::bounds(w)))
+                })
+                .or_else(|| infos.first())
+                .ok_or(TargetError::NoOutputs)?;
+            full_output(info)
+        }
+        Some(SelectionTarget::Output(name)) => full_output(pick_output(name)?),
+        Some(SelectionTarget::FocusedScreen) => {
+            let info = snapshot
+                .focused_output
+                .as_deref()
+                .and_then(|name| pick_output(name).ok())
+                .or_else(|| {
+                    snapshot
+                        .focused_window()
+                        .and_then(|w| dominant_output(infos, model::windowsnap::bounds(w)))
+                })
+                .ok_or(TargetError::NoFocusedScreen)?;
+            full_output(info)
+        }
+        Some(SelectionTarget::AllScreens) => {
+            let info = infos.first().ok_or(TargetError::NoOutputs)?;
+            full_output(info)
+        }
+        Some(SelectionTarget::FocusedWindow) => {
+            let bounds = snapshot
+                .focused_window()
+                .map(model::windowsnap::bounds)
+                .ok_or(TargetError::NoFocusedWindow)?;
+            let info = dominant_output(infos, bounds).ok_or(TargetError::NoFocusedWindow)?;
+            let ox = info.logical_pos.0;
+            let oy = info.logical_pos.1;
+            let left = (f32::from(bounds.left()).round() as i32 - ox).clamp(0, info.logical_size.0);
+            let top = (f32::from(bounds.top()).round() as i32 - oy).clamp(0, info.logical_size.1);
+            let right =
+                (f32::from(bounds.right()).round() as i32 - ox).clamp(0, info.logical_size.0);
+            let bottom =
+                (f32::from(bounds.bottom()).round() as i32 - oy).clamp(0, info.logical_size.1);
+            let region = platform::record::RecordRegion {
+                x: left,
+                y: top,
+                width: (right - left).max(0),
+                height: (bottom - top).max(0),
+            };
+            anyhow::ensure!(
+                region.width >= platform::record::RecordRegion::MIN_DIM
+                    && region.height >= platform::record::RecordRegion::MIN_DIM,
+                "focused window region ({}x{}) is smaller than minimum recording size {}x{}",
+                region.width,
+                region.height,
+                platform::record::RecordRegion::MIN_DIM,
+                platform::record::RecordRegion::MIN_DIM
+            );
+            Ok((info.name.clone(), region))
+        }
+        Some(SelectionTarget::Region(spec)) => {
+            let left = spec.x.round() as i32;
+            let top = spec.y.round() as i32;
+            let right = (spec.x + spec.width).round() as i32;
+            let bottom = (spec.y + spec.height).round() as i32;
+            anyhow::ensure!(
+                right - left >= platform::record::RecordRegion::MIN_DIM
+                    && bottom - top >= platform::record::RecordRegion::MIN_DIM,
+                "region ({}x{}) is smaller than minimum recording size {}x{}",
+                right - left,
+                bottom - top,
+                platform::record::RecordRegion::MIN_DIM,
+                platform::record::RecordRegion::MIN_DIM
+            );
+            let containing: Vec<&OutputInfo> = infos
+                .iter()
+                .filter(|o| {
+                    let ox = o.logical_pos.0;
+                    let oy = o.logical_pos.1;
+                    left >= ox
+                        && top >= oy
+                        && right <= ox + o.logical_size.0
+                        && bottom <= oy + o.logical_size.1
+                })
+                .collect();
+            let info = match containing.as_slice() {
+                [single] => *single,
+                [] => {
+                    let overlapping = infos
+                        .iter()
+                        .filter(|o| {
+                            let ox = o.logical_pos.0;
+                            let oy = o.logical_pos.1;
+                            left < ox + o.logical_size.0
+                                && right > ox
+                                && top < oy + o.logical_size.1
+                                && bottom > oy
+                        })
+                        .count();
+                    anyhow::ensure!(
+                        overlapping <= 1,
+                        "recording region spans multiple monitors; specify a single-output region"
+                    );
+                    return Err(TargetError::OutOfBounds {
+                        region: *spec,
+                        desktop: None,
+                    }
+                    .into());
+                }
+                [first, ..] => *first,
+            };
+            let ox = info.logical_pos.0;
+            let oy = info.logical_pos.1;
+            Ok((
+                info.name.clone(),
+                platform::record::RecordRegion {
+                    x: left - ox,
+                    y: top - oy,
+                    width: right - left,
+                    height: bottom - top,
+                },
+            ))
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn send_record_stop(stream: &mut dyn platform::ipc::Stream) -> i32 {
+    if let Err(err) = stream.write_all(b"stop\n").and_then(|()| stream.flush()) {
+        eprintln!("[shotori] record stop failed: {err}");
+        return 1;
+    }
+    // Wait until the owner closes the stream after finalizing the output file.
+    let mut ack = [0u8; 16];
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while std::time::Instant::now() < deadline {
+        match stream.read(&mut ack) {
+            Ok(0) => break,
+            Ok(_) => continue,
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::Interrupted
+                ) =>
+            {
+                continue;
+            }
+            Err(_) => break,
+        }
+    }
+    0
+}
+
+/// `shotori record`: zero-copy H.264 MP4 recording CLI (no overlay windows).
+pub fn run_record(args: &RecordArgs) -> i32 {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = args;
+        eprintln!("[shotori] record is currently supported on Linux Wayland only");
+        return 1;
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        use platform::driver::Platform as _;
+        use platform::ipc::Channel;
+        use std::io::Read as _;
+
+        if args.stop {
+            return match desktop::backend().connect("record", Duration::from_secs(2)) {
+                Ok(Some(mut stream)) => send_record_stop(&mut *stream),
+                Ok(None) => {
+                    eprintln!("[shotori] no active recording session");
+                    0
+                }
+                Err(err) => {
+                    eprintln!("[shotori] record stop failed: {err:#}");
+                    1
+                }
+            };
+        }
+
+        // Using connect_or_bind directly eliminates the TOCTOU window where
+        // another instance binds between connect() and connect_or_bind().
+        let listener = match desktop::backend().connect_or_bind("record", Duration::from_secs(2)) {
+            Ok(Channel::Owner(listener)) => Some(listener),
+            Ok(Channel::LocalOnly) => None,
+            Ok(Channel::Peer(mut stream)) if args.toggle => {
+                return send_record_stop(&mut *stream);
+            }
+            Ok(Channel::Peer(_)) => {
+                eprintln!("[shotori] another recording session is already running");
+                return 1;
+            }
+            Err(err) => {
+                eprintln!("[shotori] record IPC error: {err:#}");
+                return 1;
+            }
+        };
+
+        let explicit = args.explicit_target();
+        let snapshot = match &explicit {
+            None => windowsnap::query_snapshot().unwrap_or_default(),
+            Some(target) => match target_snapshot(target) {
+                Ok(s) => s,
+                Err(err) => {
+                    eprintln!("[shotori] {err:#}");
+                    return 1;
+                }
+            },
+        };
+        let infos = match capture::probe_outputs() {
+            Ok(i) => i,
+            Err(err) => {
+                eprintln!("[shotori] failed to query outputs: {err:#}");
+                return 1;
+            }
+        };
+        let (output, region) = match resolve_record_target(&infos, explicit.as_ref(), &snapshot) {
+            Ok(pair) => pair,
+            Err(err) => {
+                eprintln!("[shotori] {err:#}");
+                return 1;
+            }
+        };
+
+        let copy_only = args.clipboard && args.path.is_none();
+        let output_path = if copy_only {
+            save_dialog::temp_video_path()
+        } else {
+            resolve_record_path(args.path.as_deref())
+        };
+        if !copy_only
+            && let Some(parent) = output_path.parent()
+            && !parent.as_os_str().is_empty()
+            && !parent.is_dir()
+        {
+            eprintln!(
+                "[shotori] output directory does not exist: {}",
+                parent.display()
+            );
+            return 1;
+        }
+
+        let cfg = model::settings::current();
+        let rec_cfg = cfg.record();
+        let fps = args.fps.unwrap_or(rec_cfg.fps);
+        let show_cursor = if args.no_cursor {
+            false
+        } else {
+            rec_cfg.show_cursor
+        };
+        let max_duration = args.duration.map(Duration::from_secs_f32).or_else(|| {
+            (rec_cfg.max_duration_secs > 0)
+                .then(|| Duration::from_secs(u64::from(rec_cfg.max_duration_secs)))
+        });
+
+        record_signal::install();
+        let (controls, events, start) = record::prepare_with(
+            record::RecordSpec {
+                output_path: output_path.clone(),
+                max_duration,
+            },
+            move || {
+                let capture =
+                    desktop::backend().open_dmabuf_capture(&output, region, show_cursor)?;
+                record::gpu::WaylandVulkanSource::open(capture, fps)
+            },
+        );
+        start();
+
+        let stop_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_done = stop_flag.clone();
+        let ipc_controls = controls.clone();
+        let ipc_thread = listener.map(|listener| {
+            std::thread::Builder::new()
+                .name("shotori-record-ipc".into())
+                .spawn(move || {
+                    let mut peers = Vec::new();
+                    while !stop_done.load(Ordering::Relaxed) {
+                        if let Ok(Some(mut stream)) = listener.try_accept() {
+                            let mut buf = [0u8; 64];
+                            if let Ok(n) = stream.read(&mut buf)
+                                && buf[..n].starts_with(b"stop")
+                            {
+                                peers.push(stream);
+                                ipc_controls.finish();
+                            }
+                        }
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                    // Closing accepted stop peers here lets `--stop`/`--toggle`
+                    // return only after finalization and copy/save complete.
+                    drop(peers);
+                })
+                .ok()
+        });
+
+        let mut finish_sent = false;
+        let exit_code = loop {
+            if !finish_sent && record_signal::requested() {
+                finish_sent = true;
+                controls.finish();
+            }
+            match events.try_recv() {
+                Ok(record::RecordEvent::Finished {
+                    path,
+                    frames_written,
+                    bytes_written,
+                    duration,
+                }) => {
+                    eprintln!(
+                        "[shotori] recorded {} frames ({:.2}s, {} bytes) -> {}",
+                        frames_written,
+                        duration.as_secs_f32(),
+                        bytes_written,
+                        path.display()
+                    );
+                    if copy_only {
+                        let staged = match save_dialog::copy_video(path.clone()) {
+                            Ok(p) => p,
+                            Err(err) => {
+                                eprintln!("[shotori] copy recording failed: {err:#}");
+                                break 1;
+                            }
+                        };
+                        if !args.no_notify {
+                            notification::video_copied(&staged);
+                        }
+                    } else {
+                        if args.clipboard
+                            && let Err(err) = clipboard::copy_file(&path)
+                        {
+                            eprintln!("[shotori] copy recording failed: {err:#}");
+                            break 1;
+                        }
+                        if !args.no_notify {
+                            if args.clipboard {
+                                notification::video_copied(&path);
+                            } else {
+                                notification::video_saved(&path);
+                            }
+                        }
+                    }
+                    break 0;
+                }
+                Ok(record::RecordEvent::Failed {
+                    reason,
+                    partial_path,
+                }) => {
+                    eprintln!("[shotori] record failed: {reason}");
+                    if let Some(p) = partial_path {
+                        if copy_only {
+                            match save_dialog::copy_video(p.clone()) {
+                                Ok(staged) => {
+                                    eprintln!(
+                                        "[shotori] copied partial recording -> {}",
+                                        staged.display()
+                                    );
+                                    if !args.no_notify {
+                                        notification::send(
+                                            i18n::t!("record.notify.stopped_early.title").as_ref(),
+                                            i18n::t!(
+                                                "record.notify.stopped_early.partial",
+                                                reason = reason
+                                            )
+                                            .as_ref(),
+                                        );
+                                    }
+                                }
+                                Err(copy_err) => {
+                                    eprintln!(
+                                        "[shotori] failed copying partial recording {}: {copy_err:#}",
+                                        p.display()
+                                    );
+                                    if let Err(rm_err) = std::fs::remove_file(&p)
+                                        && rm_err.kind() != std::io::ErrorKind::NotFound
+                                    {
+                                        eprintln!(
+                                            "[shotori] failed removing temp recording {}: {rm_err}",
+                                            p.display()
+                                        );
+                                    }
+                                }
+                            }
+                        } else {
+                            eprintln!("[shotori] saved partial recording to {}", p.display());
+                        }
+                    }
+                    break 1;
+                }
+                Ok(record::RecordEvent::Cancelled) => break 0,
+                Ok(record::RecordEvent::Phase(_) | record::RecordEvent::Stats(_)) => {}
+                Err(err) if err.is_empty() => {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Err(_) => break 1,
+            }
+        };
+
+        stop_flag.store(true, Ordering::Relaxed);
+        if let Some(Some(handle)) = ipc_thread {
+            drop(handle.join());
+        }
+        exit_code
+    }
+}
+
 /// Deliver after all capture surfaces have been dismissed, including the
 /// exclusive keyboard grab that would otherwise block a portal dialog.
 pub fn deliver(exit: shotori_nsh::Exit) -> anyhow::Result<()> {
@@ -617,6 +1153,10 @@ pub fn deliver(exit: shotori_nsh::Exit) -> anyhow::Result<()> {
             if let Some(pin) = shotori_nsh::scroll(spec)? {
                 open_pin(pin)?;
             }
+            return Ok(());
+        }
+        shotori_nsh::Exit::Record(spec) => {
+            shotori_nsh::record(spec)?;
             return Ok(());
         }
         shotori_nsh::Exit::Pin(pin) => return open_pin(pin),
@@ -1163,5 +1703,85 @@ mod tests {
         let (w, h, decoded) = decode_rgba_bytes(&png).unwrap();
         assert_eq!((w, h), (2, 2));
         assert_eq!(decoded, src);
+    }
+
+    #[test]
+    fn resolve_record_target_handles_implicit_strict_cross_monitor_and_min_dim() {
+        let outs = [
+            OutputInfo {
+                identity: ::platform::capture::OutputIdentity::Native,
+                name: "DP-1".into(),
+                description: String::new(),
+                make: String::new(),
+                model: String::new(),
+                logical_pos: (0, 0),
+                physical_size: (1920, 1080),
+                logical_size: (1920, 1080),
+                native_scale: 1.0,
+                transform: Transform::Normal,
+                refresh_mhz: None,
+            },
+            OutputInfo {
+                identity: ::platform::capture::OutputIdentity::Native,
+                name: "DP-2".into(),
+                description: String::new(),
+                make: String::new(),
+                model: String::new(),
+                logical_pos: (1920, 0),
+                physical_size: (1920, 1080),
+                logical_size: (1920, 1080),
+                native_scale: 1.0,
+                transform: Transform::Normal,
+                refresh_mhz: None,
+            },
+        ];
+        let empty = CompositorSnapshot::default();
+        // Implicit default falls back to first output when focus metadata is absent.
+        let (name, _) = super::resolve_record_target(&outs, None, &empty).unwrap();
+        assert_eq!(name, "DP-1");
+        // Explicit --screen refuses to substitute an unfocused display.
+        assert!(
+            super::resolve_record_target(&outs, Some(&SelectionTarget::FocusedScreen), &empty)
+                .is_err()
+        );
+        // Cross-monitor region is rejected instead of silently clamped.
+        let span = SelectionTarget::Region(RegionSpec {
+            x: 1800.,
+            y: 100.,
+            width: 300.,
+            height: 200.,
+        });
+        assert!(super::resolve_record_target(&outs, Some(&span), &empty).is_err());
+        // Region below MIN_DIM is rejected early.
+        let tiny = SelectionTarget::Region(RegionSpec {
+            x: 10.,
+            y: 10.,
+            width: 8.,
+            height: 8.,
+        });
+        assert!(super::resolve_record_target(&outs, Some(&tiny), &empty).is_err());
+        // Valid single-output region translates into output-local coordinates.
+        let ok = SelectionTarget::Region(RegionSpec {
+            x: 2000.,
+            y: 100.,
+            width: 640.,
+            height: 480.,
+        });
+        let (out_name, rect) = super::resolve_record_target(&outs, Some(&ok), &empty).unwrap();
+        assert_eq!(out_name, "DP-2");
+        assert_eq!(
+            (rect.x, rect.y, rect.width, rect.height),
+            (80, 100, 640, 480)
+        );
+    }
+
+    #[test]
+    fn resolve_record_path_keeps_explicit_file_and_appends_name_for_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("custom.mp4");
+        assert_eq!(super::resolve_record_path(Some(&file)), file);
+        let in_dir = super::resolve_record_path(Some(dir.path()));
+        assert_eq!(in_dir.parent(), Some(dir.path()));
+        assert!(in_dir.extension().is_some_and(|e| e == "mp4"));
     }
 }

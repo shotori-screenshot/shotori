@@ -324,6 +324,9 @@ settings:
     scroll:
       en: Long screenshot
       zh-CN: 长截图
+    record_video:
+      en: Record video
+      zh-CN: 录制视频
     select_screen:
       en: Select entire screen
       zh-CN: 选定整屏
@@ -676,6 +679,9 @@ settings:
       scroll:
         en: Long screenshot
         zh-CN: 长截图
+      record:
+        en: Video recording
+        zh-CN: 视频录制
     size_label_row:
       title:
         en: Size badge readout
@@ -705,6 +711,25 @@ settings:
     reset:
       en: Reset to defaults
       zh-CN: 恢复默认
+  record:
+    fps:
+      title:
+        en: Frame rate (FPS)
+        zh-CN: 帧率（FPS）
+    show_cursor:
+      title:
+        en: Include cursor
+        zh-CN: 录制鼠标指针
+      body:
+        en: Show the pointer inside recorded videos.
+        zh-CN: 在录制的视频中显示鼠标指针。
+    max_duration:
+      title:
+        en: Max duration (seconds)
+        zh-CN: 最大时长（秒）
+      body:
+        en: Stop automatically when reached (0 for unlimited).
+        zh-CN: 达到时长后自动停止（0 为不限制）。
   scroll:
     axis:
       vertical:
@@ -1847,6 +1872,9 @@ toolbar:
   scroll:
     en: Long screenshot (scroll)
     zh-CN: 长截图（滚动）
+  record:
+    en: Record video
+    zh-CN: 录制视频
   save:
     en: Save
     zh-CN: 保存
@@ -1993,6 +2021,10 @@ notify:
     title:
       en: Screenshot saved
       zh-CN: 截图已保存
+  video_saved:
+    title:
+      en: Recording saved
+      zh-CN: 录屏已保存
   open_failed:
     title:
       en: Couldn’t open image
@@ -2000,9 +2032,16 @@ notify:
     body:
       en: Open the saved file from your file manager.
       zh-CN: 请在文件管理器中打开已保存的文件。
+  open_video_failed:
+    title:
+      en: Couldn’t open video
+      zh-CN: 无法打开视频
   view_image:
     en: View image
     zh-CN: 查看图片
+  view_video:
+    en: Open video
+    zh-CN: 打开视频
   open_text:
     en: Open text
     zh-CN: 打开文本
@@ -2091,3 +2130,84 @@ native_shell:
   remove:
     en: Remove
     zh-CN: 移除
+record:
+  save:
+    dialog_title:
+      en: Save recording
+      zh-CN: 保存录屏
+    mp4_filter:
+      en: MP4 video
+      zh-CN: MP4 视频
+  hud:
+    pause:
+      en: Pause recording
+      zh-CN: 暂停录制
+    resume:
+      en: Resume recording
+      zh-CN: 继续录制
+    save:
+      en: Save recording
+      zh-CN: 保存录屏
+    copy:
+      en: Copy recording
+      zh-CN: 复制录屏
+    cancel:
+      en: Discard recording
+      zh-CN: 取消录制
+    saving:
+      en: Saving…
+      zh-CN: 正在保存…
+    copying:
+      en: Copying…
+      zh-CN: 正在复制…
+    finalizing:
+      en: Finalizing…
+      zh-CN: 正在收尾…
+  notify:
+    running:
+      title:
+        en: Recording started
+        zh-CN: 开始录屏
+      body:
+        en: Use the floating bar or `shotori record --stop` to finish.
+        zh-CN: 使用悬浮控制条或 `shotori record --stop` 结束录制。
+    already_running:
+      title:
+        en: Recording already active
+        zh-CN: 已有录屏任务进行中
+      body:
+        en: Stop the current recording before starting another.
+        zh-CN: 请先结束当前录屏任务再开始新的录制。
+    stopped_early:
+      title:
+        en: Recording stopped early
+        zh-CN: 录屏提前结束
+      partial:
+        en: "Saved recorded footage before error: %{reason}"
+        zh-CN: "出错前已保存已录片段：%{reason}"
+    failed:
+      title:
+        en: Recording failed
+        zh-CN: 录屏失败
+    copied:
+      title:
+        en: Recording copied
+        zh-CN: 录屏已复制
+      body:
+        en: Video file copied to clipboard — paste into apps or file managers.
+        zh-CN: 视频文件已复制到剪贴板，可直接粘贴到聊天软件或文件管理器。
+    copy_failed:
+      title:
+        en: Could not copy recording
+        zh-CN: 复制录屏失败
+    save_failed:
+      title:
+        en: Couldn’t save recording
+        zh-CN: 无法保存录屏
+    unsupported:
+      title:
+        en: Recording unavailable
+        zh-CN: 当前平台不支持录屏
+      body:
+        en: Zero-copy video recording is currently supported on Linux Wayland only.
+        zh-CN: 零拷贝视频录制目前仅支持 Linux Wayland。

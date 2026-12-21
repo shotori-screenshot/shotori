@@ -1,5 +1,5 @@
 //! The only native bindings the UI application needs to select.
-use crate::{capture::Wayland, clipboard, diagnostics, effects, ipc, scroll, windowsnap};
+use crate::{capture::Wayland, clipboard, diagnostics, effects, ipc, record, scroll, windowsnap};
 use platform::{
     clipboard::ClipboardBackend,
     driver::{Decoder, DesktopCapabilities, Platform, ScrollBackend},
@@ -55,6 +55,15 @@ impl Platform for Wayland {
         scope: &platform::effects::EffectsScope,
     ) -> Option<platform::effects::Restore> {
         effects::enter_auto(scope)
+    }
+    fn open_dmabuf_capture(
+        &self,
+        output: &str,
+        region: platform::record::RecordRegion,
+        show_cursor: bool,
+    ) -> Result<Box<dyn platform::record::DmabufCaptureSource>, platform::record::RecordStartupError>
+    {
+        record::open(output, region, show_cursor)
     }
 }
 

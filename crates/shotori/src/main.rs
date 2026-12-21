@@ -157,7 +157,7 @@ fn main() {
         std::process::exit(shotori::commands::run_outputs(outputs_args));
     }
 
-    // ⓪' Non-overlay CLI subcommands (`full`, `ocr`, `qr`, `pin`)
+    // ⓪' Non-overlay CLI subcommands (`full`, `ocr`, `qr`, `pin`, `record`)
     let gui_args = match &args.command {
         Some(Command::Full(full_args)) => {
             std::process::exit(shotori::commands::run_full(full_args));
@@ -170,6 +170,9 @@ fn main() {
         }
         Some(Command::Pin(pin_args)) => {
             std::process::exit(shotori::commands::run_pin(pin_args));
+        }
+        Some(Command::Record(record_args)) => {
+            std::process::exit(shotori::commands::run_record(record_args));
         }
         Some(Command::Gui(g)) => g.clone(),
         None => GuiArgs::default(),

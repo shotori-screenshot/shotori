@@ -122,6 +122,23 @@ pub(super) const GROUPS: &[Group] = &[
         ],
     },
     Group {
+        page: 1,
+        heading: "settings.capture.group.record",
+        rows: &[
+            ("record.fps", "settings.record.fps.title", ""),
+            (
+                "record.show_cursor",
+                "settings.record.show_cursor.title",
+                "settings.record.show_cursor.body",
+            ),
+            (
+                "record.max_duration_secs",
+                "settings.record.max_duration.title",
+                "settings.record.max_duration.body",
+            ),
+        ],
+    },
+    Group {
         page: 2,
         heading: "settings.annotation.group.behavior",
         rows: &[
@@ -440,6 +457,7 @@ pub(super) const GROUPS: &[Group] = &[
             ("keys.pin", "settings.keys_page.pin", ""),
             ("keys.qr", "settings.keys_page.qr", ""),
             ("keys.redo", "settings.keys_page.redo", ""),
+            ("keys.record", "settings.keys_page.record_video", ""),
             ("keys.save", "settings.keys_page.save", ""),
             ("keys.scroll", "settings.keys_page.scroll", ""),
             ("keys.select_screen", "settings.keys_page.select_screen", ""),

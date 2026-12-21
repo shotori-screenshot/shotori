@@ -892,6 +892,95 @@ impl PinSettings {
     }
 }
 
+/// Settings for the `[record]` section (zero-copy H.264 video recording).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordSettings {
+    /// Target maximum frame rate (`1..=240`).
+    pub fps: u32,
+    /// Include the pointer cursor in recorded frames.
+    pub show_cursor: bool,
+    /// Optional automatic stop limit in seconds (`0` = unlimited, max `86_400`).
+    pub max_duration_secs: u32,
+}
+
+impl Default for RecordSettings {
+    fn default() -> Self {
+        Self {
+            fps: 60,
+            show_cursor: true,
+            max_duration_secs: 0,
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(super) struct RecordFile {
+    fps: Option<i64>,
+    show_cursor: Option<bool>,
+    max_duration_secs: Option<i64>,
+}
+
+impl RecordFile {
+    pub(super) fn resolve(&self, path: &Path, errors: &mut Vec<String>) -> RecordSettings {
+        let d = RecordSettings::default();
+        let fps = match self.fps {
+            None => d.fps,
+            Some(v) if (1..=240).contains(&v) => v as u32,
+            Some(v) => {
+                errors.push(format!(
+                    "{}: record.fps = {v} must be in 1..=240 (using {})",
+                    path.display(),
+                    d.fps
+                ));
+                d.fps
+            }
+        };
+        let max_duration_secs = match self.max_duration_secs {
+            None => d.max_duration_secs,
+            Some(v) if (0..=86_400).contains(&v) => v as u32,
+            Some(v) => {
+                errors.push(format!(
+                    "{}: record.max_duration_secs = {v} must be in 0..=86400 (using {})",
+                    path.display(),
+                    d.max_duration_secs
+                ));
+                d.max_duration_secs
+            }
+        };
+        RecordSettings {
+            fps,
+            show_cursor: self.show_cursor.unwrap_or(d.show_cursor),
+            max_duration_secs,
+        }
+    }
+}
+
+impl RecordSettings {
+    pub(super) fn write_toml(
+        &self,
+        root: &mut toml::map::Map<String, toml::Value>,
+        path: &Path,
+    ) -> Result<(), String> {
+        let section = root
+            .entry("record")
+            .or_insert_with(|| toml::Value::Table(toml::map::Map::new()));
+        let Some(t) = section.as_table_mut() else {
+            return Err(format!(
+                "{}: [record] is not a table — refusing to overwrite",
+                path.display()
+            ));
+        };
+        t.insert("fps".into(), toml::Value::from(i64::from(self.fps)));
+        t.insert("show_cursor".into(), toml::Value::from(self.show_cursor));
+        t.insert(
+            "max_duration_secs".into(),
+            toml::Value::from(i64::from(self.max_duration_secs)),
+        );
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

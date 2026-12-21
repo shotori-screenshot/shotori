@@ -239,6 +239,69 @@ pub const FRAME_TB_H: f32 = 38.;
 /// Gap between the frame edge and its toolbar.
 pub const FRAME_TB_GAP: f32 = 10.;
 
+/// Compact floating control bar shown outside a live recording region.
+pub const RECORD_BAR_W: f32 = 248.;
+pub const RECORD_BAR_H: f32 = 38.;
+pub const RECORD_BAR_GAP: f32 = 10.;
+
+/// Place the recording control bar strictly outside `rect` so it never burns
+/// into recorded frames: below → above → right → left → `None`.
+pub fn record_deck(rect: ScrollRect, out_w: i32, out_h: i32) -> Option<ScrollRect> {
+    if !rect.fits(out_w, out_h) {
+        return None;
+    }
+    let bw = RECORD_BAR_W as i32;
+    let bh = RECORD_BAR_H as i32;
+    let gap = RECORD_BAR_GAP as i32;
+    if out_w < bw || out_h < bh {
+        return None;
+    }
+    let cx = (rect.x + (rect.width - bw) / 2).clamp(0, out_w - bw);
+    let cy = (rect.y + (rect.height - bh) / 2).clamp(0, out_h - bh);
+
+    // Below
+    let below_y = rect.y + rect.height + gap;
+    if below_y + bh <= out_h {
+        return Some(ScrollRect {
+            x: cx,
+            y: below_y,
+            width: bw,
+            height: bh,
+        });
+    }
+    // Above
+    let above_y = rect.y - gap - bh;
+    if above_y >= 0 {
+        return Some(ScrollRect {
+            x: cx,
+            y: above_y,
+            width: bw,
+            height: bh,
+        });
+    }
+    // Right
+    let right_x = rect.x + rect.width + gap;
+    if right_x + bw <= out_w {
+        return Some(ScrollRect {
+            x: right_x,
+            y: cy,
+            width: bw,
+            height: bh,
+        });
+    }
+    // Left
+    let left_x = rect.x - gap - bw;
+    if left_x >= 0 {
+        return Some(ScrollRect {
+            x: left_x,
+            y: cy,
+            width: bw,
+            height: bh,
+        });
+    }
+    None
+}
+
 /// The preview panel's preferred logical width (`ui::scroll_bar` renders it).
 pub const SCROLL_PANEL_W: f32 = 264.;
 /// Minimum compact width when side clearance is tighter than [`SCROLL_PANEL_W`]
@@ -1067,6 +1130,66 @@ mod tests {
         assert_eq!(
             plan_scroll_panel(full(1920), 1920., false),
             ScrollPanelDock::Hidden
+        );
+    }
+
+    #[test]
+    fn record_deck_never_overlaps_selection() {
+        use super::record_deck;
+        let disjoint = |a: ScrollRect, b: ScrollRect| {
+            a.x + a.width <= b.x
+                || b.x + b.width <= a.x
+                || a.y + a.height <= b.y
+                || b.y + b.height <= a.y
+        };
+        let cases = [
+            // Prefers below
+            ScrollRect {
+                x: 200,
+                y: 200,
+                width: 400,
+                height: 300,
+            },
+            // Touches bottom -> above
+            ScrollRect {
+                x: 200,
+                y: 700,
+                width: 400,
+                height: 380,
+            },
+            // Full height, room on right
+            ScrollRect {
+                x: 100,
+                y: 0,
+                width: 500,
+                height: 1080,
+            },
+            // Full height touching right, room on left
+            ScrollRect {
+                x: 1000,
+                y: 0,
+                width: 920,
+                height: 1080,
+            },
+        ];
+        for rect in cases {
+            let deck = record_deck(rect, 1920, 1080).expect("expected deck placement");
+            assert!(deck.fits(1920, 1080));
+            assert!(disjoint(rect, deck), "rect={rect:?} deck={deck:?}");
+        }
+        // Fullscreen single monitor -> None
+        assert!(
+            record_deck(
+                ScrollRect {
+                    x: 0,
+                    y: 0,
+                    width: 1920,
+                    height: 1080,
+                },
+                1920,
+                1080,
+            )
+            .is_none()
         );
     }
 }

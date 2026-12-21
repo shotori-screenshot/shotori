@@ -102,7 +102,7 @@ impl OutputInfo {
 
 /// Retained by pin windows after the source pixels are released. Logical
 /// dimensions may be fractional when a backend can only report a scale.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DisplayGeometry {
     pub output_name: String,
     pub identity: OutputIdentity,
