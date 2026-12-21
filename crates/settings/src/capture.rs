@@ -1,4 +1,4 @@
-//! `[capture]`, `[scroll]`, `[notify]`, and `[pin]` settings blocks.
+//! `[capture]`, `[scroll]`, `[record]`, `[notify]`, and `[pin]` settings blocks.
 
 use std::path::Path;
 
@@ -905,6 +905,8 @@ pub struct RecordSettings {
     pub fps: u32,
     /// Include the pointer cursor in recorded frames.
     pub show_cursor: bool,
+    /// Show the external grip for moving the capture area.
+    pub draggable: bool,
     /// Optional automatic stop limit in seconds (`0` = unlimited, max `86_400`).
     pub max_duration_secs: u32,
 }
@@ -914,6 +916,7 @@ impl Default for RecordSettings {
         Self {
             fps: 60,
             show_cursor: true,
+            draggable: true,
             max_duration_secs: 0,
         }
     }
@@ -924,6 +927,7 @@ impl Default for RecordSettings {
 pub(super) struct RecordFile {
     fps: Option<i64>,
     show_cursor: Option<bool>,
+    draggable: Option<bool>,
     max_duration_secs: Option<i64>,
 }
 
@@ -957,6 +961,7 @@ impl RecordFile {
         RecordSettings {
             fps,
             show_cursor: self.show_cursor.unwrap_or(d.show_cursor),
+            draggable: self.draggable.unwrap_or(d.draggable),
             max_duration_secs,
         }
     }
@@ -978,6 +983,7 @@ impl RecordSettings {
             ));
         };
         t.insert("fps".into(), toml::Value::from(i64::from(self.fps)));
+        t.insert("draggable".into(), toml::Value::from(self.draggable));
         t.insert("show_cursor".into(), toml::Value::from(self.show_cursor));
         t.insert(
             "max_duration_secs".into(),

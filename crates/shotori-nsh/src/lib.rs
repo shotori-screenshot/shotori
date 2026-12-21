@@ -777,6 +777,7 @@ impl Session {
                     },
                     fps: rec.fps,
                     show_cursor: rec.show_cursor,
+                    draggable: rec.draggable,
                     max_duration,
                     outputs: self.outputs.iter().map(|o| o.geometry.clone()).collect(),
                 })));

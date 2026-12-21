@@ -73,6 +73,9 @@ settings:
       en: "shortcuts keys keybindings"
       zh-CN: "快捷键 按键"
   preferences:
+    video:
+      en: Video
+      zh-CN: 视频
     appearance:
       en: Appearance & language
       zh-CN: 外观与语言
@@ -712,7 +715,23 @@ settings:
       en: Reset to defaults
       zh-CN: 恢复默认
   record:
+    reset:
+      en: Reset video settings
+      zh-CN: 恢复视频默认设置
+    invalid:
+      en: Enter a whole number from %{min} to %{max}.
+      zh-CN: 请输入 %{min} 到 %{max} 之间的整数。
+    draggable:
+      title:
+        en: Show recording drag handle
+        zh-CN: 显示录制框拖动把手
+      body:
+        en: Drag the handle to move the frame without pausing.
+        zh-CN: 拖动框外把手移动录制区域，录制不中断。
     fps:
+      body:
+        en: Maximum frames per second (1–240).
+        zh-CN: 每秒最多录制的帧数（1–240）。
       title:
         en: Frame rate (FPS)
         zh-CN: 帧率（FPS）
@@ -728,8 +747,8 @@ settings:
         en: Max duration (seconds)
         zh-CN: 最大时长（秒）
       body:
-        en: Stop automatically when reached (0 for unlimited).
-        zh-CN: 达到时长后自动停止（0 为不限制）。
+        en: Stop after 1–86400 seconds. Use 0 for no limit.
+        zh-CN: 1–86400 秒后自动停止，0 为不限制。
   scroll:
     axis:
       vertical:

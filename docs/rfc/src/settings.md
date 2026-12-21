@@ -15,6 +15,13 @@ follow the page and the toggle should stay clear of the system buttons.
 The NSH preferences window uses the groups in `panels/schema.rs`.
 The schema separates a field's presentation page from its TOML section.
 For example, the motion switch on Appearance writes `capture.reduce_motion`.
+The Video page (`shotori settings video`, alias `record`) owns `[record]`.
+Frame rate and duration accept exact integers on Save. Invalid values leave
+the file unchanged. Cursor capture and grip visibility apply on toggle.
+Resetting Capture preserves these preferences. Resetting Video restores
+60 FPS, unlimited duration, visible cursor and an external drag handle.
+See [recording](record.md) for the drag and pause lifecycle.
+
 The sidebar, responsive theme previews and contrast-adjusted surfaces
 live in `panels/preferences/sidebar.rs`, `panels/preferences.rs` and
 `panels/palette.rs`. After a successful save the sidebar eases between

@@ -102,6 +102,18 @@ from live NSH views. Keep detached child commands in `launcher`.
 Standalone macOS panels own the application and Dock menus. Embedded
 capture views must leave those menus to their host.
 
+## Recording
+
+The GTK recording frame takes input only on its external grip when
+`record.draggable` is enabled. Keep the border and interior click-through.
+Match the recording toolbar with `toolbar_bg`, `toolbar_border` and
+`toolbar_text` for the grip surface, outline and dots. Moving must preserve
+the recording phase.
+Drive drag updates from the GTK frame clock. Never wait for the worker in
+the UI. Publish origins with compositor presentation timestamps. Use
+`model::placement::move_record_frame` and `record_deck` together.
+The Video page owns `[record]` and its reset independently of Capture.
+
 ## Themes and settings
 
 Keep color keys in `theme` and update [the example](../theme.example.toml).

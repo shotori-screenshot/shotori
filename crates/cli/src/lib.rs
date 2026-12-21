@@ -676,6 +676,8 @@ pub enum SettingsPage {
     #[value(alias = "shortcuts")]
     Keys,
     Ocr,
+    #[value(alias = "record")]
+    Video,
     #[value(alias = "general")]
     Advanced,
     About,
@@ -1095,6 +1097,14 @@ mod tests {
             cli(&["settings"]).command,
             Some(Command::Settings(SettingsArgs { page: None }))
         ));
+        for name in ["video", "record"] {
+            assert!(matches!(
+                cli(&["settings", name]).command,
+                Some(Command::Settings(SettingsArgs {
+                    page: Some(SettingsPage::Video)
+                }))
+            ));
+        }
         assert!(matches!(
             cli(&["settings", "ocr"]).command,
             Some(Command::Settings(SettingsArgs {

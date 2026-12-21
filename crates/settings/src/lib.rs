@@ -384,7 +384,6 @@ impl Settings {
             ..CaptureSettings::default()
         };
         self.scroll = ScrollSettings::default();
-        self.record = RecordSettings::default();
     }
 
     /// Restore all OCR preferences to factory defaults.
@@ -1315,7 +1314,9 @@ mod tests {
         assert_eq!(s.scroll().transparency_mode, ScrollTransparencyMode::Auto);
         assert!(s.scroll().enter_command.is_none());
         assert!(s.scroll().exit_command.is_none());
-        assert_eq!(s.record(), &capture::RecordSettings::default());
+        assert_eq!(s.record().fps, 120);
+        assert!(!s.record().show_cursor);
+        assert_eq!(s.record().max_duration_secs, 90);
 
         s.set_key("copy", "ctrl-shift-c".into());
         s.set_key("save", "ctrl-shift-s".into());
@@ -1346,6 +1347,7 @@ mod tests {
         assert!(errs.is_empty());
         assert_eq!(defaults.record().fps, 60);
         assert!(defaults.record().show_cursor);
+        assert!(defaults.record().draggable);
         assert_eq!(defaults.record().max_duration_secs, 0);
 
         std::fs::write(
@@ -1359,6 +1361,7 @@ mod tests {
         assert!(!loaded.record().show_cursor);
         assert_eq!(loaded.record().max_duration_secs, 120);
 
+        loaded.record_mut().draggable = false;
         loaded.record_mut().fps = 120;
         loaded.save(&path).unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
@@ -1366,6 +1369,7 @@ mod tests {
         let (reloaded, errs) = Settings::load(Some(&path));
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(reloaded.record().fps, 120);
+        assert!(!reloaded.record().draggable);
         assert!(!reloaded.record().show_cursor);
         assert_eq!(reloaded.record().max_duration_secs, 120);
 

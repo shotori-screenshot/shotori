@@ -122,10 +122,19 @@ pub(super) const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        page: 1,
+        page: 7,
         heading: "settings.capture.group.record",
         rows: &[
-            ("record.fps", "settings.record.fps.title", ""),
+            (
+                "record.fps",
+                "settings.record.fps.title",
+                "settings.record.fps.body",
+            ),
+            (
+                "record.draggable",
+                "settings.record.draggable.title",
+                "settings.record.draggable.body",
+            ),
             (
                 "record.show_cursor",
                 "settings.record.show_cursor.title",

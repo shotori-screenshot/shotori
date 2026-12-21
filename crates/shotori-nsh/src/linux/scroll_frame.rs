@@ -4,7 +4,7 @@ use super::*;
 use crate::scroll::{Controller, Frame};
 use gtk::cairo::{Context as Paint, RectangleInt, Region};
 
-fn color(ctx: &Paint, value: u32) {
+pub(super) fn color(ctx: &Paint, value: u32) {
     let channel = |shift: u32| f64::from((value >> shift) & 255) / 255.;
     ctx.set_source_rgba(channel(24), channel(16), channel(8), channel(0));
 }
@@ -46,19 +46,21 @@ fn paint(ctx: &Paint, frame: &Frame) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn grip_input(grip: Option<geometry::Bounds<geometry::Pixels>>) -> Region {
+    grip.map(|b| {
+        Region::create_rectangle(&RectangleInt::new(
+            f32::from(b.left()).floor() as i32,
+            f32::from(b.top()) as i32,
+            f32::from(b.size.width).ceil() as i32,
+            f32::from(b.size.height) as i32,
+        ))
+    })
+    .unwrap_or_else(Region::create)
+}
+
 pub(super) fn update(window: &gtk::Window, frame: &Frame) {
     if let Some(surface) = window.surface() {
-        let input = frame
-            .grip
-            .map(|b| {
-                Region::create_rectangle(&RectangleInt::new(
-                    f32::from(b.left()).floor() as i32,
-                    f32::from(b.top()) as i32,
-                    f32::from(b.size.width).ceil() as i32,
-                    f32::from(b.size.height) as i32,
-                ))
-            })
-            .unwrap_or_else(Region::create);
+        let input = grip_input(frame.grip);
         surface.set_input_region(Some(&input));
     }
     if let Some(area) = window.child() {
