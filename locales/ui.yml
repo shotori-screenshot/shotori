@@ -36,6 +36,20 @@ save:
     body:
       en: Check the destination folder and available disk space.
       zh-CN: 请检查目标文件夹和磁盘剩余空间。
+permission:
+  screen_recording:
+    title:
+      en: Screen Recording permission needed
+      zh-CN: 需要屏幕录制权限
+    message:
+      en: "Shotori needs Screen Recording access to capture your screen.\nDrag the icon into System Settings → Privacy & Security → Screen & System Audio Recording, then turn Shotori on."
+      zh-CN: "Shotori 需要屏幕录制权限才能截取屏幕。\n请将图标拖入“系统设置 → 隐私与安全性 → 录屏与系统录音”列表中，然后打开 Shotori 的开关。"
+    open_settings:
+      en: Open System Settings
+      zh-CN: 打开系统设置
+    quit:
+      en: Quit
+      zh-CN: 退出
 common:
   capture_menu:
     en: Capture
