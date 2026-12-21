@@ -7,6 +7,279 @@ use std::{
 
 const FILE_URI_KEEP: usize = 20;
 const FILE_URI_PREFIX: &str = "shotori-clipboard-";
+const VIDEO_KEEP: usize = 10;
+const VIDEO_PREFIX: &str = "shotori_";
+const COPY_CHUNK_BYTES: usize = 1024 * 1024;
+const TEMP_REC_PREFIX: &str = ".shotori_rec_";
+const PART_PREFIX: &str = ".shotori-part-";
+
+fn write_temp_copy_with_progress(
+    src: &Path,
+    parent: &Path,
+    mut on_progress: impl FnMut(u64, u64),
+) -> anyhow::Result<tempfile::NamedTempFile> {
+    use std::io::Read;
+
+    let total = std::fs::metadata(src)?.len();
+    on_progress(0, total);
+    let mut reader = std::fs::File::open(src)?;
+    // NamedTempFile creates a 0o600 sibling on Unix and auto-unlinks on drop if
+    // any read/write/sync fails, so an existing `dst` is never truncated or deleted.
+    let mut temp = tempfile::Builder::new()
+        .prefix(".shotori-copy-")
+        .tempfile_in(parent)?;
+    let mut buf = vec![0u8; COPY_CHUNK_BYTES];
+    let mut copied = 0u64;
+
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        temp.write_all(&buf[..n])?;
+        copied = copied.saturating_add(n as u64);
+        on_progress(copied.min(total), total);
+    }
+    temp.as_file().sync_all()?;
+    on_progress(total, total);
+    Ok(temp)
+}
+
+fn parent_dir(path: &Path) -> &Path {
+    match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    }
+}
+
+/// Copy `src` to `dst` in 1 MiB chunks via a sibling temporary file, reporting
+/// `(copied_bytes, total_bytes)` progress and atomically replacing `dst` only
+/// after `sync_all()` succeeds (never following a symlink at `dst`).
+pub fn copy_file_with_progress(
+    src: &Path,
+    dst: &Path,
+    on_progress: impl FnMut(u64, u64),
+) -> anyhow::Result<()> {
+    let temp = write_temp_copy_with_progress(src, parent_dir(dst), on_progress)?;
+    temp.persist(dst).map_err(|err| err.error)?;
+    Ok(())
+}
+
+/// Same as [`copy_file_with_progress`], but fails with `AlreadyExists` instead
+/// of overwriting an existing file or symlink at `dst`.
+pub fn copy_file_noclobber_with_progress(
+    src: &Path,
+    dst: &Path,
+    on_progress: impl FnMut(u64, u64),
+) -> anyhow::Result<()> {
+    let temp = write_temp_copy_with_progress(src, parent_dir(dst), on_progress)?;
+    temp.persist_noclobber(dst).map_err(|err| err.error)?;
+    Ok(())
+}
+
+/// Move `src` to `dst`, preferring an instant same-filesystem `rename` and
+/// falling back to atomic chunked progress-reporting copy + delete across devices.
+pub fn move_file_with_progress(
+    src: &Path,
+    dst: &Path,
+    mut on_progress: impl FnMut(u64, u64),
+) -> anyhow::Result<()> {
+    let total = std::fs::metadata(src).map(|m| m.len()).unwrap_or(0);
+    match std::fs::rename(src, dst) {
+        Ok(()) => {
+            on_progress(total, total);
+            Ok(())
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
+            copy_file_with_progress(src, dst, on_progress)?;
+            if let Err(rm_err) = std::fs::remove_file(src)
+                && rm_err.kind() != std::io::ErrorKind::NotFound
+            {
+                eprintln!(
+                    "[shotori] failed removing temp recording {}: {rm_err}",
+                    src.display()
+                );
+            }
+            Ok(())
+        }
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// Atomically move `src` to the first unused path under `dir` derived from
+/// `filename` (`stem.ext`, `stem-1.ext`, ...), never clobbering an existing
+/// file or following a symlink. Enforces `0o600` on Unix.
+pub fn move_file_unique_with_progress(
+    dir: &Path,
+    src: &Path,
+    filename: &str,
+    sep: char,
+    mut on_progress: impl FnMut(u64, u64),
+) -> anyhow::Result<PathBuf> {
+    anyhow::ensure!(
+        dir.is_absolute(),
+        "destination directory must be absolute: {}",
+        dir.display()
+    );
+    let parsed = Path::new(filename);
+    let stem = parsed
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("shotori");
+    let ext = parsed
+        .extension()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("mp4");
+    let total = std::fs::metadata(src).map(|m| m.len()).unwrap_or(0);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if let Ok(meta) = std::fs::metadata(src) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o600);
+            if let Err(err) = std::fs::set_permissions(src, perms) {
+                eprintln!(
+                    "[shotori] failed setting 0600 on recording {}: {err}",
+                    src.display()
+                );
+            }
+        }
+    }
+
+    for idx in 0..=100u32 {
+        let candidate = if idx == 0 {
+            dir.join(format!("{stem}.{ext}"))
+        } else {
+            dir.join(format!("{stem}{sep}{idx}.{ext}"))
+        };
+        // hard_link fails atomically with AlreadyExists without following
+        // symlinks or overwriting an existing file on the same filesystem.
+        match std::fs::hard_link(src, &candidate) {
+            Ok(()) => {
+                if let Err(rm_err) = std::fs::remove_file(src)
+                    && rm_err.kind() != std::io::ErrorKind::NotFound
+                {
+                    eprintln!(
+                        "[shotori] failed removing temp recording {}: {rm_err}",
+                        src.display()
+                    );
+                }
+                on_progress(total, total);
+                return Ok(candidate);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
+                match copy_file_noclobber_with_progress(src, &candidate, &mut on_progress) {
+                    Ok(()) => {
+                        if let Err(rm_err) = std::fs::remove_file(src)
+                            && rm_err.kind() != std::io::ErrorKind::NotFound
+                        {
+                            eprintln!(
+                                "[shotori] failed removing temp recording {}: {rm_err}",
+                                src.display()
+                            );
+                        }
+                        return Ok(candidate);
+                    }
+                    Err(copy_err)
+                        if copy_err
+                            .downcast_ref::<std::io::Error>()
+                            .is_some_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists) =>
+                    {
+                        continue;
+                    }
+                    Err(copy_err) => return Err(copy_err),
+                }
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+    anyhow::bail!("could not allocate unique video filename")
+}
+
+/// Move a recorded video into a durable private clipboard directory under a
+/// non-colliding filename so `text/uri-list` pastes survive process exit.
+pub fn stage_video(dir: &Path, src: &Path, filename: &str) -> anyhow::Result<PathBuf> {
+    stage_video_with_progress(dir, src, filename, |_, _| {})
+}
+
+/// Same as [`stage_video`], reporting byte transfer progress on cross-device moves.
+pub fn stage_video_with_progress(
+    dir: &Path,
+    src: &Path,
+    filename: &str,
+    on_progress: impl FnMut(u64, u64),
+) -> anyhow::Result<PathBuf> {
+    let dest = move_file_unique_with_progress(dir, src, filename, '-', on_progress)?;
+    prune_old_videos_keeping(dir, VIDEO_KEEP, &dest);
+    Ok(dest)
+}
+
+/// Remove abandoned temporary recording files (`.shotori_rec_*.mp4` and
+/// `.shotori-part-*`) older than `max_age`.
+pub fn cleanup_stale_temp_recordings(dir: &Path, max_age: std::time::Duration) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        let is_temp = (name_str.starts_with(TEMP_REC_PREFIX) && name_str.ends_with(".mp4"))
+            || name_str.contains(PART_PREFIX);
+        if !is_temp {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        if now.duration_since(modified).is_ok_and(|age| age > max_age) {
+            let path = entry.path();
+            if let Err(err) = std::fs::remove_file(&path)
+                && err.kind() != std::io::ErrorKind::NotFound
+            {
+                eprintln!(
+                    "[shotori] failed cleaning stale temp recording {}: {err}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+fn prune_old_videos_keeping(dir: &Path, keep: usize, current: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut names: Vec<_> = entries
+        .flatten()
+        .map(|entry| entry.file_name())
+        .filter(|name| {
+            let name = name.to_string_lossy();
+            dir.join(name.as_ref()) != current
+                && name.starts_with(VIDEO_PREFIX)
+                && name.ends_with(".mp4")
+        })
+        .collect();
+    names.sort();
+    for name in names.into_iter().rev().skip(keep.saturating_sub(1)) {
+        let path = dir.join(name);
+        if let Err(err) = std::fs::remove_file(&path)
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!(
+                "[shotori] failed pruning old clipboard video {}: {err}",
+                path.display()
+            );
+        }
+    }
+}
 
 pub fn publish(dir: &Path, png: &[u8]) -> anyhow::Result<PathBuf> {
     anyhow::ensure!(
@@ -111,5 +384,91 @@ mod tests {
             assert!(path.exists(), "newest file {stamp} must be kept");
         }
         assert!(unrelated.exists(), "unrelated file must never be deleted");
+    }
+
+    #[test]
+    fn stage_video_moves_avoids_collisions_and_prunes_old_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let unrelated = dir.path().join("keep.mp4");
+        std::fs::write(&unrelated, b"keep").unwrap();
+
+        let src1 = dir.path().join("tmp1.mp4");
+        let src2 = dir.path().join("tmp2.mp4");
+        std::fs::write(&src1, b"first").unwrap();
+        std::fs::write(&src2, b"second").unwrap();
+
+        let err = stage_video(Path::new("relative"), &src1, "shotori_test.mp4").unwrap_err();
+        assert!(err.to_string().contains("absolute"));
+
+        let d1 = stage_video(dir.path(), &src1, "shotori_2026-12-21_10-00-00.mp4").unwrap();
+        let d2 = stage_video(dir.path(), &src2, "shotori_2026-12-21_10-00-00.mp4").unwrap();
+        assert_ne!(d1, d2);
+        assert!(!src1.exists());
+        assert!(!src2.exists());
+        assert_eq!(std::fs::read(&d1).unwrap(), b"first");
+        assert_eq!(std::fs::read(&d2).unwrap(), b"second");
+
+        for i in 1..=12u32 {
+            let tmp = dir.path().join(format!("batch_{i}.mp4"));
+            std::fs::write(&tmp, format!("v{i}")).unwrap();
+            let staged = stage_video(
+                dir.path(),
+                &tmp,
+                &format!("shotori_2026-12-21_11-{i:02}-00.mp4"),
+            )
+            .unwrap();
+            assert!(staged.exists());
+        }
+
+        let video_count = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                let n = e.file_name().to_string_lossy().into_owned();
+                n.starts_with(VIDEO_PREFIX) && n.ends_with(".mp4")
+            })
+            .count();
+        assert_eq!(video_count, VIDEO_KEEP);
+        assert!(unrelated.exists());
+    }
+
+    #[test]
+    fn copy_file_with_progress_reports_monotonic_chunks() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("source.bin");
+        let dst = dir.path().join("dest.bin");
+        let size = COPY_CHUNK_BYTES * 2 + 512 * 1024;
+        let data: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&src, &data).unwrap();
+
+        let mut ticks = Vec::new();
+        copy_file_with_progress(&src, &dst, |done, total| ticks.push((done, total))).unwrap();
+
+        assert!(ticks.len() >= 4, "expected chunked ticks, got {ticks:?}");
+        assert_eq!(ticks.first(), Some(&(0, size as u64)));
+        assert_eq!(ticks.last(), Some(&(size as u64, size as u64)));
+        for pair in ticks.windows(2) {
+            assert!(pair[0].0 <= pair[1].0);
+            assert_eq!(pair[0].1, size as u64);
+        }
+        assert_eq!(std::fs::read(&dst).unwrap(), data);
+    }
+
+    #[test]
+    fn copy_noclobber_preserves_existing_file_and_cleanup_removes_only_stale_temps() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src.bin");
+        let existing = dir.path().join("existing.mp4");
+        std::fs::write(&src, b"new").unwrap();
+        std::fs::write(&existing, b"original").unwrap();
+
+        assert!(copy_file_noclobber_with_progress(&src, &existing, |_, _| {}).is_err());
+        assert_eq!(std::fs::read(&existing).unwrap(), b"original");
+
+        let fresh = dir.path().join(".shotori_rec_fresh.mp4");
+        std::fs::write(&fresh, b"fresh").unwrap();
+        cleanup_stale_temp_recordings(dir.path(), std::time::Duration::from_secs(3600));
+        assert!(fresh.exists());
+        assert!(existing.exists());
     }
 }

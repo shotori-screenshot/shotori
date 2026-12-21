@@ -15,9 +15,11 @@ mod bar;
 mod canvas;
 mod editing;
 mod pins;
+mod record;
 mod scroll;
 pub use pins::pin;
 pub mod panels;
+pub use record::{RecordLaunchSpec, record};
 pub use scroll::scroll;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -35,6 +37,7 @@ pub enum Exit {
         annotated: bool,
     },
     Scroll(scroll_capture::ScrollSpec),
+    Record(RecordLaunchSpec),
 }
 
 pub fn edit(frames: Vec<Arc<Capture>>, editor: ScreenshotSession) -> Result<Option<Exit>> {
@@ -99,6 +102,7 @@ struct Screen {
 struct Output {
     scale: f32,
     name: String,
+    geometry: platform::capture::DisplayGeometry,
     tx: async_channel::Sender<canvas::Scene>,
     bar: Option<bar::Bar>,
 }
@@ -156,6 +160,7 @@ impl Session {
             outputs.push(Output {
                 scale: frame.width as f32 / frame.logical_size_f32().0,
                 name: frame.output_name.clone(),
+                geometry: platform::capture::DisplayGeometry::from(frame.as_ref()),
                 tx,
                 bar: None,
             });
@@ -641,7 +646,10 @@ impl Session {
     }
 
     fn shortcut(&mut self, id: &str) -> Result<bool> {
-        let capture = matches!(id, "copy" | "save" | "pin" | "ocr" | "qr" | "scroll");
+        let capture = matches!(
+            id,
+            "copy" | "save" | "pin" | "ocr" | "qr" | "scroll" | "record"
+        );
         let export = capture || id.starts_with("custom:");
         let drag = (export || bar::kind(id).is_some()) && self.editor.confirm_selection_drag();
         if drag {
@@ -662,7 +670,7 @@ impl Session {
     fn scripted_action(&mut self) -> Result<bool> {
         match ui::e2e::SCENE.action.as_deref() {
             Some("quit") => Ok(true),
-            Some(id @ ("save" | "copy" | "ocr" | "qr" | "pin" | "scroll" | "clear")) => {
+            Some(id @ ("save" | "copy" | "ocr" | "qr" | "pin" | "scroll" | "record" | "clear")) => {
                 self.act(id)
             }
             _ => Ok(false),
@@ -726,6 +734,34 @@ impl Session {
                             config.scroll(),
                         ),
                     })));
+                return Ok(true);
+            }
+            "record" => {
+                let Some(rect) = editor.scroll_region(&output) else {
+                    return Ok(false);
+                };
+                if rect.width < platform::record::RecordRegion::MIN_DIM
+                    || rect.height < platform::record::RecordRegion::MIN_DIM
+                {
+                    return Ok(false);
+                }
+                let config = settings::current();
+                let rec = config.record();
+                let max_duration = (rec.max_duration_secs > 0)
+                    .then(|| std::time::Duration::from_secs(u64::from(rec.max_duration_secs)));
+                self.exit.replace(Some(Exit::Record(RecordLaunchSpec {
+                    output,
+                    region: platform::record::RecordRegion {
+                        x: rect.x,
+                        y: rect.y,
+                        width: rect.width,
+                        height: rect.height,
+                    },
+                    fps: rec.fps,
+                    show_cursor: rec.show_cursor,
+                    max_duration,
+                    outputs: self.outputs.iter().map(|o| o.geometry.clone()).collect(),
+                })));
                 return Ok(true);
             }
             _ if matches!(id, "copy" | "save" | "ocr" | "qr" | "pin")

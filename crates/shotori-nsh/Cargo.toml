@@ -18,6 +18,7 @@ clipboard.workspace = true
 notification.workspace = true
 ocr_service.workspace = true
 qr.workspace = true
+record.workspace = true
 chrono.workspace = true
 custom_action.workspace = true
 save_dialog.workspace = true

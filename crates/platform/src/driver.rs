@@ -78,4 +78,16 @@ pub trait Platform: DesktopBackend + ScrollBackend + NotificationBackend + Sync 
     fn auto_effects(&self, _: &crate::effects::EffectsScope) -> Option<crate::effects::Restore> {
         None
     }
+    #[cfg(unix)]
+    fn open_dmabuf_capture(
+        &self,
+        _output: &str,
+        _region: crate::record::RecordRegion,
+        _show_cursor: bool,
+    ) -> Result<Box<dyn crate::record::DmabufCaptureSource>, crate::record::RecordStartupError>
+    {
+        Err(crate::record::RecordStartupError::Unsupported(
+            "dmabuf video capture".into(),
+        ))
+    }
 }

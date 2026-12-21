@@ -239,6 +239,39 @@ pub fn saved(path: &std::path::Path) {
     );
 }
 
+/// Notify that a recorded video was saved without attempting image thumbnail
+/// decoding on the `.mp4` file; clicking opens the saved video.
+pub fn video_saved(path: &std::path::Path) {
+    let settings = settings::current();
+    let cfg = settings.notify();
+    if !cfg.enabled || !cfg.on_save {
+        return;
+    }
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    spawn_child(
+        i18n::t!("notify.video_saved.title").as_ref(),
+        &path.to_string_lossy(),
+        None,
+        Some(&path),
+    );
+}
+
+/// Notify that a recorded video file URI was placed on the clipboard.
+pub fn video_copied(path: &std::path::Path) {
+    let settings = settings::current();
+    let cfg = settings.notify();
+    if !cfg.enabled || !cfg.on_copy {
+        return;
+    }
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    spawn_child(
+        i18n::t!("record.notify.copied.title").as_ref(),
+        i18n::t!("record.notify.copied.body").as_ref(),
+        None,
+        Some(&path),
+    );
+}
+
 fn spawn_child(
     summary: &str,
     body: &str,
@@ -358,6 +391,8 @@ fn show(
             i18n::t!("notify.open_link")
         } else if is_text_target(path) {
             i18n::t!("notify.open_text")
+        } else if is_video_target(path) {
+            i18n::t!("notify.view_video")
         } else {
             i18n::t!("notify.view_image")
         }
@@ -392,6 +427,12 @@ fn show(
             };
             eprintln!("[shotori] could not open cached text: {error}");
             send(title.as_ref(), body.as_ref());
+        } else if is_video_target(path) {
+            eprintln!("[shotori] could not open saved video: {error}");
+            send(
+                i18n::t!("notify.open_video_failed.title").as_ref(),
+                i18n::t!("notify.open_failed.body").as_ref(),
+            );
         } else {
             eprintln!("[shotori] could not open saved screenshot: {error}");
             send(
@@ -428,6 +469,11 @@ fn is_text_target(path: &std::path::Path) -> bool {
 fn is_url_target(path: &std::path::Path) -> bool {
     path.to_str()
         .is_some_and(|s| s.starts_with("https://") || s.starts_with("http://"))
+}
+
+fn is_video_target(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
 }
 
 // ── Preview thumbnails ────────────────────────────────────────────────

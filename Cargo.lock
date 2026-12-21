@@ -238,6 +238,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ash"
+version = "0.38.0+1.3.281"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bb44936d800fea8f016d7f2311c6a4f97aebd5dc86f09906139ec848cf3a46f"
+dependencies = [
+ "libloading 0.8.9",
+]
+
+[[package]]
 name = "async-broadcast"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2460,6 +2469,16 @@ dependencies = [
 
 [[package]]
 name = "libloading"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
+dependencies = [
+ "cfg-if",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "libloading"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10"
@@ -3407,7 +3426,7 @@ version = "2.0.0-rc.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37c87aa7a90b7ff3e0fe36cccd475df8d67f15f07f4d6c370c4b38464232813c"
 dependencies = [
- "libloading",
+ "libloading 0.9.1",
  "ndarray",
  "ort-sys",
  "smallvec",
@@ -4088,6 +4107,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "record"
+version = "0.21.2"
+dependencies = [
+ "anyhow",
+ "ash",
+ "async-channel",
+ "pixels",
+ "platform",
+ "tempfile",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4420,6 +4451,8 @@ dependencies = [
 name = "save_dialog"
 version = "0.21.2"
 dependencies = [
+ "anyhow",
+ "chrono",
  "clipboard",
  "i18n",
  "model",
@@ -4628,6 +4661,7 @@ version = "0.21.2"
 dependencies = [
  "annotation",
  "anyhow",
+ "chrono",
  "clap",
  "cli",
  "clipboard",
@@ -4642,6 +4676,7 @@ dependencies = [
  "ocr_service",
  "platform",
  "qr",
+ "record",
  "rust-i18n",
  "save_dialog",
  "serde_json",
@@ -4681,6 +4716,7 @@ dependencies = [
  "pixels",
  "platform",
  "qr",
+ "record",
  "rust-i18n",
  "save_dialog",
  "scroll_capture",

@@ -46,7 +46,7 @@ motion setting skips the transition. Hit testing and export use the session
 bounds throughout. An empty intersection dims the whole screen. Motion outside the press
 window stays valid until release. A click can snap to a window or a detected
 region. With a hover outline and no selection, the copy (including Enter),
-save, pin, OCR, QR and scroll shortcuts accept that same target before
+save, pin, OCR, QR, scroll and record shortcuts accept that same target before
 dispatch. If the editor stays open after copy or save, it shows the
 confirmed selection. Annotation shortcuts leave the hover preview alone.
 
@@ -197,6 +197,7 @@ compositor-free parts see [selection](selection.md) and [export](export.md).
 | Pin | The [pin transport](pins.md) forwards the crop or creates a native host. |
 | Custom action | The [action worker](export.md) uses the selected source. A returned pin opens after native teardown. |
 | Scroll | After teardown the [scroll worker](scroll.md) samples a single output. The native frame and NSH preview use separate input regions. A cross-output selection stays in the editor. |
+| Record | After teardown the [recording worker](record.md) captures a single output via DMA-BUF/Vulkan H.264 with a click-through border and non-focus-stealing HUD. |
 
 ### Reproducing the native checks
 

@@ -20,6 +20,7 @@ members = [
     "crates/pixels",
     "crates/platform",
     "crates/qr",
+    "crates/record",
     "crates/region_detect",
     "crates/save_dialog",
     "crates/scroll_capture",
@@ -68,6 +69,7 @@ ocr_service = { path = "crates/ocr_service" }
 pixels = { path = "crates/pixels" }
 platform = { path = "crates/platform" }
 qr = { path = "crates/qr" }
+record = { path = "crates/record" }
 region_detect = { path = "crates/region_detect" }
 save_dialog = { path = "crates/save_dialog" }
 scroll_capture = { path = "crates/scroll_capture" }
@@ -90,6 +92,7 @@ png = "0.18"
 cosmic-text = "0.19.0"
 ab_glyph = "0.2.32"
 anyhow = "1.0"
+ash = { version = "0.38", default-features = false }
 async-channel = "2"
 image = { version = "0.25", default-features = false }
 memmap2 = "0.9"

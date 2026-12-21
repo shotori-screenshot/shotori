@@ -10,6 +10,7 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 
 pub enum Picker {
     Image(ExportFormat),
+    Video,
     SaveTemplate,
     OpenTemplate,
     OpenSvg,
@@ -30,6 +31,10 @@ impl Picker {
                     ));
                 }
                 (DialogKind::Save, i18n::t!("save.dialog_title"))
+            }
+            Self::Video => {
+                filters.push((i18n::t!("record.save.mp4_filter").to_string(), &["mp4"]));
+                (DialogKind::Save, i18n::t!("record.save.dialog_title"))
             }
             Self::OpenSvg => {
                 filters.push((
@@ -107,6 +112,14 @@ mod tests {
             assert_eq!(request.filters[0].1, fmt.filter_extensions());
             assert_eq!(request.filters.len(), ExportFormat::ALL.len());
         }
+        assert!(matches!(
+            Picker::Video.request(Some(dir), "clip.mp4").kind,
+            DialogKind::Save
+        ));
+        assert_eq!(
+            Picker::Video.request(Some(dir), "clip.mp4").filters[0].1,
+            &["mp4"]
+        );
         assert!(matches!(
             Picker::OpenTemplate.request(None, "").kind,
             DialogKind::Open

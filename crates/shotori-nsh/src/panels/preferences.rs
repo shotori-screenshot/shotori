@@ -156,6 +156,8 @@ fn range(path: &str) -> (i32, i32) {
     match path {
         "capture.loupe_zoom" => (2, 8),
         "scroll.max_length" => (2000, 100000),
+        "record.fps" => (1, 240),
+        "record.max_duration_secs" => (0, 3600),
         "annotation.stroke_width" => (1, 20),
         "annotation.geometry_radius" => (0, 48),
         "annotation.highlighter_width" => (8, 60),

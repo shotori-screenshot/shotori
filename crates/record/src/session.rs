@@ -1,0 +1,969 @@
+//! Recording session worker managing lifecycle, pause/resume keyframe gating,
+//! max-duration limits, crash-safe `.part` files, and atomic final rename.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::BufWriter;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, bail};
+use async_channel::{Receiver, Sender};
+
+use crate::clock::VfrClock;
+use crate::mux::{Fmp4Muxer, MuxConfig};
+use crate::{Cmd, PacketSource, RecordEvent, RecordPhase, RecordSpec, RecordStats};
+
+const POLL_TIMEOUT: Duration = Duration::from_millis(50);
+const STATS_INTERVAL: Duration = Duration::from_millis(100);
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn open_part_file(output_path: &Path) -> anyhow::Result<(PathBuf, File)> {
+    let parent = match output_path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let stem = output_path
+        .file_name()
+        .map(|s| s.to_string_lossy())
+        .unwrap_or_else(|| "recording.mp4".into());
+    let pid = std::process::id();
+
+    for _ in 0..16 {
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(".{stem}.shotori-part-{pid}-{seq}"));
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o600);
+        }
+        match opts.open(&candidate) {
+            Ok(file) => return Ok((candidate, file)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                return Err(err).with_context(|| {
+                    format!("creating temporary recording file {}", candidate.display())
+                });
+            }
+        }
+    }
+    bail!("could not allocate a unique temporary recording file")
+}
+
+fn remove_quietly(path: &Path) {
+    if let Err(err) = fs::remove_file(path)
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!(
+            "[shotori] failed to remove temp recording {}: {err}",
+            path.display()
+        );
+    }
+}
+
+pub(crate) fn run<S: PacketSource>(
+    mut source: S,
+    spec: &RecordSpec,
+    ev_tx: &Sender<RecordEvent>,
+    cmd_rx: &Receiver<Cmd>,
+) -> RecordEvent {
+    let config = source.config();
+    let mux_cfg = MuxConfig::new(config.width, config.height, config.max_fps.max(1));
+    let (part_path, file) = match open_part_file(&spec.output_path) {
+        Ok(pair) => pair,
+        Err(err) => {
+            return RecordEvent::Failed {
+                reason: format!("{err:#}"),
+                partial_path: None,
+            };
+        }
+    };
+
+    let mut muxer = match Fmp4Muxer::new(BufWriter::new(file), mux_cfg) {
+        Ok(m) => m,
+        Err(err) => {
+            remove_quietly(&part_path);
+            return RecordEvent::Failed {
+                reason: format!("{err:#}"),
+                partial_path: None,
+            };
+        }
+    };
+
+    if !config.sps.is_empty()
+        && !config.pps.is_empty()
+        && let Err(err) = muxer.set_parameter_sets(config.sps.clone(), config.pps.clone())
+    {
+        drop(muxer);
+        remove_quietly(&part_path);
+        return RecordEvent::Failed {
+            reason: format!("{err:#}"),
+            partial_path: None,
+        };
+    }
+
+    let frame_interval_ns = 1_000_000_000u64.div_ceil(u64::from(config.max_fps.max(1)));
+    let mut clock = VfrClock::new();
+    let mut phase = RecordPhase::Recording;
+    let mut awaiting_resume_idr = false;
+    let mut last_raw_pts_ns: Option<u64> = None;
+    let mut paused_at_raw: Option<u64> = None;
+    let mut pause_wall: Option<Instant> = None;
+    let mut pending_paused_ns: u64 = 0;
+    let mut last_stats_emit = Instant::now();
+    let mut recording_wall = Duration::ZERO;
+    let mut recording_since: Option<Instant> = Some(Instant::now());
+
+    drop(ev_tx.try_send(RecordEvent::Phase(phase)));
+
+    let active_wall = |base: Duration, since: Option<Instant>| {
+        base.saturating_add(since.map_or(Duration::ZERO, |t| t.elapsed()))
+    };
+    let emit_stats = |clock: &VfrClock,
+                      muxer: &Fmp4Muxer<BufWriter<File>>,
+                      base: Duration,
+                      since: Option<Instant>| {
+        drop(ev_tx.try_send(RecordEvent::Stats(RecordStats {
+            elapsed: clock.elapsed().max(active_wall(base, since)),
+            frames_written: muxer.frames_written(),
+            bytes_written: muxer.bytes_written(),
+        })));
+    };
+
+    let finalize_to_output = |mut muxer: Fmp4Muxer<BufWriter<File>>,
+                              part_path: PathBuf,
+                              output_path: &Path|
+     -> RecordEvent {
+        let summary = match muxer.finish() {
+            Ok(s) => s,
+            Err(err) => {
+                drop(muxer);
+                remove_quietly(&part_path);
+                return RecordEvent::Failed {
+                    reason: format!("{err:#}"),
+                    partial_path: None,
+                };
+            }
+        };
+        let file = match muxer.into_inner().into_inner() {
+            Ok(f) => f,
+            Err(err) => {
+                let msg = err.error().to_string();
+                remove_quietly(&part_path);
+                return RecordEvent::Failed {
+                    reason: msg,
+                    partial_path: None,
+                };
+            }
+        };
+        if let Err(err) = file.sync_all() {
+            drop(file);
+            remove_quietly(&part_path);
+            return RecordEvent::Failed {
+                reason: format!("syncing recording file: {err}"),
+                partial_path: None,
+            };
+        }
+        drop(file);
+        if let Err(err) = fs::rename(&part_path, output_path) {
+            return RecordEvent::Failed {
+                reason: format!("moving recording to {}: {err}", output_path.display()),
+                partial_path: Some(part_path),
+            };
+        }
+        RecordEvent::Finished {
+            path: output_path.to_path_buf(),
+            frames_written: summary.frames_written,
+            bytes_written: summary.bytes_written,
+            duration: Duration::from_nanos(
+                (u128::from(summary.duration_ticks) * 1_000_000_000
+                    / u128::from(crate::clock::TIMESCALE)) as u64,
+            ),
+        }
+    };
+
+    let fail_preserving_partial = |mut muxer: Fmp4Muxer<BufWriter<File>>,
+                                   part_path: PathBuf,
+                                   output_path: &Path,
+                                   reason: String|
+     -> RecordEvent {
+        if muxer.frames_written() == 0 {
+            drop(muxer);
+            remove_quietly(&part_path);
+            return RecordEvent::Failed {
+                reason,
+                partial_path: None,
+            };
+        }
+        let flush_ok = muxer.flush_partial().is_ok();
+        let sync_ok = muxer
+            .into_inner()
+            .into_inner()
+            .ok()
+            .and_then(|f| f.sync_all().ok())
+            .is_some();
+        if flush_ok && sync_ok {
+            let saved_path = if fs::rename(&part_path, output_path).is_ok() {
+                output_path.to_path_buf()
+            } else {
+                part_path
+            };
+            RecordEvent::Failed {
+                reason,
+                partial_path: Some(saved_path),
+            }
+        } else {
+            remove_quietly(&part_path);
+            RecordEvent::Failed {
+                reason,
+                partial_path: None,
+            }
+        }
+    };
+
+    loop {
+        if ev_tx.is_closed() {
+            drop(muxer);
+            remove_quietly(&part_path);
+            return RecordEvent::Cancelled;
+        }
+
+        while let Ok(cmd) = cmd_rx.try_recv() {
+            match cmd {
+                Cmd::Pause => {
+                    if phase == RecordPhase::Recording {
+                        phase = RecordPhase::Paused;
+                        if let Some(since) = recording_since.take() {
+                            recording_wall = recording_wall.saturating_add(since.elapsed());
+                        }
+                        pause_wall = Some(Instant::now());
+                        paused_at_raw = last_raw_pts_ns;
+                        clock.pause(last_raw_pts_ns.unwrap_or(0));
+                        drop(ev_tx.try_send(RecordEvent::Phase(phase)));
+                    }
+                }
+                Cmd::Resume => {
+                    if phase == RecordPhase::Paused {
+                        phase = RecordPhase::Recording;
+                        recording_since = Some(Instant::now());
+                        pending_paused_ns = pause_wall.take().map_or(0, |t| {
+                            t.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
+                        });
+                        awaiting_resume_idr = last_raw_pts_ns.is_some();
+                        source.request_keyframe();
+                        drop(ev_tx.try_send(RecordEvent::Phase(phase)));
+                    }
+                }
+                Cmd::Finish => {
+                    drop(ev_tx.try_send(RecordEvent::Phase(RecordPhase::Finalizing)));
+                    return finalize_to_output(muxer, part_path, &spec.output_path);
+                }
+                Cmd::Cancel => {
+                    drop(muxer);
+                    remove_quietly(&part_path);
+                    return RecordEvent::Cancelled;
+                }
+            }
+        }
+
+        if phase == RecordPhase::Paused {
+            std::thread::sleep(POLL_TIMEOUT);
+            continue;
+        }
+
+        let packet = match source.next_packet(POLL_TIMEOUT) {
+            Ok(Some(pkt)) => pkt,
+            Ok(None) => {
+                if last_stats_emit.elapsed() >= STATS_INTERVAL {
+                    emit_stats(&clock, &muxer, recording_wall, recording_since);
+                    last_stats_emit = Instant::now();
+                }
+                if muxer.frames_written() > 0
+                    && let Some(max_duration) = spec.max_duration
+                    && clock
+                        .elapsed()
+                        .max(active_wall(recording_wall, recording_since))
+                        >= max_duration
+                {
+                    drop(ev_tx.try_send(RecordEvent::Phase(RecordPhase::Finalizing)));
+                    return finalize_to_output(muxer, part_path, &spec.output_path);
+                }
+                continue;
+            }
+            Err(err) => {
+                return fail_preserving_partial(
+                    muxer,
+                    part_path,
+                    &spec.output_path,
+                    format!("{err:#}"),
+                );
+            }
+        };
+
+        if awaiting_resume_idr {
+            if !packet.keyframe {
+                continue;
+            }
+            if let Some(prev) = paused_at_raw
+                && packet.pts_ns < prev.saturating_add(pending_paused_ns)
+            {
+                // This frame was already in flight before or during the pause;
+                // re-request an IDR because encoding it consumed the flag.
+                source.request_keyframe();
+                continue;
+            }
+            let min_step = frame_interval_ns;
+            let resume_at = match paused_at_raw.take() {
+                Some(prev) => {
+                    let by_wall = prev.saturating_add(pending_paused_ns);
+                    let max_resume = packet.pts_ns.saturating_sub(min_step).max(prev);
+                    by_wall.clamp(prev, max_resume)
+                }
+                None => packet.pts_ns,
+            };
+            pending_paused_ns = 0;
+            clock.resume(resume_at);
+            clock.clear_keyframe_request();
+            awaiting_resume_idr = false;
+        } else if clock.is_paused() {
+            // Resumed before the first frame was captured.
+            paused_at_raw = None;
+            pending_paused_ns = 0;
+            clock.resume(packet.pts_ns);
+            clock.clear_keyframe_request();
+        }
+
+        let Some(pts_ticks) = clock.map_pts(packet.pts_ns) else {
+            continue;
+        };
+        last_raw_pts_ns = Some(last_raw_pts_ns.map_or(packet.pts_ns, |p| p.max(packet.pts_ns)));
+
+        if let Err(err) = muxer.write_sample(&packet.data, pts_ticks) {
+            return fail_preserving_partial(
+                muxer,
+                part_path,
+                &spec.output_path,
+                format!("{err:#}"),
+            );
+        }
+
+        if last_stats_emit.elapsed() >= STATS_INTERVAL {
+            emit_stats(&clock, &muxer, recording_wall, recording_since);
+            last_stats_emit = Instant::now();
+        }
+
+        if let Some(max_duration) = spec.max_duration
+            && clock
+                .elapsed()
+                .max(active_wall(recording_wall, recording_since))
+                >= max_duration
+        {
+            drop(ev_tx.try_send(RecordEvent::Phase(RecordPhase::Finalizing)));
+            return finalize_to_output(muxer, part_path, &spec.output_path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prepare_with;
+    use platform::record::{EncodedPacket, VideoCodec, VideoConfig};
+    use std::collections::VecDeque;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    const SPS: &[u8] = &[0x67, 0x42, 0xC0, 0x1E, 0xD9];
+    const PPS: &[u8] = &[0x68, 0xCE, 0x3C, 0x80];
+
+    fn idr(pts_ns: u64) -> EncodedPacket {
+        let mut data = Vec::new();
+        data.extend_from_slice(&[0, 0, 0, 1]);
+        data.extend_from_slice(SPS);
+        data.extend_from_slice(&[0, 0, 0, 1]);
+        data.extend_from_slice(PPS);
+        data.extend_from_slice(&[0, 0, 0, 1, 0x65, 0x88, 0x84]);
+        EncodedPacket {
+            pts_ns,
+            keyframe: true,
+            data,
+        }
+    }
+
+    fn pframe(pts_ns: u64) -> EncodedPacket {
+        EncodedPacket {
+            pts_ns,
+            keyframe: false,
+            data: vec![0, 0, 0, 1, 0x41, 0x9A, 0x22],
+        }
+    }
+
+    struct ScriptedSource {
+        cfg: VideoConfig,
+        items: VecDeque<anyhow::Result<EncodedPacket>>,
+        keyframe_requests: Arc<AtomicUsize>,
+    }
+
+    impl ScriptedSource {
+        fn new(items: Vec<anyhow::Result<EncodedPacket>>) -> (Self, Arc<AtomicUsize>) {
+            let kf = Arc::new(AtomicUsize::new(0));
+            (
+                Self {
+                    cfg: VideoConfig {
+                        codec: VideoCodec::H264,
+                        width: 64,
+                        height: 64,
+                        max_fps: 30,
+                        sps: SPS.to_vec(),
+                        pps: PPS.to_vec(),
+                    },
+                    items: items.into(),
+                    keyframe_requests: kf.clone(),
+                },
+                kf,
+            )
+        }
+    }
+
+    impl PacketSource for ScriptedSource {
+        fn config(&self) -> VideoConfig {
+            self.cfg.clone()
+        }
+        fn request_keyframe(&mut self) {
+            self.keyframe_requests.fetch_add(1, Ordering::SeqCst);
+        }
+        fn next_packet(&mut self, timeout: Duration) -> anyhow::Result<Option<EncodedPacket>> {
+            match self.items.pop_front() {
+                Some(Ok(pkt)) => Ok(Some(pkt)),
+                Some(Err(err)) => Err(err),
+                None => {
+                    std::thread::sleep(timeout.min(Duration::from_millis(5)));
+                    Ok(None)
+                }
+            }
+        }
+    }
+
+    fn no_leftover_parts(dir: &Path) -> bool {
+        fs::read_dir(dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .all(|e| !e.file_name().to_string_lossy().contains("shotori-part"))
+    }
+
+    #[test]
+    fn happy_path_writes_output_atomically_without_part_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("out.mp4");
+        let (src, _) = ScriptedSource::new(vec![
+            Ok(idr(0)),
+            Ok(pframe(33_333_333)),
+            Ok(pframe(66_666_666)),
+        ]);
+        let (controls, events, start) = prepare_with(
+            RecordSpec {
+                output_path: output.clone(),
+                max_duration: None,
+            },
+            move || Ok(src),
+        );
+        start();
+        std::thread::sleep(Duration::from_millis(30));
+        controls.finish();
+
+        let mut finished = None;
+        while let Ok(ev) = events.recv_blocking() {
+            if let RecordEvent::Finished {
+                path,
+                frames_written,
+                ..
+            } = ev
+            {
+                finished = Some((path, frames_written));
+                break;
+            }
+        }
+        assert_eq!(finished, Some((output.clone(), 3)));
+        assert!(output.exists());
+        assert!(no_leftover_parts(dir.path()));
+    }
+
+    #[test]
+    fn pause_and_resume_requests_keyframe_and_drops_pre_idr_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("paused.mp4");
+        let kf = Arc::new(AtomicUsize::new(0));
+        let kf_clone = kf.clone();
+        let (pkt_tx, pkt_rx) = async_channel::unbounded();
+
+        struct ChanSource {
+            rx: Receiver<EncodedPacket>,
+            kf: Arc<AtomicUsize>,
+        }
+        impl PacketSource for ChanSource {
+            fn config(&self) -> VideoConfig {
+                VideoConfig {
+                    codec: VideoCodec::H264,
+                    width: 64,
+                    height: 64,
+                    max_fps: 30,
+                    sps: SPS.to_vec(),
+                    pps: PPS.to_vec(),
+                }
+            }
+            fn request_keyframe(&mut self) {
+                self.kf.fetch_add(1, Ordering::SeqCst);
+            }
+            fn next_packet(&mut self, timeout: Duration) -> anyhow::Result<Option<EncodedPacket>> {
+                match self.rx.try_recv() {
+                    Ok(pkt) => Ok(Some(pkt)),
+                    Err(_) => {
+                        std::thread::sleep(timeout.min(Duration::from_millis(2)));
+                        Ok(None)
+                    }
+                }
+            }
+        }
+
+        let (controls, events, start) = prepare_with(
+            RecordSpec {
+                output_path: output.clone(),
+                max_duration: None,
+            },
+            move || {
+                Ok(ChanSource {
+                    rx: pkt_rx,
+                    kf: kf_clone,
+                })
+            },
+        );
+        start();
+
+        pkt_tx.send_blocking(idr(0)).unwrap();
+        pkt_tx.send_blocking(pframe(33_333_333)).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+
+        controls.pause();
+        std::thread::sleep(Duration::from_millis(20));
+        pkt_tx.send_blocking(pframe(500_000_000)).unwrap(); // dropped while paused
+        std::thread::sleep(Duration::from_millis(20));
+
+        controls.resume();
+        std::thread::sleep(Duration::from_millis(20));
+        pkt_tx.send_blocking(pframe(1_000_000_000)).unwrap(); // dropped: waiting for IDR
+        pkt_tx.send_blocking(idr(1_033_333_333)).unwrap(); // accepted
+        std::thread::sleep(Duration::from_millis(20));
+        controls.finish();
+
+        let mut frames = 0;
+        while let Ok(ev) = events.recv_blocking() {
+            if let RecordEvent::Finished { frames_written, .. } = ev {
+                frames = frames_written;
+                break;
+            }
+        }
+        assert_eq!(kf.load(Ordering::SeqCst), 1);
+        assert_eq!(frames, 3);
+        assert!(no_leftover_parts(dir.path()));
+    }
+
+    #[test]
+    fn cancel_removes_temp_part_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("cancelled.mp4");
+        let (src, _) = ScriptedSource::new(vec![Ok(idr(0)), Ok(pframe(33_333_333))]);
+        let (controls, events, start) = prepare_with(
+            RecordSpec {
+                output_path: output.clone(),
+                max_duration: None,
+            },
+            move || Ok(src),
+        );
+        start();
+        std::thread::sleep(Duration::from_millis(20));
+        controls.cancel();
+
+        let mut cancelled = false;
+        while let Ok(ev) = events.recv_blocking() {
+            if matches!(ev, RecordEvent::Cancelled) {
+                cancelled = true;
+                break;
+            }
+        }
+        assert!(cancelled);
+        assert!(!output.exists());
+        assert!(no_leftover_parts(dir.path()));
+    }
+
+    #[test]
+    fn max_duration_finalizes_automatically() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("capped.mp4");
+        let (src, _) = ScriptedSource::new(vec![
+            Ok(idr(0)),
+            Ok(pframe(500_000_000)),
+            Ok(pframe(1_000_000_000)),
+            Ok(pframe(1_500_000_000)),
+        ]);
+        let (_controls, events, start) = prepare_with(
+            RecordSpec {
+                output_path: output.clone(),
+                max_duration: Some(Duration::from_secs(1)),
+            },
+            move || Ok(src),
+        );
+        start();
+
+        let mut frames = 0;
+        while let Ok(ev) = events.recv_blocking() {
+            if let RecordEvent::Finished { frames_written, .. } = ev {
+                frames = frames_written;
+                break;
+            }
+        }
+        assert_eq!(frames, 3);
+        assert!(output.exists());
+        assert!(no_leftover_parts(dir.path()));
+    }
+
+    #[test]
+    fn max_duration_finalizes_on_static_screen_after_first_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("static_capped.mp4");
+        let (src, _) = ScriptedSource::new(vec![Ok(idr(0))]);
+        let (_controls, events, start) = prepare_with(
+            RecordSpec {
+                output_path: output.clone(),
+                max_duration: Some(Duration::from_millis(120)),
+            },
+            move || Ok(src),
+        );
+        start();
+
+        let mut frames = 0;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            match events.try_recv() {
+                Ok(RecordEvent::Finished { frames_written, .. }) => {
+                    frames = frames_written;
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
+        assert_eq!(frames, 1);
+        assert!(output.exists());
+        assert!(no_leftover_parts(dir.path()));
+    }
+
+    #[test]
+    fn failure_preserves_partial_when_frames_exist_and_cleans_up_when_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let partial_out = dir.path().join("partial.mp4");
+        let (src, _) = ScriptedSource::new(vec![
+            Ok(idr(0)),
+            Ok(pframe(33_333_333)),
+            Err(anyhow::anyhow!("compositor disconnected")),
+        ]);
+        let (_controls, events, start) = prepare_with(
+            RecordSpec {
+                output_path: partial_out.clone(),
+                max_duration: None,
+            },
+            move || Ok(src),
+        );
+        start();
+        let mut got_partial = None;
+        while let Ok(ev) = events.recv_blocking() {
+            if let RecordEvent::Failed { partial_path, .. } = ev {
+                got_partial = partial_path;
+                break;
+            }
+        }
+        assert_eq!(got_partial, Some(partial_out.clone()));
+        assert!(partial_out.exists());
+        assert!(no_leftover_parts(dir.path()));
+
+        let empty_out = dir.path().join("empty.mp4");
+        let (empty_src, _) = ScriptedSource::new(vec![Err(anyhow::anyhow!("immediate error"))]);
+        let (_controls, events, start) = prepare_with(
+            RecordSpec {
+                output_path: empty_out.clone(),
+                max_duration: None,
+            },
+            move || Ok(empty_src),
+        );
+        start();
+        let mut got_empty_partial = Some(PathBuf::from("sentinel"));
+        while let Ok(ev) = events.recv_blocking() {
+            if let RecordEvent::Failed { partial_path, .. } = ev {
+                got_empty_partial = partial_path;
+                break;
+            }
+        }
+        assert_eq!(got_empty_partial, None);
+        assert!(!empty_out.exists());
+        assert!(no_leftover_parts(dir.path()));
+    }
+
+    #[test]
+    fn source_is_dropped_before_terminal_event_is_sent() {
+        use std::sync::atomic::AtomicBool;
+
+        struct DropTrackedSource {
+            dropped: Arc<AtomicBool>,
+            fail_immediately: bool,
+        }
+
+        impl PacketSource for DropTrackedSource {
+            fn config(&self) -> VideoConfig {
+                VideoConfig {
+                    codec: VideoCodec::H264,
+                    width: 64,
+                    height: 64,
+                    max_fps: 30,
+                    sps: SPS.to_vec(),
+                    pps: PPS.to_vec(),
+                }
+            }
+
+            fn request_keyframe(&mut self) {}
+
+            fn next_packet(&mut self, timeout: Duration) -> anyhow::Result<Option<EncodedPacket>> {
+                if self.fail_immediately {
+                    anyhow::bail!("source error");
+                }
+                std::thread::sleep(timeout.min(Duration::from_millis(5)));
+                Ok(None)
+            }
+        }
+
+        impl Drop for DropTrackedSource {
+            fn drop(&mut self) {
+                self.dropped.store(true, Ordering::Release);
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+
+        for (name, action) in [
+            ("finish", Some("finish")),
+            ("cancel", Some("cancel")),
+            ("error", None),
+        ] {
+            let dropped = Arc::new(AtomicBool::new(false));
+            let dropped_in_src = dropped.clone();
+            let fail_immediately = action.is_none();
+            let (controls, events, start) = prepare_with(
+                RecordSpec {
+                    output_path: dir.path().join(format!("{name}.mp4")),
+                    max_duration: None,
+                },
+                move || {
+                    Ok(DropTrackedSource {
+                        dropped: dropped_in_src,
+                        fail_immediately,
+                    })
+                },
+            );
+            start();
+            match action {
+                Some("finish") => controls.finish(),
+                Some("cancel") => controls.cancel(),
+                _ => {}
+            }
+            let terminal = loop {
+                match events.recv_blocking().expect("terminal event") {
+                    ev @ (RecordEvent::Finished { .. }
+                    | RecordEvent::Failed { .. }
+                    | RecordEvent::Cancelled) => break ev,
+                    RecordEvent::Phase(_) | RecordEvent::Stats(_) => {}
+                }
+            };
+            assert!(
+                dropped.load(Ordering::Acquire),
+                "source must be dropped before terminal event ({name}: {terminal:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn paused_session_does_not_poll_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("pause_no_poll.mp4");
+        let polls = Arc::new(AtomicUsize::new(0));
+        let polls_src = polls.clone();
+
+        struct CountingSource {
+            polls: Arc<AtomicUsize>,
+        }
+        impl PacketSource for CountingSource {
+            fn config(&self) -> VideoConfig {
+                VideoConfig {
+                    codec: VideoCodec::H264,
+                    width: 64,
+                    height: 64,
+                    max_fps: 30,
+                    sps: SPS.to_vec(),
+                    pps: PPS.to_vec(),
+                }
+            }
+            fn request_keyframe(&mut self) {}
+            fn next_packet(&mut self, timeout: Duration) -> anyhow::Result<Option<EncodedPacket>> {
+                self.polls.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(timeout.min(Duration::from_millis(5)));
+                Ok(None)
+            }
+        }
+
+        let (controls, events, start) = prepare_with(
+            RecordSpec {
+                output_path: output,
+                max_duration: None,
+            },
+            move || Ok(CountingSource { polls: polls_src }),
+        );
+        start();
+        controls.pause();
+        while let Ok(ev) = events.recv_blocking() {
+            if matches!(ev, RecordEvent::Phase(RecordPhase::Paused)) {
+                break;
+            }
+        }
+        let after_pause = polls.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(120));
+        let after_wait = polls.load(Ordering::SeqCst);
+        controls.cancel();
+        assert_eq!(
+            after_wait, after_pause,
+            "paused session must not poll source"
+        );
+    }
+
+    #[test]
+    fn dropped_event_receiver_cancels_and_removes_part_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("orphan.mp4");
+        let (src, _) = ScriptedSource::new(vec![Ok(idr(0))]);
+        let (_controls, events, start) = prepare_with(
+            RecordSpec {
+                output_path: output.clone(),
+                max_duration: None,
+            },
+            move || Ok(src),
+        );
+        start();
+        std::thread::sleep(Duration::from_millis(20));
+        drop(events);
+        std::thread::sleep(Duration::from_millis(120));
+        assert!(!output.exists());
+        assert!(no_leftover_parts(dir.path()));
+    }
+
+    #[test]
+    fn pause_resume_drops_stale_pre_pause_idr_and_subtracts_paused_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("stale_resume.mp4");
+        let kf = Arc::new(AtomicUsize::new(0));
+        let kf_clone = kf.clone();
+        let (pkt_tx, pkt_rx) = async_channel::unbounded();
+
+        struct ChanSource {
+            rx: Receiver<EncodedPacket>,
+            kf: Arc<AtomicUsize>,
+        }
+        impl PacketSource for ChanSource {
+            fn config(&self) -> VideoConfig {
+                VideoConfig {
+                    codec: VideoCodec::H264,
+                    width: 64,
+                    height: 64,
+                    max_fps: 30,
+                    sps: SPS.to_vec(),
+                    pps: PPS.to_vec(),
+                }
+            }
+            fn request_keyframe(&mut self) {
+                self.kf.fetch_add(1, Ordering::SeqCst);
+            }
+            fn next_packet(&mut self, timeout: Duration) -> anyhow::Result<Option<EncodedPacket>> {
+                match self.rx.try_recv() {
+                    Ok(pkt) => Ok(Some(pkt)),
+                    Err(_) => {
+                        std::thread::sleep(timeout.min(Duration::from_millis(2)));
+                        Ok(None)
+                    }
+                }
+            }
+        }
+
+        let (controls, events, start) = prepare_with(
+            RecordSpec {
+                output_path: output,
+                max_duration: None,
+            },
+            move || {
+                Ok(ChanSource {
+                    rx: pkt_rx,
+                    kf: kf_clone,
+                })
+            },
+        );
+        start();
+
+        pkt_tx.send_blocking(idr(0)).unwrap();
+        pkt_tx.send_blocking(pframe(378_000_000)).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+
+        controls.pause();
+        while let Ok(ev) = events.recv_blocking() {
+            if matches!(ev, RecordEvent::Phase(RecordPhase::Paused)) {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(150));
+
+        controls.resume();
+        while let Ok(ev) = events.recv_blocking() {
+            if matches!(ev, RecordEvent::Phase(RecordPhase::Recording)) {
+                break;
+            }
+        }
+        // Stale pre-pause frame (< 378ms + ~150ms) encoded as IDR must be dropped
+        // and trigger a fresh keyframe request.
+        pkt_tx.send_blocking(idr(420_000_000)).unwrap();
+        pkt_tx.send_blocking(idr(600_000_000)).unwrap();
+        pkt_tx.send_blocking(pframe(700_000_000)).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        controls.finish();
+
+        let mut finished = None;
+        while let Ok(ev) = events.recv_blocking() {
+            if let RecordEvent::Finished {
+                frames_written,
+                duration,
+                ..
+            } = ev
+            {
+                finished = Some((frames_written, duration));
+                break;
+            }
+        }
+        let (frames, duration) = finished.expect("recording should finish");
+        assert_eq!(kf.load(Ordering::SeqCst), 2);
+        assert_eq!(frames, 4);
+        // Raw timeline spans 0..700ms plus the final 100ms frame duration = 800ms;
+        // subtracting the ~150ms pause lands around 650ms.
+        assert!(
+            duration < Duration::from_millis(700) && duration > Duration::from_millis(500),
+            "paused interval must be subtracted (got {duration:?})"
+        );
+        assert!(no_leftover_parts(dir.path()));
+    }
+}

@@ -38,6 +38,10 @@ pub trait ClipboardBackend {
         Err(BackendError::Unsupported("clipboard text copy").into())
     }
 
+    fn copy_file(&self, _path: &std::path::Path) -> anyhow::Result<()> {
+        Err(BackendError::Unsupported("clipboard file copy").into())
+    }
+
     fn read(&self, _preferences: &[Format]) -> anyhow::Result<ClipboardData> {
         Err(BackendError::Unsupported("clipboard read").into())
     }

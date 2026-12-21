@@ -47,8 +47,8 @@ pub use annotation::{
 };
 pub use capture::{
     CaptureSettings, LoupeSize, NotifySettings, PinDoubleClick, PinOpacityModifier, PinSettings,
-    PinWheelAction, PinZoomModifier, ScrollAxisSetting, ScrollSettings, ScrollTransparencyMode,
-    SizeLabelMode, resolve_pin_wheel_action,
+    PinWheelAction, PinZoomModifier, RecordSettings, ScrollAxisSetting, ScrollSettings,
+    ScrollTransparencyMode, SizeLabelMode, resolve_pin_wheel_action,
 };
 pub use custom_action::{
     ACTIONS_SUBDIR, BUILTIN_ICON_IDS, CUSTOM_TOOLBAR_PREFIX, CustomAction, CustomActionInput,
@@ -115,6 +115,7 @@ pub struct Settings {
     notify: NotifySettings,
     pin: PinSettings,
     scroll: ScrollSettings,
+    record: RecordSettings,
     /// The annotation swatch board (`[toolbar] colors`) — the brush
     /// colors the overlay's row two offers. See [`PALETTE`].
     annotation_colors: [u32; PALETTE],
@@ -145,6 +146,7 @@ impl Default for Settings {
             notify: NotifySettings::default(),
             pin: PinSettings::default(),
             scroll: ScrollSettings::default(),
+            record: RecordSettings::default(),
             annotation_colors: DEFAULT_ANNOTATION_COLORS,
             keys: actions::default_keys(),
             custom_actions: Vec::new(),
@@ -337,6 +339,14 @@ impl Settings {
         &mut self.scroll
     }
 
+    pub fn record(&self) -> &RecordSettings {
+        &self.record
+    }
+
+    pub fn record_mut(&mut self) -> &mut RecordSettings {
+        &mut self.record
+    }
+
     /// Resolve the compositor transparency/blur guard configuration for
     /// one-shot screen captures. When `[capture] disable_transparency` is
     /// enabled, reuses `[scroll]`'s `Custom` shell commands if `scroll.transparency_mode`
@@ -373,6 +383,7 @@ impl Settings {
             ..CaptureSettings::default()
         };
         self.scroll = ScrollSettings::default();
+        self.record = RecordSettings::default();
     }
 
     /// Restore all OCR preferences to factory defaults.
@@ -726,7 +737,7 @@ mod tests {
         assert!(!s.toolbar_visible(ToolbarButton::Scroll));
         assert!(s.toolbar_visible(ToolbarButton::Copy));
         // factory order otherwise, both separators intact
-        assert_eq!(s.row1_button_count(), 19);
+        assert_eq!(s.row1_button_count(), 20);
         assert_eq!(s.row1_separator_count(), 2);
         assert_eq!(errors.len(), 1, "unknown hidden id reported");
     }
@@ -833,6 +844,7 @@ mod tests {
             "notify",
             "pin",
             "scroll",
+            "record",
             "ocr",
             "toolbar",
             "keys",
@@ -1273,6 +1285,9 @@ mod tests {
         s.scroll_mut().transparency_mode = ScrollTransparencyMode::Custom;
         s.scroll_mut().set_enter_command(Some("echo on".into()));
         s.scroll_mut().set_exit_command(Some("echo off".into()));
+        s.record_mut().fps = 120;
+        s.record_mut().show_cursor = false;
+        s.record_mut().max_duration_secs = 90;
         s.reset_capture_defaults();
         assert!(
             s.capture().reduce_motion,
@@ -1287,6 +1302,7 @@ mod tests {
         assert_eq!(s.scroll().transparency_mode, ScrollTransparencyMode::Auto);
         assert!(s.scroll().enter_command.is_none());
         assert!(s.scroll().exit_command.is_none());
+        assert_eq!(s.record(), &capture::RecordSettings::default());
 
         s.set_key("copy", "ctrl-shift-c".into());
         s.set_key("save", "ctrl-shift-s".into());
@@ -1306,6 +1322,45 @@ mod tests {
         assert!(!s.ocr_assume_upright());
         assert!(!s.ocr_join_lines());
         assert!(s.ocr_custom_config().is_none());
+    }
+
+    #[test]
+    fn record_settings_parse_validate_and_preserve_unknown_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+
+        let (defaults, errs) = Settings::load(Some(&path));
+        assert!(errs.is_empty());
+        assert_eq!(defaults.record().fps, 60);
+        assert!(defaults.record().show_cursor);
+        assert_eq!(defaults.record().max_duration_secs, 0);
+
+        std::fs::write(
+            &path,
+            "[record]\nfps = 30\nshow_cursor = false\nmax_duration_secs = 120\nfuture_knob = \"keep\"\n",
+        )
+        .unwrap();
+        let (mut loaded, errs) = Settings::load(Some(&path));
+        assert!(errs.is_empty(), "{errs:?}");
+        assert_eq!(loaded.record().fps, 30);
+        assert!(!loaded.record().show_cursor);
+        assert_eq!(loaded.record().max_duration_secs, 120);
+
+        loaded.record_mut().fps = 120;
+        loaded.save(&path).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("future_knob = \"keep\""), "{saved}");
+        let (reloaded, errs) = Settings::load(Some(&path));
+        assert!(errs.is_empty(), "{errs:?}");
+        assert_eq!(reloaded.record().fps, 120);
+        assert!(!reloaded.record().show_cursor);
+        assert_eq!(reloaded.record().max_duration_secs, 120);
+
+        std::fs::write(&path, "[record]\nfps = 999\nmax_duration_secs = -5\n").unwrap();
+        let (bad, errs) = Settings::load(Some(&path));
+        assert_eq!(bad.record().fps, 60);
+        assert_eq!(bad.record().max_duration_secs, 0);
+        assert_eq!(errs.len(), 2, "{errs:?}");
     }
 
     #[test]

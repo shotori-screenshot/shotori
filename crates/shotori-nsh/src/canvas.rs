@@ -807,6 +807,351 @@ impl Component for Progress {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Clone, Debug, PartialEq)]
+pub enum RecordHudUpdate {
+    Recording {
+        elapsed: String,
+        paused: bool,
+    },
+    Progress {
+        label: String,
+        fraction: Option<f32>,
+        pulse: u32,
+    },
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn progress_bar_geometry(track_w: f32, fraction: Option<f32>, pulse: u32) -> (f32, f32) {
+    match fraction {
+        Some(f) => {
+            let f = f.clamp(0., 1.);
+            let width = if f > 0. { (track_w * f).max(6.) } else { 0. };
+            (0., width.min(track_w))
+        }
+        None => {
+            let bar_w = (track_w * 0.30).max(24.).min(track_w);
+            let step = pulse % 32;
+            let t = if step <= 16 {
+                step as f32 / 16.
+            } else {
+                (32 - step) as f32 / 16.
+            };
+            ((track_w - bar_w) * t, bar_w)
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug)]
+pub enum RecordHudCmd {
+    TogglePause,
+    Save,
+    Copy,
+    Cancel,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Default)]
+struct RecordSub(
+    Option<async_channel::Receiver<RecordHudUpdate>>,
+    Option<async_channel::Sender<RecordHudCmd>>,
+    i32,
+    i32,
+);
+#[cfg(target_os = "linux")]
+impl PartialEq for RecordSub {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => a.same_channel(b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn record_bar(
+    rx: async_channel::Receiver<RecordHudUpdate>,
+    tx: async_channel::Sender<RecordHudCmd>,
+    w: i32,
+    h: i32,
+) -> Root {
+    Root::new::<RecordBar>(move || Native(RecordSub(Some(rx.clone()), Some(tx.clone()), w, h)))
+}
+
+#[cfg(target_os = "linux")]
+pub fn record_progress_bar(rx: async_channel::Receiver<RecordHudUpdate>, w: i32, h: i32) -> Root {
+    Root::new::<RecordBar>(move || Native(RecordSub(Some(rx.clone()), None, w, h)))
+}
+
+#[cfg(target_os = "linux")]
+struct RecordBar;
+#[cfg(target_os = "linux")]
+impl Component for RecordBar {
+    type Props = Native<RecordSub>;
+    type Event = NoEvent;
+
+    fn view(Native(RecordSub(rx, tx, w, h)): Self::Props, _: Scope<NoEvent>) -> impl IntoElement {
+        let c = ui::theme::c();
+        let in_progress = signal(tx.is_none());
+        let elapsed = signal("00:00".to_owned());
+        let paused = signal(false);
+        let prog_label = signal(i18n::t!("record.hud.finalizing").into_owned());
+        let prog_frac = signal::<Option<f32>>(None);
+        let prog_pulse = signal(0u32);
+        if let Some(rx) = rx {
+            spawn(async move {
+                while let Ok(update) = rx.recv().await {
+                    match update {
+                        RecordHudUpdate::Recording {
+                            elapsed: e,
+                            paused: p,
+                        } => {
+                            in_progress.set(false);
+                            elapsed.set(e);
+                            paused.set(p);
+                        }
+                        RecordHudUpdate::Progress {
+                            label,
+                            fraction,
+                            pulse,
+                        } => {
+                            in_progress.set(true);
+                            prog_label.set(label);
+                            prog_frac.set(fraction);
+                            prog_pulse.set(pulse);
+                        }
+                    }
+                }
+            });
+        }
+
+        let track_w = (w - 22).max(40) as f32;
+        view()
+            .w(px(w as f32))
+            .h(px(h as f32))
+            .rounded(px(12.))
+            .bg(rgba(c.toolbar_bg))
+            .border_1()
+            .border_color(rgba(c.toolbar_border))
+            .child(dynamic(move || {
+                if in_progress.get() {
+                    return view()
+                        .w_full()
+                        .h_full()
+                        .px(px(10.))
+                        .py(px(5.))
+                        .justify_between()
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    text(move || prog_label.get())
+                                        .text_xs()
+                                        .text_color(rgba(c.toolbar_text)),
+                                )
+                                .child(
+                                    text(move || {
+                                        prog_frac
+                                            .get()
+                                            .map(|f| {
+                                                format!(
+                                                    "{}%",
+                                                    (f.clamp(0., 1.) * 100.).round() as u32
+                                                )
+                                            })
+                                            .unwrap_or_default()
+                                    })
+                                    .text_xs()
+                                    .text_color(rgba(c.hint_text)),
+                                ),
+                        )
+                        .child(
+                            view()
+                                .w(px(track_w))
+                                .h(px(4.))
+                                .rounded(px(2.))
+                                .bg(rgba(c.toolbar_border))
+                                .overflow_hidden()
+                                .child(
+                                    view()
+                                        .absolute()
+                                        .top(px(0.))
+                                        .h_full()
+                                        .rounded(px(2.))
+                                        .bg(rgba(c.accent))
+                                        .left(move || {
+                                            px(progress_bar_geometry(
+                                                track_w,
+                                                prog_frac.get(),
+                                                prog_pulse.get(),
+                                            )
+                                            .0)
+                                        })
+                                        .w(move || {
+                                            px(progress_bar_geometry(
+                                                track_w,
+                                                prog_frac.get(),
+                                                prog_pulse.get(),
+                                            )
+                                            .1)
+                                        }),
+                                ),
+                        );
+                }
+
+                let mut row = view()
+                    .w_full()
+                    .h_full()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .px(px(10.))
+                    .gap(px(6.))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(view().size(px(8.)).rounded(px(4.)).bg(move || {
+                                if paused.get() {
+                                    rgba(0xf5a623ff)
+                                } else {
+                                    rgba(0xe5484dff)
+                                }
+                            }))
+                            .child(
+                                text(move || elapsed.get())
+                                    .text_color(rgba(c.toolbar_text))
+                                    .text_sm(),
+                            ),
+                    );
+
+                let pause_tx = tx.clone();
+                row = row.child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(dynamic(move || {
+                            let is_paused = paused.get();
+                            let send = pause_tx.clone();
+                            let (icon, key) = if is_paused {
+                                ("play", "record.hud.resume")
+                            } else {
+                                ("pause", "record.hud.pause")
+                            };
+                            let label = i18n::t!(key).into_owned();
+                            nsh_base::button()
+                                .size(px(28.))
+                                .rounded(px(6.))
+                                .items_center()
+                                .justify_center()
+                                .hover(move |s| s.bg(rgba(c.toolbar_hover)))
+                                .accessibility_label(label.clone())
+                                .child(
+                                    image(ImageSrc::svg_markup(&ui::toolbar::glyph(icon).replace(
+                                        "currentColor",
+                                        &format!("#{:06x}", c.toolbar_text >> 8),
+                                    )))
+                                    .size(px(15.)),
+                                )
+                                .on_press(move || {
+                                    if let Some(send) = &send
+                                        && let Err(e) = send.try_send(RecordHudCmd::TogglePause)
+                                    {
+                                        eprintln!("[shotori] record command: {e}");
+                                    }
+                                })
+                        }))
+                        .child({
+                            let send = tx.clone();
+                            let label = i18n::t!("record.hud.save").into_owned();
+                            nsh_base::button()
+                                .size(px(28.))
+                                .rounded(px(6.))
+                                .items_center()
+                                .justify_center()
+                                .hover(move |s| s.bg(rgba(c.toolbar_hover)))
+                                .accessibility_label(label)
+                                .child(
+                                    image(ImageSrc::svg_markup(
+                                        &ui::toolbar::glyph("save").replace(
+                                            "currentColor",
+                                            &format!("#{:06x}", c.toolbar_text >> 8),
+                                        ),
+                                    ))
+                                    .size(px(15.)),
+                                )
+                                .on_press(move || {
+                                    if let Some(send) = &send
+                                        && let Err(e) = send.try_send(RecordHudCmd::Save)
+                                    {
+                                        eprintln!("[shotori] record command: {e}");
+                                    }
+                                })
+                        })
+                        .child({
+                            let send = tx.clone();
+                            let label = i18n::t!("record.hud.copy").into_owned();
+                            nsh_base::button()
+                                .size(px(28.))
+                                .rounded(px(6.))
+                                .items_center()
+                                .justify_center()
+                                .hover(move |s| s.bg(rgba(c.toolbar_hover)))
+                                .accessibility_label(label)
+                                .child(
+                                    image(ImageSrc::svg_markup(
+                                        &ui::toolbar::glyph("copy").replace(
+                                            "currentColor",
+                                            &format!("#{:06x}", c.toolbar_text >> 8),
+                                        ),
+                                    ))
+                                    .size(px(15.)),
+                                )
+                                .on_press(move || {
+                                    if let Some(send) = &send
+                                        && let Err(e) = send.try_send(RecordHudCmd::Copy)
+                                    {
+                                        eprintln!("[shotori] record command: {e}");
+                                    }
+                                })
+                        })
+                        .child({
+                            let send = tx.clone();
+                            let label = i18n::t!("record.hud.cancel").into_owned();
+                            nsh_base::button()
+                                .size(px(28.))
+                                .rounded(px(6.))
+                                .items_center()
+                                .justify_center()
+                                .hover(move |s| s.bg(rgba(c.toolbar_hover)))
+                                .accessibility_label(label)
+                                .child(
+                                    image(ImageSrc::svg_markup(&ui::toolbar::glyph("x").replace(
+                                        "currentColor",
+                                        &format!("#{:06x}", c.toolbar_text >> 8),
+                                    )))
+                                    .size(px(15.)),
+                                )
+                                .on_press(move || {
+                                    if let Some(send) = &send
+                                        && let Err(e) = send.try_send(RecordHudCmd::Cancel)
+                                    {
+                                        eprintln!("[shotori] record command: {e}");
+                                    }
+                                })
+                        }),
+                );
+                row
+            }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -830,5 +1175,24 @@ mod tests {
         let [l, t, r, bottom] = hover_step(current, a, 42.);
         assert!(0. < l && l < current[0] && l < r);
         assert!(0. < t && t < current[1] && t < bottom);
+    }
+
+    #[test]
+    fn progress_bar_geometry_stays_within_track_for_determinate_and_indeterminate() {
+        let track = 226.;
+        assert_eq!(progress_bar_geometry(track, Some(0.), 0), (0., 0.));
+        assert_eq!(progress_bar_geometry(track, Some(0.5), 0), (0., 113.));
+        assert_eq!(progress_bar_geometry(track, Some(1.5), 0), (0., track));
+        assert_eq!(progress_bar_geometry(track, Some(0.001), 0), (0., 6.));
+
+        for pulse in 0..64 {
+            let (left, width) = progress_bar_geometry(track, None, pulse);
+            assert!(left >= 0., "left negative at pulse {pulse}: {left}");
+            assert!(width >= 24. && width <= track);
+            assert!(left + width <= track + 0.01);
+        }
+        assert_eq!(progress_bar_geometry(track, None, 0).0, 0.);
+        let mid = progress_bar_geometry(track, None, 16);
+        assert!(((mid.0 + mid.1) - track).abs() < 0.01);
     }
 }

@@ -12,7 +12,7 @@ suite with `cargo test --workspace`.
 
 | Packages | Responsibilities |
 | --- | --- |
-| `shotori-nsh` | Native Shell editor, pins, history, preferences and scroll preview |
+| `shotori-nsh` | Native Shell editor, pins, history, preferences, scroll preview and recording HUD |
 | `shotori`, `cli` | Process dispatch, command execution, benchmarks and argument vocabulary |
 | `platform`, `desktop`, `wayland`, `macos` | Portable contracts, backend selection, Win32, Wayland and macOS drivers |
 | `system`, `unix_system`, `fs` | OS selection, Windows and shared Unix services, bounded file I/O and private storage |
@@ -22,7 +22,7 @@ suite with `cargo test --workspace`.
 | `clipboard`, `notification`, `launcher` | Clipboard policy, notification delivery and detached child launches |
 | `save_dialog`, `ocr_service`, `custom_action` | Save handoff, configured OCR and command execution |
 | `ui` | HUD formatting, test scenes, translated labels and toolbar assets |
-| `scroll_capture`, `tray` | Shared sampling worker and resident NSH menu |
+| `scroll_capture`, `record`, `tray` | Shared sampling worker, H.264 recording session/fMP4 muxer and resident NSH menu |
 | `geometry` | Dependency-free logical units, points, sizes and rectangles |
 | `vptr`, `scrollprobe` | Developer-only input and capture probes |
 
@@ -58,7 +58,7 @@ entry points rather than one monolithic background daemon:
 | Entry Point | Dispatch Path | Lifecycle & Why |
 | --- | --- | --- |
 | `shotori` / `shotori gui` | `clap` → `main.rs` | **Run-and-exit capture session.** Loads `settings.toml`, `theme.toml`, and locale once at startup (`init`), freezes screens and opens one native overlay per output, runs one exit, and terminates. No live config reload is needed or wanted. |
-| `shotori full \| ocr \| qr \| outputs` | `clap` → `commands.rs` | Non-interactive CLI pipelines (capture/decode/stdout/file/clipboard) that exit on completion. |
+| `shotori full \| ocr \| qr \| record \| outputs` | `clap` → `commands.rs` | Non-interactive CLI pipelines (capture/decode/record/stdout/file/clipboard) that exit on completion. |
 | `shotori pin` (or Pin exit) | `clap` / in-process transition | Uses `shotori-nsh/src/pins.rs` and the platform window host. |
 | `shotori settings` | CLI or detached launch | Preferences in `shotori-nsh/src/panels.rs` validate the draft on save. |
 | `shotori tray` | `clap` → `tray.rs` | Resident NSH tray application. Spawns fresh `shotori` child sessions via `launch_detached` and reaps them on a helper thread to prevent zombies. |

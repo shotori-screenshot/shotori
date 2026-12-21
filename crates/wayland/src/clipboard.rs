@@ -47,6 +47,10 @@ const READY: u8 = 1;
 const UNSUPPORTED: u8 = 2;
 /// Text MIME (with charset suffix; GTK/Qt paste it correctly)
 const TEXT_MIME: &str = "text/plain;charset=utf-8";
+/// File URI list MIME (accepted by chat clients, browsers, and file managers)
+const URI_LIST_MIME: &str = "text/uri-list";
+/// GTK/Nautilus file-copy format paired with `text/uri-list`
+const GNOME_COPIED_FILES_MIME: &str = "x-special/gnome-copied-files";
 
 pub struct Backend {
     pub decode_image: fn(&[u8]) -> anyhow::Result<ClipboardData>,
@@ -67,6 +71,23 @@ impl ClipboardBackend for Backend {
 
     fn copy_text(&self, text: &str) -> anyhow::Result<()> {
         spawn_daemon(TEXT_MIME, text.as_bytes(), false)
+    }
+
+    fn copy_file(&self, path: &Path) -> anyhow::Result<()> {
+        let abs = std::path::absolute(path)
+            .with_context(|| format!("resolving absolute path for {}", path.display()))?;
+        anyhow::ensure!(
+            abs.is_absolute(),
+            "clipboard file path must be absolute: {}",
+            abs.display()
+        );
+        anyhow::ensure!(
+            abs.is_file(),
+            "clipboard file does not exist: {}",
+            abs.display()
+        );
+        let uri = format!("file://{}", percent_encoded_path(&abs));
+        spawn_daemon(URI_LIST_MIME, format!("{uri}\r\n").as_bytes(), false)
     }
 
     fn read(&self, preferences: &[Format]) -> anyhow::Result<ClipboardData> {
@@ -449,6 +470,31 @@ fn send_status(status: u8) -> anyhow::Result<()> {
 /// Daemon entry point: `shotori --clipboard-daemon <MIME> [--file-uri]`
 /// Read stdin fully → connect to compositor, offer the data → serve paste
 /// requests until overridden
+/// Build the advertised MIME list and optional `x-special/gnome-copied-files`
+/// payload. `text/uri-list` intentionally omits plain-text fallbacks so
+/// editors and chat clients treat the paste as a file rather than raw URL text.
+fn build_offer_list(mime: &str, payload: &[u8]) -> (Vec<String>, Option<Arc<[u8]>>) {
+    if mime == URI_LIST_MIME {
+        let text = String::from_utf8_lossy(payload);
+        let trimmed = text.trim_end_matches(['\r', '\n']);
+        let gnome = Arc::from(format!("copy\n{trimmed}").into_bytes());
+        return (
+            vec![
+                URI_LIST_MIME.to_string(),
+                GNOME_COPIED_FILES_MIME.to_string(),
+            ],
+            Some(gnome),
+        );
+    }
+    let mut mimes = vec![mime.to_string()];
+    // Old xwayland apps only accept UTF8_STRING/STRING (bare text/plain
+    // covers clients that ignore the charset suffix).
+    if mime == TEXT_MIME || mime.starts_with("text/plain") {
+        mimes.extend(["text/plain", "UTF8_STRING", "STRING"].map(String::from));
+    }
+    (mimes, None)
+}
+
 pub fn daemon_main() -> anyhow::Result<()> {
     // args_os + lossy: the MIME comes from whatever the clipboard
     // offered (usually RFC-2045 ASCII, but a hostile target name
@@ -474,14 +520,7 @@ pub fn daemon_main() -> anyhow::Result<()> {
     let qh = queue.handle();
     conn.display().get_registry(&qh, ());
 
-    // Offer list: the primary MIME first; text mode adds fallback MIMEs —
-    // old xwayland apps only accept UTF8_STRING/STRING (bare text/plain
-    // covers clients that ignore the charset suffix). Any hit in the list
-    // gets the data written on paste.
-    let mut mimes = vec![mime.clone()];
-    if mime.starts_with("text/") {
-        mimes.extend(["text/plain", "UTF8_STRING", "STRING"].map(String::from));
-    }
+    let (mut mimes, gnome_copied_files_payload) = build_offer_list(&mime, &payload);
 
     // Opt-in X11 compatibility (`[export] clipboard_file_uri = true`):
     // X11 clients behind Xwayland that do not implement INCR selection
@@ -495,7 +534,7 @@ pub fn daemon_main() -> anyhow::Result<()> {
     if mime == IMAGE_MIME && offer_file_uri {
         match publish_image_file(&payload) {
             Ok(uri) => {
-                mimes.push("text/uri-list".to_string());
+                mimes.push(URI_LIST_MIME.to_string());
                 // A CRLF-terminated list is what GTK, Qt and Chromium
                 // parse; a single bare entry is accepted as well.
                 uri_list_payload = Some(Arc::from(format!("{uri}\r\n").into_bytes()));
@@ -510,6 +549,7 @@ pub fn daemon_main() -> anyhow::Result<()> {
         payload: Arc::from(payload),
         mimes: mimes.clone(),
         uri_list_payload,
+        gnome_copied_files_payload,
         seat: None,
         manager: None,
         device: None,
@@ -649,6 +689,9 @@ struct Daemon {
     /// Optional CRLF-terminated `file://` URI list (`text/uri-list`)
     /// pointing at a private runtime PNG copy.
     uri_list_payload: Option<Arc<[u8]>>,
+    /// Optional `x-special/gnome-copied-files` payload paired with direct
+    /// `text/uri-list` file copies.
+    gnome_copied_files_payload: Option<Arc<[u8]>>,
     seat: Option<wl_seat::WlSeat>,
     manager: Option<ZwlrDataControlManagerV1>,
     device: Option<ZwlrDataControlDeviceV1>,
@@ -763,7 +806,18 @@ impl Dispatch<ZwlrDataControlSourceV1, ()> for Daemon {
             zwlr_data_control_source_v1::Event::Send { mime_type, fd } => {
                 state.writers.retain(|h| !h.is_finished());
                 let payload = match mime_type.as_str() {
-                    "text/uri-list" => state.uri_list_payload.as_ref().map(Arc::clone),
+                    URI_LIST_MIME => {
+                        state.uri_list_payload.as_ref().map(Arc::clone).or_else(|| {
+                            state
+                                .mimes
+                                .iter()
+                                .any(|offered| offered == URI_LIST_MIME)
+                                .then(|| Arc::clone(&state.payload))
+                        })
+                    }
+                    GNOME_COPIED_FILES_MIME => {
+                        state.gnome_copied_files_payload.as_ref().map(Arc::clone)
+                    }
                     m if state.mimes.iter().any(|offered| offered == m) => {
                         Some(Arc::clone(&state.payload))
                     }
@@ -987,5 +1041,30 @@ mod tests {
             contents,
             vec![b"\x89PNG-one".to_vec(), b"\x89PNG-two".to_vec()]
         );
+    }
+
+    #[test]
+    fn uri_list_offer_builds_gnome_copied_files_without_plain_text() {
+        let (mimes, gnome) = build_offer_list(URI_LIST_MIME, b"file:///tmp/demo%201.mp4\r\n");
+        assert_eq!(mimes, vec![URI_LIST_MIME, GNOME_COPIED_FILES_MIME]);
+        assert!(
+            !mimes
+                .iter()
+                .any(|m| m.contains("plain") || m.contains("STRING"))
+        );
+        assert_eq!(
+            gnome.as_deref(),
+            Some(b"copy\nfile:///tmp/demo%201.mp4".as_slice())
+        );
+
+        let (text_mimes, text_gnome) = build_offer_list(TEXT_MIME, b"hello");
+        assert!(text_mimes.contains(&"text/plain".to_string()));
+        assert!(text_mimes.contains(&"UTF8_STRING".to_string()));
+        assert!(text_mimes.contains(&"STRING".to_string()));
+        assert!(text_gnome.is_none());
+
+        let (img_mimes, img_gnome) = build_offer_list(IMAGE_MIME, b"\x89PNG");
+        assert_eq!(img_mimes, vec![IMAGE_MIME]);
+        assert!(img_gnome.is_none());
     }
 }
