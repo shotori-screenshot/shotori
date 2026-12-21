@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
+#import <ServiceManagement/ServiceManagement.h>
 #import <dispatch/dispatch.h>
 #import <unistd.h>
 #import <stdbool.h>
@@ -512,4 +513,32 @@ void *shotori_paste(int kind, const uint8_t **data, size_t *len) {
 
 void shotori_release(void *owner) {
     CFRelease(owner);
+}
+
+// The main app's login item (macOS 13+ SMAppService). Registering the
+// app bundle makes LaunchServices start it at login; with macOS's tray
+// default that lands in the menu bar. Returns 0 on success or after a
+// no-op, 1 on failure with a UTF-8 message copied into `error`.
+int shotori_login_item_set(bool enabled, char *error, size_t capacity) {
+    @autoreleasepool {
+        SMAppService *service = [SMAppService mainAppService];
+        SMAppServiceStatus status = service.status;
+        if (enabled && (status == SMAppServiceStatusEnabled ||
+                        status == SMAppServiceStatusRequiresApproval)) {
+            return 0;
+        }
+        if (!enabled && (status == SMAppServiceStatusNotRegistered ||
+                         status == SMAppServiceStatusNotFound)) {
+            return 0;
+        }
+        NSError *failure = nil;
+        BOOL ok = enabled ? [service registerAndReturnError:&failure]
+                          : [service unregisterAndReturnError:&failure];
+        if (ok) return 0;
+        if (error && capacity > 0) {
+            NSString *message = failure.localizedDescription ?: @"login item update failed";
+            strlcpy(error, message.UTF8String ?: "", capacity);
+        }
+        return 1;
+    }
 }

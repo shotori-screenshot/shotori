@@ -14,7 +14,7 @@ use platform::{
     windowsnap::{CompositorSnapshot, SnapRect},
 };
 use std::{
-    ffi::c_void,
+    ffi::{c_char, c_void},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -94,6 +94,36 @@ unsafe extern "C" {
     fn shotori_copy(bytes: *const u8, len: usize, image: bool) -> bool;
     fn shotori_paste(kind: i32, data: *mut *const u8, len: *mut usize) -> *mut c_void;
     fn shotori_release(owner: *mut c_void);
+    fn shotori_login_item_set(enabled: bool, error: *mut c_char, capacity: usize) -> i32;
+}
+
+/// Register or unregister the main app's login item through SMAppService.
+/// The OS error message is returned verbatim so the settings window can
+/// show it without inventing platform text.
+#[cfg(target_os = "macos")]
+pub fn set_login_item(enabled: bool) -> Result<(), String> {
+    let mut message = [0 as c_char; 512];
+    let result = unsafe { shotori_login_item_set(enabled, message.as_mut_ptr(), message.len()) };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(c_error(&message))
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn set_login_item(_enabled: bool) -> Result<(), String> {
+    Err("launch at login is only supported on macOS".to_owned())
+}
+
+/// Copy a NUL-terminated native message into an owned Rust string.
+fn c_error(message: &[c_char]) -> String {
+    let bytes: Vec<u8> = message
+        .iter()
+        .take_while(|&&byte| byte != 0)
+        .map(|&byte| byte.cast_unsigned())
+        .collect();
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 fn screens() -> anyhow::Result<Vec<Screen>> {
@@ -459,6 +489,16 @@ mod tests {
             height,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn native_error_message_stops_at_nul() {
+        let bytes: Vec<c_char> = b"denied\0trailing"
+            .iter()
+            .map(|&b| c_char::try_from(b).expect("ASCII fits c_char"))
+            .collect();
+        assert_eq!(c_error(&bytes), "denied");
+        assert_eq!(c_error(&[0]), "");
     }
 
     #[test]

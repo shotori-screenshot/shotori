@@ -1,7 +1,9 @@
 //! # Command-line interface (clap)
 //!
 //! Subcommands follow standard Wayland screenshot-tool conventions:
-//! - no subcommand / `gui`: interactive selection & annotation overlay
+//! - no subcommand: `gui` on Linux and Windows; `tray` on macOS so a
+//!   bundled launch stays in the menu bar
+//! - `gui`: interactive selection & annotation overlay
 //!   (optionally pre-selecting all screens, the focused screen, a named
 //!   output, the focused window, or an explicit region, and optionally
 //!   pre-arming an annotation tool)
@@ -10,7 +12,7 @@
 //! - `ocr`: on-device text recognition from a screen capture or image file
 //! - `pin`: float an image file or screen capture as an always-on-top pin
 //! - `outputs`: inspect connected displays and their geometry
-//! - `tray`: resident StatusNotifierItem tray launcher
+//! - `tray`: resident tray launcher; activating it starts a screenshot
 //! - `settings`: regular toplevel settings window (optionally on a page)
 //!
 //! The internal child-process entry points (`--notify`, `--bench`, `--perf`,
@@ -52,7 +54,7 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-    /// Interactive selection and annotation overlay (default when no subcommand is given)
+    /// Interactive selection and annotation overlay (default on Linux and Windows)
     Gui(GuiArgs),
 
     /// Capture without an overlay (all screens by default, or a chosen target)
@@ -70,7 +72,7 @@ pub enum Command {
     /// List connected displays and their geometry
     Outputs(OutputsArgs),
 
-    /// Stay resident as a tray icon; activating it starts a screenshot
+    /// Stay resident as a tray icon; activating it starts a screenshot (default on macOS)
     Tray,
 
     /// Open the settings window (optionally on a specific section)

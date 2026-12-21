@@ -102,9 +102,17 @@ fn main() {
     let args = cli::Cli::parse();
     ui::e2e::init();
 
+    // A macOS app launch arrives without a subcommand. Stay resident in the
+    // menu bar (tray) instead of opening an overlay and exiting; the tray's
+    // Screenshot item and primary click launch `gui`. `--print-theme` still
+    // runs as a one-shot CLI command.
+    let tray_mode = matches!(args.command, Some(Command::Tray))
+        || (cfg!(target_os = "macos") && args.command.is_none() && !args.print_theme);
+
     // Capture and export already need the full settings snapshot. Only
     // early exits use the standalone locale loader.
     if args.print_theme
+        || tray_mode
         || matches!(
             args.command,
             Some(Command::Tray | Command::Settings(_) | Command::Outputs(_))
@@ -118,7 +126,7 @@ fn main() {
 
     // Tray mode: a resident launcher, not a screenshot session — bail
     // out before theme init / capture. Returns when the user quits the tray.
-    if matches!(args.command, Some(Command::Tray)) {
+    if tray_mode {
         tray::run();
         return;
     }

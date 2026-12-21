@@ -16,6 +16,9 @@ Extract the Actions download first. In that directory, run
   before sharing. Pass `settings` or `--version` to the command from Terminal
   to test other entry points.
 - Release DMG — open the disk image and drag Shotori into Applications.
+  Launching Shotori starts its menu bar icon (click it for Screenshot and
+  Settings). Use `open -a Shotori --args gui` to open the capture overlay
+  directly. The Launch at login switch lives in Settings → Appearance.
 
 These builds target macOS 14+ and use ad-hoc signatures without Apple
 notarization. macOS may prompt for approval and Screen Recording access.

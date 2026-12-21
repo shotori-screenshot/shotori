@@ -7,6 +7,12 @@ their own host. Menu entries launch isolated commands. Interactive
 exports run in the NSH session for copy and direct save, or in
 `shotori::commands::deliver` after the windows have been removed.
 
+On macOS a bundled launch without a subcommand runs the tray instead of
+opening the overlay, so the app stays in the menu bar until the user quits
+it. The `launch_at_login` setting registers the main app through
+`SMAppService`; other backends currently hide the toggle. The tray's
+Screenshot entry and primary click still spawn `gui`.
+
 All overlays share one session. [Recognition](recognition.md) requests the original pixels. Copy and save
 normally include the user's marks.
 

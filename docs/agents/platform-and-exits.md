@@ -295,7 +295,13 @@ and owns the D-Bus request, escaping, action wait and watchdog.
 
 - `shotori tray` acquires an OS single-instance lock, runs under
   `QuitMode::Explicit` (zero windows), and installs its native menu via
-  NSH `desktop::set_tray`. The quit item calls `desktop::quit`.
+  NSH `desktop::set_tray`. The quit item calls `desktop::quit`. On macOS a
+  bundled launch without a subcommand selects this mode so Finder and
+  login-item starts stay in the menu bar.
+- The `launch_at_login` setting (macOS only for now) drives
+  `SMAppService.mainAppService` from `crates/macos/src/native.m`; the
+  settings toggle applies the OS registration immediately and rolls it
+  back if saving fails.
 - Menu actions launch isolated `shotori gui` or `shotori settings`
   processes via `crate::launch_detached`, which spawns a lightweight
   `child.wait()` reaper thread so long-lived tray sessions never leak

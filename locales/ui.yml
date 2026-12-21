@@ -130,6 +130,13 @@ settings:
       label:
         en: Language
         zh-CN: 语言
+    launch_at_login:
+      title:
+        en: Launch at login
+        zh-CN: 开机启动
+      body:
+        en: Start Shotori in the menu bar when you log in
+        zh-CN: 登录系统时自动在菜单栏启动 Shotori
     smart_region:
       title:
         en: Smart region selection
@@ -622,8 +629,8 @@ settings:
         en: Window snapping
         zh-CN: 窗口自动吸附
       body:
-        en: Detect open windows on niri, sway and Hyprland for one-click region selection
-        zh-CN: 在 niri、sway 与 Hyprland 下检测窗口轮廓，支持悬停高亮与单击选中
+        en: Detect open windows and highlight them on hover for one-click selection
+        zh-CN: 检测已打开的窗口，支持悬停高亮与单击选中
     disable_transparency:
       title:
         en: Disable transparency & blur

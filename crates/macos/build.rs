@@ -6,7 +6,12 @@ fn main() {
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("shotori_mac");
-        for framework in ["AppKit", "CoreGraphics", "ScreenCaptureKit"] {
+        for framework in [
+            "AppKit",
+            "CoreGraphics",
+            "ScreenCaptureKit",
+            "ServiceManagement",
+        ] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
     }

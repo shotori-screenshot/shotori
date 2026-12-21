@@ -5,6 +5,8 @@ That constraint explains why `crates/shotori/src/main.rs` examines private child
 arguments before clap parses the public commands in `crates/cli/src/lib.rs`.
 Re-execution gives clipboard and notification work their own lifetimes.
 The tray can launch short-lived captures without taking over their editor state.
+On macOS a bundled launch without a subcommand enters the tray so a Finder
+or login-item launch stays in the menu bar.
 
 ```text
 main

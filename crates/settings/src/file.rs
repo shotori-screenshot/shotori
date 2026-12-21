@@ -25,6 +25,10 @@ struct File {
     /// Settings-window sidebar collapsed (`sidebar_collapsed`,
     /// absent = expanded).
     sidebar_collapsed: Option<bool>,
+    /// Register the app to start at login (`launch_at_login`,
+    /// absent = off). The OS login item is applied by the settings
+    /// window; the key only remembers the requested state.
+    launch_at_login: Option<bool>,
     /// Smart region selection on/off (`smart_region`, absent = on —
     /// preference files written before the key existed keep the
     /// shipped behavior).
@@ -227,6 +231,7 @@ impl Settings {
                 ocr_custom_config,
                 language,
                 sidebar_collapsed: file.sidebar_collapsed.unwrap_or(false),
+                launch_at_login: file.launch_at_login.unwrap_or(false),
                 smart_region: file.smart_region.unwrap_or(true),
                 annotation_auto_select: file.annotation_auto_select.unwrap_or(true),
                 capture,
@@ -297,6 +302,10 @@ impl Settings {
         table.insert(
             "sidebar_collapsed".into(),
             toml::Value::from(self.sidebar_collapsed),
+        );
+        table.insert(
+            "launch_at_login".into(),
+            toml::Value::from(self.launch_at_login),
         );
         table.insert("smart_region".into(), toml::Value::from(self.smart_region));
         table.insert(
