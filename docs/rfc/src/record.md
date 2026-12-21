@@ -113,7 +113,9 @@ pipeline via dynamically loaded `libvulkan.so.1` (`ash` with `loaded` feature):
 - `encode_h264.rs` encodes Main-profile 4:2:0 H.264 on `VK_KHR_video_encode_h264`
   with a 2-slot DPB, VBR rate control (with CQP/disabled fallback), SPS frame
   cropping when padded to 16 px macroblocks, BT.709 VUI metadata, and driver-
-  extracted SPS/PPS bytes.
+  extracted SPS/PPS bytes. Bind the session parameters even for the
+  initial RESET scope. RADV 26.3.2 dereferences them during reset and can
+  crash the recording worker before the first frame if they are absent.
 - `mod.rs` exposes `WaylandVulkanSource` implementing `record::PacketSource`.
 
 `shotori record` (`crates/cli/src/lib.rs`, `crates/shotori/src/commands.rs`)
@@ -162,6 +164,9 @@ runs windowless with single-instance IPC (`--stop` / `--toggle`),
   `map_region_to_physical_rounds_edges_and_aligns_even`.
 - `cargo test -p record` covers Annex-B/AVCC parsing, VFR clock pause/resume,
   multi-GOP `moof`/`trun` offsets, and session atomic rename / partial recovery.
+- `cargo test -p record initializes_h264_session_on_device -- --ignored`
+  exercises session reset and checks SPS/PPS on a Vulkan Video H.264 device
+  without capturing a desktop.
 - `ffprobe_decodes_real_h264_fmp4` is `#[ignore]`d for minimal CI containers
   and verifies real `ffmpeg`-encoded High-profile H.264 muxing and decoding
   when `ffmpeg` and `ffprobe` are installed.
