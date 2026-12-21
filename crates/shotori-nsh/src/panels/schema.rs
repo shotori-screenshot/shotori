@@ -80,11 +80,6 @@ pub(super) const GROUPS: &[Group] = &[
                 "settings.capture.window_snap.body",
             ),
             (
-                "capture.disable_transparency",
-                "settings.capture.disable_transparency.title",
-                "settings.capture.disable_transparency.body",
-            ),
-            (
                 "capture.double_click_copy",
                 "settings.capture.double_click_copy.title",
                 "settings.capture.double_click_copy.body",

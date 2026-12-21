@@ -25,9 +25,7 @@ pub fn enter(
     } else {
         std::time::Duration::ZERO
     };
-    if matches!(scope, EffectsScope::ScrollRegion { .. }) {
-        delay = delay.max(caps.overlay_settle.saturating_sub(start.elapsed()));
-    }
+    delay = delay.max(caps.overlay_settle.saturating_sub(start.elapsed()));
     if !delay.is_zero() {
         std::thread::sleep(delay);
     }

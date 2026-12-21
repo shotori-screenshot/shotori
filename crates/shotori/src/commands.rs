@@ -194,8 +194,7 @@ pub fn run_full(args: &FullArgs) -> i32 {
         }
     };
 
-    let effects = model::settings::current().capture_effects_config();
-    let caps = match capture::capture_all_outputs_with_effects(&effects) {
+    let caps = match capture::capture_all_outputs() {
         Ok(c) => c,
         Err(e) => {
             eprintln!("[shotori] capture failed: {e:#}");
@@ -341,8 +340,7 @@ fn load_or_capture_rgba(
         eprintln!("[shotori] {error:#}");
         1
     })?;
-    let effects = model::settings::current().capture_effects_config();
-    let caps = capture::capture_all_outputs_with_effects(&effects).map_err(|e| {
+    let caps = capture::capture_all_outputs().map_err(|e| {
         eprintln!("[shotori] capture failed: {e:#}");
         1
     })?;
@@ -1301,8 +1299,7 @@ fn build_pin_payload(args: &PinArgs) -> anyhow::Result<(pin::PinSpec, Vec<Displa
     )?;
     sleep_delay(args.delay);
     let snapshot = target_snapshot(&target)?;
-    let effects = model::settings::current().capture_effects_config();
-    let caps = capture::capture_all_outputs_with_effects(&effects)?;
+    let caps = capture::capture_all_outputs()?;
     let arc_caps: Vec<Arc<Capture>> = caps.into_iter().map(Arc::new).collect();
     let mut session = ScreenshotSession::new(arc_caps.clone(), snapshot.rects.clone());
     apply_target(&mut session, &target, &snapshot)?;

@@ -1,45 +1,14 @@
 //! Capture guards survive until the last sample. An explicit restore and
 //! a later drop must never run the exit command twice.
 use crate::{ProcessBackend, System};
-use platform::effects::{CaptureRegion, EffectsConfig, EffectsMode, EffectsScope};
-use std::{process::Command, time::Duration};
+#[cfg(test)]
+use platform::effects::CaptureRegion;
+use platform::effects::{EffectsConfig, EffectsMode, EffectsScope};
+use std::time::Duration;
 
 /// Hard wall-clock cap for custom shell enter/exit commands so a hung user
 /// hook never freezes capture startup or exit.
 const CUSTOM_CMD_TIMEOUT: Duration = Duration::from_secs(3);
-
-pub fn log_tag(scope: &EffectsScope) -> &'static str {
-    match scope {
-        EffectsScope::AllOutputs => "capture",
-        EffectsScope::ScrollRegion { .. } => "scroll",
-    }
-}
-
-/// Environment variables passed to custom enter/exit shell commands.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct CommandEnv {
-    scroll_region: Option<(String, CaptureRegion)>,
-}
-
-impl CommandEnv {
-    fn from_scope(scope: &EffectsScope) -> Self {
-        let scroll_region = match scope {
-            EffectsScope::AllOutputs => None,
-            EffectsScope::ScrollRegion { output, rect } => Some((output.clone(), *rect)),
-        };
-        Self { scroll_region }
-    }
-
-    fn apply(&self, cmd: &mut Command) {
-        if let Some((output, rect)) = &self.scroll_region {
-            cmd.env("SHOTORI_SCROLL_OUTPUT", output)
-                .env("SHOTORI_SCROLL_X", rect.x.to_string())
-                .env("SHOTORI_SCROLL_Y", rect.y.to_string())
-                .env("SHOTORI_SCROLL_W", rect.width.to_string())
-                .env("SHOTORI_SCROLL_H", rect.height.to_string());
-        }
-    }
-}
 
 pub struct EffectsGuard {
     entered: bool,
@@ -99,13 +68,12 @@ fn enter_custom(
     enter_cmd: Option<&str>,
     exit_cmd: Option<&str>,
 ) -> EffectsGuard {
-    let tag = log_tag(scope);
-    let env = CommandEnv::from_scope(scope);
+    let env = scope.clone();
     let enter_cmd = enter_cmd.map(str::trim).filter(|s| !s.is_empty());
     let exit_cmd = exit_cmd.map(str::trim).filter(|s| !s.is_empty());
 
     let entered = if let Some(cmd) = enter_cmd {
-        run_shell_command(tag, "enter", cmd, &env, CUSTOM_CMD_TIMEOUT);
+        run_shell_command("enter", cmd, &env, CUSTOM_CMD_TIMEOUT);
         true
     } else {
         false
@@ -117,7 +85,7 @@ fn enter_custom(
     if let Some(command) = exit_cmd {
         let command = command.to_owned();
         guard.restore = Some(Box::new(move || {
-            run_shell_command(tag, "exit", &command, &env, CUSTOM_CMD_TIMEOUT);
+            run_shell_command("exit", &command, &env, CUSTOM_CMD_TIMEOUT);
         }));
     }
     guard
@@ -125,25 +93,37 @@ fn enter_custom(
 
 /// Run a user-supplied shell command with a bounded timeout.
 /// Returns `true` when the command exited cleanly with status 0.
-fn run_shell_command(
-    tag: &'static str,
-    phase: &str,
-    script: &str,
-    env: &CommandEnv,
-    timeout: Duration,
-) -> bool {
+fn run_shell_command(phase: &str, script: &str, env: &EffectsScope, timeout: Duration) -> bool {
     let mut cmd = System::shell(script);
-    env.apply(&mut cmd);
+    let EffectsScope { output, rect } = env;
+    cmd.env("SHOTORI_SCROLL_OUTPUT", output)
+        .env("SHOTORI_SCROLL_X", rect.x.to_string())
+        .env("SHOTORI_SCROLL_Y", rect.y.to_string())
+        .env("SHOTORI_SCROLL_W", rect.width.to_string())
+        .env("SHOTORI_SCROLL_H", rect.height.to_string());
     match crate::process::run(&mut cmd, crate::process::Input::None, 0, 4096, timeout) {
         Ok(output) if output.status.success() => return true,
         Ok(output) => eprintln!(
-            "[shotori] {tag}: {phase} command exited with {}: {}",
+            "[shotori] scroll: {phase} command exited with {}: {}",
             output.status,
             String::from_utf8_lossy(&output.stderr).trim()
         ),
-        Err(error) => eprintln!("[shotori] {tag}: {phase} command failed: {error:#}"),
+        Err(error) => eprintln!("[shotori] scroll: {phase} command failed: {error:#}"),
     }
     false
+}
+
+#[cfg(test)]
+fn test_scope() -> EffectsScope {
+    EffectsScope {
+        output: "DP-1".into(),
+        rect: CaptureRegion {
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 100,
+        },
+    }
 }
 
 #[cfg(test)]
@@ -162,7 +142,7 @@ mod tests {
             mode: EffectsMode::Auto,
             ..EffectsConfig::off()
         };
-        let mut guard = EffectsGuard::enter(&EffectsScope::AllOutputs, &cfg, |_| {
+        let mut guard = EffectsGuard::enter(&test_scope(), &cfg, |_| {
             EffectsGuard::active(move || {
                 count.fetch_add(1, Ordering::Relaxed);
             })
@@ -187,7 +167,7 @@ mod shell_tests {
     fn custom_commands_run_with_env_and_restore_exactly_once_on_drop() {
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("events.log");
-        let scope = EffectsScope::ScrollRegion {
+        let scope = EffectsScope {
             output: "DP-1".into(),
             rect: CaptureRegion {
                 x: 12,
@@ -225,47 +205,8 @@ mod shell_tests {
     }
 
     #[test]
-    fn all_outputs_custom_commands_run_without_scroll_env_and_restore_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("capture_events.log");
-        let cfg = EffectsConfig {
-            mode: EffectsMode::Custom,
-            enter_command: Some(format!(
-                "echo \"enter:${{SHOTORI_SCROLL_OUTPUT:-unset}}:${{SHOTORI_SCROLL_X:-unset}}\" >> '{}'",
-                log.display()
-            )),
-            exit_command: Some(format!(
-                "echo \"exit:${{SHOTORI_SCROLL_OUTPUT:-unset}}\" >> '{}'",
-                log.display()
-            )),
-        };
-
-        let mut guard = enter(&EffectsScope::AllOutputs, &cfg);
-        assert!(guard.is_active());
-        assert_eq!(
-            std::fs::read_to_string(&log).unwrap(),
-            "enter:unset:unset\n"
-        );
-
-        guard.restore();
-        drop(guard);
-        assert_eq!(
-            std::fs::read_to_string(&log).unwrap(),
-            "enter:unset:unset\nexit:unset\n"
-        );
-    }
-
-    #[test]
     fn off_mode_and_failing_custom_commands_never_panic() {
-        let scope = EffectsScope::ScrollRegion {
-            output: "DP-1".into(),
-            rect: CaptureRegion {
-                x: 0,
-                y: 0,
-                width: 100,
-                height: 100,
-            },
-        };
+        let scope = test_scope();
         let off = EffectsConfig {
             mode: EffectsMode::Off,
             enter_command: Some("exit 1".into()),
@@ -293,25 +234,9 @@ mod shell_tests {
 
     #[test]
     fn hung_custom_command_is_killed_after_timeout() {
-        let env = CommandEnv {
-            scroll_region: Some((
-                "DP-1".into(),
-                CaptureRegion {
-                    x: 0,
-                    y: 0,
-                    width: 100,
-                    height: 100,
-                },
-            )),
-        };
+        let env = test_scope();
         let start = Instant::now();
-        let ok = run_shell_command(
-            "scroll",
-            "test",
-            "sleep 10",
-            &env,
-            Duration::from_millis(80),
-        );
+        let ok = run_shell_command("test", "sleep 10", &env, Duration::from_millis(80));
         assert!(!ok);
         assert!(
             start.elapsed() < Duration::from_secs(2),

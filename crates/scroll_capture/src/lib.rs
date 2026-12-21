@@ -281,7 +281,7 @@ fn prepare_for(
         let snapshot = move || *selection.lock().unwrap_or_else(|e| e.into_inner());
         let rect = snapshot();
         let mut source = driver.open_region(spec.output.clone(), rect)?;
-        let scope = EffectsScope::ScrollRegion {
+        let scope = EffectsScope {
             output: spec.output.clone(),
             rect,
         };

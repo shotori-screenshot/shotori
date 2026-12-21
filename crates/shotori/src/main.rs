@@ -196,8 +196,7 @@ fn main() {
             .flatten();
 
     // ① Freeze all screens (must complete before the overlays appear)
-    let effects = model::settings::current().capture_effects_config();
-    let caps = match capture::capture_all_outputs_with_effects(&effects) {
+    let caps = match capture::capture_all_outputs() {
         Ok(c) => c,
         Err(e) => {
             eprintln!("[shotori] capture failed: {e:#}");

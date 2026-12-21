@@ -4623,7 +4623,6 @@ dependencies = [
  "fs",
  "i18n",
  "image_codec",
- "platform",
  "serde",
  "stitch",
  "system",
