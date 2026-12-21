@@ -70,6 +70,10 @@ impl LoupeSize {
     }
 }
 
+/// Bounds for the precision loupe magnification factor (`settings.toml` `capture.loupe_zoom`).
+pub const LOUPE_ZOOM_MIN: u8 = 2;
+pub const LOUPE_ZOOM_MAX: u8 = 16;
+
 /// `[capture]` configuration block: selection HUD, loupe, post-exit behavior,
 /// and motion preferences.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,7 +91,7 @@ pub struct CaptureSettings {
     pub loupe: bool,
     /// Also show the magnifier loupe while aiming and dragging a selection.
     pub loupe_on_select: bool,
-    /// Loupe magnification factor (`2..=8`, default `3`).
+    /// Loupe magnification factor (`2..=16`, default `3`).
     pub loupe_zoom: u8,
     /// Loupe inset square size (`small` | `medium` | `large`).
     pub loupe_size: LoupeSize,
@@ -156,10 +160,12 @@ impl CaptureFile {
         };
         let loupe_zoom = match self.loupe_zoom {
             None => d.loupe_zoom,
-            Some(z) if (2..=8).contains(&z) => z as u8,
+            Some(z) if (i64::from(LOUPE_ZOOM_MIN)..=i64::from(LOUPE_ZOOM_MAX)).contains(&z) => {
+                z as u8
+            }
             Some(z) => {
                 errors.push(format!(
-                    "{}: capture.loupe_zoom = {z} must be in 2..=8 (using {})",
+                    "{}: capture.loupe_zoom = {z} must be in {LOUPE_ZOOM_MIN}..={LOUPE_ZOOM_MAX} (using {})",
                     path.display(),
                     d.loupe_zoom
                 ));

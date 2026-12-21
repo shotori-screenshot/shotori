@@ -41,7 +41,7 @@ size_label = "logical"
 loupe = true
 # Also show the magnifier loupe while aiming and dragging a selection.
 loupe_on_select = false
-loupe_zoom = 3         # 2..=8
+loupe_zoom = 3         # 2..=16
 loupe_size = "medium"  # "small" | "medium" | "large"
 
 # Keep the capture overlay open after copying or after a direct save.

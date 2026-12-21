@@ -154,7 +154,10 @@ fn choices(path: &str) -> Vec<SelectItem> {
 }
 fn range(path: &str) -> (i32, i32) {
     match path {
-        "capture.loupe_zoom" => (2, 8),
+        "capture.loupe_zoom" => (
+            i32::from(model::settings::LOUPE_ZOOM_MIN),
+            i32::from(model::settings::LOUPE_ZOOM_MAX),
+        ),
         "scroll.max_length" => (2000, 100000),
         "record.fps" => (1, 240),
         "record.max_duration_secs" => (0, 3600),

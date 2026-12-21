@@ -1,6 +1,7 @@
 //! Native Shell paints one immutable RGBA image and four reactive dimming strips.
 pub(super) mod hud;
 pub(super) mod lens;
+mod loupe;
 #[cfg(target_os = "linux")]
 pub(super) mod pin_board;
 pub(super) mod preview;
@@ -22,6 +23,7 @@ pub struct Scene {
     pub label: Option<String>,
     pub crosshair: Option<[f32; 2]>,
     pub loupe: Option<model::session::Loupe>,
+    pub loupe_zoom: u8,
     pub eraser: Option<model::session::EraserChrome>,
     pub hover: bool,
     pub rect: [f32; 4],
@@ -126,6 +128,7 @@ impl Component for Canvas {
             return container;
         };
         let (w, h) = frame.logical_size_f32();
+        let loupe_frame = frame.clone();
         let src = ImageSrc::rgba(frame.width, frame.height, Buffer(frame));
         match props.1 {
             #[cfg(any(not(target_os = "linux"), test))]
@@ -140,17 +143,15 @@ impl Component for Canvas {
         let crop = signal(hud::CropChrome::default());
         let label = signal(None::<String>);
         let crosshair = signal(None::<[f32; 2]>);
-        // Keep the capture and crosshair mounted as the handle moves.
-        let loupe_visible = signal(false);
-        let loupe = signal([0_f32; 4]);
         let cfg = model::settings::current();
         let side = cfg.capture().loupe_size.side_px();
-        let zoom = f32::from(cfg.capture().loupe_zoom);
+        let c = ui::theme::c();
+        let loupe =
+            loupe::Mounted::new(loupe_frame, w, h, side, cfg.capture().loupe_zoom, c.chip_bg);
+        let loupe_rx = loupe.clone();
         let eraser = signal(None::<model::session::EraserChrome>);
-        let source = src.clone();
         let lens_image = src.clone();
         let draft = signal(None::<lens::Draft>);
-        let c = ui::theme::c();
         let hover = signal(false);
         let rect = signal([0f32; 4]);
         let field = signal(None::<super::editing::Field>);
@@ -165,21 +166,7 @@ impl Component for Canvas {
                 chrome.set(next.chrome);
                 label.set(next.label);
                 crosshair.set(next.crosshair);
-                if let Some(lens) = next.loupe {
-                    let bounds = ui::hud::loupe_frame_sized(
-                        lens.focus,
-                        lens.outward,
-                        geometry::size(geometry::px(w), geometry::px(h)),
-                        side,
-                    );
-                    loupe.set([
-                        bounds.left().into(),
-                        bounds.top().into(),
-                        side / 2. - f32::from(lens.focus.x) * zoom,
-                        side / 2. - f32::from(lens.focus.y) * zoom,
-                    ]);
-                }
-                loupe_visible.set(next.loupe.is_some());
+                loupe_rx.update(next.loupe, next.loupe_zoom, (w, h));
                 eraser.set(next.eraser);
                 let was_hover = hover.get_untracked();
                 if next.rect != target || next.hover != was_hover {
@@ -274,46 +261,7 @@ impl Component for Canvas {
                     .get()
                     .map(|value| hud::selection_label(value, rect.get(), w, h))
             }))
-            .child(dynamic(move || {
-                loupe_visible.get().then(|| {
-                    view()
-                        .absolute()
-                        .left(move || px(loupe.get()[0]))
-                        .top(move || px(loupe.get()[1]))
-                        .w(px(side))
-                        .h(px(side))
-                        .rounded(px(8.))
-                        .overflow_hidden()
-                        .bg(rgba(c.chip_bg))
-                        .border_1()
-                        .border_color(rgba(c.accent))
-                        .child(
-                            image(source.clone())
-                                .absolute()
-                                .left(move || px(loupe.get()[2]))
-                                .top(move || px(loupe.get()[3]))
-                                .w(px(w * zoom))
-                                .h(px(h * zoom))
-                                .object_fit(ResizeMode::Stretch),
-                        )
-                        .child(
-                            view()
-                                .absolute()
-                                .left(px(side / 2.))
-                                .w(px(1.))
-                                .h_full()
-                                .bg(rgba(c.accent)),
-                        )
-                        .child(
-                            view()
-                                .absolute()
-                                .top(px(side / 2.))
-                                .h(px(1.))
-                                .w_full()
-                                .bg(rgba(c.accent)),
-                        )
-                })
-            }))
+            .child(loupe.render())
             .child(dynamic(move || {
                 field.get().map(|f| f.render().into_element())
             }))

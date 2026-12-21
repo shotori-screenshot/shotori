@@ -46,9 +46,10 @@ pub use annotation::{
     number_format_id,
 };
 pub use capture::{
-    CaptureSettings, LoupeSize, NotifySettings, PinDoubleClick, PinOpacityModifier, PinSettings,
-    PinWheelAction, PinZoomModifier, RecordSettings, ScrollAxisSetting, ScrollSettings,
-    ScrollTransparencyMode, SizeLabelMode, resolve_pin_wheel_action,
+    CaptureSettings, LOUPE_ZOOM_MAX, LOUPE_ZOOM_MIN, LoupeSize, NotifySettings, PinDoubleClick,
+    PinOpacityModifier, PinSettings, PinWheelAction, PinZoomModifier, RecordSettings,
+    ScrollAxisSetting, ScrollSettings, ScrollTransparencyMode, SizeLabelMode,
+    resolve_pin_wheel_action,
 };
 pub use custom_action::{
     ACTIONS_SUBDIR, BUILTIN_ICON_IDS, CUSTOM_TOOLBAR_PREFIX, CustomAction, CustomActionInput,
@@ -1270,6 +1271,18 @@ mod tests {
         let (degraded, errors) = Settings::load(Some(&path));
         assert_eq!(degraded, Settings::default());
         assert_eq!(errors.len(), 18, "errors: {errors:?}");
+
+        // Loupe zoom upper bound (16) is accepted; 1 and 17 degrade to default.
+        std::fs::write(&path, "[capture]\nloupe_zoom = 16\n").unwrap();
+        let (maxed, errors) = Settings::load(Some(&path));
+        assert!(errors.is_empty(), "errors: {errors:?}");
+        assert_eq!(maxed.capture().loupe_zoom, LOUPE_ZOOM_MAX);
+        for bad in [1, 17] {
+            std::fs::write(&path, format!("[capture]\nloupe_zoom = {bad}\n")).unwrap();
+            let (fallback, errors) = Settings::load(Some(&path));
+            assert_eq!(fallback.capture().loupe_zoom, 3);
+            assert_eq!(errors.len(), 1, "bad={bad}: {errors:?}");
+        }
     }
 
     #[test]
