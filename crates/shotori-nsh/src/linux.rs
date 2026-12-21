@@ -537,6 +537,7 @@ pub(super) fn record(
         None => (None, None),
     };
 
+    record_frame::attach_drag(&frame, hud_win.as_ref(), state.clone());
     // Start the recording worker immediately and enter the GTK main loop so the
     // red border renders right away while Vulkan encoder init runs in parallel.
     start();
@@ -544,10 +545,11 @@ pub(super) fn record(
     let main = glib::MainLoop::new(None, false);
     let stop = main.clone();
     let border = frame.clone();
-    glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+    let deck = hud_win.clone();
+    glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
         let (done, changed) = state.borrow_mut().tick();
-        if changed && let Some(area) = border.child() {
-            area.queue_draw();
+        if changed {
+            record_frame::refresh(&border, deck.as_ref(), &state.borrow());
         }
         if done {
             stop.quit();

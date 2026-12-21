@@ -60,6 +60,11 @@ pub(crate) struct Nv12Converter {
 }
 
 impl Nv12Converter {
+    pub(super) fn set_origin(&mut self, x: u32, y: u32) {
+        self.crop.x = x;
+        self.crop.y = y;
+    }
+
     pub fn new(
         ctx: Arc<VulkanContext>,
         src_size: (u32, u32),

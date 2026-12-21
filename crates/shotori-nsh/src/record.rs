@@ -1,10 +1,12 @@
-//! Floating recording overlay controller: click-through outer border,
+//! Floating recording overlay controller: external drag grip,
 //! compact non-focus-stealing HUD bar, single-instance IPC, and save handoff.
 
 use super::*;
 use platform::record::RecordRegion;
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+use ::record::gpu::CropUpdate;
 #[cfg(target_os = "linux")]
 use ::record::{RecordControls, RecordEvent, RecordPhase, RecordSpec};
 #[cfg(target_os = "linux")]
@@ -23,6 +25,7 @@ pub struct RecordLaunchSpec {
     pub region: RecordRegion,
     pub fps: u32,
     pub show_cursor: bool,
+    pub draggable: bool,
     pub max_duration: Option<Duration>,
     /// Pre-captured display geometries so starting the recording HUD skips a
     /// redundant Wayland `probe_outputs()` roundtrip.
@@ -51,10 +54,22 @@ enum ExportUpdate {
 }
 
 #[cfg(target_os = "linux")]
+struct Drag {
+    start: ScrollRect,
+    target: ScrollRect,
+    released: bool,
+}
+
+#[cfg(target_os = "linux")]
 pub(super) struct Controller {
     pub output: String,
     pub rect: ScrollRect,
+    pub screen: (i32, i32),
+    pub local_hud: bool,
+    pub moves: Option<async_channel::Sender<CropUpdate>>,
+    drag: Option<Drag>,
     pub paused: bool,
+    phase_pending: bool,
     pub finalizing: bool,
     finish_action: FinishAction,
     pulse: u32,
@@ -79,6 +94,76 @@ pub(super) struct Controller {
 
 #[cfg(target_os = "linux")]
 impl Controller {
+    pub fn local_deck(&self) -> Option<ScrollRect> {
+        if self.local_hud {
+            record_deck(self.rect, self.screen.0, self.screen.1)
+        } else {
+            None
+        }
+    }
+
+    // Ignore a second toggle until the worker acknowledges the first.
+    fn toggle_pause(&mut self) {
+        if self.paused {
+            self.controls.resume();
+        } else {
+            self.controls.pause();
+        }
+        self.phase_pending = true;
+    }
+
+    fn drag_begin(&mut self) {
+        if self.moves.is_none() || self.finalizing || self.phase_pending || self.drag.is_some() {
+            return;
+        }
+        self.drag = Some(Drag {
+            start: self.rect,
+            target: self.rect,
+            released: false,
+        });
+    }
+
+    pub fn drag_motion(&mut self, delta: (f64, f64), released: bool) -> bool {
+        // A grip click alone should not interrupt the video.
+        if !released && self.drag.is_none() && delta.0.abs().max(delta.1.abs()) >= 2. {
+            self.drag_begin();
+        }
+        if let Some(drag) = &mut self.drag
+            && !drag.released
+        {
+            drag.target = model::placement::move_record_frame(
+                drag.start,
+                self.screen,
+                (delta.0.round() as i32, delta.1.round() as i32),
+                self.local_hud,
+            );
+            drag.released = released;
+        }
+        self.drag.is_some()
+    }
+
+    // Called from the display clock, independently of the recording worker.
+    pub fn advance_drag(&mut self) -> bool {
+        let Some(drag) = &self.drag else { return false };
+        let changed = self.rect != drag.target && !self.finalizing;
+        if changed {
+            self.rect = drag.target;
+        }
+        if drag.released || self.finalizing {
+            self.drag = None;
+        }
+        changed
+    }
+
+    pub fn publish_crop(&self, update: CropUpdate) {
+        if let Some(tx) = &self.moves
+            && let Err(err) = tx.force_send(update)
+            && !tx.is_closed()
+        {
+            eprintln!("[shotori] recording origin: {err}");
+        }
+    }
+
     fn format_elapsed(d: Duration) -> String {
         let secs = d.as_secs();
         format!("{:02}:{:02}", secs / 60, secs % 60)
@@ -257,12 +342,8 @@ impl Controller {
         while let Ok(cmd) = self.buttons.try_recv() {
             match cmd {
                 canvas::RecordHudCmd::TogglePause => {
-                    if !self.finalizing {
-                        if self.paused {
-                            self.controls.resume();
-                        } else {
-                            self.controls.pause();
-                        }
+                    if !self.finalizing && !self.phase_pending && self.drag.is_none() {
+                        self.toggle_pause();
                     }
                 }
                 canvas::RecordHudCmd::Save => {
@@ -315,6 +396,7 @@ impl Controller {
                     } else {
                         let now_paused = phase == RecordPhase::Paused;
                         if now_paused != self.paused {
+                            self.phase_pending = false;
                             self.paused = now_paused;
                             border_changed = true;
                             self.push_hud();
@@ -428,7 +510,7 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
     };
 
     let panel = record_deck(rect, screen_size.0, screen_size.1);
-    let hud_placement = panel
+    let mut hud_placement = panel
         .map(|p| (output.output_name.clone(), (p.x, p.y, p.width, p.height)))
         .or_else(|| {
             let other = outputs.iter().find(|o| {
@@ -460,6 +542,7 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
     let region = spec.region;
     let fps = spec.fps;
     let show_cursor = spec.show_cursor;
+    let (moves, origins) = async_channel::bounded(16);
     let (controls, events, start) = ::record::prepare_with(
         RecordSpec {
             output_path: output_path.clone(),
@@ -468,13 +551,19 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
         move || {
             let capture = desktop::backend().open_dmabuf_capture(&out_name, region, show_cursor)?;
             ::record::gpu::WaylandVulkanSource::open(capture, fps)
+                .map(|source| source.with_moves(origins))
         },
     );
 
     let controller = Rc::new(RefCell::new(Controller {
         output: spec.output,
         rect,
+        screen: screen_size,
+        local_hud: panel.is_some(),
+        moves: spec.draggable.then_some(moves),
+        drag: None,
         paused: false,
+        phase_pending: false,
         finalizing: false,
         finish_action: FinishAction::Save,
         pulse: 0,
@@ -503,6 +592,12 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
     let (result, pending_picker, partial_reason) = {
         let mut state = controller.borrow_mut();
         state.join_export();
+        if let Some(deck) = state.local_deck() {
+            hud_placement = Some((
+                state.output.clone(),
+                (deck.x, deck.y, deck.width, deck.height),
+            ));
+        }
         // Release the IPC listener and stop peers before opening any blocking
         // save dialog so `--toggle` / `--stop` never hang on user interaction.
         drop(state.listener.take());

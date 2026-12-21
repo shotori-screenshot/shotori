@@ -130,13 +130,14 @@ struct Document {
 fn page(key: &str) -> usize {
     match key {
         "language" | "sidebar_collapsed" => 0,
-        "capture" | "toolbar" | "scroll" | "record" | "smart_region" | "custom_actions" => 1,
+        "capture" | "toolbar" | "scroll" | "smart_region" | "custom_actions" => 1,
         "annotation" | "annotation_auto_select" => 2,
         "export" => 3,
         "notify" | "pin" => 4,
         "keys" => 5,
         "ocr" => 6,
-        _ => 7,
+        "record" => 7,
+        _ => 8,
     }
 }
 
@@ -170,7 +171,7 @@ impl Document {
 
     fn sections(path: &Path) -> Result<Vec<String>> {
         let table: toml::Table = toml::from_str(&fs::config_text(path)?)?;
-        let mut parts = vec![toml::Table::new(); 8];
+        let mut parts = vec![toml::Table::new(); 9];
         for (k, v) in table {
             parts[page(&k)].insert(k, v);
         }
@@ -511,7 +512,9 @@ mod tests {
                 doc.set_value(i, path, value.clone())?;
             }
         }
-        doc.sections[7].push_str("\n[unknown]\nvalue = 42\n");
+        assert_ne!(page("record"), page("capture"));
+        doc.set_value(page("record"), "record.draggable", false.into())?;
+        doc.sections[8].push_str("\n[unknown]\nvalue = 42\n");
         doc.save()?;
         assert!(!theme.exists());
         let mut palette: load::ThemeFile = toml::from_str(&doc.palette)?;
@@ -521,7 +524,8 @@ mod tests {
         let saved: load::ThemeFile = toml::from_str(&std::fs::read_to_string(&theme)?)?;
         assert_eq!(saved.dim_opacity, Some(0.65));
         let mut next = Document::open(path.clone(), theme)?;
-        assert!(next.sections[7].contains("value = 42"));
+        assert!(!Settings::load(Some(&path)).0.record().draggable);
+        assert!(next.sections[8].contains("value = 42"));
         let original = read(&path)?;
         next.sections[2].push_str("[invalid");
         assert!(next.save().is_err());

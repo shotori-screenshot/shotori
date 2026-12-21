@@ -35,7 +35,7 @@ pub(super) fn navigation(
     e: Editor,
     current: Signal<usize>,
     query: Signal<String>,
-    sections: [(&'static str, SettingsPage); 9],
+    sections: [(&'static str, SettingsPage); 10],
 ) -> impl IntoElement {
     let revision = e.revision;
     dynamic(move || {
@@ -144,6 +144,7 @@ pub(super) fn navigation(
             "bell",
             "keyboard",
             "scan-text",
+            "record",
             "sliders-horizontal",
             "info",
         ];
@@ -153,7 +154,7 @@ pub(super) fn navigation(
             let q = query.get();
             // Keep one indicator below every button. A shared-element overlay
             // would cover labels on the way to a distant row.
-            let positions = signal([None::<f32>; 9]);
+            let positions = signal([None::<f32>; 10]);
             let selected = move || positions.get()[current.get()];
             let animate = signal(false);
             let indicator = view()
@@ -184,7 +185,7 @@ pub(super) fn navigation(
                 {
                     continue;
                 }
-                if j == 8 {
+                if j == 9 {
                     rows = rows.child(view().flex_1())
                 }
                 let hover = side.pill_hover;

@@ -124,9 +124,39 @@ pub struct DmabufFormat {
 pub struct DmabufConstraints {
     pub width: u32,
     pub height: u32,
+    /// Same output-local coordinate spaces used for the initial crop, including rotation.
+    pub logical_size: (i32, i32),
+    pub upright_size: (u32, u32),
     pub crop: PhysicalRect,
     pub device: Option<u64>,
     pub formats: Vec<DmabufFormat>,
+}
+
+impl DmabufConstraints {
+    /// Moving an existing MP4 track must preserve the exact encoded dimensions.
+    /// Snap to the nearest chroma pair after scaling, including at odd output edges.
+    pub fn moved_crop(&self, origin: (i32, i32)) -> PhysicalRect {
+        fn axis(pos: i32, logical: i32, pixels: u32, extent: u32) -> u32 {
+            let pairs =
+                (f64::from(pos) * f64::from(pixels) / (2. * f64::from(logical.max(1)))).round();
+            (pairs as u32).min(pixels.saturating_sub(extent) / 2) * 2
+        }
+        PhysicalRect {
+            x: axis(
+                origin.0,
+                self.logical_size.0,
+                self.upright_size.0,
+                self.crop.width,
+            ),
+            y: axis(
+                origin.1,
+                self.logical_size.1,
+                self.upright_size.1,
+                self.crop.height,
+            ),
+            ..self.crop
+        }
+    }
 }
 
 /// Byte layout metadata for a single DMA-BUF plane.
@@ -207,6 +237,8 @@ pub trait DmabufAllocator {
 pub trait DmabufCaptureSource {
     fn constraints(&self) -> &DmabufConstraints;
     fn register_buffer(&mut self, buffer: ExportedDmabuf) -> anyhow::Result<()>;
+    /// An outstanding request may still contain chrome at the previous origin.
+    fn frame_pending(&self) -> bool;
     fn next_frame(&mut self, timeout: Duration) -> anyhow::Result<Option<FrameReady>>;
     fn release_buffer(&mut self, buffer_id: u32) -> anyhow::Result<()>;
 }
@@ -218,6 +250,48 @@ const _: fn(Duration) = |_| {};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pan_preserves_size_on_rotated_fractional_output() {
+        let c = DmabufConstraints {
+            width: 1921,
+            height: 1081,
+            logical_size: (720, 1280),
+            upright_size: (1081, 1921),
+            crop: PhysicalRect {
+                x: 3,
+                y: 5,
+                width: 320,
+                height: 180,
+            },
+            device: None,
+            formats: vec![],
+        };
+        assert_eq!(
+            c.moved_crop((101, 200)),
+            PhysicalRect {
+                x: 152,
+                y: 300,
+                ..c.crop
+            }
+        );
+        assert_eq!(
+            c.moved_crop((i32::MAX, i32::MAX)),
+            PhysicalRect {
+                x: 760,
+                y: 1740,
+                ..c.crop
+            }
+        );
+        assert_eq!(
+            c.moved_crop((-1, -100)),
+            PhysicalRect {
+                x: 0,
+                y: 0,
+                ..c.crop
+            }
+        );
+    }
 
     #[test]
     fn region_fits_respects_edges_and_overflow() {

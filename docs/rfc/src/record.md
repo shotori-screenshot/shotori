@@ -18,6 +18,8 @@ mux: Fmp4Muxer
 part: Sibling .part file
 out: Atomic output MP4
 
+border: External grip drag
+border -> gpu: presented origin + timestamp
 backend -> gpu: zero-copy DMA-BUF
 gpu -> source: H.264 Annex-B + PTS
 source -> clock: monotonic ns
@@ -98,6 +100,11 @@ dependencies into `wayland`:
   `copy_with_damage`) when `ext-image-copy-capture-v1` is absent.
 - Keeps the in-flight frame request alive across poll timeouts so static
   screens generate zero redundant frames and zero CPU copies.
+- Settling at a new origin invalidates outstanding requests. Drain and release that slot
+  before converting a fresh frame. A timestamp alone cannot identify stale
+  requests after a long static interval. Wait for the implicit write fence
+  on each exported plane before Vulkan reads it. A one-second fence timeout
+  fails the source through normal partial-file recovery.
 
 Under `#[cfg(target_os = "linux")]`, `crates/record/src/gpu/` drives the GPU
 pipeline via dynamically loaded `libvulkan.so.1` (`ash` with `loaded` feature):
@@ -130,15 +137,41 @@ runs windowless with single-instance IPC (`--stop` / `--toggle`),
 - `actions::CAPTURE_KEYS` registers `("record", "ctrl-r")`; `settings::ToolbarButton::Record`
   adds the button to `DEFAULT_ROW` with `assets/icons/record.svg`.
 - `[record]` in `settings.toml` configures `fps` (`1..=240`, default `60`),
-  `show_cursor` (default `true`), and `max_duration_secs` (`0..=86_400`,
+  `show_cursor` and `draggable` (both default `true`), and `max_duration_secs` (`0..=86_400`,
   default `0` for unlimited).
 - Selecting `record` closes all frozen overlays and hands `Exit::Record` to
   `crates/shotori-nsh/src/record.rs`. On Linux,
   `crates/shotori-nsh/src/linux/record_frame.rs` draws the four outer
-  `frame_strokes` on a fully click-through `Layer::Overlay` window strictly
+  `frame_strokes` on a `Layer::Overlay` window strictly
   outside the recorded rectangle, while `canvas::record_bar` floats outside the
   selection with `KeyboardMode::None` (below → above → right → left via
   `model::placement::record_deck`).
+- Only the external grip receives input. The border and interior stay
+  click-through. Recording shares long capture's input helper but draws
+  a dotted handle with the recording toolbar's background, border and text
+  colors. It prefers the top edge, falls back below or
+  beside the frame, and avoids the local HUD. Hide it when disabled, while
+  finalizing or when no outside placement fits.
+- Motion of two logical pixels starts a drag without changing the recording
+  phase. Manual pause stays active. Only the grip receives drag events.
+  The GTK frame clock consumes the latest motion once per refresh, independent
+  of the encoder, FPS limit and IPC timer. The independent local HUD hides
+  during motion because its layer can lag the outline by one refresh.
+  After 65 ms without a move, the HUD returns outside the settled selection.
+  A HUD on another output stays visible.
+- During motion, pair each border origin with GTK presentation feedback.
+  On the worker, match the captured timestamp to a presented origin within
+  3 ms. GTK feedback can arrive on the next tick. Wait at most one worker
+  poll interval. Discard unmatched frames to avoid capturing the wrong
+  outline. Missing or incompatible presentation timestamps can reduce
+  video updates during a drag without blocking the visible frame.
+  A bounded queue drops old positions when the worker is paused or busy.
+  After settling, drain any stale request before using the final origin.
+- The converter maps the latest position through the original logical and
+  upright output sizes, snaps to even physical coordinates and clamps against
+  the original crop dimensions. Only the shader origin changes. The encoder,
+  track size and output stay fixed. Cancellation restores the starting
+  position. Disabling dragging restores full click-through.
 - The floating HUD offers Pause/Resume, Save, Copy, and Cancel. Every session
   records into a hidden temporary file on the disk-backed clipboard cache
   directory (`$XDG_CACHE_HOME/shotori/clipboard/.shotori_rec_*.mp4`) so active
@@ -162,6 +195,12 @@ runs windowless with single-instance IPC (`--stop` / `--toggle`),
 - `cargo test -p platform` covers `region_fits_respects_edges_and_overflow`,
   `even_dimensions_rounds_down_and_rejects_tiny`, and
   `map_region_to_physical_rounds_edges_and_aligns_even`.
+- Check `move_record_frame` and `moved_crop` with the model and platform tests.
+  In private Sway, drag between different solid backgrounds, both live and
+  paused. Decode the MP4 to verify the color transition, stable dimensions
+  and absence of recorded controls and grip. Dragging the border must leave
+  the crop unchanged. Move up so the new crop covers the old grip and check
+  every decoded frame for stale overlays. Repeat with dragging disabled.
 - `cargo test -p record` covers Annex-B/AVCC parsing, VFR clock pause/resume,
   multi-GOP `moof`/`trun` offsets, and session atomic rename / partial recovery.
 - `cargo test -p record initializes_h264_session_on_device -- --ignored`

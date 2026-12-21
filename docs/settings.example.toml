@@ -214,6 +214,9 @@ fps = 60
 # Include the pointer cursor in recorded frames.
 show_cursor = true
 
+# Show the drag handle outside the recording frame. Moving does not pause recording.
+draggable = true
+
 # Optional automatic stop limit in seconds (0 = unlimited, max 86400).
 max_duration_secs = 0
 

@@ -162,7 +162,7 @@ fn range(path: &str) -> (i32, i32) {
         ),
         "scroll.max_length" => (2000, 100000),
         "record.fps" => (1, 240),
-        "record.max_duration_secs" => (0, 3600),
+        "record.max_duration_secs" => (0, 86400),
         "annotation.stroke_width" => (1, 20),
         "annotation.geometry_radius" => (0, 48),
         "annotation.highlighter_width" => (8, 60),
@@ -247,6 +247,34 @@ fn control(
     }
     if let Some(n) = v.as_integer() {
         let (min, max) = range(path);
+        if path.starts_with("record.") {
+            // A short slider cannot select exact frame rates or a limit up to 24 hours.
+            let draft = signal(n.to_string());
+            return view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    input()
+                        .default_value(n.to_string())
+                        .placeholder(label)
+                        .w(px(90.))
+                        .p_2()
+                        .bg(bg)
+                        .rounded(px(8.))
+                        .text_color(fg)
+                        .on_change(move |v: &str| draft.set(v.to_owned())),
+                )
+                .child(button(tr("common.save"), move || {
+                    match draft.get().trim().parse::<i32>() {
+                        Ok(value) if (min..=max).contains(&value) => e.set(path, i64::from(value)),
+                        _ => e.notice.set(Some(
+                            i18n::t!("settings.record.invalid", min = min, max = max).into_owned(),
+                        )),
+                    }
+                }))
+                .into_element();
+        }
         let val = signal(n);
         return view()
             .flex_row()
@@ -579,6 +607,7 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
         4 => Some("settings.desktop.reset"),
         5 => Some("settings.keys_page.reset"),
         6 => Some("settings.ocr_page.reset"),
+        7 => Some("settings.record.reset"),
         _ => None,
     } {
         let editor = e.clone();
@@ -594,6 +623,7 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
                     }
                     5 => cfg.reset_keys(),
                     6 => cfg.reset_ocr_defaults(),
+                    7 => *cfg.record_mut() = Default::default(),
                     _ => {}
                 }
                 Ok(())
@@ -783,7 +813,7 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
                     })),
             );
         }
-        7 => body = body.child(advanced::system(e, &doc, p, animate)),
+        8 => body = body.child(advanced::system(e, &doc, p, animate)),
         _ => {}
     }
     Ok(body.into_element())
@@ -813,6 +843,7 @@ pub(super) fn body() -> impl IntoElement {
         ("settings.preferences.desktop", SettingsPage::Desktop),
         ("settings.keys_page.title", SettingsPage::Keys),
         ("settings.ocr_page.title", SettingsPage::Ocr),
+        ("settings.preferences.video", SettingsPage::Video),
         ("settings.preferences.advanced", SettingsPage::Advanced),
         ("settings.about.nav", SettingsPage::About),
     ];
@@ -910,7 +941,7 @@ pub(super) fn body() -> impl IntoElement {
                     let height = signal(0_f32);
                     view()
                         .flex_1()
-                        .when(i == 8, |v| {
+                        .when(i == 9, |v| {
                             v.on_layout(move |frame: &Bounds<Points>| {
                                 height.set(frame.size.height.0)
                             })
@@ -937,7 +968,7 @@ pub(super) fn body() -> impl IntoElement {
                                     move || {
                                         revision.get();
                                         let p = surfaces();
-                                        if i == 8 {
+                                        if i == 9 {
                                             return about::page(&editor, &p, height).into_element();
                                         }
                                         page_view(&editor, i, &p).unwrap_or_else(|err| {

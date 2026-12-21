@@ -452,7 +452,7 @@ struct WaylandDmabufSource {
     state: WaylandState,
     dmabuf: zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
     constraints: DmabufConstraints,
-    buffers: HashMap<u32, wl_buffer::WlBuffer>,
+    buffers: HashMap<u32, (wl_buffer::WlBuffer, ExportedDmabuf)>,
     free_buffers: VecDeque<u32>,
     mode: CaptureMode,
 }
@@ -477,7 +477,7 @@ impl Drop for WaylandDmabufSource {
                 }
             }
         }
-        for (_, buf) in self.buffers.drain() {
+        for (_, (buf, _)) in self.buffers.drain() {
             buf.destroy();
         }
         drop(self.conn.flush());
@@ -596,6 +596,8 @@ pub(crate) fn open(
             return Err(RecordStartupError::SelectionTooSmall);
         };
         let constraints = DmabufConstraints {
+            logical_size,
+            upright_size,
             width: buf_w,
             height: buf_h,
             crop,
@@ -660,6 +662,8 @@ pub(crate) fn open(
         return Err(RecordStartupError::SelectionTooSmall);
     };
     let constraints = DmabufConstraints {
+        logical_size,
+        upright_size,
         width: buf_w,
         height: buf_h,
         crop,
@@ -686,6 +690,37 @@ pub(crate) fn open(
             in_flight: None,
         },
     }))
+}
+
+// Wayland ready can precede completion of the compositor GPU writes.
+// Vulkan queue-family acquisition alone does not wait on implicit DMA-BUF
+// fences. Reading too early can resurrect a grip from a previous slot use.
+fn wait_for_writes(
+    buffers: &HashMap<u32, (wl_buffer::WlBuffer, ExportedDmabuf)>,
+    id: u32,
+) -> anyhow::Result<()> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let (_, buffer) = buffers.get(&id).context("unknown capture slot")?;
+    for (fd, _) in &buffer.planes {
+        let mut fds = [PollFd::new(fd, PollFlags::IN)];
+        let limit = Timespec {
+            tv_sec: 1,
+            tv_nsec: 0,
+        };
+        loop {
+            match poll(&mut fds, Some(&limit)) {
+                Err(rustix::io::Errno::INTR) => continue,
+                result => {
+                    ensure!(
+                        result? > 0 && fds[0].revents().contains(PollFlags::IN),
+                        "DMA-BUF write fence did not signal"
+                    );
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 impl DmabufCaptureSource for WaylandDmabufSource {
@@ -736,9 +771,16 @@ impl DmabufCaptureSource for WaylandDmabufSource {
         params.destroy();
         crate::wayland_wait::roundtrip(&self.conn, &mut self.queue, &mut self.state)
             .context("validating imported DMA-BUF wl_buffer")?;
-        self.buffers.insert(buffer.id, wl_buf);
         self.free_buffers.push_back(buffer.id);
+        self.buffers.insert(buffer.id, (wl_buf, buffer));
         Ok(())
+    }
+
+    fn frame_pending(&self) -> bool {
+        match &self.mode {
+            CaptureMode::Ext { in_flight, .. } => in_flight.is_some(),
+            CaptureMode::Wlr { in_flight, .. } => in_flight.is_some(),
+        }
     }
 
     fn next_frame(&mut self, timeout: Duration) -> anyhow::Result<Option<FrameReady>> {
@@ -755,7 +797,7 @@ impl DmabufCaptureSource for WaylandDmabufSource {
                         .free_buffers
                         .pop_front()
                         .context("no free DMA-BUF slots available for capture")?;
-                    let wl_buf = self
+                    let (wl_buf, _) = self
                         .buffers
                         .get(&buffer_id)
                         .context("registered wl_buffer missing for slot")?;
@@ -804,6 +846,7 @@ impl DmabufCaptureSource for WaylandDmabufSource {
                     return Ok(None);
                 }
                 let pts_ns = fstate.pts_ns.unwrap_or_else(monotonic_now_ns);
+                wait_for_writes(&self.buffers, buffer_id)?;
                 Ok(Some(FrameReady {
                     buffer_id,
                     pts_ns,
@@ -829,7 +872,9 @@ impl DmabufCaptureSource for WaylandDmabufSource {
                 }
 
                 let buf_id_copy = in_flight.as_ref().map(|(_, id, _)| *id);
-                let wl_buf = buf_id_copy.and_then(|id| self.buffers.get(&id));
+                let wl_buf = buf_id_copy
+                    .and_then(|id| self.buffers.get(&id))
+                    .map(|(wl, _)| wl);
                 let deadline = Instant::now() + timeout;
                 loop {
                     if !in_flight.as_ref().is_some_and(|(_, _, c)| *c)
@@ -929,6 +974,7 @@ impl DmabufCaptureSource for WaylandDmabufSource {
                 } else {
                     *output_transform
                 };
+                wait_for_writes(&self.buffers, buffer_id)?;
                 Ok(Some(FrameReady {
                     buffer_id,
                     pts_ns,
