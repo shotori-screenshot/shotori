@@ -176,8 +176,7 @@ fn custom(ix: usize, tx: Sender, w: f32, draft: Signal<Hsla>, mode: Mode) -> imp
                 .w(width)
                 .mt_2()
                 .child(
-                    view()
-                        .bg(move || Rgba::from(draft.get()))
+                    color_swatch()
                         .size(px(26.))
                         .rounded(px(13.))
                         .border_1()
