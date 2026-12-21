@@ -341,10 +341,27 @@ fn calibrate_window_transform(
         }
     };
 
+    // Chromium on Sway reports a 1620×1020 AT-SPI frame for a 1600×1000
+    // surface. The invisible shadow shifts both axes by 10 logical pixels.
+    // A nonzero frame origin (Firefox), asymmetric size gap or HiDPI
+    // conversion already has a different calibration.
+    let excess = fw as f32 - snap_w;
+    let shadow = if coord_space == CoordSpace::Window
+        && raw_ox == 0
+        && raw_oy == 0
+        && scale_x == 1.
+        && scale_y == 1.
+        && (2.0..=64.0).contains(&excess)
+        && excess == fh as f32 - snap_h
+    {
+        excess * 0.5
+    } else {
+        0.
+    };
     WindowTransform {
         coord_space,
-        origin_x,
-        origin_y,
+        origin_x: origin_x - shadow,
+        origin_y: origin_y - shadow,
         scale_x,
         scale_y,
     }
@@ -575,6 +592,18 @@ mod tests {
     }
 
     #[test]
+    fn removes_only_symmetric_window_shadow_margins() {
+        let snap = Bounds::new(point(px(-1600.), px(20.)), size(px(1600.), px(1000.)));
+        let frame = (0, 0, 1620, 1020);
+        let tf = calibrate_window_transform(frame, frame, snap);
+        let target = tf.map_rect(130, 247, 180, 60).unwrap();
+        assert_eq!(target.origin, point(px(-1480.), px(257.)));
+        let partial = calibrate_window_transform((0, 0, 1620, 1000), frame, snap);
+        assert_eq!(partial.origin_x, -1600.);
+        assert_eq!(partial.origin_y, 20.);
+    }
+
+    #[test]
     fn calibrates_wayland_window_coords_fractional_hidpi_and_xwayland_screen_coords() {
         // Native Wayland on a second monitor (origin 1600, 100), logical size 1000x700,
         // while AT-SPI2 reports 1.5x toolkit coordinates (1500x1050) and a CSD origin offset.
@@ -742,8 +771,8 @@ fn live_control_probe() {
         result.elapsed_ms,
         result.bus_status
     );
-    // The 180 x 60 primary button is offset by Chromium window decorations.
+    // The fixture uses a 120 px left edge even with client-side shadows.
     assert!(result.regions.iter().any(|r| r.role == A11yRole::Control
-        && (120.0..=130.0).contains(&f32::from(r.bounds.left()))
+        && r.bounds.left() == px(120.)
         && r.bounds.size == size(px(180.), px(60.))));
 }

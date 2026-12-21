@@ -72,7 +72,9 @@ without point queries still support ordinary tree traversal.
 
 `crates/wayland/src/a11y.rs` matches frames by process, app identity,
 title and geometry. Calibrate with the original window size and position
-before clipping to the visible tile. Reject controls overlapping a higher
+before clipping to the visible tile. When a zero-origin window frame is
+equally oversized on both axes at 1:1, subtract half the excess (up to
+32 logical pixels per edge) to account for invisible client shadows. Reject controls overlapping a higher
 window even when window snapping is off. This conservatively skips partly
 visible controls. The host rounds each edge independently in the output's
 physical grid. The session preserves a wheel choice across either delivery.
