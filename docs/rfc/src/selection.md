@@ -27,7 +27,14 @@ the session is idle and unblocked. `select_bounds` clips it to the desktop
 and chooses the output with the largest overlap before capture. This keeps
 a region spanning displays intact even if the key came from another window.
 Session tests compare the pin crop with the detector preview and check
-that a missing target or unfinished drag cannot trigger capture.
+that a missing target cannot trigger capture.
+
+During a drag, `confirm_selection_drag` commits the current global rectangle
+before dispatch. A new selection must meet the same minimum size as on
+release. A narrower or shorter drag stays active even over a snap target.
+Moves and resizes use the displayed bounds so shortcut modifiers cannot
+change the last pointer sample. The normal release helpers update the
+toolbar host and record the selection change once.
 
 ## Keeping controls reachable
 

@@ -48,7 +48,13 @@ window stays valid until release. A click can snap to a window or a detected
 region. With a hover outline and no selection, the copy (including Enter),
 save, pin, OCR, QR and scroll shortcuts accept that same target before
 dispatch. If the editor stays open after copy or save, it shows the
-confirmed selection. Annotation shortcuts leave the preview alone.
+confirmed selection. Annotation shortcuts leave the hover preview alone.
+
+While drawing, moving or resizing a crop, those capture shortcuts, custom
+actions and annotation tool keys confirm the current crop immediately.
+The session clears the press so a later release cannot alter the crop or
+draw with the newly activated tool. Session tests cover pinning during a
+drag, reverse drags, late release and undo after resize.
 
 The background detector signals the host action queue per output.
 GTK wakes its receiver, AppKit drains on its bounded event loop, and Win32

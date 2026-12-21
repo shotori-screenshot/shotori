@@ -599,7 +599,7 @@ impl Session {
                     .as_deref()
                     == Some(&chord)
                 {
-                    return self.act(&format!("custom:{}", action.id));
+                    return self.shortcut(&format!("custom:{}", action.id));
                 }
             }
             let step = if shift { 10. } else { 1. };
@@ -641,11 +641,19 @@ impl Session {
     }
 
     fn shortcut(&mut self, id: &str) -> Result<bool> {
-        let selected_hover = matches!(id, "copy" | "save" | "pin" | "ocr" | "qr" | "scroll")
-            && self.editor.select_hovered();
+        let capture = matches!(id, "copy" | "save" | "pin" | "ocr" | "qr" | "scroll");
+        let export = capture || id.starts_with("custom:");
+        let drag = (export || bar::kind(id).is_some()) && self.editor.confirm_selection_drag();
+        if drag {
+            // The physical release may arrive after a tool has been activated.
+            self.pressed = None;
+            self.last_drag = None;
+            self.last_press = None;
+        }
+        let confirmed = drag || (capture && self.editor.select_hovered());
         let close = self.act(id)?;
-        // Copy and direct save can leave the editor open, including on failure.
-        if selected_hover && !close {
+        // Exports can leave the editor open without repainting the selection.
+        if confirmed && export && !close {
             self.paint()?;
         }
         Ok(close)
@@ -990,7 +998,7 @@ mod tests {
     }
 
     #[test]
-    fn shortcuts_leave_missing_targets_and_unfinished_drags_alone() -> Result<()> {
+    fn shortcut_uses_live_drag_over_hover_and_ignores_slivers() -> Result<()> {
         let (mut session, _screens) = prepare(vec![screen(0, 10)])?;
         for key in ["c", "p", "s"] {
             assert!(!session.key(key, true, false, false)?);
@@ -999,10 +1007,51 @@ mod tests {
         session.key("r", false, false, false)?;
         assert!(!session.editor.selection().is_selected());
         session.input(0, Input::Press, 70., 60.)?;
-        session.input(0, Input::Motion, 100., 80.)?;
+        session.input(0, Input::Motion, 100., 61.)?;
         assert!(!session.key("p", true, false, false)?);
         assert!(session.editor.selection().is_dragging());
         assert!(session.exit.take().is_none());
+        session.input(0, Input::Motion, 100., 80.)?;
+        assert!(session.key("p", true, false, false)?);
+        let Some(Exit::Image { action, crop, .. }) = session.exit.take() else {
+            panic!("missing pin crop")
+        };
+        assert_eq!(action, "pin");
+        assert_eq!((crop.width, crop.height), (30, 20));
+        assert_eq!(crop.bounds.origin, point(px(70.), px(60.)));
+        Ok(())
+    }
+
+    #[test]
+    fn tool_shortcut_confirms_reverse_drag_and_ignores_late_release() -> Result<()> {
+        let (mut session, _scenes) = smart_hover()?;
+        session.input(0, Input::Press, 100., 80.)?;
+        session.input(0, Input::Motion, 70., 60.)?;
+        assert!(!session.key("r", false, false, false)?);
+        assert!(session.editor.annotations().enabled());
+        assert!(session.editor.selection().is_selected());
+        let bounds = session.editor.selection().bounds();
+        session.input(0, Input::Motion, 40., 20.)?;
+        session.input(0, Input::Release, 40., 20.)?;
+        assert_eq!(session.editor.selection().bounds(), bounds);
+        assert!(session.editor.annotations().committed().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn shortcut_commits_live_resize_as_one_undo_step() -> Result<()> {
+        let (mut session, _screens) = selected_session()?;
+        let before = session.editor.selection().bounds();
+        session.input(0, Input::Press, 510., 330.)?;
+        session.input(0, Input::Motion, 550., 350.)?;
+        assert!(session.editor.selection().is_editing());
+        let resized = session.editor.selection().bounds();
+        assert_ne!(before, resized);
+        session.key("r", false, false, false)?;
+        session.input(0, Input::Release, 570., 380.)?;
+        assert_eq!(session.editor.selection().bounds(), resized);
+        session.editor.undo();
+        assert_eq!(session.editor.selection().bounds(), before);
         Ok(())
     }
 

@@ -615,10 +615,7 @@ impl ScreenshotSession {
         }
         if self.selection.is_editing() {
             self.pointer_move_with(name, local, square, alt);
-            self.selection.end_edit();
-            self.follow_selection_host();
-            self.press_snap = None;
-            self.commit_selection_gesture();
+            self.finish_selection_edit();
         } else {
             self.end(name, local);
         }

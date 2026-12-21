@@ -659,6 +659,39 @@ impl ScreenshotSession {
             }
             self.smart_cursor.reset();
         }
+        self.finish_selection();
+    }
+
+    /// Commit the displayed rectangle without replaying motion with the
+    /// shortcut's modifiers. A sliver must stay draggable, never snap.
+    pub fn confirm_selection_drag(&mut self) -> bool {
+        if self.blocked {
+            return false;
+        }
+        if let Selection::Dragging { current, .. } = self.selection {
+            let mut candidate = self.selection;
+            candidate.end(current);
+            if !candidate.is_selected() {
+                return false;
+            }
+            self.selection = candidate;
+            self.finish_selection();
+        } else if self.selection.is_editing() {
+            self.finish_selection_edit();
+        } else {
+            return false;
+        }
+        true
+    }
+
+    fn finish_selection_edit(&mut self) {
+        self.selection.end_edit();
+        self.follow_selection_host();
+        self.press_snap = None;
+        self.commit_selection_gesture();
+    }
+
+    fn finish_selection(&mut self) {
         self.press_snap = None;
         // A fresh drag can finish over the seam on another output — the
         // chrome host must follow the selection there, exactly like an
