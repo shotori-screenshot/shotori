@@ -601,34 +601,33 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
         .pt(px(12.))
         .pb(px(40.));
     if let Some(key) = match index {
-        1 => Some("settings.capture.reset"),
-        2 => Some("settings.annotation.reset"),
-        3 => Some("settings.export.reset"),
-        4 => Some("settings.desktop.reset"),
-        5 => Some("settings.keys_page.reset"),
-        6 => Some("settings.ocr_page.reset"),
-        7 => Some("settings.record.reset"),
+        PAGE_CAPTURE => Some("settings.capture.reset"),
+        PAGE_ANNOTATION => Some("settings.annotation.reset"),
+        PAGE_EXPORT => Some("settings.export.reset"),
+        PAGE_PIN => Some("settings.pin.reset"),
+        PAGE_NOTIFY => Some("settings.notify.reset"),
+        PAGE_KEYS => Some("settings.keys_page.reset"),
+        PAGE_OCR => Some("settings.ocr_page.reset"),
+        PAGE_VIDEO => Some("settings.record.reset"),
         _ => None,
     } {
         let editor = e.clone();
         body = body.child(view().flex_row().child(button(tr(key), move || {
             editor.modify(move |cfg| {
                 match index {
-                    1 => cfg.reset_capture_defaults(),
-                    2 => cfg.reset_annotation_defaults(),
-                    3 => *cfg.export_mut() = Default::default(),
-                    4 => {
-                        *cfg.notify_mut() = Default::default();
-                        *cfg.pin_mut() = Default::default();
-                    }
-                    5 => cfg.reset_keys(),
-                    6 => cfg.reset_ocr_defaults(),
-                    7 => *cfg.record_mut() = Default::default(),
+                    PAGE_CAPTURE => cfg.reset_capture_defaults(),
+                    PAGE_ANNOTATION => cfg.reset_annotation_defaults(),
+                    PAGE_EXPORT => *cfg.export_mut() = Default::default(),
+                    PAGE_PIN => *cfg.pin_mut() = Default::default(),
+                    PAGE_NOTIFY => *cfg.notify_mut() = Default::default(),
+                    PAGE_KEYS => cfg.reset_keys(),
+                    PAGE_OCR => cfg.reset_ocr_defaults(),
+                    PAGE_VIDEO => *cfg.record_mut() = Default::default(),
                     _ => {}
                 }
                 Ok(())
             });
-            if index == 1 && editor.status.get().is_empty() {
+            if index == PAGE_CAPTURE && editor.status.get().is_empty() {
                 editor.theme(|t| t.dim_opacity = None);
             }
         })));
@@ -640,18 +639,18 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
         all.extend(toml::from_str::<toml::Table>(part)?);
     }
     let animate = motion_enabled(&all);
-    if index == 1 {
+    if index == PAGE_CAPTURE {
         body = body
             .child(tools::layout(e, &all, p)?)
             .child(custom::card(e, &doc, p)?);
     }
-    if index == 2 {
+    if index == PAGE_ANNOTATION {
         body = body.child(tools::swatches(e, &all, p)?);
     }
-    if index == 3 {
+    if index == PAGE_EXPORT {
         body = body.child(controls::directory(e, &all, p));
     }
-    if index == 6 {
+    if index == PAGE_OCR {
         let (cfg, errors) = Settings::load(Some(&doc.path));
         ensure!(errors.is_empty(), "{}", errors.join("\n"));
         body = body
@@ -726,7 +725,7 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
                 );
             }
             row = row.child(view().flex_1());
-            if index == 5 {
+            if index == PAGE_KEYS {
                 row = row.child(controls::shortcut(
                     e.clone(),
                     path,
@@ -784,7 +783,7 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
         );
     }
     match index {
-        0 => {
+        PAGE_APPEARANCE => {
             body = body
                 .child(
                     text(tr("settings.appearance.base_palette"))
@@ -793,27 +792,31 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
                 )
                 .child(gallery(e, &t, p))
         }
-        4 => {
-            let secs = field(&all, "notify.timeout_secs")
-                .and_then(toml::Value::as_integer)
-                .unwrap_or(10) as u8;
+        PAGE_PIN => {
             body = body.child(
                 view()
                     .flex_row()
-                    .gap_2()
-                    .child(button(tr("settings.notify.test_btn"), move || {
-                        notification::send_test(
-                            &tr("settings.notify.test_title"),
-                            &i18n::t!("settings.notify.test_body", secs = secs),
-                            secs,
-                        )
-                    }))
                     .child(button(tr("settings.pin.open_history_btn"), || {
                         launcher::launch_detached_args(&["pin", "--history"])
                     })),
             );
         }
-        8 => body = body.child(advanced::system(e, &doc, p, animate)),
+        PAGE_NOTIFY => {
+            let secs = field(&all, "notify.timeout_secs")
+                .and_then(toml::Value::as_integer)
+                .unwrap_or(10) as u8;
+            body = body.child(view().flex_row().child(button(
+                tr("settings.notify.test_btn"),
+                move || {
+                    notification::send_test(
+                        &tr("settings.notify.test_title"),
+                        &i18n::t!("settings.notify.test_body", secs = secs),
+                        secs,
+                    )
+                },
+            )));
+        }
+        PAGE_ADVANCED => body = body.child(advanced::system(e, &doc, p, animate)),
         _ => {}
     }
     Ok(body.into_element())
@@ -840,7 +843,11 @@ pub(super) fn body() -> impl IntoElement {
         ("settings.preferences.capture", SettingsPage::Capture),
         ("settings.preferences.annotation", SettingsPage::Annotation),
         ("settings.preferences.export", SettingsPage::Export),
-        ("settings.preferences.desktop", SettingsPage::Desktop),
+        ("settings.preferences.pin", SettingsPage::Pin),
+        (
+            "settings.preferences.notifications",
+            SettingsPage::Notifications,
+        ),
         ("settings.keys_page.title", SettingsPage::Keys),
         ("settings.ocr_page.title", SettingsPage::Ocr),
         ("settings.preferences.video", SettingsPage::Video),
@@ -941,7 +948,7 @@ pub(super) fn body() -> impl IntoElement {
                     let height = signal(0_f32);
                     view()
                         .flex_1()
-                        .when(i == 9, |v| {
+                        .when(i == PAGE_ABOUT, |v| {
                             v.on_layout(move |frame: &Bounds<Points>| {
                                 height.set(frame.size.height.0)
                             })
@@ -968,7 +975,7 @@ pub(super) fn body() -> impl IntoElement {
                                     move || {
                                         revision.get();
                                         let p = surfaces();
-                                        if i == 9 {
+                                        if i == PAGE_ABOUT {
                                             return about::page(&editor, &p, height).into_element();
                                         }
                                         page_view(&editor, i, &p).unwrap_or_else(|err| {

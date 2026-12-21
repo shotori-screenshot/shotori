@@ -120,7 +120,7 @@ Reopen the panel and confirm that the saved value persists. To test
 conflict handling, edit the temporary file while the panel is open.
 Verify that saving refuses to overwrite the concurrent change.
 
-For a scroll regression check, open `settings desktop` in a 1600 × 1000
+For a scroll regression check, open `settings pin` in a 1600 × 1000
 isolated output at scale 1. Scroll to the bottom and capture the frame
 before and after toggling snap to screen edges. The switch track and
 thumb should change in place. Compare the row label positions, excluding

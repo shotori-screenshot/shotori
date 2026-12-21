@@ -75,16 +75,17 @@ pub(super) fn shortcut(
                         e.status.set(tr("settings.keys_page.reserved"));
                         return;
                     }
-                    let table = match toml::from_str::<toml::Table>(&e.doc.borrow().sections[5]) {
-                        Ok(t) => t,
-                        Err(err) => {
-                            e.status.set(err.to_string());
-                            return;
-                        }
-                    };
+                    let table =
+                        match toml::from_str::<toml::Table>(&e.doc.borrow().sections[PAGE_KEYS]) {
+                            Ok(t) => t,
+                            Err(err) => {
+                                e.status.set(err.to_string());
+                                return;
+                            }
+                        };
                     if let Some((_, k, _)) = GROUPS
                         .iter()
-                        .filter(|g| g.page == 5)
+                        .filter(|g| g.page == PAGE_KEYS)
                         .flat_map(|g| g.rows)
                         .find(|(other, _, _)| {
                             *other != path
@@ -186,7 +187,8 @@ pub(super) fn directory(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -
                         if let Some(path) = paths.first() {
                             ed.commit(
                                 |d| {
-                                    let mut t: toml::Table = toml::from_str(&d.sections[3])?;
+                                    let mut t: toml::Table =
+                                        toml::from_str(&d.sections[PAGE_EXPORT])?;
                                     let export = t
                                         .get_mut("export")
                                         .and_then(toml::Value::as_table_mut)
@@ -195,7 +197,7 @@ pub(super) fn directory(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -
                                         "save_dir".into(),
                                         path.display().to_string().into(),
                                     );
-                                    d.sections[3] = toml::to_string_pretty(&t)?;
+                                    d.sections[PAGE_EXPORT] = toml::to_string_pretty(&t)?;
                                     Ok(())
                                 },
                                 true,

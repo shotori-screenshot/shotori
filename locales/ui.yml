@@ -88,9 +88,12 @@ settings:
     export:
       en: Save & export
       zh-CN: 保存与导出
-    desktop:
-      en: Notifications & pins
-      zh-CN: 通知与贴图
+    pin:
+      en: Pins
+      zh-CN: 贴图
+    notifications:
+      en: Notifications
+      zh-CN: 通知
     advanced:
       en: Advanced
       zh-CN: 高级
@@ -1233,6 +1236,9 @@ settings:
     test_body:
       en: "Desktop notifications are active (%{secs} s timeout)."
       zh-CN: "桌面气泡通知工作正常（停留时间 %{secs} 秒）。"
+    reset:
+      en: Reset to defaults
+      zh-CN: 恢复默认
   pin:
     double_click:
       none:
@@ -1331,6 +1337,9 @@ settings:
     open_history_btn:
       en: Pin history…
       zh-CN: 历史贴图…
+    reset:
+      en: Reset to defaults
+      zh-CN: 恢复默认
   toolbar_page:
     group:
       current:
@@ -1348,10 +1357,6 @@ settings:
     separator:
       en: Separator
       zh-CN: 分隔线
-  desktop:
-    reset:
-      en: Reset to defaults
-      zh-CN: 恢复默认
 pin:
   history:
     reveal:

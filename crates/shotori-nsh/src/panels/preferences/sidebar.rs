@@ -37,13 +37,13 @@ pub(super) fn navigation(
     e: Editor,
     current: Signal<usize>,
     query: Signal<String>,
-    sections: [(&'static str, SettingsPage); 10],
+    sections: [(&'static str, SettingsPage); TAB_COUNT],
 ) -> impl IntoElement {
     let revision = e.revision;
     dynamic(move || {
         revision.get();
         let p = surfaces();
-        let collapsed = toml::from_str::<toml::Table>(&e.doc.borrow().sections[0])
+        let collapsed = toml::from_str::<toml::Table>(&e.doc.borrow().sections[PAGE_APPEARANCE])
             .ok()
             .and_then(|v| v.get("sidebar_collapsed")?.as_bool())
             .unwrap_or(false);
@@ -152,6 +152,7 @@ pub(super) fn navigation(
             "scan",
             "pencil",
             "save",
+            "pin",
             "bell",
             "keyboard",
             "scan-text",
@@ -165,7 +166,7 @@ pub(super) fn navigation(
             let q = query.get();
             // Keep one indicator below every button. A shared-element overlay
             // would cover labels on the way to a distant row.
-            let positions = signal([None::<f32>; 10]);
+            let positions = signal([None::<f32>; TAB_COUNT]);
             let selected = move || positions.get()[current.get()];
             let animate = signal(false);
             let indicator = view()
@@ -196,7 +197,7 @@ pub(super) fn navigation(
                 {
                     continue;
                 }
-                if j == 9 {
+                if j == PAGE_ABOUT {
                     rows = rows.child(view().flex_1())
                 }
                 let hover = side.pill_hover;

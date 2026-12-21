@@ -671,8 +671,10 @@ pub enum SettingsPage {
     Annotation,
     #[value(alias = "save")]
     Export,
-    #[value(aliases = ["notifications", "notify", "pin", "pins"])]
-    Desktop,
+    #[value(alias = "pins")]
+    Pin,
+    #[value(aliases = ["notify", "desktop"])]
+    Notifications,
     #[value(alias = "shortcuts")]
     Keys,
     Ocr,
@@ -1137,11 +1139,19 @@ mod tests {
                 }))
             ));
         }
-        for alias in ["desktop", "notifications", "notify", "pin", "pins"] {
+        for alias in ["pin", "pins"] {
             assert!(matches!(
                 cli(&["settings", alias]).command,
                 Some(Command::Settings(SettingsArgs {
-                    page: Some(SettingsPage::Desktop)
+                    page: Some(SettingsPage::Pin)
+                }))
+            ));
+        }
+        for alias in ["notifications", "notify", "desktop"] {
+            assert!(matches!(
+                cli(&["settings", alias]).command,
+                Some(Command::Settings(SettingsArgs {
+                    page: Some(SettingsPage::Notifications)
                 }))
             ));
         }
