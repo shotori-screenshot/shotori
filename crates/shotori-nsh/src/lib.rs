@@ -119,6 +119,7 @@ struct Session {
     pressed: Option<usize>,
     last_drag: Option<(geometry::Point<Pixels>, bool, bool)>,
     wheel: f32,
+    loupe_zoom: u8,
     last_press: Option<(std::time::Instant, geometry::Point<Pixels>)>,
     exit: Rc<RefCell<Option<Exit>>>,
     text: Option<editing::Editing>,
@@ -184,6 +185,10 @@ impl Session {
             pressed: None,
             last_drag: None,
             wheel: 0.,
+            loupe_zoom: settings::current()
+                .capture()
+                .loupe_zoom
+                .clamp(settings::LOUPE_ZOOM_MIN, settings::LOUPE_ZOOM_MAX),
             last_press: None,
             exit: Rc::default(),
             text: None,
@@ -192,6 +197,16 @@ impl Session {
             shift: false,
             alt: false,
         }
+    }
+
+    fn step_loupe_zoom(zoom: &mut u8, delta: i32) -> bool {
+        let next = (i32::from(*zoom) + delta).clamp(
+            i32::from(settings::LOUPE_ZOOM_MIN),
+            i32::from(settings::LOUPE_ZOOM_MAX),
+        ) as u8;
+        let changed = next != *zoom;
+        *zoom = next;
+        changed
     }
 
     fn paint(&mut self) -> Result<()> {
@@ -289,6 +304,7 @@ impl Session {
                     .local_crosshair(name)
                     .map(|p| [p.x.into(), p.y.into()]),
                 loupe: editor.local_loupe(name),
+                loupe_zoom: self.loupe_zoom,
                 eraser: editor.eraser_chrome(name),
                 rect,
                 hover: selection.is_none() && bounds.is_some(),
@@ -347,7 +363,9 @@ impl Session {
                 while self.wheel.abs() >= 1. {
                     let step = self.wheel.signum();
                     self.wheel -= step;
-                    if self.editor.annotations().edit_kind().is_some() {
+                    if !self.controls.pin && self.ctrl && self.editor.local_loupe(name).is_some() {
+                        changed |= Self::step_loupe_zoom(&mut self.loupe_zoom, step as i32);
+                    } else if self.editor.annotations().edit_kind().is_some() {
                         let position = self.editor.to_global(name, p);
                         use annotation::SpotlightAdjustment::*;
                         let adjustment = if self.ctrl {
@@ -1272,6 +1290,119 @@ mod tests {
             panic!("no pin")
         };
         assert!(crop.rgba == marked.2);
+        Ok(())
+    }
+
+    #[test]
+    fn ctrl_wheel_steps_live_loupe_zoom_only_when_loupe_is_visible() -> Result<()> {
+        let (mut s, _screens) = selected_session()?;
+        let (tx, scenes) = async_channel::bounded(1);
+        s.outputs[0].tx = tx;
+        let start = s.loupe_zoom;
+        assert!((settings::LOUPE_ZOOM_MIN..=settings::LOUPE_ZOOM_MAX).contains(&start));
+
+        // With selection finalized (loupe hidden), Ctrl+wheel still zooms the selection.
+        assert!(s.editor.local_loupe("display-0").is_none());
+        let bounds_before = s.editor.selection().bounds();
+        s.ctrl = true;
+        s.input(0, Input::Wheel(1.), 200., 170.)?;
+        assert_eq!(s.loupe_zoom, start);
+        assert_ne!(s.editor.selection().bounds(), bounds_before);
+        drop(scenes.try_recv());
+
+        // Start a corner resize drag (selection bottom-right shifted by wheel zoom).
+        let br = s.editor.selection().bounds().unwrap().bottom_right();
+        let (bx, by) = (f32::from(br.x), f32::from(br.y));
+        s.ctrl = false;
+        s.input(0, Input::Press, bx, by)?;
+        s.input(0, Input::Motion, bx + 12., by + 10.)?;
+        assert!(matches!(
+            s.editor.selection(),
+            model::selection::Selection::Resizing { .. }
+        ));
+        assert!(s.editor.local_loupe("display-0").is_some());
+        drop(scenes.try_recv());
+
+        // Bare wheel during corner drag must not change loupe zoom.
+        s.input(0, Input::Wheel(1.), bx + 12., by + 10.)?;
+        assert_eq!(s.loupe_zoom, start);
+
+        // Ctrl+wheel while corner-resizing steps and clamps loupe zoom live.
+        s.ctrl = true;
+        s.input(0, Input::Wheel(1.), bx + 12., by + 10.)?;
+        let expected = (start + 1).min(settings::LOUPE_ZOOM_MAX);
+        assert_eq!(s.loupe_zoom, expected);
+        assert_eq!(scenes.try_recv()?.loupe_zoom, expected);
+        assert!(matches!(
+            s.editor.selection(),
+            model::selection::Selection::Resizing { .. }
+        ));
+
+        s.input(0, Input::Wheel(20.), bx + 12., by + 10.)?;
+        assert_eq!(s.loupe_zoom, settings::LOUPE_ZOOM_MAX);
+        assert_eq!(scenes.try_recv()?.loupe_zoom, settings::LOUPE_ZOOM_MAX);
+
+        s.input(0, Input::Wheel(-20.), bx + 12., by + 10.)?;
+        assert_eq!(s.loupe_zoom, settings::LOUPE_ZOOM_MIN);
+        assert_eq!(scenes.try_recv()?.loupe_zoom, settings::LOUPE_ZOOM_MIN);
+
+        s.ctrl = false;
+        s.input(0, Input::Release, bx + 12., by + 10.)?;
+        assert!(s.editor.selection().is_selected());
+
+        // Resting Spotlight selected (loupe hidden): Ctrl+wheel adjusts outline, not loupe zoom.
+        let zoom_after_resize = s.loupe_zoom;
+        let area = s.editor.selection().bounds().unwrap();
+        s.editor.edit_annotations(|a| {
+            a.toggle(ShapeKind::Spotlight);
+            a.set_spotlight_outline(true);
+            a.begin(area.origin + point(px(20.), px(20.)), area, false);
+            a.drag_to(area.origin + point(px(160.), px(120.)), area, false);
+            a.end();
+            a.select_index(0);
+        });
+        assert!(s.editor.local_loupe("display-0").is_none());
+        let outline_before = s.editor.annotations().spotlight_outline().1;
+        s.ctrl = true;
+        s.input(0, Input::Wheel(1.), 200., 170.)?;
+        assert_eq!(s.loupe_zoom, zoom_after_resize);
+        let outline_after = s.editor.annotations().spotlight_outline().1;
+        assert!(outline_after > outline_before);
+
+        // During an active annotation handle drag (loupe visible), Ctrl+wheel zooms the loupe.
+        let handle = s
+            .editor
+            .annotations()
+            .selected()
+            .unwrap()
+            .bounds
+            .bottom_right();
+        s.ctrl = false;
+        s.input(0, Input::Press, f32::from(handle.x), f32::from(handle.y))?;
+        s.input(
+            0,
+            Input::Motion,
+            f32::from(handle.x) + 10.,
+            f32::from(handle.y) + 8.,
+        )?;
+        assert!(s.editor.local_loupe("display-0").is_some());
+        drop(scenes.try_recv());
+        s.ctrl = true;
+        s.input(
+            0,
+            Input::Wheel(2.),
+            f32::from(handle.x) + 10.,
+            f32::from(handle.y) + 8.,
+        )?;
+        assert_eq!(s.loupe_zoom, zoom_after_resize + 2);
+        assert_eq!(scenes.try_recv()?.loupe_zoom, zoom_after_resize + 2);
+        s.ctrl = false;
+        s.input(
+            0,
+            Input::Release,
+            f32::from(handle.x) + 10.,
+            f32::from(handle.y) + 8.,
+        )?;
         Ok(())
     }
 }
