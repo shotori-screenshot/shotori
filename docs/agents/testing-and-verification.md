@@ -120,3 +120,15 @@ Use the private [pin performance harness](../pin-performance.md) for the
 Linux `pin_p1` example. The archived independent windows move by layer margins,
 so counting only client redraws understates their movement. The harness
 samples a private Sway output and keeps both probes out of the installed app.
+
+### Smart region replay
+
+Run `cargo test -p region_detect replay_headless_controls` offline. For a
+live check use private 1600×1000 Sway at scale 1, a private session bus
+and a running AT-SPI registry. Open `crates/wayland/tests/fixtures/controls.html`
+in a single tiled Firefox, Chromium or Electron window at 100% zoom. Enable
+accessibility in the isolated test profile. Chromium and Electron can use
+`--force-renderer-accessibility`. Run
+`cargo test -p wayland live_control_probe -- --ignored --nocapture` inside
+that session. The probe checks the primary 180×60 control among 250 cards.
+A reachable bus alone does not guarantee a running registry or an exposed tree.

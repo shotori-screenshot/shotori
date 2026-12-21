@@ -1,4 +1,4 @@
-//! Smart region detection: the pixel-based candidate layer. The
+//! Smart region detection: pixel and semantic candidates. The
 //! background analysis lands per output as a [`RegionDetector`];
 //! these methods answer "what is under the pointer" for the hover
 //! outline, the click snap and the wheel hierarchy — debounced by the
@@ -75,25 +75,32 @@ impl ScreenshotSession {
         // output's pixels into this detector's coordinate space.
         let sx = capture.width as f32 / f32::from(screen_bounds.size.width).max(1.);
         let sy = capture.height as f32 / f32::from(screen_bounds.size.height).max(1.);
-        let windows: Vec<crate::regiondetect::IntRect> = self
+        let windows: Vec<_> = self
             .snaps
             .iter()
-            .map(|snap| crate::windowsnap::bounds(snap).intersect(&screen_bounds))
-            .filter(|b| b.size.width > px(0.) && b.size.height > px(0.))
-            .map(|b| {
-                let local = b.origin - screen_bounds.origin;
-                crate::regiondetect::IntRect {
-                    left: (f32::from(local.x) * sx).round() as i32,
-                    top: (f32::from(local.y) * sy).round() as i32,
-                    right: ((f32::from(local.x) + f32::from(b.size.width)) * sx).round() as i32,
-                    bottom: ((f32::from(local.y) + f32::from(b.size.height)) * sy).round() as i32,
+            .filter_map(|snap| {
+                let b = snap.bounds().intersect(&screen_bounds);
+                if b.size.width <= px(0.) || b.size.height <= px(0.) {
+                    return None;
                 }
+                let local = b.origin - screen_bounds.origin;
+                Some((
+                    crate::regiondetect::IntRect {
+                        left: (f32::from(local.x) * sx).round() as i32,
+                        top: (f32::from(local.y) * sy).round() as i32,
+                        right: ((f32::from(local.x) + f32::from(b.size.width)) * sx).round() as i32,
+                        bottom: ((f32::from(local.y) + f32::from(b.size.height)) * sy).round()
+                            as i32,
+                    },
+                    snap.focused,
+                    snap.recency,
+                ))
             })
             .collect();
-        detector.add_window_rects(&windows);
+        detector.add_window_rects_with_z(&windows);
         self.screens[ix].detector = Some(Arc::new(detector));
         // Results from a second output must not reset a wheel level on the first.
-        if self.cursor_screen == Some(ix) {
+        if self.cursor_screen == Some(ix) && !self.smart_cursor.manual_level() {
             self.cursor_screen = None;
         }
         let Some(global) = self.pointer_global else {
@@ -109,13 +116,8 @@ impl ScreenshotSession {
     /// candidate (or only the full screen, which reads as "no hit" —
     /// unless the user wheeled up to it explicitly).
     pub(super) fn smart_region_at(&mut self, global: Point<Pixels>) -> Option<Bounds<Pixels>> {
-        // The settings switch is the feature's single off switch: one
-        // check here silences hover, click-snap and the mark-shot
-        // refresh together (the wheel path has its own gate in
-        // `smart_step`). The compositor snap fallback below stays live.
-        if !crate::settings::current().smart_region() {
-            return None;
-        }
+        // Only enabled sources publish detectors. Once installed, a detector
+        // may contain semantic controls alone.
         let ix = self.screen_index_at(global)?;
         let detector = self.screens[ix].detector.clone()?;
         if self.cursor_screen != Some(ix) {
@@ -136,9 +138,6 @@ impl ScreenshotSession {
     /// event was consumed (a detector must have landed).
     pub fn smart_step(&mut self, direction: i32) -> bool {
         if self.blocked
-            // same off switch as `smart_region_at` — the wheel must not
-            // resurrect a hierarchy the user turned off
-            || !crate::settings::current().smart_region()
             || self.annotations.enabled()
             || self.annotations.tool().is_some()
             || self.selection.bounds().is_some()

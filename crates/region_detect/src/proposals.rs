@@ -1127,10 +1127,12 @@ pub(super) fn merge_candidate(
             continue;
         }
         let sources = existing.sources.union(candidate.sources);
+        let z_rank = existing.z_rank.max(candidate.z_rank);
         if candidate.quality > existing.quality {
             *existing = candidate;
         }
         existing.sources = sources;
+        existing.z_rank = z_rank;
         return;
     }
     candidates.push(candidate);
@@ -1245,6 +1247,7 @@ mod tests {
             rect: outer,
             quality: 0.6,
             sources: Sources::CONTOUR,
+            z_rank: (false, 0),
         }];
         merge_candidate(
             &mut list,
@@ -1252,6 +1255,7 @@ mod tests {
                 rect: shifted,
                 quality: 0.9,
                 sources: Sources::LINES,
+                z_rank: (false, 0),
             },
             3,
         );
@@ -1267,6 +1271,7 @@ mod tests {
                 rect: nested,
                 quality: 0.8,
                 sources: Sources::SPLIT,
+                z_rank: (false, 0),
             },
             3,
         );

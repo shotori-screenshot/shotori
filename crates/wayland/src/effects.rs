@@ -460,37 +460,50 @@ fn restore_niri(tag: &'static str, ids: &[u64]) {
 fn run_with_timeout<T: Send + 'static>(
     timeout: Duration,
     f: impl FnOnce() -> T + Send + 'static,
+    late: impl FnOnce(T) + Send + 'static,
 ) -> Option<T> {
-    let (tx, rx) = std::sync::mpsc::channel();
+    // A buffered send could succeed just as recv_timeout expires, losing
+    // ownership of the restore action. Require a synchronous handoff.
+    let (tx, rx) = std::sync::mpsc::sync_channel(0);
     std::thread::spawn(move || {
-        drop(tx.send(f()));
+        if let Err(err) = tx.send(f()) {
+            late(err.0);
+        }
     });
     rx.recv_timeout(timeout).ok()
 }
 
 fn enter_kwin_blur(tag: &'static str) -> Option<Restore> {
-    let unloaded = run_with_timeout(DBUS_TIMEOUT, || -> Result<bool, zbus::Error> {
-        let conn = zbus::blocking::Connection::session()?;
-        let reply = conn.call_method(
-            Some("org.kde.KWin"),
-            "/Effects",
-            Some("org.kde.kwin.Effects"),
-            "isEffectLoaded",
-            &("blur",),
-        )?;
-        let loaded: bool = reply.body().deserialize()?;
-        if !loaded {
-            return Ok(false);
-        }
-        conn.call_method(
-            Some("org.kde.KWin"),
-            "/Effects",
-            Some("org.kde.kwin.Effects"),
-            "unloadEffect",
-            &("blur",),
-        )?;
-        Ok(true)
-    });
+    let unloaded = run_with_timeout(
+        DBUS_TIMEOUT,
+        || -> Result<bool, zbus::Error> {
+            let conn = zbus::blocking::Connection::session()?;
+            let reply = conn.call_method(
+                Some("org.kde.KWin"),
+                "/Effects",
+                Some("org.kde.kwin.Effects"),
+                "isEffectLoaded",
+                &("blur",),
+            )?;
+            let loaded: bool = reply.body().deserialize()?;
+            if !loaded {
+                return Ok(false);
+            }
+            conn.call_method(
+                Some("org.kde.KWin"),
+                "/Effects",
+                Some("org.kde.kwin.Effects"),
+                "unloadEffect",
+                &("blur",),
+            )?;
+            Ok(true)
+        },
+        move |result| {
+            if let Ok(true) = result {
+                restore_kwin_blur(tag);
+            }
+        },
+    );
 
     match unloaded {
         Some(Ok(true)) => {
@@ -510,17 +523,25 @@ fn enter_kwin_blur(tag: &'static str) -> Option<Restore> {
 }
 
 fn restore_kwin_blur(tag: &'static str) {
-    let res = run_with_timeout(DBUS_TIMEOUT, || -> Result<(), zbus::Error> {
-        let conn = zbus::blocking::Connection::session()?;
-        conn.call_method(
-            Some("org.kde.KWin"),
-            "/Effects",
-            Some("org.kde.kwin.Effects"),
-            "loadEffect",
-            &("blur",),
-        )?;
-        Ok(())
-    });
+    let res = run_with_timeout(
+        DBUS_TIMEOUT,
+        || -> Result<(), zbus::Error> {
+            let conn = zbus::blocking::Connection::session()?;
+            conn.call_method(
+                Some("org.kde.KWin"),
+                "/Effects",
+                Some("org.kde.kwin.Effects"),
+                "loadEffect",
+                &("blur",),
+            )?;
+            Ok(())
+        },
+        move |result| {
+            if let Err(err) = result {
+                eprintln!("[shotori] {tag}: late KWin restore failed: {err}");
+            }
+        },
+    );
     match res {
         Some(Ok(())) => {}
         Some(Err(e)) => eprintln!("[shotori] {tag}: KDE KWin blur restore failed: {e}"),
@@ -531,6 +552,22 @@ fn restore_kwin_blur(tag: &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timeout_returns_late_effect_to_worker_for_restoration() {
+        let (release, wait) = std::sync::mpsc::channel();
+        let (restored, done) = std::sync::mpsc::channel();
+        assert_eq!(
+            run_with_timeout(
+                Duration::ZERO,
+                move || wait.recv().unwrap(),
+                move |value| restored.send(value).unwrap()
+            ),
+            None
+        );
+        release.send(true).unwrap();
+        assert!(done.recv_timeout(Duration::from_secs(2)).unwrap());
+    }
 
     #[test]
     fn hyprland_parsers_and_override_planner_handle_all_option_states() {

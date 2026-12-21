@@ -9,6 +9,10 @@ pub struct SnapRect {
     pub width: f32,
     pub height: f32,
     pub app_id: String,
+    pub pid: Option<u32>,
+    pub title: String,
+    /// Original placement before clipping partially visible scrolling tiles.
+    pub unclipped_bounds: geometry::Bounds<geometry::Pixels>,
     pub focused: bool,
     /// Stacking / focus-recency tiebreaker (millisecond focus timestamp on
     /// niri, layer + MRU focus rank on sway and Hyprland; 0 when absent).
@@ -16,6 +20,23 @@ pub struct SnapRect {
 }
 
 impl SnapRect {
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> geometry::Bounds<geometry::Pixels> {
+        use geometry::*;
+        Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+    }
+    pub fn bounds(&self) -> geometry::Bounds<geometry::Pixels> {
+        Self::rect(self.x, self.y, self.width, self.height)
+    }
+    pub fn with_unclipped_bounds(mut self, x: f32, y: f32, w: f32, h: f32) -> Self {
+        self.unclipped_bounds = Self::rect(x, y, w, h);
+        self
+    }
+    pub fn with_identity(mut self, pid: Option<u32>, title: String) -> Self {
+        self.pid = pid;
+        self.title = title;
+        self
+    }
+
     /// Shared tail of every backend's assembly: wrap an output-global
     /// logical rect plus metadata. Callers keep their own unit math
     /// (sources differ: f64 JSON numbers, f32 IPC sums); this only
@@ -35,6 +56,9 @@ impl SnapRect {
             width: w,
             height: h,
             app_id,
+            pid: None,
+            title: String::new(),
+            unclipped_bounds: Self::rect(x, y, w, h),
             focused,
             recency,
         }

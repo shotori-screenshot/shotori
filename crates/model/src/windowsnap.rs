@@ -1,9 +1,9 @@
 //! Project compositor snapshots into editor coordinates.
-use ::geometry::{Bounds, Pixels, Point, point, px, size};
+use ::geometry::{Bounds, Pixels, Point};
 use ::platform::windowsnap::SnapRect;
 
 pub fn bounds(r: &SnapRect) -> Bounds<Pixels> {
-    Bounds::new(point(px(r.x), px(r.y)), size(px(r.width), px(r.height)))
+    r.bounds()
 }
 
 pub fn hit_test(rects: &[SnapRect], p: Point<Pixels>) -> Option<usize> {

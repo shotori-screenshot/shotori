@@ -80,6 +80,8 @@ pub const LOUPE_ZOOM_MAX: u8 = 16;
 pub struct CaptureSettings {
     /// Query compositor IPC (`niri`, `sway`, `Hyprland`) for window snapping.
     pub window_snap: bool,
+    /// Use Linux accessibility bounds independently of window snapping.
+    pub a11y_region: bool,
     /// Temporarily disable compositor window transparency & background blur
     /// while capturing the screen (`false` by default).
     pub disable_transparency: bool,
@@ -111,6 +113,7 @@ impl Default for CaptureSettings {
     fn default() -> Self {
         Self {
             window_snap: true,
+            a11y_region: true,
             disable_transparency: false,
             crosshair: false,
             size_label: SizeLabelMode::Logical,
@@ -131,6 +134,7 @@ impl Default for CaptureSettings {
 #[serde(default)]
 pub(super) struct CaptureFile {
     window_snap: Option<bool>,
+    a11y_region: Option<bool>,
     disable_transparency: Option<bool>,
     crosshair: Option<bool>,
     size_label: Option<String>,
@@ -184,6 +188,7 @@ impl CaptureFile {
         };
         CaptureSettings {
             window_snap: self.window_snap.unwrap_or(d.window_snap),
+            a11y_region: self.a11y_region.unwrap_or(d.a11y_region),
             disable_transparency: self.disable_transparency.unwrap_or(d.disable_transparency),
             crosshair: self.crosshair.unwrap_or(d.crosshair),
             size_label,
@@ -216,6 +221,7 @@ impl CaptureSettings {
             ));
         };
         t.insert("window_snap".into(), toml::Value::from(self.window_snap));
+        t.insert("a11y_region".into(), toml::Value::from(self.a11y_region));
         t.insert(
             "disable_transparency".into(),
             toml::Value::from(self.disable_transparency),

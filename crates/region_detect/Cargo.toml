@@ -6,7 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[dependencies]
+[dev-dependencies]
+image = {workspace=true,features=["png"]}
 
 
 [features]

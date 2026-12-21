@@ -44,9 +44,40 @@ windows: Window rectangles
 pick: Point containment\nand ranking
 frame -> edges -> boxes
 ipc -> windows
+access: AT-SPI2 controls
+anchor: Match and clip
+access -> anchor
+windows -> anchor: geometry
+anchor -> pick: visible controls
 boxes -> pick: UI
 windows -> pick: fallback
 ```
+
+## Semantic controls on Linux
+
+The Capture page exposes three independent sources. The top-level
+`smart_region` switch controls pixel analysis. Under `[capture]`,
+`a11y_region` enables semantic controls and `window_snap` makes windows
+selectable. All three default to true. The settings window reads the bus
+status asynchronously and never changes the desktop accessibility setting.
+
+The native host starts pixel analysis and AT-SPI2 discovery concurrently.
+The worker publishes pixel results first and merges semantic candidates
+off the UI thread. If the bus, window anchors or application tree are
+missing, the remaining sources keep working. Discovery limits traversal
+to 800 nodes, 128 children per node and 250 ms between the start and the
+last new request. An outstanding request can finish later. A direct hit
+query and a priority queue favor the first pointer position. Providers
+without point queries still support ordinary tree traversal.
+
+`crates/wayland/src/a11y.rs` matches frames by process, app identity,
+title and geometry. Calibrate with the original window size and position
+before clipping to the visible tile. When a zero-origin window frame is
+equally oversized on both axes at 1:1, subtract half the excess (up to
+32 logical pixels per edge) to account for invisible client shadows. Reject controls overlapping a higher
+window even when window snapping is off. This conservatively skips partly
+visible controls. The host rounds each edge independently in the output's
+physical grid. The session preserves a wheel choice across either delivery.
 
 ## From rectangles to a choice
 
@@ -65,7 +96,7 @@ and during press, a miss, and wheel selection across output updates.
 
 `RegionDetector::region_at` considers rectangles containing the point.
 Let A be a candidate's area in image pixels and q its dimensionless
-quality. Minimize this score separately for UI and window candidates.
+quality. Minimize this score within each UI tier.
 The first term adds 10,000 only when quality falls below 0.72.
 
 ```math
@@ -74,12 +105,17 @@ S(A,q)=10\,000\,\mathbf{1}_{q<0.72}+
 ```
 
 For a 100 by 100 panel at quality 1 the score is 10. A 16 by 16 control
-at 0.8 scores 6.25. At 0.7 its tier penalty lets the panel win. A UI
-candidate wins ahead of the best window, then the detector falls back to
-its full bounds. Wheel traversal skips near-identical border twins.
+at 0.8 scores 6.25. At 0.7 its tier penalty lets the panel win. A semantic or high-confidence pixel
+candidate wins first. The top window by focus and recency comes next,
+with smaller area breaking ties. Weak pixel candidates precede the final
+full-output fallback. For centered square icons up to 64 physical pixels,
+a tight wide button can win while the wheel still reaches the icon. Wheel traversal skips near-identical border twins.
 `SelectionCursor::hover` retains a containing rectangle within 3 image
 pixels of its anchor, or 12 after manual traversal. At 2×, that larger
 allowance means six logical pixels of hand movement.
 
 Run `cargo test -p region_detect`. In particular, isolated floating
-dividers must not synthesize full-screen panels.
+dividers must not synthesize full-screen panels. The GTK and Firefox
+replays check default hover against labeled bounds at IoU ≥ 0.9. Run
+`cargo test -p wayland live_control_probe -- --ignored --nocapture` only
+inside private Sway with the control fixture described in the agent guide.

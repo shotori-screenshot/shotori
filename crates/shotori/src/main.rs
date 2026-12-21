@@ -183,16 +183,17 @@ fn main() {
 
     // Window snapping + focused-output hint: ask the compositor (niri / sway /
     // Hyprland IPC) where every visible window is and which monitor holds focus.
-    // Skipped completely when `capture.window_snap` is disabled unless an
-    // explicit CLI target (`--window` / `--screen`) needs compositor IPC.
+    // AT-SPI needs all windows for anchoring and occlusion even when
+    // the user has disabled selecting whole windows.
     let window_snap_enabled = model::settings::current().capture().window_snap;
     let target_needs_ipc = gui_args
         .target()
         .as_ref()
         .is_some_and(|t| t.uses_compositor_ipc());
-    let pending_snapshot = (window_snap_enabled || target_needs_ipc)
-        .then(desktop::windowsnap::SnapshotQuery::start)
-        .flatten();
+    let pending_snapshot =
+        (window_snap_enabled || model::settings::current().semantic_regions() || target_needs_ipc)
+            .then(desktop::windowsnap::SnapshotQuery::start)
+            .flatten();
 
     // ① Freeze all screens (must complete before the overlays appear)
     let effects = model::settings::current().capture_effects_config();
@@ -270,12 +271,12 @@ fn main() {
     }
     #[cfg(feature = "perf")]
     let warm = (std::env::var_os("SHOTORI_PERF_WARM").is_some()).then(|| caps.clone());
-    let result = shotori_nsh::edit(caps, session).and_then(|exit| {
+    let result = shotori_nsh::edit(caps, session, snapshot.rects).and_then(|exit| {
         #[cfg(feature = "perf")]
         if let Some(frames) = warm {
             platform::boot_mark("warm reopen requested");
             let editor = model::session::ScreenshotSession::new(frames.clone(), vec![]);
-            drop(shotori_nsh::edit(frames, editor)?);
+            drop(shotori_nsh::edit(frames, editor, vec![])?);
         }
         if let Some(exit) = exit {
             shotori::commands::deliver(exit)?;

@@ -143,6 +143,14 @@ All backends return `SnapRect` in **desktop-global logical coordinates**.
 The overlay starts `SnapshotQuery` alongside screencopy. Its one-second
 startup budget starts at dispatch, including time spent freezing outputs.
 
+### AT-SPI2 controls
+
+Keep the full compositor snapshot for semantic anchoring and occlusion
+even with `capture.window_snap = false`. Only selectable windows belong in
+the editor snapshot. `capture.a11y_region` controls Linux semantic queries,
+and `smart_region` independently controls pixel analysis. Never enable the
+desktop accessibility bus on behalf of a settings viewer.
+
 ### Repeated region sampling
 
 - Implement `ScrollBackend::open_region`. Open and
