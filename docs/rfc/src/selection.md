@@ -22,6 +22,13 @@ farther than the visible grip (8 versus 7 logical pixels). Zoom uses a
 factor of 1.1 per step. Keyboard edge changes and pointer gestures must
 agree on valid desktop bounds.
 
+Capture shortcuts accept the cached global hover rectangle only while
+the session is idle and unblocked. `select_bounds` clips it to the desktop
+and chooses the output with the largest overlap before capture. This keeps
+a region spanning displays intact even if the key came from another window.
+Session tests compare the pin crop with the detector preview and check
+that a missing target or unfinished drag cannot trigger capture.
+
 ## Keeping controls reachable
 
 `crates/model/src/placement.rs::toolbar_anchor` centers the bar and tries a 10-unit

@@ -573,7 +573,7 @@ impl Session {
             if self.editor.annotations().is_drawing_polyline() {
                 self.editor.finish_or_exit_annotation();
             } else {
-                return self.act("copy");
+                return self.shortcut("copy");
             }
         } else {
             let chord = format!(
@@ -589,7 +589,7 @@ impl Session {
                 .iter()
                 .find(|(_, v)| actions::normalized_chord(v).as_deref() == Some(&chord))
             {
-                return self.act(id.strip_prefix("tool_").unwrap_or(id));
+                return self.shortcut(id.strip_prefix("tool_").unwrap_or(id));
             }
             for action in settings.custom_actions() {
                 if action
@@ -638,6 +638,17 @@ impl Session {
         }
         self.paint()?;
         Ok(false)
+    }
+
+    fn shortcut(&mut self, id: &str) -> Result<bool> {
+        let selected_hover = matches!(id, "copy" | "save" | "pin" | "ocr" | "qr" | "scroll")
+            && self.editor.select_hovered();
+        let close = self.act(id)?;
+        // Copy and direct save can leave the editor open, including on failure.
+        if selected_hover && !close {
+            self.paint()?;
+        }
+        Ok(close)
     }
 
     fn scripted_action(&mut self) -> Result<bool> {
@@ -911,8 +922,8 @@ mod tests {
         assert!(s.outputs[0].bar.is_some());
         Ok((s, _screens))
     }
-    #[test]
-    fn ready_detector_publishes_stationary_hover_and_click_matches_it() -> Result<()> {
+
+    fn smart_hover() -> Result<(Session, async_channel::Receiver<canvas::Scene>)> {
         let mut frame = screen(0, 10);
         frame.width = 240;
         frame.height = 160;
@@ -945,6 +956,12 @@ mod tests {
         tx.send(("display-0".into(), detector))
             .map_err(|_| anyhow::anyhow!("detector receiver dropped"))?;
         session.execute(bar::Action::RegionsReady)?;
+        Ok((session, scenes))
+    }
+
+    #[test]
+    fn ready_detector_publishes_stationary_hover_and_click_matches_it() -> Result<()> {
+        let (mut session, scenes) = smart_hover()?;
         let preview = scenes.try_recv()?;
         assert!(preview.hover);
         assert!((preview.rect[0] - 40.).abs() <= 2.);
@@ -953,6 +970,39 @@ mod tests {
         let selected = scenes.try_recv()?;
         assert!(!selected.hover);
         assert_eq!(selected.rect, preview.rect);
+        Ok(())
+    }
+
+    #[test]
+    fn pin_shortcut_uses_the_smart_preview_without_a_click() -> Result<()> {
+        let (mut session, scenes) = smart_hover()?;
+        let preview = scenes.try_recv()?;
+        assert!(preview.hover);
+        assert!(session.key("p", true, false, false)?);
+        let Some(Exit::Image { action, crop, .. }) = session.exit.take() else {
+            panic!("missing pin crop")
+        };
+        assert_eq!(action, "pin");
+        let [l, t, r, b] = preview.rect;
+        assert_eq!((crop.width, crop.height), ((r - l) as u32, (b - t) as u32));
+        assert_eq!(crop.bounds.origin, point(px(l), px(t)));
+        Ok(())
+    }
+
+    #[test]
+    fn shortcuts_leave_missing_targets_and_unfinished_drags_alone() -> Result<()> {
+        let (mut session, _screens) = prepare(vec![screen(0, 10)])?;
+        for key in ["c", "p", "s"] {
+            assert!(!session.key(key, true, false, false)?);
+        }
+        let (mut session, _scenes) = smart_hover()?;
+        session.key("r", false, false, false)?;
+        assert!(!session.editor.selection().is_selected());
+        session.input(0, Input::Press, 70., 60.)?;
+        session.input(0, Input::Motion, 100., 80.)?;
+        assert!(!session.key("p", true, false, false)?);
+        assert!(session.editor.selection().is_dragging());
+        assert!(session.exit.take().is_none());
         Ok(())
     }
 

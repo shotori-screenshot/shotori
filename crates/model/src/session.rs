@@ -703,6 +703,21 @@ impl ScreenshotSession {
         true
     }
 
+    /// Accept the displayed target without querying a potentially newer detector.
+    pub fn select_hovered(&mut self) -> bool {
+        if self.blocked || !matches!(self.selection, Selection::Idle) {
+            return false;
+        }
+        let Some(bounds) = self.hovered else {
+            return false;
+        };
+        if !self.select_bounds(bounds) {
+            return false;
+        }
+        self.smart_cursor.reset();
+        true
+    }
+
     /// The hovered region's rect in this output's local coordinates, for
     /// the hover outline; None when not hovering anything visible here.
     /// Also None once a selection is finalized — a stale `hovered` set
@@ -1817,6 +1832,27 @@ mod tests {
         let b = s.selection().bounds().unwrap();
         assert_eq!(b.origin, point(px(50.), px(50.)));
         assert_eq!(b.size, size(px(40.), px(40.)));
+    }
+
+    #[test]
+    fn accepting_hover_keeps_the_global_rect_and_chooses_the_dominant_output() {
+        let mut s = ScreenshotSession::new(
+            vec![
+                screen("left", (-100, 20), 1., [255, 0, 0, 255]),
+                screen("right", (0, 0), 1.25, [0, 255, 0, 255]),
+            ],
+            vec![snap(-10., 30., 40., 50.)],
+        );
+        assert!(s.hover_at("left", point(px(95.), px(20.))));
+        s.set_blocked(true);
+        assert!(!s.select_hovered());
+        s.set_blocked(false);
+        assert!(s.select_hovered());
+        assert!(s.active_on("right"));
+        let bounds = s.selection().bounds().unwrap();
+        assert_eq!(bounds.origin, point(px(-10.), px(30.)));
+        assert_eq!(bounds.size, size(px(40.), px(50.)));
+        assert!(!s.select_hovered());
     }
 
     #[test]

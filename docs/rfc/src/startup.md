@@ -45,7 +45,12 @@ and manual drags update immediately. Either the system or Shotori's reduced
 motion setting skips the transition. Hit testing and export use the session
 bounds throughout. An empty intersection dims the whole screen. Motion outside the press
 window stays valid until release. A click can snap to a window or a detected
-region. The background detector signals the host action queue per output.
+region. With a hover outline and no selection, the copy (including Enter),
+save, pin, OCR, QR and scroll shortcuts accept that same target before
+dispatch. If the editor stays open after copy or save, it shows the
+confirmed selection. Annotation shortcuts leave the preview alone.
+
+The background detector signals the host action queue per output.
 GTK wakes its receiver, AppKit drains on its bounded event loop, and Win32
 posts a wake message to the capture thread. A changed stationary hover
 publishes a new scene without waiting for input or rebuilding the toolbar.
