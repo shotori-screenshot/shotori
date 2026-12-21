@@ -18,6 +18,15 @@ typedef struct {
 
 typedef struct { float x, y, width, height; } ShotoriRect;
 
+// Raw on-screen window geometry in CoreGraphics global points (top-left
+// origin, y down), the same space as Screen above. Filtering and focus
+// selection stay in Rust so they can be unit-tested off a GUI session.
+typedef struct {
+    double x, y, width, height, alpha;
+    int32_t pid, layer;
+    char owner[256];
+} ShotoriSnapWindow;
+
 static bool identity(CGDirectDisplayID display, uint8_t *bytes) {
     CFUUIDRef uuid = CGDisplayCreateUUIDFromDisplayID(display);
     if (!uuid) return false;
@@ -52,6 +61,45 @@ size_t shotori_screens(Screen *screens, size_t capacity) {
         if (identity(display, screen.uuid)) screens[used++] = screen;
     }
     return used;
+}
+
+// Bounds, layer, alpha and PID need no Screen Recording grant; only the
+// title/owner name is privacy-gated, so a missing owner yields "". The
+// array is ordered front-to-back. SIZE_MAX reports enumeration failure;
+// an empty list is a valid desktop. Preallocated capacity keeps this call
+// allocation-free on the Rust side, and truncation (if ever needed) drops
+// the least recently stacked windows first.
+size_t shotori_windows(ShotoriSnapWindow *windows, size_t capacity) {
+    @autoreleasepool {
+        NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(
+            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+            kCGNullWindowID));
+        if (!list) return SIZE_MAX;
+        size_t used = 0;
+        for (NSDictionary *info in list) {
+            if (used >= capacity) break;
+            NSDictionary *bounds = info[(id)kCGWindowBounds];
+            NSNumber *layer = info[(id)kCGWindowLayer];
+            NSNumber *pid = info[(id)kCGWindowOwnerPID];
+            CGRect rect = CGRectZero;
+            if (!bounds || !layer || !pid ||
+                !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds, &rect)) continue;
+            NSNumber *alpha = info[(id)kCGWindowAlpha];
+            ShotoriSnapWindow window = {
+                .x = rect.origin.x, .y = rect.origin.y,
+                .width = rect.size.width, .height = rect.size.height,
+                .alpha = alpha ? alpha.doubleValue : 1.0,
+                .pid = pid.intValue, .layer = layer.intValue,
+            };
+            id owner = info[(id)kCGWindowOwnerName];
+            if ([owner isKindOfClass:NSString.class]) {
+                const char *name = [(NSString *)owner UTF8String];
+                if (name) strlcpy(window.owner, name, sizeof(window.owner));
+            }
+            windows[used++] = window;
+        }
+        return used;
+    }
 }
 
 // Keep asynchronous results in ARC-owned storage. A timeout can race a

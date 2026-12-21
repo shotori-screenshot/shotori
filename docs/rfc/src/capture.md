@@ -143,6 +143,14 @@ allows the caller to draw into the Rust buffer, using opaque sRGB RGBA.
 The [scroll worker](scroll.md) requests display-local regions, rounds
 the two pixel edges independently and excludes this process's windows.
 
+Window discovery uses `CGWindowListCopyWindowInfo`, which exposes bounds,
+layer, alpha and owner PID without extra permissions. Layer-0 windows keep
+their CoreGraphics global logical points, the frontmost normal window
+stands in for the focused one, and the display with the largest overlap
+becomes `focused_output`. Own overlays, menu-bar/Dock layers and fully
+transparent windows are excluded, feeding the same hover snapping and
+`--window` / `--screen` targets as the other backends.
+
 Run `cargo test -p macos` for Retina identity and rounding. On a
 dedicated Mac, check `shotori outputs` before granting access, refuse
 capture, then enable Screen Recording and relaunch. Check a numbered
