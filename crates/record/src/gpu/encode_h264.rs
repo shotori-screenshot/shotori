@@ -582,3 +582,17 @@ impl Drop for H264Encoder {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a Vulkan Video H.264 encode device"]
+    fn initializes_h264_session_on_device() -> anyhow::Result<()> {
+        let encoder = H264Encoder::new(VulkanContext::new(None)?, (640, 480), 30)?;
+        assert!(!encoder.sps().is_empty());
+        assert!(!encoder.pps().is_empty());
+        Ok(())
+    }
+}

@@ -496,7 +496,10 @@ fn init_session(enc: &mut H264Encoder) -> anyhow::Result<()> {
     let dep = vk::DependencyInfo::default().image_memory_barriers(&barriers);
     unsafe {
         dev.cmd_pipeline_barrier2(enc.cmd_buf, &dep);
-        let begin_coding = vk::VideoBeginCodingInfoKHR::default().video_session(enc.session);
+        // RADV reads the H.264 parameters during RESET, before the first frame.
+        let begin_coding = vk::VideoBeginCodingInfoKHR::default()
+            .video_session(enc.session)
+            .video_session_parameters(enc.session_params);
         (enc.ctx.video_queue.fp().cmd_begin_video_coding_khr)(enc.cmd_buf, &begin_coding);
         let reset_ctrl =
             vk::VideoCodingControlInfoKHR::default().flags(vk::VideoCodingControlFlagsKHR::RESET);
