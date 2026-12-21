@@ -1,5 +1,7 @@
 use super::*;
 
+const ISLAND_INSET: f32 = 12.;
+
 fn toggle(editor: &Editor, collapsed: Signal<bool>, progress: Signal<f32>) {
     let next = !collapsed.get_untracked();
     editor.set("sidebar_collapsed", next);
@@ -87,14 +89,23 @@ pub(super) fn navigation(
                 s.macos_backdrop(Some(backdrop))
                     .bg(p.sidebar_bg.opacity(0.58))
             })
-            .border_r_1()
+            .ml(px(ISLAND_INSET))
+            .my(px(ISLAND_INSET))
+            .shadow(p.card_shadow.clone())
+            .rounded(px(18.))
+            .border_1()
             .border_color(p.hairline)
             .px(px(11.))
             .pb(px(11.))
             // Left-side system buttons can be wider than the collapsed rail.
             .pt(|| {
                 let area = nsh_core::element::desktop::title_bar();
-                px(if area.left.0 > 0. { area.top.0 } else { 12. })
+                // The outer margin already contributes to title-bar clearance.
+                px(if area.left.0 > 0. {
+                    (area.top.0 - ISLAND_INSET).max(0.)
+                } else {
+                    0.
+                })
             })
             .child(
                 brand.child(
