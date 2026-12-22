@@ -94,6 +94,7 @@ unsafe extern "C" {
     fn shotori_copy(bytes: *const u8, len: usize, image: bool) -> bool;
     fn shotori_paste(kind: i32, data: *mut *const u8, len: *mut usize) -> *mut c_void;
     fn shotori_release(owner: *mut c_void);
+    #[cfg(target_os = "macos")]
     fn shotori_login_item_set(enabled: bool, error: *mut c_char, capacity: usize) -> i32;
     fn shotori_notify(
         title: *const c_char,
@@ -101,8 +102,11 @@ unsafe extern "C" {
         error: *mut c_char,
         capacity: usize,
     ) -> i32;
+    #[cfg(target_os = "macos")]
     fn shotori_screen_recording_granted() -> bool;
+    #[cfg(target_os = "macos")]
     fn shotori_screen_recording_drag_supported() -> bool;
+    #[cfg(target_os = "macos")]
     fn shotori_screen_recording_guide(
         title: *const c_char,
         message: *const c_char,
