@@ -23,6 +23,16 @@ impl Label for Language {
             Self::Auto => i18n::t!("settings.general.language.system").to_string(),
             Self::English => i18n::t!("settings.general.language.english").to_string(),
             Self::ChineseSimplified => i18n::t!("settings.general.language.chinese").to_string(),
+            Self::ChineseTraditional => {
+                i18n::t!("settings.general.language.chinese_traditional").to_string()
+            }
+            Self::Japanese => i18n::t!("settings.general.language.japanese").to_string(),
+            Self::Korean => i18n::t!("settings.general.language.korean").to_string(),
+            Self::Spanish => i18n::t!("settings.general.language.spanish").to_string(),
+            Self::French => i18n::t!("settings.general.language.french").to_string(),
+            Self::German => i18n::t!("settings.general.language.german").to_string(),
+            Self::Portuguese => i18n::t!("settings.general.language.portuguese").to_string(),
+            Self::Russian => i18n::t!("settings.general.language.russian").to_string(),
         }
     }
 }

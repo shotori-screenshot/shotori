@@ -80,7 +80,7 @@ mod key_audit {
                 stack.pop();
             }
             // A language column closes its parent as a complete key.
-            if name == "en" || name == "zh-CN" {
+            if i18n::Language::from_id(name).is_some_and(|l| l != i18n::Language::Auto) {
                 if !stack.is_empty() {
                     keys.insert(
                         stack
@@ -95,6 +95,56 @@ mod key_audit {
             stack.push((indent, name.to_string()));
         }
         keys
+    }
+
+    fn placeholders(value: &str) -> BTreeSet<&str> {
+        value
+            .split("%{")
+            .skip(1)
+            .map(|part| {
+                part.split_once('}')
+                    .unwrap_or_else(|| panic!("unclosed placeholder in {value}"))
+                    .0
+            })
+            .collect()
+    }
+
+    #[test]
+    fn localized_columns_preserve_placeholders() {
+        let text = std::fs::read_to_string(yml_path()).unwrap();
+        let expected: BTreeSet<_> = i18n::Language::ALL
+            .into_iter()
+            .filter(|language| *language != i18n::Language::Auto)
+            .map(i18n::Language::id)
+            .collect();
+        let mut columns = std::collections::BTreeMap::<&str, &str>::new();
+        for line in text.lines().chain(["end:"]) {
+            let Some((name, value)) = line.trim_start().split_once(':') else {
+                continue;
+            };
+            if value.trim().is_empty() {
+                if !columns.is_empty() {
+                    assert_eq!(
+                        columns.keys().copied().collect::<BTreeSet<_>>(),
+                        expected,
+                        "{columns:?}"
+                    );
+                    for (locale, translation) in &columns {
+                        assert_eq!(
+                            placeholders(translation),
+                            placeholders(columns["en"]),
+                            "{locale}: {translation}"
+                        );
+                    }
+                    columns.clear();
+                }
+            } else if expected.contains(name) {
+                assert!(
+                    columns.insert(name, value.trim()).is_none(),
+                    "duplicate {line}"
+                );
+            }
+        }
     }
 
     fn yml_path() -> PathBuf {

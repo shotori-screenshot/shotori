@@ -141,7 +141,7 @@ See [settings](../rfc/src/settings.md) and `panels.rs`.
 
 - **Zero inline UI copy**: every user-visible label, tooltip, placeholder,
   notification body, and status string belongs in `locales/ui.yml` with
-  both `en` and `zh-CN` entries, resolved through `i18n::t!("key")`.
+  one entry per explicit `i18n::Language::ALL` locale, resolved through `i18n::t!("key")`.
 - **Translation wiring**: `crates/i18n/src/lib.rs` embeds the shared locale
   table once. Keep its `include_str!` so Cargo rebuilds after a YAML edit.
   Consumers depend on `i18n` and `rust-i18n` and import

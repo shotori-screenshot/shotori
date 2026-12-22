@@ -6,7 +6,9 @@
 # time you take a screenshot.
 
 # General (shotori settings general)
-# UI language: "auto" (follows system locale), "en", or "zh-CN".
+# UI and notification language. "auto" follows the system locale.
+# Explicit choices: "en", "zh-CN", "zh-TW", "ja", "ko", "es", "fr", "de", "pt", "ru".
+# This does not change the OCR model or recognition languages.
 language = "auto"
 
 # Remember the requested tray startup at sign-in. Use the settings switch
@@ -55,7 +57,7 @@ keep_open_after_save = false
 double_click_copy = false
 right_click_cancel = false
 
-# General → Reduce motion skips smart selection transitions and sidebar slides.
+# Skip non-essential chrome animations (smart selection transitions, sidebar slide).
 reduce_motion = false
 
 [export]

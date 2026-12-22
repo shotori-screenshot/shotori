@@ -1,4 +1,4 @@
-//! # i18n: user-facing strings (`locales/ui.yml`, en + zh-CN)
+//! # i18n: user-facing strings (`locales/ui.yml`)
 //!
 //! Shotori uses rust-i18n:
 //! our table and the component library's table are separate, but the
@@ -36,10 +36,30 @@ pub enum Language {
     Auto,
     English,
     ChineseSimplified,
+    ChineseTraditional,
+    Japanese,
+    Korean,
+    Spanish,
+    French,
+    German,
+    Portuguese,
+    Russian,
 }
 
 impl Language {
-    pub const ALL: [Self; 3] = [Self::Auto, Self::English, Self::ChineseSimplified];
+    pub const ALL: [Self; 11] = [
+        Self::Auto,
+        Self::English,
+        Self::ChineseSimplified,
+        Self::ChineseTraditional,
+        Self::Japanese,
+        Self::Korean,
+        Self::Spanish,
+        Self::French,
+        Self::German,
+        Self::Portuguese,
+        Self::Russian,
+    ];
 
     /// Stable id for the settings file (= the rust-i18n locale name,
     /// except Auto which defers to the system).
@@ -48,6 +68,14 @@ impl Language {
             Self::Auto => "auto",
             Self::English => "en",
             Self::ChineseSimplified => "zh-CN",
+            Self::ChineseTraditional => "zh-TW",
+            Self::Japanese => "ja",
+            Self::Korean => "ko",
+            Self::Spanish => "es",
+            Self::French => "fr",
+            Self::German => "de",
+            Self::Portuguese => "pt",
+            Self::Russian => "ru",
         }
     }
 
@@ -70,9 +98,8 @@ pub fn search_matches(keys: &[&str], query: &str) -> bool {
 /// Map a language choice to a rust-i18n locale and install it.
 fn apply(language: Language) {
     let locale = match language {
-        Language::Auto => detect(),
-        Language::English => "en",
-        Language::ChineseSimplified => "zh-CN",
+        Language::Auto => system_language(&sys_locale::get_locale().unwrap_or_default()).id(),
+        explicit => explicit.id(),
     };
     rust_i18n::set_locale(locale);
 }
@@ -84,22 +111,82 @@ pub fn set(language: Language) {
     apply(language);
 }
 
-/// The system locale mapped onto a language we ship: any Chinese
-/// variant (zh-CN, zh-TW, zh_HK, …) reads the simplified column for
-/// now — the table carries one Chinese column; everything else falls
-/// back to English. Splitting traditional Chinese out later is an
-/// extra column, nothing structural.
-fn detect() -> &'static str {
-    if sys_locale::get_locale().is_some_and(|l| l.to_ascii_lowercase().starts_with("zh")) {
-        "zh-CN"
-    } else {
-        "en"
+/// Accept POSIX and BCP 47 locale names. An explicit Chinese script
+/// takes precedence over the region, including on mixed-script systems.
+fn system_language(locale: &str) -> Language {
+    let locale = locale
+        .split(['.', '@'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let mut parts = locale.split(['-', '_']);
+    let primary = parts.next().unwrap_or_default();
+    if primary == "zh" {
+        let mut traditional = false;
+        for part in parts {
+            match part {
+                "hans" => return Language::ChineseSimplified,
+                "hant" => return Language::ChineseTraditional,
+                "tw" | "hk" | "mo" => traditional = true,
+                _ => {}
+            }
+        }
+        return if traditional {
+            Language::ChineseTraditional
+        } else {
+            Language::ChineseSimplified
+        };
     }
+    Language::from_id(primary)
+        .filter(|l| *l != Language::Auto)
+        .unwrap_or(Language::English)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_locales_respect_script_region_and_fallback() {
+        for (locale, expected) in [
+            ("zh_HK.UTF-8", "zh-TW"),
+            ("zh-Hant-CN", "zh-TW"),
+            ("zh-Hans-TW", "zh-CN"),
+            ("zh", "zh-CN"),
+            ("zh-MO", "zh-TW"),
+            ("pt_BR.UTF-8", "pt"),
+            ("es-419", "es"),
+            ("FR_ca", "fr"),
+            ("zhxxx", "en"),
+            ("auto", "en"),
+            ("", "en"),
+            ("C", "en"),
+        ] {
+            assert_eq!(system_language(locale).id(), expected, "{locale}");
+        }
+    }
+
+    #[test]
+    fn every_language_has_localized_settings_and_notification_actions() {
+        for language in Language::ALL {
+            if matches!(language, Language::Auto | Language::English) {
+                continue;
+            }
+            for key in [
+                "settings.general.language.system",
+                "notify.view_image",
+                "notify.open_text",
+            ] {
+                let text = t!(key, locale = language.id());
+                assert_ne!(text, key);
+                assert_ne!(text, t!(key, locale = "en"), "{language:?}: {key}");
+            }
+        }
+        assert!(search_matches(
+            &["settings.general.language.system"],
+            "systemsprache"
+        ));
+    }
 
     /// `set_locale` is process-global and cargo runs tests in parallel —
     /// serialize the two locale-mutating tests against each other (and

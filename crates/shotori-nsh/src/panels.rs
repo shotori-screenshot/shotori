@@ -528,9 +528,15 @@ mod tests {
     }
     #[test]
     fn navigation_matches_cli_order_and_separates_general_from_theme() {
+        let locales = || {
+            i18n::Language::ALL
+                .into_iter()
+                .filter(|l| *l != i18n::Language::Auto)
+                .map(i18n::Language::id)
+        };
         for (index, &(page, label, _)) in schema::TABS.iter().enumerate() {
             assert_eq!(index, page as usize);
-            for locale in ["en", "zh-CN"] {
+            for locale in locales() {
                 assert_ne!(i18n::t!(label, locale = locale), label);
             }
         }
@@ -538,7 +544,7 @@ mod tests {
             .iter()
             .filter(|g| matches!(g.page, PAGE_GENERAL | PAGE_APPEARANCE))
         {
-            for locale in ["en", "zh-CN"] {
+            for locale in locales() {
                 assert_ne!(i18n::t!(group.heading, locale = locale), group.heading);
                 for &(_, title, hint) in group.rows {
                     for key in [title, hint].into_iter().filter(|k| !k.is_empty()) {

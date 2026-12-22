@@ -916,19 +916,20 @@ mod tests {
         for language in Language::ALL {
             assert_eq!(Language::from_id(language.id()), Some(language));
         }
-        assert_eq!(Language::from_id("zh-TW"), None);
+        assert_eq!(Language::from_id("unknown"), None);
         assert_eq!(Settings::default().language(), Language::Auto);
 
         // file round trip + unknown degradation
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE_NAME);
         let mut s = Settings::default();
-        s.set_language(Language::ChineseSimplified);
-        s.save(&path).unwrap();
-        let (back, errors) = Settings::load(Some(&path));
-        assert!(errors.is_empty());
-        assert_eq!(back.language(), Language::ChineseSimplified);
-        assert!(std::fs::read_to_string(&path).unwrap().contains("zh-CN"));
+        for language in Language::ALL {
+            s.set_language(language);
+            s.save(&path).unwrap();
+            let (back, errors) = Settings::load(Some(&path));
+            assert!(errors.is_empty());
+            assert_eq!(back.language(), language);
+        }
 
         std::fs::write(&path, "language = \"klingon\"\n").unwrap();
         let (s, errors) = Settings::load(Some(&path));

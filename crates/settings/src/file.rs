@@ -21,7 +21,7 @@ struct File {
     keys: Option<std::collections::BTreeMap<String, String>>,
     /// Inline user-defined custom toolbar actions (`[[custom_actions]]`).
     custom_actions: Vec<custom_action::CustomActionFile>,
-    /// Top-level `language = "auto" | "en" | "zh-CN"`.
+    /// Top-level UI language, using the stable IDs from `Language`.
     language: Option<String>,
     /// Settings-window sidebar collapsed (`sidebar_collapsed`,
     /// absent = expanded).
