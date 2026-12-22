@@ -374,6 +374,12 @@ void shotori_close(void *handle) {
         NSWindow *w = (__bridge_transfer NSWindow *)handle;
         [w.parentWindow removeChildWindow:w];
         [w close];
+        // Window ordering is committed by the main run loop. The save flow
+        // closes the full-screen overlay and then blocks waiting for the
+        // `--file-dialog` child, so without this flush the frozen overlay
+        // stays on screen above the child's NSSavePanel and the picker times
+        // out after two minutes.
+        [CATransaction flush];
     }
 }
 

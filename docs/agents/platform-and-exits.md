@@ -214,6 +214,10 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
      returns only a path. The parent encodes PNG/JPEG/WebP, notifies
      and optionally copies the result.
 - Screenshots, pins, history and settings share `crates/save_dialog/src/picker.rs`.
+  On macOS `shotori_close` flushes the CoreAnimation transaction after
+  `[w close]`; window ordering only commits when the run loop spins, and
+  the parent blocks waiting for the picker child, so an unflushed
+  full-screen overlay would stay above the dialog until the 120 s timeout.
   The parent stops the picker process group after 120 s and discards
   any late reply. Pin boards restore visibility on every completion,
   including cancellation and worker startup failure. Path bytes travel
