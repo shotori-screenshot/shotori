@@ -86,8 +86,9 @@ pub(super) fn navigation(
             .when(cfg!(target_os = "macos"), |s| {
                 let mut backdrop = nsh_core::MacOsBackdrop::default();
                 backdrop.material = nsh_core::MacOsBackdropMaterial::Sidebar;
+                let tint = if theme::native_material() { 0.10 } else { 0.58 };
                 s.macos_backdrop(Some(backdrop))
-                    .bg(p.sidebar_bg.opacity(0.58))
+                    .bg(p.sidebar_bg.opacity(tint))
             })
             .ml(px(ISLAND_INSET))
             .my(px(ISLAND_INSET))

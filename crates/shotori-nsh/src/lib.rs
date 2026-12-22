@@ -47,6 +47,8 @@ pub fn edit(
     editor: ScreenshotSession,
     anchors: Vec<platform::windowsnap::SnapRect>,
 ) -> Result<Option<Exit>> {
+    #[cfg(target_os = "macos")]
+    crate::macos::refresh_appearance();
     platform::boot_mark("nsh run entered");
     let (mut session, screens) = Session::prepare(frames, editor)?;
     let scene = &*ui::e2e::SCENE;

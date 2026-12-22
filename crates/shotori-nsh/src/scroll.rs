@@ -314,6 +314,8 @@ impl Controller {
 }
 
 pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
+    #[cfg(target_os = "macos")]
+    crate::macos::refresh_appearance();
     let rect = *spec.rect.lock().unwrap_or_else(|e| e.into_inner());
     let mut outputs = desktop::capture::probe_outputs()?
         .into_iter()

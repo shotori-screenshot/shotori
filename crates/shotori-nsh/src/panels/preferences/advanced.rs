@@ -562,7 +562,7 @@ mod tests {
                 .map_err(anyhow::Error::msg)?
                 .base
                 .as_deref(),
-            Some("shotori-dark")
+            (!cfg!(target_os = "macos")).then_some("shotori-dark")
         );
         Ok(())
     }

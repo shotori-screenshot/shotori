@@ -706,6 +706,8 @@ pub fn pin(spec: PinSpec, layout: Vec<DisplayGeometry>) -> Result<()> {
     let Some(scene) = pin::prepare(spec)?.into_scene()? else {
         return Ok(());
     };
+    #[cfg(target_os = "macos")]
+    crate::macos::refresh_appearance();
     let mut manager = PinManager::new(layout);
     let first = manager.open(scene.spec)?;
     #[cfg(target_os = "linux")]

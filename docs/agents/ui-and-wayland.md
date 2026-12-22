@@ -121,6 +121,11 @@ The Video page owns `[record]` and its reset independently of Capture.
 
 ## Themes and settings
 
+On macOS refresh AppKit colors on the main thread before building NSH
+roots. Preserve an absent theme base on save and reset. It selects the
+system palette, including for each unnamed light or dark half. Keep
+glass on controls so exported pixels and the pinned raster stay unchanged.
+
 Keep color keys in `theme` and update [the example](../theme.example.toml).
 Brush swatches are annotation configuration. Keep inline edits in
 `bar/picker.rs` on the editor surface and route input through `Bar`.

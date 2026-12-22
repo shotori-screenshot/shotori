@@ -129,33 +129,17 @@ impl PartialEq for Contents {
     }
 }
 fn root(contents: Contents) -> Root {
-    // Resolve AppKit colors on the main thread before crossing into NSH.
     #[cfg(target_os = "macos")]
-    let colors = crate::macos::popup_colors();
-    #[cfg(not(target_os = "macos"))]
-    let colors = None;
-    Root::new::<Popup>(move || Native((contents.clone(), colors)))
+    crate::macos::refresh_appearance();
+    Root::new::<Popup>(move || Native(contents.clone()))
 }
 
 struct Popup;
 impl Component for Popup {
-    type Props = Native<(Contents, Option<[u32; 5]>)>;
+    type Props = Native<Contents>;
     type Event = NoEvent;
-    fn view(Native((contents, colors)): Self::Props, _: Scope<NoEvent>) -> impl IntoElement {
-        let c = if let Some([bg, fg, hint, accent, border]) = colors {
-            Theme {
-                toolbar_bg: bg,
-                toolbar_text: fg,
-                hint_text: hint,
-                accent,
-                toolbar_border: border,
-                toolbar_hover: theme::alpha(fg, 28),
-                toolbar_selected: theme::alpha(accent, 50),
-                ..theme::c()
-            }
-        } else {
-            theme::c()
-        };
+    fn view(Native(contents): Self::Props, _: Scope<NoEvent>) -> impl IntoElement {
+        let c = theme::c();
         let notice = matches!(contents, Contents::Notice(..));
         let panel = view()
             .flex_1()
@@ -164,9 +148,10 @@ impl Component for Popup {
             .border_color(rgba(c.toolbar_border))
             .bg(rgba(c.toolbar_bg));
         #[cfg(target_os = "macos")]
-        let panel = if colors.is_some() {
+        let panel = if theme::native_material() {
             panel
-                .bg(rgba(c.toolbar_bg).opacity(0.77))
+                .bg(rgba(c.toolbar_bg).opacity(0.12))
+                .border_color(rgba(0))
                 .backdrop_blur(px(18.))
                 .glass_effect(nsh_core::GlassEffect::Regular)
         } else {

@@ -23,6 +23,30 @@ pub struct SettingsSurfaces {
 
 pub fn surfaces() -> SettingsSurfaces {
     let palette = theme::c();
+    #[cfg(target_os = "macos")]
+    if theme::uses_native() {
+        let bg = color(palette.toolbar_bg);
+        let fg = color(palette.toolbar_text);
+        let accent = color(palette.accent);
+        let line = color(palette.toolbar_border);
+        let card =
+            bg.blend(color(0xffffffff).opacity(if palette.is_dark() { 0.055 } else { 0.82 }));
+        return SettingsSurfaces {
+            primary: readable_color(accent, bg, 4.5),
+            muted: readable_color(bg.blend(color(palette.hint_text)), bg, 4.5),
+            sidebar_bg: bg,
+            sidebar_text: fg,
+            canvas_bg: bg,
+            card_bg: card,
+            selected_card_bg: card.blend(accent.opacity(0.14)),
+            well_bg: card.blend(fg.opacity(0.045)),
+            hairline: line,
+            divider: line.opacity(0.7),
+            pill_bg: card,
+            pill_hover: card.blend(fg.opacity(0.08)),
+            card_shadow: Vec::new(),
+        };
+    }
     let dark = palette.is_dark();
     let background = color(palette.toolbar_bg).alpha(1.);
     let foreground = readable_color(color(palette.toolbar_text), background, 7.);

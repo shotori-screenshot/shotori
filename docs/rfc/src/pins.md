@@ -63,8 +63,9 @@ frames when opening the menu and compare final bounds in both modes.
 - Win32 uses owned topmost popups, a nonactivating layered badge and the
   nearest monitor's work area. The menu requests the NSH system backdrop.
 - AppKit attaches an NSPanel to the image and uses the screen's visible
-  frame. With no named palette or menu color overrides, resolve system
-  colors on the main thread and request glass with a blur fallback.
+  frame. Refresh [system colors](settings.md#system-palette) before building
+  each popup. Unnamed palettes request lightly tinted glass with a blur
+  fallback unless the user set a toolbar fill or border.
   A named light or dark half stays in effect for its appearance.
 
 Verify `pin_popups_use_display_limits_instead_of_the_image_clip` and

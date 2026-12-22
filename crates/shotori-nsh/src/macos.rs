@@ -208,17 +208,21 @@ pub fn run(mut session: Session, screens: Vec<Screen>) -> Result<()> {
     }
 }
 
-pub(super) fn popup_colors() -> Option<[u32; 5]> {
+pub(super) fn refresh_appearance() {
     use ui::theme::{self, WindowAppearance};
-    MainThreadMarker::new()?;
+    let Some(_main) = MainThreadMarker::new() else {
+        return;
+    };
     let mut colors = [0; 5];
     let dark = unsafe { shotori_panel_colors(colors.as_mut_ptr()) };
-    theme::follow_system(if dark {
-        WindowAppearance::Dark
-    } else {
-        WindowAppearance::Light
-    });
-    theme::native_pin_style().then_some(colors)
+    theme::native::refresh(
+        if dark {
+            WindowAppearance::Dark
+        } else {
+            WindowAppearance::Light
+        },
+        colors,
+    );
 }
 
 impl Window {

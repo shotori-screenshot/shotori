@@ -617,6 +617,12 @@ settings:
     dark_appearance:
       en: Dark appearance
       zh-CN: 深色外观
+    separate_palettes:
+      en: Choose separate light and dark themes
+      zh-CN: 分别设置浅色和深色主题
+    system_palette:
+      en: System
+      zh-CN: 系统配色
     shotori_light:
       en: Shotori Light
       zh-CN: Shotori Light
