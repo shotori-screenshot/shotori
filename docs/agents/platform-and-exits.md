@@ -301,12 +301,13 @@ and owns the D-Bus request, escaping, action wait and watchdog.
   must never fail a capture exit.
 - On macOS, [`crates/macos/src/lib.rs`](../../../crates/macos/src/lib.rs)
   posts through `UNUserNotificationCenter` so notifications are attributed
-  to Shotori (`top.mengh04.shotori`) instead of Script Editor/osascript. The
+  to Shotori (`top.mengh04.shotori`). The
   disposable `--notify` helper waits on semaphores for the authorization
   and delivery callbacks because it has no running NSApplication; the
   system daemon retains the request after the helper exits. First use
   prompts for notification permission. Binaries without a bundle identity
-  (development `cargo run`) keep the osascript fallback.
+  (development `cargo run`) report an error in the notification helper.
+  Run Shotori.app to test banners.
 
 ### System Tray (`crates/tray/src/lib.rs`)
 

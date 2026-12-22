@@ -477,48 +477,22 @@ impl NotificationBackend for Mac {
                 message.len(),
             )
         };
-        match status {
-            1 => return Ok(false),
-            -1 => {
-                let reason = c_error(&message);
-                anyhow::bail!(
-                    "notification failed: {}",
-                    if reason.is_empty() {
-                        "unknown error"
-                    } else {
-                        &reason
-                    }
-                );
-            }
-            _ => {}
-        }
-        // Development CLI binaries run outside Shotori.app and have no
-        // bundle identity for UserNotifications. Keep osascript as a dev-only
-        // fallback; bundled builds never reach this path.
-        const SCRIPT: &str = "on run argv\n\
-            display notification (item 2 of argv) with title (item 1 of argv)\n\
-            end run";
-        let result = system::process::run(
-            std::process::Command::new("/usr/bin/osascript").args([
-                "-e",
-                SCRIPT,
-                "--",
-                request.summary,
-                request.body,
-            ]),
-            system::process::Input::None,
-            0,
-            4096,
-            Duration::from_secs(5),
-        )?;
-        ensure!(
-            result.status.success(),
-            "osascript failed: {}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        Ok(false)
+        notification_result(status, &message)
     }
 }
+
+fn notification_result(status: i32, message: &[c_char]) -> anyhow::Result<bool> {
+    match status {
+        1 => Ok(false), // Delivery does not imply the user clicked the banner.
+        0 => anyhow::bail!("macOS notifications require an app bundle; run Shotori.app"),
+        _ => {
+            let reason = c_error(message);
+            ensure!(!reason.is_empty(), "notification failed (status {status})");
+            anyhow::bail!("notification failed: {reason}")
+        }
+    }
+}
+
 impl Platform for Mac {
     fn session(&self) -> Session {
         Session {
@@ -603,12 +577,28 @@ mod tests {
     }
 
     #[test]
+    fn notifications_require_a_bundle_and_never_report_activation() {
+        assert!(!notification_result(1, &[]).unwrap());
+        assert!(
+            notification_result(0, &[])
+                .unwrap_err()
+                .to_string()
+                .contains("Shotori.app")
+        );
+        assert!(notification_result(2, &[]).is_err());
+    }
+
+    #[test]
     fn native_error_message_stops_at_nul() {
         let bytes: Vec<c_char> = b"denied\0trailing"
             .iter()
             .map(|&b| c_char::try_from(b).expect("ASCII fits c_char"))
             .collect();
         assert_eq!(c_error(&bytes), "denied");
+        assert_eq!(
+            notification_result(-1, &bytes).unwrap_err().to_string(),
+            "notification failed: denied"
+        );
         assert_eq!(c_error(&[0]), "");
     }
 

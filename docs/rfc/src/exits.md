@@ -144,5 +144,7 @@ on its main thread. Linux and macOS share private directory checks, XDG
 paths and process-group timeouts. macOS opens targets with /usr/bin/open
 and posts local notifications through UserNotifications under the app
 bundle identity (`UNUserNotificationCenter`), so banners and permissions
-belong to Shotori rather than Script Editor. Unbundled development CLI
-binaries fall back to osascript. Notifications have no activation callback.
+belong to Shotori. Without a bundle identifier, the helper reports that
+notifications require Shotori.app and exits before creating the notification
+center. This leaves the completed capture untouched. Notifications have no
+activation callback. See `notifications_require_a_bundle_and_never_report_activation`.

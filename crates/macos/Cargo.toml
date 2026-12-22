@@ -9,14 +9,12 @@ publish.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 anyhow.workspace = true
 platform.workspace = true
-system.workspace = true
 uuid.workspace = true
 
 # The portable metadata tests build the driver without linking AppKit.
 [dev-dependencies]
 anyhow.workspace = true
 platform.workspace = true
-system.workspace = true
 uuid.workspace = true
 
 [build-dependencies]
