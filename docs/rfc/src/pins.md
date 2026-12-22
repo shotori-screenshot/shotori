@@ -11,7 +11,22 @@ pin's feedback without waiting for the expiry timer. Test ownership with
 The Linux board polls for additions, restore, visibility and close requests.
 Replacing the executable leaves the existing board in charge of new
 images until it exits. Close all pins before comparing installed builds.
-Windows opens a topmost popup per process. History lists saved entries and
+Windows opens a topmost popup per process. At full opacity NSH presents
+the image through DirectComposition. A separate Win32 layer would leave
+the popup invisible until the global alpha call succeeds. `pin_style`
+requests that layer only for reduced opacity, temporary hiding during OCR
+setup or pointer pass-through. Unlocking at full opacity removes it.
+`popup_style` preserves `WS_VISIBLE` when reapplying the physical bounds,
+so a nudge or zoom keeps a visible pin on screen and an editor can still
+keep its owner hidden.
+
+On Windows, pin a selection from the toolbar and repeat with Ctrl+P.
+After the overlays close, drag the pin over another window, nudge it,
+zoom, reduce opacity and restore it to 100%. Toggle click-through and
+unlock at the corner. Check the image stays visible and movable after
+unlocking. The Windows style tests cover the flag transitions only.
+
+History lists saved entries and
 uses 272-point cards, with a sequential worker decoding previews at up to
 320 pixels per side. Copy, save and restore read the original item. The
 clear action requires confirmation through NSH. A history card's context
