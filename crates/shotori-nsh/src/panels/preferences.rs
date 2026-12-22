@@ -210,6 +210,13 @@ fn control(
             }
         };
         let animate = animate && path != "capture.reduce_motion";
+        let native = theme::uses_native();
+        let thumb = if native { rgba(0xffffffff).into() } else { fg };
+        let track = if native {
+            rgba(theme::c().accent).into()
+        } else {
+            primary
+        };
         return nsh_base::switch()
             .accessibility_label(label)
             .checked(checked)
@@ -223,7 +230,7 @@ fn control(
                     .h(px(20.))
                     .p(px(2.))
                     .rounded(px(10.))
-                    .bg(move || if checked() { primary } else { fg.opacity(0.18) })
+                    .bg(move || if checked() { track } else { fg.opacity(0.18) })
             })
             .thumb_style(move |s| {
                 let s = if animate {
@@ -231,9 +238,10 @@ fn control(
                 } else {
                     s
                 };
+                let s = if native { s.shadow_sm() } else { s };
                 s.size(px(16.))
                     .rounded(px(8.))
-                    .bg(fg)
+                    .bg(thumb)
                     .translate_x(move || px(if checked() { 16. } else { 0. }))
             })
             .on_change(move |v: &bool| {
@@ -440,6 +448,12 @@ fn gallery(e: &Editor, t: &load::ThemeFile, p: &SettingsSurfaces) -> impl IntoEl
         } else {
             t.base.as_deref().unwrap_or("shotori-dark")
         };
+        #[cfg(target_os = "macos")]
+        let selected = if theme::native::unnamed(t, half) {
+            "system"
+        } else {
+            selected
+        };
         let selected = match selected {
             "shotori" | "auto" => "shotori-dark",
             v => v,
@@ -448,6 +462,8 @@ fn gallery(e: &Editor, t: &load::ThemeFile, p: &SettingsSurfaces) -> impl IntoEl
             ("shotori-light", tr("settings.appearance.shotori_light")),
             ("shotori-dark", tr("settings.appearance.shotori_dark")),
         ];
+        #[cfg(target_os = "macos")]
+        choices.insert(0, ("system", tr("settings.appearance.system_palette")));
         choices.extend(
             load::BUILT_INS
                 .iter()
@@ -457,7 +473,12 @@ fn gallery(e: &Editor, t: &load::ThemeFile, p: &SettingsSurfaces) -> impl IntoEl
         // long palette names collide with the check mark.
         let mut row = view().flex_row().flex_wrap().gap(px(10.));
         for (name, display) in choices {
-            let Ok(t) = load::built_in(name) else {
+            let palette = match name {
+                #[cfg(target_os = "macos")]
+                "system" => Ok(theme::native::preview()),
+                _ => load::built_in(name),
+            };
+            let Ok(t) = palette else {
                 continue;
             };
             let active = name == selected;
@@ -485,10 +506,11 @@ fn gallery(e: &Editor, t: &load::ThemeFile, p: &SettingsSurfaces) -> impl IntoEl
                 })
                 .on_press(move || {
                     editor.theme(|file| {
+                        let base = (name != "system").then(|| name.into());
                         if let Some(h) = half {
-                            file.set_half_base(h, Some(name.into()))
+                            file.set_half_base(h, base)
                         } else {
-                            file.base = Some(name.into())
+                            file.base = base
                         }
                     })
                 })
@@ -687,17 +709,24 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
             body = body.child(controls::filename(e, cfg.export().clone(), p));
             continue;
         }
+        let native = theme::uses_native();
         let mut card = view()
-            .rounded(px(16.))
+            .rounded(px(if native { 12. } else { 16. }))
             .bg(p.card_bg)
             .shadow(p.card_shadow.clone())
             .px(px(18.))
             .border_1()
             .border_color(p.hairline);
         for (i, &(path, key, hint)) in group.rows.iter().enumerate() {
+            #[cfg(target_os = "macos")]
+            let key = if path == "follow_system" {
+                "settings.appearance.separate_palettes"
+            } else {
+                key
+            };
             let label = tr(key);
             let mut row = view()
-                .h(px(55.))
+                .h(px(if native { 48. } else { 55. }))
                 .flex_row()
                 .items_center()
                 .gap_2()
@@ -934,6 +963,13 @@ pub(super) fn body() -> impl IntoElement {
         revision,
         palette_hover: signal(false),
     };
+    #[cfg(target_os = "macos")]
+    effect(move || {
+        // Subscribe to NSH environment changes without tracking our own revision.
+        let _environment = (dark(), accent_color());
+        crate::macos::refresh_appearance();
+        revision.set(revision.get_untracked().wrapping_add(1));
+    });
     // Native caption buttons need the same contrast as the live preview.
     effect(move || {
         revision.get();

@@ -551,7 +551,9 @@ impl Component for Progress {
             .border_1()
             .border_color(rgba(c.toolbar_border))
             .when(cfg!(target_os = "macos"), |s| {
-                s.bg(rgba(c.toolbar_bg).opacity(0.75))
+                let native = ui::theme::native_material();
+                s.when(native, |v| v.border_color(rgba(0)))
+                    .bg(rgba(c.toolbar_bg).opacity(if native { 0.12 } else { 0.75 }))
                     .backdrop_blur(px(14.))
                     .glass_effect(nsh_core::GlassEffect::Regular)
             })

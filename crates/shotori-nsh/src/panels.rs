@@ -26,6 +26,10 @@ mod palette;
 mod preferences;
 fn panel_appearance() -> nsh_core::platform::Appearance {
     use nsh_core::platform::Appearance;
+    #[cfg(target_os = "macos")]
+    if theme::uses_native() {
+        return Appearance::System;
+    }
     if theme::c().is_dark() {
         Appearance::Dark
     } else {
@@ -34,6 +38,8 @@ fn panel_appearance() -> nsh_core::platform::Appearance {
 }
 
 fn launch(root: host::Root, title: String, size: (i32, i32)) -> i32 {
+    #[cfg(target_os = "macos")]
+    crate::macos::refresh_appearance();
     let code = host::run_app(
         host::AppSource::Rust(root.appearance(panel_appearance())),
         host::AppOptions {
@@ -171,6 +177,12 @@ fn field<'a>(table: &'a toml::Table, key: &str) -> Option<&'a toml::Value> {
 }
 
 mod schema;
+const DEFAULT_PALETTE: &str = if cfg!(target_os = "macos") {
+    ""
+} else {
+    "base = \"shotori-dark\"\n"
+};
+
 impl Document {
     fn set_value(&mut self, index: usize, key: &str, value: toml::Value) -> Result<()> {
         let mut table = toml::from_str::<toml::Table>(&self.sections[index])?;
@@ -218,7 +230,7 @@ impl Document {
         let sections = Self::sections(&tmp)?;
         let palette = theme_before
             .clone()
-            .unwrap_or_else(|| "base = \"shotori-dark\"\n".into());
+            .unwrap_or_else(|| DEFAULT_PALETTE.into());
         Ok(Self {
             path,
             before,
@@ -273,12 +285,7 @@ impl Document {
         file.write_all(body.as_bytes())?;
         file.persist(&self.path)?;
         self.before = Some(body);
-        if self
-            .theme_before
-            .as_deref()
-            .unwrap_or("base = \"shotori-dark\"\n")
-            != self.palette
-        {
+        if self.theme_before.as_deref().unwrap_or(DEFAULT_PALETTE) != self.palette {
             load::save(&self.theme_path, &palette).map_err(anyhow::Error::msg)?;
             self.theme_before = read(&self.theme_path)?;
         }
@@ -589,6 +596,7 @@ mod tests {
         doc.save()?;
         let saved: load::ThemeFile = toml::from_str(&std::fs::read_to_string(&theme)?)?;
         assert_eq!(saved.dim_opacity, Some(0.65));
+        assert_eq!(saved.base.is_none(), cfg!(target_os = "macos"));
         let mut next = Document::open(path.clone(), theme)?;
         assert!(!Settings::load(Some(&path)).0.record().draggable);
         assert!(next.sections[PAGE_ADVANCED].contains("value = 42"));

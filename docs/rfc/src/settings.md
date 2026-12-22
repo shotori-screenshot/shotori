@@ -8,7 +8,7 @@ dark canvas. Check both directions with opposite desktop and app themes.
 
 The settings heading stays outside the scroll view. The sidebar floats
 12 points from the left, top and bottom edges with 18-point corners,
-a theme border and a card shadow. Only the sidebar has these margins so
+a theme border and a card shadow except in the System palette. Only the sidebar has these margins so
 the heading stays aligned with the native title bar. The top margin counts
 toward the space reserved for left-side system buttons, which can span
 the collapsed sidebar. In private Sway, drag
@@ -208,6 +208,31 @@ overrides through ColorKey. With system following enabled the light and
 dark bases differ, while a flat override applies to both. For example, an
 explicit dim opacity stays fixed during an appearance switch. Keep the
 schema aligned with `docs/theme.example.toml`.
+
+### System palette
+
+With no explicit base, the Mac gallery selects the System palette. Other
+platforms retain Shotori Dark. Selecting the System tile clears the
+relevant name. The light and dark tiles work independently when separate
+palettes are enabled. Saving an unrelated edit or resetting the preferences
+must preserve this distinction, even when a named base matches the default.
+
+Before opening a window, `macos::refresh_appearance` reads AppKit window,
+label, secondary label, accent and separator colors on the main thread.
+`theme::native` keeps this snapshot and reapplies flat overrides after
+each refresh. The settings window observes NSH appearance and accent
+changes and asks NSH to follow the system for native controls. The
+sidebar uses the system sidebar material. Grouped settings use subtle
+separators and no card shadow. Named palettes retain their own surfaces.
+A custom toolbar fill or border keeps the heavier toolbar treatment
+and disables glass on pin popups.
+
+Run `native_defaults_preserve_edits_and_named_halves` and
+`defaults_round_trip_and_stale_writes_fail`. On a Mac, change the
+system accent and appearance with Settings open, switch to a named
+palette and back, edit dim opacity, then relaunch and verify the
+selection. Check text contrast over light and dark captures with
+Reduce Transparency both on and off.
 
 `locales/ui.yml` supplies English and Simplified Chinese text with English
 fallback. `crates/ui/src/labels.rs` keeps translation on the presentation side of
