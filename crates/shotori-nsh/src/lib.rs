@@ -396,7 +396,11 @@ impl Session {
                 Input::Release => self.editor.toolbar_drag_end(),
                 Input::Right => self.editor.cancel_drag(),
                 _ => {
-                    self.editor.toolbar_drag_move(name, p);
+                    // GTK replays motion when the grip moves under the pointer.
+                    // Rebuilding an unchanged toolbar would schedule more layout.
+                    if !self.editor.toolbar_drag_move(name, p) {
+                        return Ok(false);
+                    }
                 }
             }
             self.paint()?;
@@ -1036,6 +1040,30 @@ mod tests {
         }
         assert!(s.outputs[0].bar.is_some());
         Ok((s, _screens))
+    }
+
+    #[test]
+    fn toolbar_drag_skips_replayed_motion_but_publishes_release() -> Result<()> {
+        let (mut s, _screens) = selected_session()?;
+        let (tx, scenes) = async_channel::bounded(1);
+        s.outputs[0].tx = tx;
+        let name = s.outputs[0].name.clone();
+        let start = s.editor.toolbar_bounds(&name).unwrap();
+        assert!(s.editor.toolbar_drag_begin(&name, start.origin));
+        for y in [100., -50.] {
+            assert!(!s.route_control(0, &Input::Motion, 40., y));
+            s.input(0, Input::Motion, 40., y)?;
+            assert!(scenes.try_recv()?.bar.is_some());
+            s.input(0, Input::Motion, 40., y)?;
+            assert!(scenes.is_empty());
+        }
+        let moved = s.editor.toolbar_bounds(&name);
+        assert_ne!(moved, Some(start));
+        s.input(0, Input::Release, 40., -50.)?;
+        assert!(!s.editor.toolbar_drag_active());
+        assert_eq!(s.editor.toolbar_bounds(&name), moved);
+        assert!(scenes.try_recv()?.bar.is_some());
+        Ok(())
     }
 
     fn smart_hover() -> Result<(Session, async_channel::Receiver<canvas::Scene>)> {

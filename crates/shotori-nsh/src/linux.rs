@@ -264,11 +264,19 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
             {
                 widget.queue_draw();
             }
-            if e.event_type() == gdk::EventType::MotionNotify {
-                glib::Propagation::Proceed
-            } else {
-                glib::Propagation::Stop
+            // The session already moved the grip. Dispatching that motion
+            // again through NSH cost two of every three frames at 100 Hz.
+            // This full-output layer has zero margins. Keep the wheel anchor
+            // current when bypassing track_pointer, ignoring layout replays.
+            if matches!(event, Input::Motion) {
+                if !state.editor.toolbar_drag_active() {
+                    return glib::Propagation::Proceed;
+                }
+                if e.time() != gdk::CURRENT_TIME {
+                    cursor.set(Some((x.into(), y.into())));
+                }
             }
+            glib::Propagation::Stop
         });
         win.add_controller(pointer);
         windows.push((win, app));
@@ -315,8 +323,9 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
             }
         }
     });
-    for (win, _) in &windows {
+    for (index, (win, _)) in windows.iter().enumerate() {
         win.present();
+        prepare_toolbar(win, &state, index);
     }
     main.run();
     watcher.abort();
@@ -331,6 +340,96 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
         Some(err) => Err(err),
         None => Ok(()),
     }
+}
+
+// On a cold NVIDIA Vulkan cache, compiling the first partially clipped
+// backdrop and rounded fills blocked GTK for 81 ms at 125% scale. Wait
+// until the toolbar has painted, then prime one variant per idle dispatch
+// so input can preempt the rest. Never request extra onscreen frames.
+fn prepare_toolbar(win: &gtk::Window, state: &Rc<RefCell<Session>>, index: usize) {
+    let (Some(renderer), Some(clock)) = (win.renderer(), win.frame_clock()) else {
+        return;
+    };
+    if renderer.type_().name() != "GskVulkanRenderer" {
+        return;
+    }
+    let state = Rc::downgrade(state);
+    let idle = move || {
+        state.upgrade().is_some_and(|session| {
+            session.try_borrow().is_ok_and(|s| {
+                s.pressed.is_none()
+                    && !s.editor.toolbar_drag_active()
+                    && s.outputs.get(index).is_some_and(|o| o.bar.is_some())
+            })
+        })
+    };
+    let renderer = renderer.downgrade();
+    // The first paint can be an empty window before NSH mounts the scene.
+    let first = clock.frame_counter();
+    let started = Cell::new(false);
+    clock.connect_after_paint(move |clock| {
+        if started.get() || clock.frame_counter() <= first + 1 || !idle() {
+            return;
+        }
+        started.set(true);
+        let renderer = renderer.clone();
+        let idle = idle.clone();
+        let mut samples = toolbar_samples().into_iter();
+        glib::idle_add_local(move || {
+            let Some(renderer) = renderer.upgrade().filter(|r| r.is_realized()) else {
+                return glib::ControlFlow::Break;
+            };
+            if !idle() {
+                return glib::ControlFlow::Break;
+            }
+            if let Some(node) = samples.next() {
+                drop(renderer.render_texture(node, None));
+            }
+            glib::ControlFlow::from(samples.len() != 0)
+        });
+    });
+}
+
+fn toolbar_samples() -> Vec<gtk::gsk::RenderNode> {
+    use gtk::{graphene::Rect, gsk::RoundedRect};
+    let bounds = Rect::new(0., 0., 16., 16.);
+    let bytes = glib::Bytes::from_static(&[127; 16 * 16 * 4]);
+    let texture = |format| gdk::MemoryTexture::new(16, 16, format, &bytes, 16 * 4);
+    // Drawing over a background selects the same source-over pipelines
+    // as the overlay. A single isolated node can skip blending entirely.
+    let sample = || {
+        let snapshot = gtk::Snapshot::new();
+        snapshot.append_color(&gdk::RGBA::WHITE, &bounds);
+        snapshot
+    };
+    // A pixel-aligned clip uses a scissor and misses the fractional path.
+    let clip = Rect::new(2.25, 2.25, 10., 10.);
+    let backdrop = sample();
+    backdrop.push_clip(&clip);
+    backdrop.append_texture(&texture(gdk::MemoryFormat::R8g8b8a8), &bounds);
+    backdrop.pop();
+
+    let handle = sample();
+    handle.push_clip(&clip);
+    handle.push_rounded_clip(&RoundedRect::from_rect(Rect::new(1., 1., 12., 12.), 5.));
+    handle.append_color(&gdk::RGBA::BLACK, &bounds);
+    handle.pop();
+    handle.pop();
+
+    // A separator crosses a rounded edge. SVG icons are premultiplied.
+    let separator = sample();
+    separator.push_rounded_clip(&RoundedRect::from_rect(Rect::new(2., 2., 14., 14.), 2.));
+    separator.append_color(&gdk::RGBA::BLACK, &Rect::new(0., 0., 12., 12.));
+    separator.pop();
+    let icon = sample();
+    icon.append_texture(
+        &texture(gdk::MemoryFormat::R8g8b8a8Premultiplied),
+        &Rect::new(0., 0., 4., 4.),
+    );
+    [backdrop, handle, separator, icon]
+        .into_iter()
+        .filter_map(|s| s.to_node())
+        .collect()
 }
 
 mod scroll_frame;

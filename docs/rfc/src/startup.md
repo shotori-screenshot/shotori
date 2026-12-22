@@ -128,6 +128,32 @@ options on the active output. `canvas/hud.rs` clips the global edges.
 `bar.rs` shares one grid between hit testing and `bar/render.rs`.
 A press inside an NSH control stays with that control through release.
 The native host retains cross-output canvas and toolbar grip drags.
+During a grip drag the GTK capture controller consumes motion after
+updating the session. It records real coordinates for the next wheel
+event because stopping propagation bypasses the usual pointer tracker.
+Idle hover, menus and sliders keep their normal routes. Replaying the
+same clamped position skips scene publication. Release still publishes
+the final cursor and toolbar. Run
+`cargo test -p shotori-nsh toolbar_drag_skips_replayed_motion`.
+
+GTK's Vulkan renderer can compile new shaders for the first partial
+redraw even after painting the full overlay. With an empty NVIDIA cache
+at 125% scale this took 81 ms during the first drag. After the toolbar
+appears, each Vulkan window prepares small offscreen samples of the
+clipped background, rounded fills, separator and icon. The idle callback
+renders one sample per dispatch and stops if the window closes, a drag
+begins or the toolbar disappears. This gives pending input priority
+between samples. A single driver compilation can still occupy GTK
+until it returns. Other renderers skip preparation.
+
+For a cold check use a fresh private Sway session at 2560 × 1440,
+100 Hz and scale 1.25 with the default toolbar. Set
+`SHOTORI_DEBUG_SELECTION=250,150,1100,500` and use vptr at 2048 × 1152.
+Send `drag 392 682 1022 682 700 3` after the toolbar appears. Compare
+successive presented overlay buffers with the compositor's refreshes.
+Include the first updates to catch shader stalls, then repeat in reverse
+and verify the grip returns to its original position.
+
 Each panel has its own origin because rows clamp independently at screen
 edges. Cells use panel-local coordinates for both layout and hit testing.
 For capture and pin editing, `bar::render::Mounted` binds origins to
