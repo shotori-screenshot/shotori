@@ -93,9 +93,12 @@ settings:
     video:
       en: Video
       zh-CN: 视频
+    general:
+      en: General
+      zh-CN: 通用
     appearance:
-      en: Appearance & language
-      zh-CN: 外观与语言
+      en: Appearance
+      zh-CN: 外观
     capture:
       en: Capture & toolbar
       zh-CN: 截图与工具栏
@@ -140,6 +143,20 @@ settings:
       en: "Couldn’t read %{path}. Check file permissions.\n%{detail}"
       zh-CN: "无法读取 %{path}，请检查文件权限。\n%{detail}"
   general:
+    group:
+      interface:
+        en: Language & motion
+        zh-CN: 语言与界面动效
+      startup:
+        en: Startup
+        zh-CN: 启动
+    reduce_motion:
+      title:
+        en: Reduce motion
+        zh-CN: 减少动态效果
+      body:
+        en: Skip non-essential chrome animations such as loupe fade and OSD orbit
+        zh-CN: 跳过放大镜淡入、识别动画等非必要的界面过渡效果
     language:
       english:
         en: English
@@ -591,16 +608,9 @@ settings:
         en: Swatch border
         zh-CN: 色块边框
     group:
-      interface:
-        en: Language & motion
-        zh-CN: 语言与界面动效
-    reduce_motion:
-      title:
-        en: Reduce motion
-        zh-CN: 减少动态效果
-      body:
-        en: Skip non-essential chrome animations such as loupe fade and OSD orbit
-        zh-CN: 跳过放大镜淡入、识别动画等非必要的界面过渡效果
+      theme:
+        en: Theme
+        zh-CN: 主题
     follow_system:
       title:
         en: Follow system appearance

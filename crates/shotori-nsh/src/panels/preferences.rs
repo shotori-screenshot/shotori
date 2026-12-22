@@ -5,7 +5,7 @@ mod custom;
 mod sidebar;
 mod tools;
 use super::palette::*;
-use super::schema::GROUPS;
+use super::schema::{GROUPS, TABS};
 use super::*;
 use nsh_base::{MenuButtonItem, SelectItem, SliderValue};
 use nsh_core::element::ImageSrc;
@@ -871,28 +871,7 @@ pub(super) fn body() -> impl IntoElement {
                 .child(text(e.to_string()).text_color(p.sidebar_text));
         }
     };
-    let sections = [
-        ("settings.preferences.appearance", SettingsPage::Appearance),
-        ("settings.preferences.capture", SettingsPage::Capture),
-        ("settings.preferences.annotation", SettingsPage::Annotation),
-        ("settings.preferences.export", SettingsPage::Export),
-        ("settings.preferences.pin", SettingsPage::Pin),
-        (
-            "settings.preferences.notifications",
-            SettingsPage::Notifications,
-        ),
-        ("settings.keys_page.title", SettingsPage::Keys),
-        ("settings.ocr_page.title", SettingsPage::Ocr),
-        ("settings.preferences.video", SettingsPage::Video),
-        ("settings.preferences.advanced", SettingsPage::Advanced),
-        ("settings.about.nav", SettingsPage::About),
-    ];
-    let current = signal(
-        sections
-            .iter()
-            .position(|(_, v)| Some(v) == INITIAL.get())
-            .unwrap_or(0),
-    );
+    let current = signal(INITIAL.get().copied().unwrap_or(SettingsPage::General) as usize);
     let (login, error) = match desktop::login::state() {
         Ok(state) => (state, String::new()),
         Err(error) => (desktop::login::State::Off, error.to_string()),
@@ -962,7 +941,7 @@ pub(super) fn body() -> impl IntoElement {
     });
     let previous = std::cell::Cell::new(current.get_untracked());
     let page_editor = e.clone();
-    let nav = sidebar::navigation(e, current, query, sections);
+    let nav = sidebar::navigation(e, current, query);
     let palette = nsh_core::element::computed(move || {
         revision.get();
         let p = surfaces();
@@ -981,7 +960,7 @@ pub(super) fn body() -> impl IntoElement {
                         view().w_full().max_w(px(840.)).child(header(
                             text(move || {
                                 revision.get();
-                                tr(sections[current.get()].0)
+                                tr(TABS[current.get()].1)
                             })
                             .text_xl()
                             .font_weight(FontWeight::SEMIBOLD)

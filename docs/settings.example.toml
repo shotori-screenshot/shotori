@@ -5,6 +5,7 @@
 # preserved by the editor, comments are not. Changes apply the next
 # time you take a screenshot.
 
+# General (shotori settings general)
 # UI language: "auto" (follows system locale), "en", or "zh-CN".
 language = "auto"
 
@@ -54,7 +55,7 @@ keep_open_after_save = false
 double_click_copy = false
 right_click_cancel = false
 
-# Skip non-essential chrome animations (smart selection transitions, sidebar slide).
+# General → Reduce motion skips smart selection transitions and sidebar slides.
 reduce_motion = false
 
 [export]

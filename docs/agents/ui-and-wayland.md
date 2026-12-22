@@ -91,6 +91,10 @@ Keep overflow containing a slider or color palette in the editor so the
 native pointer grab can span the gesture. Forward keys to an open system
 menu, including Escape and Enter. Check both dismissal and selection.
 
+Keep `panels/schema.rs` tabs in CLI `SettingsPage` order. General is the
+default for language, reduced motion and login. Appearance holds the theme
+controls. Route writes by TOML key even when the visible page differs.
+
 Use `panels::panel_window` and `header` for standalone windows. NSH reserves
 space for native buttons inside the title bar. Keep its drag region outside
 the page scroll and sync the host appearance with the Shotori palette so
