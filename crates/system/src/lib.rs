@@ -11,3 +11,5 @@ mod win32;
 pub use win32::System;
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 compile_error!("No Shotori system backend selected for this target.");
+#[cfg(unix)]
+pub use unix_system::ipc;

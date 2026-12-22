@@ -225,6 +225,12 @@ void shotori_edit_restore(void *owner, ShotoriRect screen, ShotoriRect pin) {
     [w makeKeyAndOrderFront:nil];
 }
 
+@interface ShotoriRecordGrip : NSPanel
+@end
+@implementation ShotoriRecordGrip
+- (BOOL)canBecomeKeyWindow { return NO; }
+@end
+
 void *shotori_open(void *view, const char *name, ShotoriRect local, int slot, int mode) {
     @autoreleasepool {
         NSScreen *screen = nil;
@@ -243,6 +249,30 @@ void *shotori_open(void *view, const char *name, ShotoriRect local, int slot, in
             frame = NSMakeRect(NSMinX(frame) + local.x, NSMaxY(frame) - local.y - local.height,
                                local.width, local.height);
         }
+        // A recording must leave keyboard focus with the application being
+        // demonstrated. The border ignores all input and the HUD only takes clicks.
+        if (mode == 6 || mode == 7 || mode == 8) {
+            Class panelClass = mode == 8 ? ShotoriRecordGrip.class : NSPanel.class;
+            NSPanel *panel = [[panelClass alloc] initWithContentRect:frame
+                styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                backing:NSBackingStoreBuffered defer:NO];
+            if (!panel) return NULL;
+            panel.releasedWhenClosed = NO;
+            panel.hidesOnDeactivate = NO;
+            panel.hasShadow = NO;
+            panel.opaque = NO;
+            panel.backgroundColor = NSColor.clearColor;
+            panel.ignoresMouseEvents = mode == 7;
+            panel.acceptsMouseMovedEvents = YES;
+            panel.level = NSScreenSaverWindowLevel;
+            panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                                       NSWindowCollectionBehaviorFullScreenAuxiliary;
+            if (view) panel.contentView = (__bridge NSView *)view;
+            [panel setFrame:frame display:NO];
+            if (mode != 8) [panel orderFrontRegardless];
+            [CATransaction flush];
+            return (__bridge_retained void *)panel;
+        }
         return openSurface(view, frame, slot, mode);
     }
 }
@@ -254,8 +284,8 @@ static NSColor *scrollColor(uint32_t rgba) {
 
 // Keep the entire drawing surface click-through. Only the separate grip
 // window may own a drag, including when the pointer crosses the sample.
-void shotori_scroll_frame(void *base, void *grip, const ShotoriRect *edges, ShotoriRect chip,
-                          uint32_t accent, uint32_t foreground) {
+void shotori_frame(void *base, void *grip, const ShotoriRect *edges, ShotoriRect chip,
+                          uint32_t accent, uint32_t foreground, uint32_t background, uint32_t border) {
     @autoreleasepool {
         NSWindow *frame = (__bridge NSWindow *)base;
         NSWindow *handle = (__bridge NSWindow *)grip;
@@ -270,6 +300,7 @@ void shotori_scroll_frame(void *base, void *grip, const ShotoriRect *edges, Shot
             [lines addObject:line];
         }
         frame.contentView.subviews = lines;
+        if (!handle) return;
         if (chip.width <= 0 || chip.height <= 0) {
             [handle orderOut:nil];
             return;
@@ -280,8 +311,25 @@ void shotori_scroll_frame(void *base, void *grip, const ShotoriRect *edges, Shot
         NSView *face = handle.contentView;
         face.wantsLayer = YES;
         face.layer.cornerRadius = chip.height / 2;
-        face.layer.backgroundColor = scrollColor(accent).CGColor;
-        if (!face.subviews.count) {
+        BOOL recording = [handle isKindOfClass:ShotoriRecordGrip.class];
+        face.layer.backgroundColor = scrollColor(recording ? background : accent).CGColor;
+        if (recording) {
+            face.layer.borderWidth = 1;
+            face.layer.borderColor = scrollColor(border).CGColor;
+        }
+        if (recording && !face.subviews.count) {
+            for (int x = -3; x <= 3; x++) {
+                for (int y = -1; y <= 1; y += 2) {
+                    NSRect dot = NSMakeRect(chip.width / 2 + x * 5 - 1.25,
+                                            chip.height / 2 + y * 2.5 - 1.25, 2.5, 2.5);
+                    NSView *v = [[NSView alloc] initWithFrame:dot];
+                    v.wantsLayer = YES;
+                    v.layer.cornerRadius = 1.25;
+                    v.layer.backgroundColor = scrollColor(foreground).CGColor;
+                    [face addSubview:v];
+                }
+            }
+        } else if (!face.subviews.count) {
             for (int i = -1; i <= 1; i += 2) {
                 NSRect bar = NSMakeRect(chip.width / 2 - 6, chip.height / 2 + i * 2 - 1, 12, 2);
                 NSView *line = [[NSView alloc] initWithFrame:bar];
@@ -436,6 +484,20 @@ void shotori_next(ShotoriEvent *out) {
             untilDate:[NSDate dateWithTimeIntervalSinceNow:0.025] inMode:NSDefaultRunLoopMode dequeue:YES];
         pendingInput = e;
         if (!e) return;
+        if ([e.window isKindOfClass:ShotoriRecordGrip.class]) {
+            // The grip moves underneath the pointer. Local deltas would
+            // subtract the previous movement from the next drag event.
+            NSPoint p = [e.window convertPointToScreen:e.locationInWindow];
+            out->slot = 2;
+            out->x = p.x;
+            out->y = -p.y;
+            switch (e.type) {
+                case NSEventTypeLeftMouseDown: out->kind = 2; return;
+                case NSEventTypeLeftMouseDragged: out->kind = 3; return;
+                case NSEventTypeLeftMouseUp: out->kind = 4; return;
+                default: [NSApp sendEvent:e]; return;
+            }
+        }
         if ([e.window isKindOfClass:ShotoriPinPanel.class]) {
             if (e.type == NSEventTypeKeyDown && e.keyCode == 53) {
                 out->kind = 1;
@@ -476,6 +538,16 @@ void shotori_next(ShotoriEvent *out) {
             }
         }
         [NSApp sendEvent:e];
+    }
+}
+
+bool shotori_copy_file(const char *path) {
+    @autoreleasepool {
+        NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+        if (!url) return false;
+        NSPasteboard *board = NSPasteboard.generalPasteboard;
+        [board clearContents];
+        return [board writeObjects:@[url]];
     }
 }
 

@@ -8,11 +8,15 @@ graphics or Wayland dependencies to `platform` or portable crates.
 ## Architecture
 
 ```d2
-# The CLI selects either backend. The recording HUD is Linux-only.
+# Both entry points use the same native source factory.
+cli: CLI
+hud: Shared NSH controls
+cli -> desktop
+hud -> desktop
 desktop: desktop.record.open
 mac: ScreenCaptureKit
 vt: VideoToolbox
-desktop -> mac: macOS CLI
+desktop -> mac: macOS
 mac -> vt: CVPixelBuffer
 vt -> source: AVCC converted to Annex-B
 desktop -> backend: Linux
@@ -26,6 +30,8 @@ part: Sibling .part file
 out: Atomic output MP4
 
 border: External grip drag
+hud -> border
+border -> mac: latest crop origin
 border -> gpu: presented origin + timestamp
 backend -> gpu: zero-copy DMA-BUF
 gpu -> source: H.264 Annex-B + PTS
@@ -38,17 +44,47 @@ part -> out: sync + rename on finish
 ```
 
 Both CLI and editor defer opening the source to the recording worker.
-`desktop::record::open` selects the native backend and passes the optional
-crop channel to Linux. See [RFC 0002](0002-native-recording.md) for planned
-hosts and alternatives.
+`desktop::record::open` selects the native backend. `Host::Cli` has no
+windows. `Host::Editor` carries the bounded crop channel even with dragging
+disabled, because the encoder must always exclude the controls. See
+[RFC 0002](0002-native-recording.md) for planned hosts and alternatives.
 
-## macOS CLI file recording
+## Shared controls and single-instance IPC
+
+Both hosts mount `canvas::record_bar`. The Rust controller owns pause,
+resume, save, copy, cancel, finalization, progress and the picker handoff.
+It computes the same border color, grip bounds, drag threshold and position.
+`PhysicalRect::moved` maps the new logical origin to chroma pairs without
+changing the encoded dimensions. Only the host handles native input,
+placement and presentation timing.
+
+The CLI and editor elect one owner with `unix_system::ipc`. A per-display
+Wayland endpoint and a private macOS temporary directory select the socket.
+A stable file lock serializes stale socket recovery. Only the owner may
+unlink its own socket inode. Accepted streams explicitly switch to blocking
+mode with timeouts. A stop peer waits for EOF through finalization. Close
+the listener and stop peers before waiting for the user in a picker.
+`stop_peer_waits_for_owner_to_release_accepted_stream` covers the handoff.
+
+## macOS capture and controls
 
 On macOS 14+ grant Screen Recording permission first. Run
 `shotori record --duration 5 --no-cursor demo.mp4` or stop with Ctrl-C.
-The editor HUD, IPC stop/toggle and file clipboard remain Linux-only.
-Unsupported flags fail before starting capture. The macOS CLI uses
-process-local control and does not enforce single-instance recording.
+Use `--stop` or `--toggle` from a second process. Copy offers a file URL
+via [NSPasteboard](exits.md#macos-services).
+
+AppKit opens nonactivating panels for the HUD, border and optional grip.
+The border passes all input through. ScreenCaptureKit excludes the recording
+process by PID, leaving other pin processes visible. A missing filter owner
+aborts interactive startup. Prefer a deck outside the crop or on another
+display. If neither fits, `filtered_record_deck` places a visible control bar
+inside the excluded overlay. A display smaller than the bar fails startup.
+
+AppKit tracks drags in global points even as the grip window moves. The
+worker takes the newest origin, updates SCStreamConfiguration.sourceRect
+and leaves the encoder running. A timeout or rejected update fails through
+partial recovery. On resume, discard queued raw input and reject host
+timestamps earlier than the fresh-frame request before forcing an IDR.
 
 `macos::record` resolves a CoreGraphics UUID, maps each edge to physical
 pixels and rejects an empty crop. The Objective-C bridge in
@@ -65,7 +101,8 @@ lengths and recognizes IDRs before the shared muxer sees the packet.
 Only compressed data crosses the FFI boundary. Stop invalidates the
 encoder and releases native resources before terminal notification.
 
-Portable tests cover malformed lengths and parameter sets. Native build,
+Portable tests cover malformed lengths, parameter sets, small display
+fallback and a paused queue with an evicted movement event. Native build,
 display selection, color, encoder availability, sustained throughput and
 cancellation need verification on Apple hardware.
 
@@ -226,7 +263,7 @@ runs windowless with single-instance IPC (`--stop` / `--toggle`),
     another filesystem; honors `copy_on_save`.
   - **Copy** moves the video into the durable clipboard cache (keeping the
     newest 10 `shotori_*.mp4` files via `system::clipboard_files::stage_video`)
-    and offers `text/uri-list` plus `x-special/gnome-copied-files` (without
+    and on Linux offers `text/uri-list` plus `x-special/gnome-copied-files` (without
     plain-text fallbacks) through the resident Wayland clipboard daemon.
 - `WaylandVulkanSource` paces high-refresh outputs (e.g. 100 Hz/144 Hz) to
   `max_fps` with an 85% interval tolerance, and `session.rs` enforces

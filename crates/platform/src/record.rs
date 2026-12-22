@@ -133,28 +133,25 @@ pub struct DmabufConstraints {
 }
 
 impl DmabufConstraints {
-    /// Moving an existing MP4 track must preserve the exact encoded dimensions.
-    /// Snap to the nearest chroma pair after scaling, including at odd output edges.
     pub fn moved_crop(&self, origin: (i32, i32)) -> PhysicalRect {
+        self.crop
+            .moved(origin, self.logical_size, self.upright_size)
+    }
+}
+
+impl PhysicalRect {
+    /// Moving an existing MP4 track preserves its dimensions. Use the same
+    /// chroma pair alignment for native source rectangles and shader offsets.
+    pub fn moved(self, origin: (i32, i32), logical: (i32, i32), upright: (u32, u32)) -> Self {
         fn axis(pos: i32, logical: i32, pixels: u32, extent: u32) -> u32 {
             let pairs =
                 (f64::from(pos) * f64::from(pixels) / (2. * f64::from(logical.max(1)))).round();
             (pairs as u32).min(pixels.saturating_sub(extent) / 2) * 2
         }
         PhysicalRect {
-            x: axis(
-                origin.0,
-                self.logical_size.0,
-                self.upright_size.0,
-                self.crop.width,
-            ),
-            y: axis(
-                origin.1,
-                self.logical_size.1,
-                self.upright_size.1,
-                self.crop.height,
-            ),
-            ..self.crop
+            x: axis(origin.0, logical.0, upright.0, self.width),
+            y: axis(origin.1, logical.1, upright.1, self.height),
+            ..self
         }
     }
 }

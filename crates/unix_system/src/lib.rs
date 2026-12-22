@@ -4,4 +4,5 @@ pub struct UnixSystem;
 #[cfg(feature = "dialogs")]
 mod dialog;
 mod directory;
+pub mod ipc;
 mod process;

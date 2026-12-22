@@ -49,7 +49,9 @@ session must resume on a fresh IDR and omit the paused interval.
    crop channel, Vulkan device selection and existing recording tests.
 2. **Implemented, pending native verification.** Add macOS CLI file recording. Verify Retina and 1x crops, permission
    denial, hardware encoder refusal, disconnect, cursor and SIGINT on a Mac.
-3. Add AppKit controls, pause/resume, IPC, file copy and live crop moves.
+3. **Implemented, pending native verification.** Share the editor controls,
+   pause/resume, IPC and crop math. Host the controls in AppKit, move the
+   ScreenCaptureKit crop and offer file URLs through NSPasteboard.
    Record over the old grip position and decode every frame for leaks.
 4. Add Windows CLI then HUD. Match the monitor and D3D adapter, negotiate
    NV12 with a hardware transform, handle device loss and drain on finish.

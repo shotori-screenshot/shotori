@@ -7,14 +7,18 @@ license.workspace = true
 publish.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+async-channel.workspace = true
 record.workspace = true
+unix_system.workspace = true
 anyhow.workspace = true
 platform.workspace = true
 uuid.workspace = true
 
 # The portable metadata tests build the driver without linking AppKit.
 [dev-dependencies]
+async-channel.workspace = true
 record.workspace = true
+unix_system.workspace = true
 anyhow.workspace = true
 platform.workspace = true
 uuid.workspace = true

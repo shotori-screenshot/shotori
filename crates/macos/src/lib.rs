@@ -93,6 +93,7 @@ unsafe extern "C" {
     fn shotori_screens(screens: *mut Screen, capacity: usize) -> usize;
     fn shotori_windows(windows: *mut Window, capacity: usize) -> usize;
     fn shotori_capture(screen: Screen, rect: Rect, width: u32, height: u32, rgba: *mut u8) -> i32;
+    fn shotori_copy_file(path: *const c_char) -> bool;
     fn shotori_copy(bytes: *const u8, len: usize, image: bool) -> bool;
     fn shotori_paste(kind: i32, data: *mut *const u8, len: *mut usize) -> *mut c_void;
     fn shotori_release(owner: *mut c_void);
@@ -407,6 +408,15 @@ fn copy(bytes: &[u8], image: bool) -> anyhow::Result<()> {
     Ok(())
 }
 impl ClipboardBackend for Pasteboard {
+    fn copy_file(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        let file = std::fs::canonicalize(path).context("resolving pasteboard file")?;
+        let path = CString::new(file.as_os_str().as_encoded_bytes())?;
+        ensure!(
+            unsafe { shotori_copy_file(path.as_ptr()) },
+            "NSPasteboard file URL write failed"
+        );
+        Ok(())
+    }
     fn copy_text(&self, text: &str) -> anyhow::Result<()> {
         copy(text.as_bytes(), false)
     }
@@ -474,7 +484,40 @@ fn notification_result(status: i32, message: &[c_char]) -> anyhow::Result<bool> 
     }
 }
 
+// Darwin limits sockaddr_un.sun_path to 104 bytes. Use a short, fixed
+// channel under the per-user temporary directory shared with CLI children.
+#[cfg(unix)]
+fn record_endpoint() -> anyhow::Result<std::path::PathBuf> {
+    use platform::system::DirectoryBackend;
+    let directory = std::env::temp_dir().join("shotori-record");
+    unix_system::UnixSystem::private_dir(&directory)?;
+    Ok(directory.join("r.sock"))
+}
+
 impl Platform for Mac {
+    #[cfg(unix)]
+    fn connect(
+        &self,
+        name: &str,
+        timeout: Duration,
+    ) -> anyhow::Result<Option<Box<dyn platform::ipc::Stream>>> {
+        if name != "record" {
+            return Ok(None);
+        }
+        unix_system::ipc::connect_at(&record_endpoint()?, timeout)
+    }
+    #[cfg(unix)]
+    fn connect_or_bind(
+        &self,
+        name: &str,
+        timeout: Duration,
+    ) -> anyhow::Result<platform::ipc::Channel> {
+        if name != "record" {
+            return Ok(platform::ipc::Channel::LocalOnly);
+        }
+        unix_system::ipc::bind_or_join_at(&record_endpoint()?, timeout)
+    }
+
     fn session(&self) -> Session {
         Session {
             protocol: "AppKit",

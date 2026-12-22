@@ -24,9 +24,11 @@ See [capture on macOS](../rfc/src/capture.md#macos-14-and-later).
 Keep AppKit window operations on the main thread and keep borrowed
 Rust buffers out of asynchronous ScreenCaptureKit callbacks.
 For [recording](../rfc/src/record.md), route sources through
-`desktop::record::open`. The macOS CLI pulls hardware-encoded H.264 from
+`desktop::record::open`. The macOS CLI and editor pull hardware-encoded H.264 from
 `macos/src/record.m` through `macos::record`. Keep raw frames in native
-storage and release callbacks before process exit.
+storage and release callbacks before process exit. File copy offers an
+NSPasteboard file URL. Share `unix_system::ipc` with Wayland for recording
+only. Keep pins local to each Mac process.
 
 ## 1. Screen Capture & Pixel Normalization (`crates/wayland/src/capture/`)
 

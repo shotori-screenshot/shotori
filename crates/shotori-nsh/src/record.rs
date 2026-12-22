@@ -1,21 +1,23 @@
 //! Floating recording overlay controller: external drag grip,
 //! compact non-focus-stealing HUD bar, single-instance IPC, and save handoff.
 
+#[cfg(target_os = "linux")]
+use super::linux as host;
+#[cfg(target_os = "macos")]
+use super::macos as host;
 use super::*;
 use platform::record::RecordRegion;
 use std::time::Duration;
 
-#[cfg(target_os = "linux")]
-use ::record::CropUpdate;
-#[cfg(target_os = "linux")]
-use ::record::{RecordControls, RecordEvent, RecordPhase, RecordSpec};
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
+use ::record::{CropUpdate, RecordControls, RecordEvent, RecordPhase, RecordSpec};
+#[cfg(unix)]
 use model::placement::record_deck;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use model::session::ScrollRect;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use platform::ipc::{Listener, Stream};
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use std::time::Instant;
 
 /// Request returned by the frozen editor when the user chooses the `record` exit.
@@ -32,14 +34,14 @@ pub struct RecordLaunchSpec {
     pub outputs: Vec<platform::capture::DisplayGeometry>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub(super) struct RecordHud {
     pub output: String,
     pub rect: (i32, i32, i32, i32),
     pub root: nsh_core::element::Root,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum FinishAction {
     #[default]
@@ -47,20 +49,20 @@ pub(super) enum FinishAction {
     Copy,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 enum ExportUpdate {
     Progress(f32),
     Done(Result<std::path::PathBuf>),
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 struct Drag {
     start: ScrollRect,
     target: ScrollRect,
     released: bool,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub(super) struct Controller {
     pub output: String,
     pub rect: ScrollRect,
@@ -92,7 +94,7 @@ pub(super) struct Controller {
     pub result: Option<RecordEvent>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 impl Controller {
     pub fn local_deck(&self) -> Option<ScrollRect> {
         if self.local_hud {
@@ -100,6 +102,17 @@ impl Controller {
         } else {
             None
         }
+    }
+
+    pub fn grip(&self) -> Option<Bounds<Pixels>> {
+        if self.finalizing || self.moves.is_none() {
+            return None;
+        }
+        model::placement::record_grab_chip(self.rect, self.screen, self.local_deck())
+    }
+
+    pub fn border_color(&self) -> u32 {
+        if self.paused { 0xf5a623f2 } else { 0xe5484df2 }
     }
 
     // Ignore a second toggle until the worker acknowledges the first.
@@ -142,7 +155,7 @@ impl Controller {
         self.drag.is_some()
     }
 
-    // Called from the display clock, independently of the recording worker.
+    // The native UI advances the outline independently of the recording worker.
     pub fn advance_drag(&mut self) -> bool {
         let Some(drag) = &self.drag else { return false };
         let changed = self.rect != drag.target && !self.finalizing;
@@ -462,16 +475,16 @@ impl Controller {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(unix))]
 pub fn record(_spec: RecordLaunchSpec) -> Result<()> {
     notification::send(
         i18n::t!("record.notify.unsupported.title").as_ref(),
         i18n::t!("record.notify.unsupported.body").as_ref(),
     );
-    anyhow::bail!("recording from the editor requires Linux Wayland")
+    anyhow::bail!("recording from the editor requires Linux Wayland or macOS")
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub fn record(spec: RecordLaunchSpec) -> Result<()> {
     use platform::driver::Platform as _;
     use platform::ipc::Channel;
@@ -528,6 +541,17 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
             ))
         });
 
+    // ScreenCaptureKit filters the recording process, so a single full
+    // display can still offer stop controls over the captured area.
+    #[cfg(target_os = "macos")]
+    if hud_placement.is_none() {
+        let deck = model::placement::filtered_record_deck(screen_size)
+            .context("display too small for recording controls")?;
+        hud_placement = Some((
+            spec.output.clone(),
+            (deck.x, deck.y, deck.width, deck.height),
+        ));
+    }
     let (tx, rx) = async_channel::bounded(1);
     let (btn_tx, btn_rx) = async_channel::unbounded();
     let hud = hud_placement.as_ref().map(|(name, rect)| RecordHud {
@@ -543,12 +567,13 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
     let fps = spec.fps;
     let show_cursor = spec.show_cursor;
     let (moves, origins) = async_channel::bounded(16);
+    let source_host = desktop::record::Host::Editor { moves: origins };
     let (controls, events, start) = ::record::prepare_with(
         RecordSpec {
             output_path: output_path.clone(),
             max_duration: spec.max_duration,
         },
-        move || desktop::record::open(&out_name, region, show_cursor, fps, Some(origins)),
+        move || desktop::record::open(&out_name, region, show_cursor, fps, source_host),
     );
 
     let controller = Rc::new(RefCell::new(Controller {
@@ -583,7 +608,7 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
         i18n::t!("record.notify.running.title").as_ref(),
         i18n::t!("record.notify.running.body").as_ref(),
     );
-    super::linux::record(controller.clone(), hud, start)?;
+    host::record(controller.clone(), hud, start)?;
 
     let (result, pending_picker, partial_reason) = {
         let mut state = controller.borrow_mut();
@@ -685,16 +710,16 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
                             let outcome = Rc::new(RefCell::new(None));
                             let slot = outcome.clone();
                             let poll_rx = done_rx.clone();
-                            if let Err(hud_err) = super::linux::record_progress(hud, move || {
-                                match poll_rx.try_recv() {
+                            if let Err(hud_err) =
+                                host::record_progress(hud, move || match poll_rx.try_recv() {
                                     Ok(res) => {
                                         *slot.borrow_mut() = Some(res);
                                         true
                                     }
                                     Err(async_channel::TryRecvError::Empty) => false,
                                     Err(async_channel::TryRecvError::Closed) => true,
-                                }
-                            }) {
+                                })
+                            {
                                 eprintln!(
                                     "[shotori] record progress HUD unavailable, waiting for save: {hud_err:#}"
                                 );

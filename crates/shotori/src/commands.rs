@@ -918,14 +918,6 @@ pub fn run_record(args: &RecordArgs) -> i32 {
         use platform::ipc::Channel;
         use std::io::Read as _;
 
-        #[cfg(target_os = "macos")]
-        if args.stop || args.toggle || args.clipboard {
-            eprintln!(
-                "[shotori] macOS recording supports file output and Ctrl-C only; omit --stop, --toggle and --clipboard"
-            );
-            return 1;
-        }
-
         if args.stop {
             return match desktop::backend().connect("record", Duration::from_secs(2)) {
                 Ok(Some(mut stream)) => send_record_stop(&mut *stream),
@@ -1021,7 +1013,15 @@ pub fn run_record(args: &RecordArgs) -> i32 {
                 output_path: output_path.clone(),
                 max_duration,
             },
-            move || desktop::record::open(&output, region, show_cursor, fps, None),
+            move || {
+                desktop::record::open(
+                    &output,
+                    region,
+                    show_cursor,
+                    fps,
+                    desktop::record::Host::Cli,
+                )
+            },
         );
         start();
 

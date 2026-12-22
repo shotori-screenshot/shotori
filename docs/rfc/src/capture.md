@@ -144,7 +144,9 @@ Test invalid identities with `refuse_ambiguous_targets_and_truncated_frames`.
 
 Build the experimental driver with Xcode command line tools and
 `MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --locked -p shotori`.
-The build script compiles `crates/macos/src/native.m` with ARC.
+The build script compiles `crates/macos/src/native.m` and the
+[recording bridge](record.md) with ARC. Both use `screen.h` for display
+identity and geometry.
 The C ABI uses `ShotoriRect` (four floats) to avoid the legacy SDK
 `Rect` type. Its layout matches the Rust rectangle on both sides of the bridge.
 CoreGraphics supplies signed logical bounds and the UUID used by AppKit.

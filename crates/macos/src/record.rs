@@ -3,9 +3,9 @@
 use super::{Screen, screens};
 use anyhow::{Context, ensure};
 use platform::record::{
-    EncodedPacket, RecordRegion, VideoCodec, VideoConfig, map_region_to_physical,
+    EncodedPacket, PhysicalRect, RecordRegion, VideoCodec, VideoConfig, map_region_to_physical,
 };
-use record::{PacketSource, h264};
+use record::{CropUpdate, PacketSource, h264};
 use std::{ffi::c_void, ptr::NonNull, time::Duration};
 
 #[repr(C)]
@@ -26,8 +26,11 @@ unsafe extern "C" {
         h: u32,
         fps: u32,
         cursor: bool,
+        interactive: bool,
         handle: *mut *mut c_void,
     ) -> i32;
+    fn shotori_record_require_fresh(handle: *mut c_void);
+    fn shotori_record_move(handle: *mut c_void, x: u32, y: u32) -> i32;
     fn shotori_record_poll(
         handle: *mut c_void,
         timeout_ns: i64,
@@ -41,6 +44,9 @@ struct Source {
     handle: NonNull<c_void>,
     config: VideoConfig,
     force_idr: bool,
+    screen: Screen,
+    crop: PhysicalRect,
+    moves: Option<async_channel::Receiver<CropUpdate>>,
 }
 
 pub fn open(
@@ -48,6 +54,7 @@ pub fn open(
     region: RecordRegion,
     show_cursor: bool,
     fps: u32,
+    moves: Option<async_channel::Receiver<CropUpdate>>,
 ) -> anyhow::Result<impl PacketSource + use<>> {
     ensure!(
         super::screen_recording_granted(),
@@ -79,6 +86,7 @@ pub fn open(
             crop.height,
             fps,
             show_cursor,
+            moves.is_some(),
             &mut raw,
         )
     };
@@ -97,7 +105,22 @@ pub fn open(
             pps: vec![],
         },
         force_idr: true,
+        screen,
+        crop,
+        moves,
     })
+}
+
+// ScreenCaptureKit excludes the host windows, so no compositor
+// presentation matching is needed. Resume at the newest position only.
+fn latest_origin(rx: &async_channel::Receiver<CropUpdate>) -> Option<(i32, i32)> {
+    let mut last = None;
+    while let Ok(update) = rx.try_recv() {
+        if let CropUpdate::Positioned(origin) | CropUpdate::Presented { origin, .. } = update {
+            last = Some(origin);
+        }
+    }
+    last
 }
 
 impl PacketSource for Source {
@@ -105,10 +128,27 @@ impl PacketSource for Source {
         self.config.clone()
     }
     fn request_keyframe(&mut self) {
+        unsafe { shotori_record_require_fresh(self.handle.as_ptr()) };
         self.force_idr = true;
     }
 
     fn next_packet(&mut self, timeout: Duration) -> anyhow::Result<Option<EncodedPacket>> {
+        if let Some(origin) = self.moves.as_ref().and_then(latest_origin) {
+            let screen = self.screen;
+            let crop = self.crop.moved(
+                origin,
+                (screen.width, screen.height),
+                (screen.pixels_w, screen.pixels_h),
+            );
+            if crop != self.crop {
+                let status = unsafe { shotori_record_move(self.handle.as_ptr(), crop.x, crop.y) };
+                ensure!(
+                    status == 0,
+                    "moving ScreenCaptureKit region failed ({status})"
+                );
+                self.crop = crop;
+            }
+        }
         let mut sample = Sample::default();
         let ns = timeout.as_nanos().min(i64::MAX as u128) as i64;
         let status =
@@ -142,5 +182,26 @@ impl Drop for Source {
     fn drop(&mut self) {
         // The source is unique and never crosses worker threads.
         unsafe { shotori_record_close(self.handle.as_ptr()) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resume_coalesces_queued_moves_and_keeps_final_position() {
+        let (tx, rx) = async_channel::bounded(2);
+        assert_eq!(latest_origin(&rx), None);
+        tx.try_send(CropUpdate::Moving).unwrap();
+        tx.try_send(CropUpdate::Presented {
+            origin: (3, 7),
+            pts_ns: 1,
+        })
+        .unwrap();
+        tx.force_send(CropUpdate::Positioned((9, 11))).unwrap();
+        drop(tx);
+        assert_eq!(latest_origin(&rx), Some((9, 11)));
+        assert_eq!(latest_origin(&rx), None);
     }
 }

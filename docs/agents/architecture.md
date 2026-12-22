@@ -42,7 +42,7 @@ must also work in CLI processes with no display connection.
   `crates/desktop/Cargo.toml`.
 - Implement `DirectoryBackend`, `ProcessBackend` and `DialogBackend` for
   a native type in an OS module or sibling OS crate. Re-export it as `System` in
-  `crates/system/src/lib.rs`. Linux and macOS share `unix_system`. Keep platform-specific
+  `crates/system/src/lib.rs`. Linux and macOS share `unix_system`, including the recording IPC transport. Keep platform-specific
   dependencies and conditional compilation out of feature crates.
 
 - Implement display matching, overlays, pins and scroll input in

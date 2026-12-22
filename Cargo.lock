@@ -2634,9 +2634,11 @@ name = "macos"
 version = "0.21.2"
 dependencies = [
  "anyhow",
+ "async-channel",
  "cc",
  "platform",
  "record",
+ "unix_system",
  "uuid",
 ]
 

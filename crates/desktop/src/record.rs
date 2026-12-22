@@ -2,26 +2,42 @@
 use platform::record::RecordRegion;
 use record::{CropUpdate, PacketSource};
 
+/// Editor sessions require capture-safe controls, including a full-screen crop.
+pub enum Host {
+    Cli,
+    Editor {
+        moves: async_channel::Receiver<CropUpdate>,
+    },
+}
+
 pub fn open(
     output: &str,
     region: RecordRegion,
     show_cursor: bool,
     fps: u32,
-    moves: Option<async_channel::Receiver<CropUpdate>>,
+    host: Host,
 ) -> anyhow::Result<impl PacketSource + use<>> {
     #[cfg(target_os = "linux")]
     {
         use platform::driver::Platform as _;
         let capture = super::backend().open_dmabuf_capture(output, region, show_cursor)?;
         let source = record::gpu::WaylandVulkanSource::open(capture, fps)?;
-        Ok(match moves {
-            Some(rx) => source.with_moves(rx),
-            None => source,
+        Ok(match host {
+            Host::Editor { moves } => source.with_moves(moves),
+            Host::Cli => source,
         })
     }
     #[cfg(target_os = "macos")]
     {
-        anyhow::ensure!(moves.is_none(), "live recording crop unavailable on macOS");
-        macos::record::open(output, region, show_cursor, fps)
+        macos::record::open(
+            output,
+            region,
+            show_cursor,
+            fps,
+            match host {
+                Host::Cli => None,
+                Host::Editor { moves } => Some(moves),
+            },
+        )
     }
 }

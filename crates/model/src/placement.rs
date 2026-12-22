@@ -408,6 +408,22 @@ pub fn record_deck(rect: ScrollRect, out_w: i32, out_h: i32) -> Option<ScrollRec
     None
 }
 
+/// Only hosts that explicitly exclude the controls from the captured
+/// stream may use this fallback when no external placement fits.
+pub fn filtered_record_deck((w, h): (i32, i32)) -> Option<ScrollRect> {
+    let width = RECORD_BAR_W as i32;
+    let height = RECORD_BAR_H as i32;
+    if w < width || h < height {
+        return None;
+    }
+    Some(ScrollRect {
+        x: (w - width) / 2,
+        y: (h - height - RECORD_BAR_GAP as i32).max(0),
+        width,
+        height,
+    })
+}
+
 /// The preview panel's preferred logical width (`ui::scroll_bar` renders it).
 pub const SCROLL_PANEL_W: f32 = 264.;
 /// Minimum compact width when side clearance is tighter than [`SCROLL_PANEL_W`]
@@ -1313,6 +1329,21 @@ mod tests {
         assert_eq!(docked.x, 20);
         assert!(record_deck(docked, 1000, 800).is_some());
         assert_eq!(move_record_frame(start, (0, 0), (1, 1), false), start);
+    }
+
+    #[test]
+    fn filtered_deck_is_reachable_even_on_exact_fit_and_rejects_tiny_outputs() {
+        use super::{RECORD_BAR_H, RECORD_BAR_W, filtered_record_deck};
+        let w = RECORD_BAR_W as i32;
+        let h = RECORD_BAR_H as i32;
+        assert!(filtered_record_deck((w - 1, h)).is_none());
+        assert!(filtered_record_deck((w, h - 1)).is_none());
+        assert!(filtered_record_deck((0, 0)).is_none());
+        for size in [(w, h), (w + 1, h + 2), (1512, 982)] {
+            let deck = filtered_record_deck(size).unwrap();
+            assert!(deck.fits(size.0, size.1));
+            assert_eq!(deck.x, (size.0 - w) / 2);
+        }
     }
 
     #[test]

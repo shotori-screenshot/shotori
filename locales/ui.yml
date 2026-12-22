@@ -7971,13 +7971,13 @@ record:
         pt: "Gravação indisponível"
         ru: "Запись недоступна"
       body:
-        en: Recording from the editor is available on Linux Wayland only.
-        zh-CN: 编辑器内录屏目前仅支持 Linux Wayland。
-        zh-TW: 編輯器內錄影目前僅支援 Linux Wayland。
-        ja: エディターからの録画は Linux Wayland でのみ利用できます。
-        ko: 편집기에서 녹화하는 기능은 Linux Wayland에서만 사용할 수 있습니다.
-        es: Solo puedes grabar desde el editor en Linux con Wayland.
-        fr: L’enregistrement depuis l’éditeur est disponible uniquement sous Linux avec Wayland.
-        de: Aufnahmen im Editor sind nur unter Linux mit Wayland verfügbar.
-        pt: A gravação pelo editor só está disponível no Linux com Wayland.
-        ru: Запись из редактора доступна только в Linux с Wayland.
+        en: Recording is available on Linux Wayland and macOS.
+        zh-CN: 录屏目前支持 Linux Wayland 和 macOS。
+        zh-TW: 錄影目前支援 Linux Wayland 和 macOS。
+        ja: 録画は Linux Wayland と macOS で利用できます。
+        ko: 녹화는 Linux Wayland와 macOS에서 사용할 수 있습니다.
+        es: Puedes grabar en Linux con Wayland y en macOS.
+        fr: L’enregistrement est disponible sous Linux avec Wayland et sous macOS.
+        de: Aufnahmen sind unter Linux mit Wayland und unter macOS verfügbar.
+        pt: A gravação está disponível no Linux com Wayland e no macOS.
+        ru: Запись доступна в Linux с Wayland и в macOS.

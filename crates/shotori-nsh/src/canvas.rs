@@ -757,7 +757,7 @@ impl Component for Progress {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum RecordHudUpdate {
     Recording {
@@ -771,7 +771,7 @@ pub enum RecordHudUpdate {
     },
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(unix, test))]
 fn progress_bar_geometry(track_w: f32, fraction: Option<f32>, pulse: u32) -> (f32, f32) {
     match fraction {
         Some(f) => {
@@ -792,7 +792,7 @@ fn progress_bar_geometry(track_w: f32, fraction: Option<f32>, pulse: u32) -> (f3
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[derive(Clone, Copy, Debug)]
 pub enum RecordHudCmd {
     TogglePause,
@@ -801,7 +801,7 @@ pub enum RecordHudCmd {
     Cancel,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[derive(Clone, Default)]
 struct RecordSub(
     Option<async_channel::Receiver<RecordHudUpdate>>,
@@ -809,7 +809,7 @@ struct RecordSub(
     i32,
     i32,
 );
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 impl PartialEq for RecordSub {
     fn eq(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
@@ -820,7 +820,7 @@ impl PartialEq for RecordSub {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub fn record_bar(
     rx: async_channel::Receiver<RecordHudUpdate>,
     tx: async_channel::Sender<RecordHudCmd>,
@@ -830,14 +830,14 @@ pub fn record_bar(
     Root::new::<RecordBar>(move || Native(RecordSub(Some(rx.clone()), Some(tx.clone()), w, h)))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub fn record_progress_bar(rx: async_channel::Receiver<RecordHudUpdate>, w: i32, h: i32) -> Root {
     Root::new::<RecordBar>(move || Native(RecordSub(Some(rx.clone()), None, w, h)))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 struct RecordBar;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 impl Component for RecordBar {
     type Props = Native<RecordSub>;
     type Event = NoEvent;

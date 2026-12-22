@@ -7,9 +7,6 @@ use ::record::CropUpdate;
 use gtk::cairo::Context as Paint;
 use std::time::{Duration, Instant};
 
-const COLOR_RECORDING: (f64, f64, f64, f64) = (0.898, 0.282, 0.302, 0.95); // #e5484d
-const COLOR_PAUSED: (f64, f64, f64, f64) = (0.961, 0.651, 0.137, 0.95); // #f5a623
-
 fn paint(ctx: &Paint, controller: &Controller, width: i32, height: i32) -> Result<()> {
     ctx.set_operator(gtk::cairo::Operator::Clear);
     ctx.paint()?;
@@ -17,12 +14,7 @@ fn paint(ctx: &Paint, controller: &Controller, width: i32, height: i32) -> Resul
         return Ok(());
     }
     ctx.set_operator(gtk::cairo::Operator::Over);
-    let (r, g, b, a) = if controller.paused {
-        COLOR_PAUSED
-    } else {
-        COLOR_RECORDING
-    };
-    ctx.set_source_rgba(r, g, b, a);
+    color(ctx, controller.border_color());
     let screen = geometry::Bounds::new(
         geometry::point(geometry::px(0.), geometry::px(0.)),
         geometry::size(geometry::px(width as f32), geometry::px(height as f32)),
@@ -37,7 +29,7 @@ fn paint(ctx: &Paint, controller: &Controller, width: i32, height: i32) -> Resul
         );
     }
     ctx.fill()?;
-    if let Some(b) = grip(controller) {
+    if let Some(b) = controller.grip() {
         paint_grip(ctx, b)?;
     }
     Ok(())
@@ -77,16 +69,9 @@ fn paint_grip(ctx: &Paint, b: geometry::Bounds<geometry::Pixels>) -> Result<()> 
     Ok(())
 }
 
-fn grip(state: &Controller) -> Option<geometry::Bounds<geometry::Pixels>> {
-    if state.finalizing || state.moves.is_none() {
-        return None;
-    }
-    model::placement::record_grab_chip(state.rect, state.screen, state.local_deck())
-}
-
 pub(super) fn refresh(win: &gtk::Window, hud: Option<&gtk::Window>, state: &Controller) {
     if let Some(surface) = win.surface() {
-        let input = grip_input(grip(state));
+        let input = grip_input(state.grip());
         surface.set_input_region(Some(&input));
     }
     if let Some(area) = win.child() {

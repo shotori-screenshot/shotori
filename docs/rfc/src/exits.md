@@ -153,7 +153,10 @@ that an external client can paste after the editor has quit.
 
 The general pasteboard owns PNG or UTF-8 text after the sender exits.
 Reads follow the caller's format order and retain NSData through decoding.
-The driver offers no file URI. The picker child runs the native rfd dialog
+For file copy, the driver resolves the path and offers a file URL through
+NSPasteboard. A [recording](record.md) copied without an explicit destination
+lives in the clipboard cache so the URL survives process exit.
+The picker child runs the native rfd dialog
 on its main thread. Linux and macOS share private directory checks, XDG
 paths and process-group timeouts. macOS opens targets with /usr/bin/open
 and posts local notifications through UserNotifications under the app

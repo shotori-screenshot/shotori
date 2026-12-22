@@ -31,7 +31,10 @@ uses 272-point cards, with a sequential worker decoding previews at up to
 320 pixels per side. Copy, save and restore read the original item. The
 clear action requires confirmation through NSH. A history card's context
 menu uses `reveal_path` on the original PNG. Failures go to the history
-status field. AppKit uses a floating window.
+status field. AppKit uses a floating window. The Wayland driver selects a display-specific
+socket path for pins. The lock, listener and peer streams are shared with
+[recording](record.md) in `unix_system::ipc`. macOS enables that transport
+only for recording and keeps pin ownership process-local.
 
 The history window shares the [panel header](settings.md) with settings
 and OCR setup. Resize history across 560 points of usable header width

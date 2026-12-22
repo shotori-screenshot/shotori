@@ -2,6 +2,7 @@
 // before encoding so backpressure never drops a reference from an encoded GOP.
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <time.h>
+#include <unistd.h>
 #include <stdbool.h>
 #import <VideoToolbox/VideoToolbox.h>
 #import "screen.h"
@@ -17,6 +18,7 @@ typedef struct {
 @property(nonatomic, strong) id latest;
 @property(nonatomic, strong) dispatch_semaphore_t ready;
 @property(nonatomic) int failure;
+@property(nonatomic) CMTime acceptAfter;
 @end
 
 @implementation ShotoriFrames
@@ -36,6 +38,9 @@ typedef struct {
     NSNumber *status = info[SCStreamFrameInfoStatus];
     if (!status || status.integerValue != SCFrameStatusComplete) return;
     @synchronized (self) {
+        if (CMTIME_IS_VALID(self.acceptAfter) &&
+            CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(sample), self.acceptAfter) < 0)
+            return;
         if (!self.latest) dispatch_semaphore_signal(self.ready);
         self.latest = (__bridge id)sample;
     }
@@ -47,6 +52,8 @@ typedef struct {
 @interface ShotoriRecording : NSObject
 @property(nonatomic, strong) ShotoriFrames *frames;
 @property(nonatomic, strong) SCStream *stream;
+@property(nonatomic, strong) SCStreamConfiguration *config;
+@property(nonatomic) CGSize pointsPerPixel;
 @property(nonatomic) VTCompressionSessionRef encoder;
 @property(nonatomic, strong) NSData *packet;
 @property(nonatomic) uint64_t lastPTS;
@@ -97,14 +104,20 @@ static int startEncoder(ShotoriRecording *rec, int width, int height, int fps) {
 }
 
 int shotori_record_open(Screen screen, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
-                        uint32_t fps, bool cursor, void **handle) {
+                        uint32_t fps, bool cursor, bool interactive, void **handle) {
     @autoreleasepool {
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
         __block SCDisplay *target = nil;
+        __block SCRunningApplication *owner = nil;
         __block int failure = 0;
         [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES
             completionHandler:^(SCShareableContent *content, NSError *error) {
                 failure = (int)error.code;
+                // The editor runs in a dedicated child. Exclude its PID only,
+                // preserving any pins hosted by separate Shotori processes.
+                for (SCRunningApplication *app in content.applications) {
+                    if (app.processID == getpid()) owner = app;
+                }
                 for (SCDisplay *display in content.displays) {
                     if (display.displayID == screen.id) target = display;
                 }
@@ -125,11 +138,15 @@ int shotori_record_open(Screen screen, uint32_t x, uint32_t y, uint32_t width, u
         // Convert the independently rounded crop back to display points.
         double sx = (double)screen.width / screen.pixels_w;
         double sy = (double)screen.height / screen.pixels_h;
+        rec.config = config;
+        rec.pointsPerPixel = CGSizeMake(sx, sy);
         config.sourceRect = CGRectMake(x * sx, y * sy, width * sx, height * sy);
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
         config.minimumFrameInterval = CMTimeMake(1, fps);
         config.showsCursor = cursor;
-        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:target excludingWindows:@[]];
+        if (interactive && !owner) return -15;
+        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:target
+            excludingApplications:(owner ? @[owner] : @[]) exceptingWindows:@[]];
         rec.frames = [ShotoriFrames new];
         rec.frames.ready = dispatch_semaphore_create(0);
         rec.stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:rec.frames];
@@ -146,6 +163,41 @@ int shotori_record_open(Screen screen, uint32_t x, uint32_t y, uint32_t width, u
         rec.opened = clock_gettime_nsec_np(CLOCK_MONOTONIC);
         *handle = (__bridge_retained void *)rec;
         return 0;
+    }
+}
+
+// An old sample may be queued even after a long static interval. Gate
+// on the host clock as well as emptying the mailbox so an in-flight frame
+// captured during pause cannot satisfy the resume IDR request.
+void shotori_record_require_fresh(void *handle) {
+    ShotoriRecording *rec = (__bridge ShotoriRecording *)handle;
+    ShotoriFrames *frames = rec.frames;
+    @synchronized (frames) {
+        frames.acceptAfter = CMClockGetTime(CMClockGetHostTimeClock());
+        if (frames.latest) {
+            frames.latest = nil;
+            dispatch_semaphore_wait(frames.ready, DISPATCH_TIME_NOW);
+        }
+    }
+}
+
+// Only the worker updates the stream. Discard the old mailbox entry
+// before requesting a new crop, including when resuming a paused drag.
+int shotori_record_move(void *handle, uint32_t x, uint32_t y) {
+    @autoreleasepool {
+        ShotoriRecording *rec = (__bridge ShotoriRecording *)handle;
+        CGRect rect = rec.config.sourceRect;
+        rect.origin = CGPointMake(x * rec.pointsPerPixel.width, y * rec.pointsPerPixel.height);
+        rec.config.sourceRect = rect;
+        shotori_record_require_fresh(handle);
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        __block int failure = 0;
+        [rec.stream updateConfiguration:rec.config completionHandler:^(NSError *error) {
+            failure = (int)error.code;
+            dispatch_semaphore_signal(done);
+        }];
+        if (dispatch_semaphore_wait(done, deadline())) return -16;
+        return failure;
     }
 }
 

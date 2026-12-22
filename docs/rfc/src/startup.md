@@ -256,7 +256,7 @@ compositor-free parts see [selection](selection.md) and [export](export.md).
 | Pin | The [pin transport](pins.md) forwards the crop or creates a native host. |
 | Custom action | The [action worker](export.md) uses the selected source. A returned pin opens after native teardown. |
 | Scroll | After teardown the [scroll worker](scroll.md) samples a single output. The native frame and NSH preview use separate input regions. A cross-output selection stays in the editor. |
-| Record | On Linux, after teardown the [recording worker](record.md) captures a single output via DMA-BUF/Vulkan H.264 with a click-through border and non-focus-stealing HUD. |
+| Record | After teardown the [recording worker](record.md) captures one output with Vulkan Video on Linux or VideoToolbox on macOS. Both hosts use the same NSH controls and a click-through border. |
 
 ### Reproducing the native checks
 

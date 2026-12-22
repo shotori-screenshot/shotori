@@ -237,7 +237,7 @@ pub struct RecordArgs {
     #[arg(short, long, value_name = "GEOM", allow_hyphen_values = true)]
     pub region: Option<RegionSpec>,
 
-    /// Record the currently focused window (via compositor IPC)
+    /// Record the area occupied by the currently focused window
     #[arg(short, long)]
     pub window: bool,
 
@@ -253,7 +253,7 @@ pub struct RecordArgs {
     #[arg(long)]
     pub no_cursor: bool,
 
-    /// Copy the recorded video file to the clipboard (`text/uri-list`)
+    /// Copy the recorded video file to the system clipboard
     #[arg(short = 'c', long, conflicts_with = "stop")]
     pub clipboard: bool,
 

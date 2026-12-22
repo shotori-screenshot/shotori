@@ -194,6 +194,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/ui/src/toolbar.rs` | [Selection across displays](selection.md) |
 | `crates/unix_system/src/dialog.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/unix_system/src/directory.rs` | [Clipboard, files and helpers](exits.md) |
+| `crates/unix_system/src/ipc.rs` | [Recording a region to H.264](record.md) |
 | `crates/unix_system/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/unix_system/src/process.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/vptr/src/main.rs` | [Building and verifying Shotori](engineering.md) |

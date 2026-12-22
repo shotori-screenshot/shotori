@@ -16,6 +16,17 @@ struct Rect {
     height: f32,
 }
 
+impl From<Bounds<Pixels>> for Rect {
+    fn from(bounds: Bounds<Pixels>) -> Self {
+        Self {
+            x: bounds.left().into(),
+            y: bounds.top().into(),
+            width: bounds.size.width.into(),
+            height: bounds.size.height.into(),
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Default)]
 struct Event {
@@ -51,13 +62,15 @@ unsafe extern "C" {
         slot: i32,
         mode: i32,
     ) -> *mut c_void;
-    fn shotori_scroll_frame(
+    fn shotori_frame(
         base: *mut c_void,
         grip: *mut c_void,
         edges: *const Rect,
         chip: Rect,
         accent: u32,
         foreground: u32,
+        background: u32,
+        border: u32,
     );
     fn shotori_close(window: *mut c_void);
     fn shotori_pin_state(handle: *mut c_void, w: *mut f32, h: *mut f32, ghost: bool, side: f32);
@@ -516,22 +529,18 @@ pub fn scroll(
         )
     };
     let draw = |f: &scroll::Frame| {
-        let local = |b: Bounds<Pixels>| Rect {
-            x: b.left().into(),
-            y: b.top().into(),
-            width: b.size.width.into(),
-            height: b.size.height.into(),
-        };
-        let strokes = f.strokes().map(local);
+        let strokes = f.strokes().map(Rect::from);
         let t = ui::theme::c();
         unsafe {
-            shotori_scroll_frame(
+            shotori_frame(
                 base.handle,
                 grip.handle,
                 strokes.as_ptr(),
-                f.grip.map(local).unwrap_or_default(),
+                f.grip.map(Rect::from).unwrap_or_default(),
                 t.accent,
                 t.capsule_on_accent(),
+                0,
+                0,
             )
         };
     };
@@ -594,6 +603,138 @@ pub fn scroll(
         } else if e.kind == 1 {
             state.borrow_mut().key(&e.key(), e.ctrl());
         } else if e.kind != 0 {
+            unsafe { shotori_forward() };
+        }
+    }
+    Ok(())
+}
+
+fn record_hud(hud: super::record::RecordHud) -> Result<Window> {
+    let (x, y, w, h) = hud.rect;
+    Window::open(
+        Some(&hud.output),
+        Rect {
+            x: x as f32,
+            y: y as f32,
+            width: w as f32,
+            height: h as f32,
+        },
+        0,
+        6,
+        Some(hud.root),
+    )
+}
+
+pub(super) fn record(
+    state: Rc<RefCell<super::record::Controller>>,
+    hud: Option<super::record::RecordHud>,
+    start: impl FnOnce(),
+) -> Result<()> {
+    let frame = {
+        let session = state.borrow();
+        Window::open(
+            Some(&session.output),
+            Rect {
+                width: session.screen.0 as f32,
+                height: session.screen.1 as f32,
+                ..Default::default()
+            },
+            1,
+            7,
+            None,
+        )?
+    };
+    let grip = if state.borrow().moves.is_some() {
+        Some(Window::open(
+            Some(&state.borrow().output),
+            Rect {
+                width: 1.,
+                height: 1.,
+                ..Default::default()
+            },
+            2,
+            8,
+            None,
+        )?)
+    } else {
+        None
+    };
+    let hud = record_hud(hud.context("missing macOS recording controls")?)?;
+    let redraw = || {
+        let session = state.borrow();
+        let edges = if session.finalizing {
+            [Rect::default(); 4]
+        } else {
+            model::placement::frame_strokes(session.rect).map(Rect::from)
+        };
+        let t = ui::theme::c();
+        unsafe {
+            shotori_frame(
+                frame.handle,
+                grip.as_ref().map_or(std::ptr::null_mut(), |w| w.handle),
+                edges.as_ptr(),
+                session.grip().map(Rect::from).unwrap_or_default(),
+                session.border_color(),
+                t.toolbar_text,
+                t.toolbar_bg,
+                t.toolbar_border,
+            )
+        };
+    };
+    redraw();
+    start();
+    let mut press = None;
+    loop {
+        let (done, changed) = state.borrow_mut().tick();
+        if done {
+            break;
+        }
+        if changed {
+            redraw();
+        }
+        let e = Event::next();
+        if e.slot == 2 && e.kind == 2 {
+            press = Some((e.x, e.y));
+        } else if e.slot == 2
+            && matches!(e.kind, 3 | 4)
+            && let Some((x, y)) = press
+        {
+            let moved = {
+                let mut session = state.borrow_mut();
+                let previous = session.local_deck();
+                session.drag_motion((f64::from(e.x - x), f64::from(e.y - y)), e.kind == 4);
+                let moved = session.advance_drag();
+                if moved {
+                    if let (Some(old), Some(new)) = (previous, session.local_deck()) {
+                        unsafe { shotori_nudge(hud.handle, new.x - old.x, new.y - old.y) };
+                    }
+                    session.publish_crop(::record::CropUpdate::Positioned((
+                        session.rect.x,
+                        session.rect.y,
+                    )));
+                }
+                moved
+            };
+            if moved {
+                redraw();
+            }
+            if e.kind == 4 {
+                press = None;
+            }
+        } else if e.kind != 0 {
+            unsafe { shotori_forward() };
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn record_progress(
+    hud: super::record::RecordHud,
+    mut on_tick: impl FnMut() -> bool,
+) -> Result<()> {
+    let _hud = record_hud(hud)?;
+    while !on_tick() {
+        if Event::next().kind != 0 {
             unsafe { shotori_forward() };
         }
     }
