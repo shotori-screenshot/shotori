@@ -40,6 +40,8 @@ fn panel_appearance() -> nsh_core::platform::Appearance {
 fn launch(root: host::Root, title: String, size: (i32, i32)) -> i32 {
     #[cfg(target_os = "macos")]
     crate::macos::refresh_appearance();
+    #[cfg(target_os = "linux")]
+    crate::linux::prepare_panel_text();
     let code = host::run_app(
         host::AppSource::Rust(root.appearance(panel_appearance())),
         host::AppOptions {
