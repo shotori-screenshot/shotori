@@ -184,6 +184,13 @@ fn main() {
         Some(Command::Tray | Command::Settings(_) | Command::Outputs(_)) => return,
     };
 
+    // macOS gates ScreenCaptureKit behind Screen Recording. Ask before the
+    // window snapshot starts so the user can drag Shotori's icon straight
+    // into the System Settings list; other backends always report granted.
+    if !shotori::commands::ensure_screen_recording() {
+        return;
+    }
+
     shotori::commands::sleep_delay(gui_args.delay);
 
     // Window snapping + focused-output hint: ask the compositor (niri / sway /

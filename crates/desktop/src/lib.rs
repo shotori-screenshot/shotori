@@ -44,6 +44,7 @@ pub mod benchmark {
 pub mod capture;
 pub mod effects;
 pub mod login;
+pub mod permission;
 pub mod pin;
 pub mod windowsnap;
 pub mod diagnostics {

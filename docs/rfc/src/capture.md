@@ -133,7 +133,14 @@ The C ABI uses `ShotoriRect` (four floats) to avoid the legacy SDK
 CoreGraphics supplies signed logical bounds and the UUID used by AppKit.
 The UUID string is also the CLI output name. Enumeration needs no
 recording permission. A freeze requests Screen Recording access and
-propagates refusal as a permission error.
+propagates refusal as a permission error. Before an interactive capture
+starts on macOS, `shotori::commands::ensure_screen_recording` opens a
+native permission guide when `CGPreflightScreenCaptureAccess` is false:
+the app icon is an `NSDraggingSource` carrying the bundle's `file://`
+URL so it can be dropped into the Screen Recording list in System
+Settings, while the guide polls the preflight and closes as soon as the
+grant appears. Other backends report access as granted and skip the
+guide.
 
 Each display gets a ScreenCaptureKit request. Check the ID, UUID and
 logical extent again before capturing. Skip disconnected outputs and

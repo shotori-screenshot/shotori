@@ -95,6 +95,13 @@ unsafe extern "C" {
     fn shotori_paste(kind: i32, data: *mut *const u8, len: *mut usize) -> *mut c_void;
     fn shotori_release(owner: *mut c_void);
     fn shotori_login_item_set(enabled: bool, error: *mut c_char, capacity: usize) -> i32;
+    fn shotori_screen_recording_granted() -> bool;
+    fn shotori_screen_recording_guide(
+        title: *const c_char,
+        message: *const c_char,
+        open_label: *const c_char,
+        quit_label: *const c_char,
+    ) -> bool;
 }
 
 /// Register or unregister the main app's login item through SMAppService.
@@ -124,6 +131,56 @@ fn c_error(message: &[c_char]) -> String {
         .map(|&byte| byte.cast_unsigned())
         .collect();
     String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// Whether this process already holds the Screen Recording grant.
+pub fn screen_recording_granted() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe { shotori_screen_recording_granted() }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
+/// Show the native macOS permission guide until Screen Recording is granted
+/// or the user closes it. Returns true only once access is granted.
+pub fn ask_screen_recording(
+    title: &str,
+    message: &str,
+    open_label: &str,
+    quit_label: &str,
+) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let title = c_string(title);
+        let message = c_string(message);
+        let open = c_string(open_label);
+        let quit = c_string(quit_label);
+        unsafe {
+            shotori_screen_recording_guide(
+                title.as_ptr().cast(),
+                message.as_ptr().cast(),
+                open.as_ptr().cast(),
+                quit.as_ptr().cast(),
+            )
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (title, message, open_label, quit_label);
+        true
+    }
+}
+
+/// UTF-8 C string with the trailing NUL the C ABI expects. Interior NUL
+/// bytes cannot reach the native panel, so drop them instead of failing.
+fn c_string(text: &str) -> Vec<u8> {
+    let mut bytes: Vec<u8> = text.bytes().filter(|&byte| byte != 0).collect();
+    bytes.push(0);
+    bytes
 }
 
 fn screens() -> anyhow::Result<Vec<Screen>> {
@@ -596,5 +653,14 @@ mod tests {
             eprintln!("{rect:?}");
         }
         assert!(snapshot.rects.iter().filter(|rect| rect.focused).count() <= 1);
+    }
+
+    #[test]
+    fn localized_prompt_strings_become_nul_terminated_c_strings() {
+        assert_eq!(
+            c_string("权限"),
+            vec![0xe6, 0x9d, 0x83, 0xe9, 0x99, 0x90, 0]
+        );
+        assert_eq!(c_string("a\0b"), b"ab\0".to_vec());
     }
 }
