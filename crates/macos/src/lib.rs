@@ -14,7 +14,7 @@ use platform::{
     windowsnap::{CompositorSnapshot, SnapRect},
 };
 use std::{
-    ffi::{c_char, c_void},
+    ffi::{CString, c_char, c_void},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -95,6 +95,12 @@ unsafe extern "C" {
     fn shotori_paste(kind: i32, data: *mut *const u8, len: *mut usize) -> *mut c_void;
     fn shotori_release(owner: *mut c_void);
     fn shotori_login_item_set(enabled: bool, error: *mut c_char, capacity: usize) -> i32;
+    fn shotori_notify(
+        title: *const c_char,
+        body: *const c_char,
+        error: *mut c_char,
+        capacity: usize,
+    ) -> i32;
     fn shotori_screen_recording_granted() -> bool;
     fn shotori_screen_recording_drag_supported() -> bool;
     fn shotori_screen_recording_guide(
@@ -456,6 +462,35 @@ impl ClipboardBackend for Pasteboard {
 }
 impl NotificationBackend for Mac {
     fn notify(&self, request: Notification<'_>) -> anyhow::Result<bool> {
+        let title = CString::new(request.summary).context("notification title contains NUL")?;
+        let body = CString::new(request.body).context("notification body contains NUL")?;
+        let mut message = [0 as c_char; 512];
+        let status = unsafe {
+            shotori_notify(
+                title.as_ptr(),
+                body.as_ptr(),
+                message.as_mut_ptr(),
+                message.len(),
+            )
+        };
+        match status {
+            1 => return Ok(false),
+            -1 => {
+                let reason = c_error(&message);
+                anyhow::bail!(
+                    "notification failed: {}",
+                    if reason.is_empty() {
+                        "unknown error"
+                    } else {
+                        &reason
+                    }
+                );
+            }
+            _ => {}
+        }
+        // Development CLI binaries run outside Shotori.app and have no
+        // bundle identity for UserNotifications. Keep osascript as a dev-only
+        // fallback; bundled builds never reach this path.
         const SCRIPT: &str = "on run argv\n\
             display notification (item 2 of argv) with title (item 1 of argv)\n\
             end run";

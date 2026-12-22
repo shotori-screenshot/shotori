@@ -4,6 +4,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <ServiceManagement/ServiceManagement.h>
+#import <UserNotifications/UserNotifications.h>
 #import <dispatch/dispatch.h>
 #import <unistd.h>
 #import <stdbool.h>
@@ -519,6 +520,68 @@ void *shotori_paste(int kind, const uint8_t **data, size_t *len) {
 
 void shotori_release(void *owner) {
     CFRelease(owner);
+}
+
+// Local notifications under Shotori's own identity. The disposable
+// `--notify` helper has no running NSApplication, so wait on semaphores for
+// the authorization and delivery XPC replies (they arrive on
+// UserNotifications' private queue). Returns 1 when accepted, 0 when the
+// caller is not an app bundle (development CLI binaries) and -1 on failure
+// with a UTF-8 reason copied into `error`.
+int shotori_notify(const char *title, const char *body, char *error, size_t capacity) {
+    @autoreleasepool {
+        if (NSBundle.mainBundle.bundleIdentifier.length == 0) return 0;
+        UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
+        __block BOOL authorized = NO;
+        dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+        [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound)
+                              completionHandler:^(BOOL granted, NSError *failure) {
+            (void)failure;
+            authorized = granted;
+            dispatch_semaphore_signal(ready);
+        }];
+        // First use shows the system permission prompt; give the user time to answer.
+        if (dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC))) != 0) {
+            if (error && capacity > 0) {
+                strlcpy(error, "notification authorization timed out", capacity);
+            }
+            return -1;
+        }
+        if (!authorized) {
+            if (error && capacity > 0) {
+                strlcpy(error, "notification permission denied", capacity);
+            }
+            return -1;
+        }
+        UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
+        content.title = [NSString stringWithUTF8String:title] ?: @"";
+        content.body = [NSString stringWithUTF8String:body] ?: @"";
+        // A nil trigger delivers immediately. The system daemon owns the
+        // request, so this short-lived helper can exit after acceptance.
+        UNNotificationRequest *request = [UNNotificationRequest
+            requestWithIdentifier:NSUUID.UUID.UUIDString
+                          content:content
+                          trigger:nil];
+        __block BOOL accepted = NO;
+        dispatch_semaphore_t sent = dispatch_semaphore_create(0);
+        [center addNotificationRequest:request withCompletionHandler:^(NSError *failure) {
+            accepted = failure == nil;
+            dispatch_semaphore_signal(sent);
+        }];
+        if (dispatch_semaphore_wait(sent, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC))) != 0) {
+            if (error && capacity > 0) {
+                strlcpy(error, "notification delivery timed out", capacity);
+            }
+            return -1;
+        }
+        if (!accepted) {
+            if (error && capacity > 0) {
+                strlcpy(error, "notification request rejected", capacity);
+            }
+            return -1;
+        }
+        return 1;
+    }
 }
 
 // The main app's login item (macOS 13+ SMAppService). Registering the

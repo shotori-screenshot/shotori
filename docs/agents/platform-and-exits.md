@@ -294,6 +294,14 @@ and owns the D-Bus request, escaping, action wait and watchdog.
   Notification summaries are plain text. Escape markup in the body.
 - Missing/failing notification daemons log/ignore silently — notifications
   must never fail a capture exit.
+- On macOS, [`crates/macos/src/lib.rs`](../../../crates/macos/src/lib.rs)
+  posts through `UNUserNotificationCenter` so notifications are attributed
+  to Shotori (`top.mengh04.shotori`) instead of Script Editor/osascript. The
+  disposable `--notify` helper waits on semaphores for the authorization
+  and delivery callbacks because it has no running NSApplication; the
+  system daemon retains the request after the helper exits. First use
+  prompts for notification permission. Binaries without a bundle identity
+  (development `cargo run`) keep the osascript fallback.
 
 ### System Tray (`crates/tray/src/lib.rs`)
 

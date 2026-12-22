@@ -11,6 +11,7 @@ fn main() {
             "CoreGraphics",
             "ScreenCaptureKit",
             "ServiceManagement",
+            "UserNotifications",
         ] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }

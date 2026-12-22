@@ -142,5 +142,7 @@ Reads follow the caller's format order and retain NSData through decoding.
 The driver offers no file URI. The picker child runs the native rfd dialog
 on its main thread. Linux and macOS share private directory checks, XDG
 paths and process-group timeouts. macOS opens targets with /usr/bin/open
-and sends text notifications through osascript with message arguments
-separate from the script. Notifications have no activation callback.
+and posts local notifications through UserNotifications under the app
+bundle identity (`UNUserNotificationCenter`), so banners and permissions
+belong to Shotori rather than Script Editor. Unbundled development CLI
+binaries fall back to osascript. Notifications have no activation callback.
