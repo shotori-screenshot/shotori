@@ -135,9 +135,12 @@ pub(crate) fn run<S: PacketSource>(
 
     let finalize_to_output = |mut muxer: Fmp4Muxer<BufWriter<File>>,
                               part_path: PathBuf,
-                              output_path: &Path|
+                              output_path: &Path,
+                              active: Duration|
      -> RecordEvent {
-        let summary = match muxer.finish() {
+        let end = (active.as_nanos() * u128::from(crate::clock::TIMESCALE) / 1_000_000_000)
+            .min(u128::from(u64::MAX)) as u64;
+        let summary = match muxer.finish_at(Some(end)) {
             Ok(s) => s,
             Err(err) => {
                 drop(muxer);
@@ -259,7 +262,12 @@ pub(crate) fn run<S: PacketSource>(
                 }
                 Cmd::Finish => {
                     drop(ev_tx.try_send(RecordEvent::Phase(RecordPhase::Finalizing)));
-                    return finalize_to_output(muxer, part_path, &spec.output_path);
+                    return finalize_to_output(
+                        muxer,
+                        part_path,
+                        &spec.output_path,
+                        active_wall(recording_wall, recording_since),
+                    );
                 }
                 Cmd::Cancel => {
                     drop(muxer);
@@ -289,7 +297,12 @@ pub(crate) fn run<S: PacketSource>(
                         >= max_duration
                 {
                     drop(ev_tx.try_send(RecordEvent::Phase(RecordPhase::Finalizing)));
-                    return finalize_to_output(muxer, part_path, &spec.output_path);
+                    return finalize_to_output(
+                        muxer,
+                        part_path,
+                        &spec.output_path,
+                        active_wall(recording_wall, recording_since),
+                    );
                 }
                 continue;
             }
@@ -362,7 +375,12 @@ pub(crate) fn run<S: PacketSource>(
                 >= max_duration
         {
             drop(ev_tx.try_send(RecordEvent::Phase(RecordPhase::Finalizing)));
-            return finalize_to_output(muxer, part_path, &spec.output_path);
+            return finalize_to_output(
+                muxer,
+                part_path,
+                &spec.output_path,
+                active_wall(recording_wall, recording_since),
+            );
         }
     }
 }
@@ -649,7 +667,12 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(2);
         while Instant::now() < deadline {
             match events.try_recv() {
-                Ok(RecordEvent::Finished { frames_written, .. }) => {
+                Ok(RecordEvent::Finished {
+                    frames_written,
+                    duration,
+                    ..
+                }) => {
+                    assert!(duration >= Duration::from_millis(120));
                     frames = frames_written;
                     break;
                 }

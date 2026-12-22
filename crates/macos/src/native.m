@@ -10,12 +10,7 @@
 #import <math.h>
 #import <string.h>
 
-typedef struct {
-    uint8_t uuid[16];
-    uint32_t id;
-    int32_t x, y, width, height;
-    uint32_t pixels_w, pixels_h;
-} Screen;
+#import "screen.h"
 
 typedef struct { float x, y, width, height; } ShotoriRect;
 
@@ -27,15 +22,6 @@ typedef struct {
     int32_t pid, layer;
     char owner[256];
 } ShotoriSnapWindow;
-
-static bool identity(CGDirectDisplayID display, uint8_t *bytes) {
-    CFUUIDRef uuid = CGDisplayCreateUUIDFromDisplayID(display);
-    if (!uuid) return false;
-    CFUUIDBytes value = CFUUIDGetUUIDBytes(uuid);
-    CFRelease(uuid);
-    memcpy(bytes, &value, sizeof(value));
-    return true;
-}
 
 size_t shotori_screens(Screen *screens, size_t capacity) {
     CGDirectDisplayID ids[32];

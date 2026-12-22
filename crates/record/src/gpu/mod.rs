@@ -16,12 +16,7 @@ use encode_h264::H264Encoder;
 
 const DMABUF_RING_SIZE: u32 = 3;
 
-/// Match captured pixels to the border the compositor actually presented.
-pub enum CropUpdate {
-    Moving,
-    Presented { pts_ns: u64, origin: (i32, i32) },
-    Positioned((i32, i32)),
-}
+use crate::CropUpdate;
 
 #[derive(Default)]
 struct CropTracker {

@@ -3,7 +3,7 @@
 use super::scroll_frame::{color, grip_input};
 use super::*;
 use crate::record::Controller;
-use ::record::gpu::CropUpdate;
+use ::record::CropUpdate;
 use gtk::cairo::Context as Paint;
 use std::time::{Duration, Instant};
 

@@ -983,6 +983,7 @@ dependencies = [
  "pixels",
  "platform",
  "raw-window-handle",
+ "record",
  "smappservice-rs",
  "system",
  "tempfile",
@@ -2635,6 +2636,7 @@ dependencies = [
  "anyhow",
  "cc",
  "platform",
+ "record",
  "uuid",
 ]
 

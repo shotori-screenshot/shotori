@@ -14,7 +14,7 @@ suite with `cargo test --workspace`.
 | --- | --- |
 | `shotori-nsh` | Native Shell editor, pins, history, preferences, scroll preview and recording HUD |
 | `shotori`, `cli` | Process dispatch, command execution, benchmarks and argument vocabulary |
-| `platform`, `desktop`, `wayland`, `macos` | Portable contracts, backend selection, Win32, Wayland and macOS drivers |
+| `platform`, `desktop`, `wayland`, `macos` | Portable contracts, desktop recording source selection, Win32, Wayland and macOS drivers |
 | `system`, `unix_system`, `fs` | OS selection, Windows and shared Unix services, bounded file I/O and private storage |
 | `pixels`, `image_codec`, `region_detect`, `stitch`, `qr`, `ocr` | Independently testable image and recognition engines |
 | `actions`, `annotation`, `settings`, `i18n`, `theme` | Shortcuts, canvas tools and rasterization, settings codec, translated labels and palettes |

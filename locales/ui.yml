@@ -7971,13 +7971,13 @@ record:
         pt: "Gravação indisponível"
         ru: "Запись недоступна"
       body:
-        en: Zero-copy video recording is currently supported on Linux Wayland only.
-        zh-CN: 零拷贝视频录制目前仅支持 Linux Wayland。
-        zh-TW: 零複製影片錄製目前僅支援 Linux Wayland。
-        ja: "ゼロコピー録画は現在 Linux Wayland のみ対応しています。"
-        ko: "제로 카피 녹화는 현재 Linux Wayland에서만 지원됩니다."
-        es: "La grabación sin copia solo está disponible en Linux con Wayland."
-        fr: "L’enregistrement sans copie nécessite Linux et Wayland."
-        de: "Zero-Copy-Aufnahme ist derzeit nur unter Linux mit Wayland verfügbar."
-        pt: "Gravação sem cópia disponível apenas no Linux com Wayland."
-        ru: "Запись без копирования доступна только в Linux с Wayland."
+        en: Recording from the editor is available on Linux Wayland only.
+        zh-CN: 编辑器内录屏目前仅支持 Linux Wayland。
+        zh-TW: 編輯器內錄影目前僅支援 Linux Wayland。
+        ja: エディターからの録画は Linux Wayland でのみ利用できます。
+        ko: 편집기에서 녹화하는 기능은 Linux Wayland에서만 사용할 수 있습니다.
+        es: Solo puedes grabar desde el editor en Linux con Wayland.
+        fr: L’enregistrement depuis l’éditeur est disponible uniquement sous Linux avec Wayland.
+        de: Aufnahmen im Editor sind nur unter Linux mit Wayland verfügbar.
+        pt: A gravação pelo editor só está disponível no Linux com Wayland.
+        ru: Запись из редактора доступна только в Linux с Wayland.

@@ -6,7 +6,7 @@ use platform::record::RecordRegion;
 use std::time::Duration;
 
 #[cfg(target_os = "linux")]
-use ::record::gpu::CropUpdate;
+use ::record::CropUpdate;
 #[cfg(target_os = "linux")]
 use ::record::{RecordControls, RecordEvent, RecordPhase, RecordSpec};
 #[cfg(target_os = "linux")]
@@ -468,7 +468,7 @@ pub fn record(_spec: RecordLaunchSpec) -> Result<()> {
         i18n::t!("record.notify.unsupported.title").as_ref(),
         i18n::t!("record.notify.unsupported.body").as_ref(),
     );
-    anyhow::bail!("video recording is currently supported on Linux Wayland only")
+    anyhow::bail!("recording from the editor requires Linux Wayland")
 }
 
 #[cfg(target_os = "linux")]
@@ -548,11 +548,7 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
             output_path: output_path.clone(),
             max_duration: spec.max_duration,
         },
-        move || {
-            let capture = desktop::backend().open_dmabuf_capture(&out_name, region, show_cursor)?;
-            ::record::gpu::WaylandVulkanSource::open(capture, fps)
-                .map(|source| source.with_moves(origins))
-        },
+        move || desktop::record::open(&out_name, region, show_cursor, fps, Some(origins)),
     );
 
     let controller = Rc::new(RefCell::new(Controller {

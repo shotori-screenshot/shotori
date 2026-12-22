@@ -21,6 +21,8 @@ use uuid::Uuid;
 
 pub struct Mac;
 
+pub mod record;
+
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
 struct Screen {

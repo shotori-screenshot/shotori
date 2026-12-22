@@ -14,6 +14,13 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use platform::record::{EncodedPacket, VideoConfig};
 
+/// Match captured pixels to the border the compositor actually presented.
+pub enum CropUpdate {
+    Moving,
+    Presented { pts_ns: u64, origin: (i32, i32) },
+    Positioned((i32, i32)),
+}
+
 /// Output and limit specification for one recording session.
 #[derive(Debug, Clone)]
 pub struct RecordSpec {

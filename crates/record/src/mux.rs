@@ -205,13 +205,19 @@ impl<W: Write> Fmp4Muxer<W> {
     /// Flush any buffered samples and the underlying writer, returning final stats.
     /// Fails if zero frames were written.
     pub fn finish(&mut self) -> anyhow::Result<MuxSummary> {
+        self.finish_at(None)
+    }
+
+    /// Damage-driven streams may go quiet for minutes. Hold the final image
+    /// until stop instead of assuming the previous frame interval repeats.
+    pub(crate) fn finish_at(&mut self, end: Option<u64>) -> anyhow::Result<MuxSummary> {
         ensure!(!self.poisoned, "fMP4 muxer is poisoned after a write error");
         ensure!(
             self.frames_written > 0,
             "cannot finish fMP4 recording with zero frames"
         );
-        if !self.pending.is_empty() {
-            self.flush_pending(None)?;
+        if let Some(last) = self.pending.last() {
+            self.flush_pending(end.filter(|&tick| tick > last.pts_ticks))?;
         }
         self.writer.flush().context("flushing fMP4 output")?;
         Ok(MuxSummary {
@@ -910,7 +916,16 @@ mod tests {
         let mut muxer = Fmp4Muxer::new(file, MuxConfig::new(320, 240, 30)).unwrap();
         muxer.set_parameter_sets(sps, pps).unwrap();
         for (i, au) in access_units.iter().enumerate() {
-            muxer.write_sample(au, (i as u64) * 3000).unwrap();
+            // Exercise the native length-prefixed adapter with actual H.264
+            // including parameter sets, emulation prevention and SEI.
+            let mut native = Vec::new();
+            for nal in crate::h264::split_annex_b(au) {
+                native.extend_from_slice(&(nal.len() as u32).to_be_bytes());
+                native.extend_from_slice(nal);
+            }
+            let packet = crate::h264::packet_from_avcc(&native, 4, 0).unwrap();
+            assert_eq!(packet.keyframe, i % 15 == 0);
+            muxer.write_sample(&packet.data, (i as u64) * 3000).unwrap();
         }
         let summary = muxer.finish().unwrap();
         assert_eq!(summary.frames_written, 30);

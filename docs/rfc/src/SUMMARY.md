@@ -25,6 +25,7 @@
 # Proposals
 
 - [RFC 0001 · Desktop backends](0001-desktop.md)
+- [RFC 0002 · Native recording backends](0002-native-recording.md)
 
 # Reference
 

@@ -36,6 +36,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/desktop/src/permission.rs` | [Freezing the desktop](capture.md) |
 | `crates/desktop/src/pin.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/desktop/src/pin/scene.rs` | [Keeping a pin on screen](pins.md) |
+| `crates/desktop/src/record.rs` | [Recording a region to H.264](record.md) |
 | `crates/desktop/src/win32.rs` | [Freezing the desktop](capture.md) |
 | `crates/desktop/src/win32/capture.rs` | [Freezing the desktop](capture.md) |
 | `crates/desktop/src/win32/windowsnap.rs` | [Choosing a visible window](windows.md) |
@@ -48,6 +49,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/launcher/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/macos/build.rs` | [Freezing the desktop](capture.md) |
 | `crates/macos/src/lib.rs` | [Freezing the desktop](capture.md) |
+| `crates/macos/src/record.rs` | [Recording a region to H.264](record.md) |
 | `crates/model/src/export.rs` | [Composing the final pixels](export.md) |
 | `crates/model/src/geometry.rs` | [Selection across displays](selection.md) |
 | `crates/model/src/lib.rs` | [Building and verifying Shotori](engineering.md) |

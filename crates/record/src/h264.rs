@@ -27,6 +27,41 @@ pub fn nal_type(nal: &[u8]) -> Option<u8> {
     nal.first().map(|b| b & 0x1F)
 }
 
+/// Native encoders may use one, two or four length bytes per NAL. Validate
+/// boundaries before handing the access unit to the shared Annex-B parser.
+pub fn packet_from_avcc(
+    mut bytes: &[u8],
+    prefix: usize,
+    pts_ns: u64,
+) -> anyhow::Result<platform::record::EncodedPacket> {
+    ensure!(matches!(prefix, 1 | 2 | 4), "invalid AVC length size");
+    let mut data = Vec::with_capacity(bytes.len());
+    let mut keyframe = false;
+    let mut has_slice = false;
+    while !bytes.is_empty() {
+        let (header, rest) = bytes
+            .split_at_checked(prefix)
+            .context("truncated AVC length")?;
+        let len = header
+            .iter()
+            .fold(0usize, |n, b| (n << 8) | usize::from(*b));
+        ensure!(len > 0, "empty AVC NAL");
+        let (nal, tail) = rest.split_at_checked(len).context("truncated AVC NAL")?;
+        let kind = nal[0] & 31;
+        keyframe |= kind == NAL_IDR;
+        has_slice |= matches!(kind, 1..=5);
+        data.extend_from_slice(&[0, 0, 0, 1]);
+        data.extend_from_slice(nal);
+        bytes = tail;
+    }
+    ensure!(has_slice, "missing AVC slice");
+    Ok(platform::record::EncodedPacket {
+        pts_ns,
+        keyframe,
+        data,
+    })
+}
+
 /// Split an H.264 Annex-B byte stream into individual NAL units (without start codes).
 /// Handles both 3-byte (`00 00 01`) and 4-byte (`00 00 00 01`) start codes and skips
 /// empty slices.
@@ -185,6 +220,32 @@ pub fn build_avcc(sps: &[u8], pps: &[u8]) -> anyhow::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn native_avc_lengths_and_inline_parameters() {
+        for prefix in [1, 2, 4] {
+            let mut bytes = vec![];
+            for nal in [0x67, 0x68, 0x65] {
+                bytes.extend_from_slice(&2u32.to_be_bytes()[4 - prefix..]);
+                bytes.extend_from_slice(&[nal, 1]);
+            }
+            let packet = packet_from_avcc(&bytes, prefix, 77).unwrap();
+            let parsed = parse_access_unit(&packet.data).unwrap();
+            assert!(packet.keyframe && parsed.is_idr);
+            assert_eq!(packet.pts_ns, 77);
+            assert_eq!(parsed.sps, Some(vec![0x67, 1]));
+            assert_eq!(parsed.pps, Some(vec![0x68, 1]));
+        }
+        assert!(!packet_from_avcc(&[1, 0x41], 1, 0).unwrap().keyframe);
+    }
+
+    #[test]
+    fn malformed_native_avc_is_rejected() {
+        for bytes in [&[][..], &[0], &[0, 0], &[0, 2, 0x65], &[0, 1, 0x67]] {
+            assert!(packet_from_avcc(bytes, 2, 0).is_err());
+        }
+        assert!(packet_from_avcc(&[0, 0, 1, 0x65], 3, 0).is_err());
+    }
+
     use super::*;
 
     #[test]

@@ -623,7 +623,7 @@ fn run_pin_spec(spec: pin::PinSpec, layout: Vec<DisplayGeometry>) -> i32 {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod record_signal {
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -669,14 +669,14 @@ mod record_signal {
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(unix, test))]
 fn default_record_filename() -> String {
     chrono::Local::now()
         .format("shotori_%Y-%m-%d_%H-%M-%S.mp4")
         .to_string()
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(unix, test))]
 fn resolve_record_path(path: Option<&Path>) -> std::path::PathBuf {
     match path {
         Some(p) if p.is_dir() => p.join(default_record_filename()),
@@ -687,7 +687,7 @@ fn resolve_record_path(path: Option<&Path>) -> std::path::PathBuf {
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(unix, test))]
 fn dominant_output(infos: &[OutputInfo], bounds: Bounds<Pixels>) -> Option<&OutputInfo> {
     let x1 = f32::from(bounds.left());
     let y1 = f32::from(bounds.top());
@@ -709,7 +709,7 @@ fn dominant_output(infos: &[OutputInfo], bounds: Bounds<Pixels>) -> Option<&Outp
         .map(|(_, o)| o)
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(unix, test))]
 fn resolve_record_target(
     infos: &[OutputInfo],
     explicit: Option<&SelectionTarget>,
@@ -874,7 +874,7 @@ fn resolve_record_target(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn send_record_stop(stream: &mut dyn platform::ipc::Stream) -> i32 {
     if let Err(err) = stream.write_all(b"stop\n").and_then(|()| stream.flush()) {
         eprintln!("[shotori] record stop failed: {err}");
@@ -905,18 +905,26 @@ fn send_record_stop(stream: &mut dyn platform::ipc::Stream) -> i32 {
 
 /// `shotori record`: zero-copy H.264 MP4 recording CLI (no overlay windows).
 pub fn run_record(args: &RecordArgs) -> i32 {
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         let _ = args;
-        eprintln!("[shotori] record is currently supported on Linux Wayland only");
+        eprintln!("[shotori] record is currently supported on Linux Wayland and macOS");
         return 1;
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         use platform::driver::Platform as _;
         use platform::ipc::Channel;
         use std::io::Read as _;
+
+        #[cfg(target_os = "macos")]
+        if args.stop || args.toggle || args.clipboard {
+            eprintln!(
+                "[shotori] macOS recording supports file output and Ctrl-C only; omit --stop, --toggle and --clipboard"
+            );
+            return 1;
+        }
 
         if args.stop {
             return match desktop::backend().connect("record", Duration::from_secs(2)) {
@@ -1013,11 +1021,7 @@ pub fn run_record(args: &RecordArgs) -> i32 {
                 output_path: output_path.clone(),
                 max_duration,
             },
-            move || {
-                let capture =
-                    desktop::backend().open_dmabuf_capture(&output, region, show_cursor)?;
-                record::gpu::WaylandVulkanSource::open(capture, fps)
-            },
+            move || desktop::record::open(&output, region, show_cursor, fps, None),
         );
         start();
 

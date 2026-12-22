@@ -8,7 +8,14 @@ graphics or Wayland dependencies to `platform` or portable crates.
 ## Architecture
 
 ```d2
-# Zero-copy recording pipeline from DMA-BUF capture through H.264 fMP4 output.
+# The CLI selects either backend. The recording HUD is Linux-only.
+desktop: desktop.record.open
+mac: ScreenCaptureKit
+vt: VideoToolbox
+desktop -> mac: macOS CLI
+mac -> vt: CVPixelBuffer
+vt -> source: AVCC converted to Annex-B
+desktop -> backend: Linux
 backend: Native DMA-BUF source
 gpu: Vulkan preprocess + H.264 encoder
 source: PacketSource
@@ -29,6 +36,38 @@ h264 -> mux: length-prefixed NALs + avcC
 mux -> part: ftyp, moov, moof + mdat
 part -> out: sync + rename on finish
 ```
+
+Both CLI and editor defer opening the source to the recording worker.
+`desktop::record::open` selects the native backend and passes the optional
+crop channel to Linux. See [RFC 0002](0002-native-recording.md) for planned
+hosts and alternatives.
+
+## macOS CLI file recording
+
+On macOS 14+ grant Screen Recording permission first. Run
+`shotori record --duration 5 --no-cursor demo.mp4` or stop with Ctrl-C.
+The editor HUD, IPC stop/toggle and file clipboard remain Linux-only.
+Unsupported flags fail before starting capture. The macOS CLI uses
+process-local control and does not enforce single-instance recording.
+
+`macos::record` resolves a CoreGraphics UUID, maps each edge to physical
+pixels and rejects an empty crop. The Objective-C bridge in
+`crates/macos/src/record.m` rechecks display identity and bounds before
+creating SCStream. It converts even physical dimensions back to points
+for sourceRect. A one-slot mailbox replaces unencoded frames under load.
+No callback borrows Rust memory. A stream without a first frame times out
+after five seconds. A stream failure enters normal partial recovery.
+
+VideoToolbox must accept a hardware H.264 session with frame reordering
+disabled. Each poll completes one encode before returning. The first
+sample carries parameter sets. `packet_from_avcc` validates native NAL
+lengths and recognizes IDRs before the shared muxer sees the packet.
+Only compressed data crosses the FFI boundary. Stop invalidates the
+encoder and releases native resources before terminal notification.
+
+Portable tests cover malformed lengths and parameter sets. Native build,
+display selection, color, encoder availability, sustained throughput and
+cancellation need verification on Apple hardware.
 
 ## Contracts in `platform::record`
 
@@ -71,6 +110,9 @@ constant-memory per-GOP flushing:
   `max_fragment_ticks` (default 2 s), computing exact per-sample durations from
   the incoming frame's timestamp and patching `trun.data_offset` relative to
   the start of `moof` (`default-base-is-moof`).
+- On normal shutdown, `finish_at` extends the last sample to the active
+  session time when it exceeds the last PTS. A single static frame can
+  span a full recording without encoding repeated pixels.
 - Odd dimensions, zero `max_fps`, non-IDR samples before `moov`, and empty
   `finish()` calls are rejected explicitly.
 
@@ -125,7 +167,7 @@ pipeline via dynamically loaded `libvulkan.so.1` (`ash` with `loaded` feature):
   crash the recording worker before the first frame if they are absent.
 - `mod.rs` exposes `WaylandVulkanSource` implementing `record::PacketSource`.
 
-`shotori record` (`crates/cli/src/lib.rs`, `crates/shotori/src/commands.rs`)
+On Linux, `shotori record` (`crates/cli/src/lib.rs`, `crates/shotori/src/commands.rs`)
 runs windowless with single-instance IPC (`--stop` / `--toggle`),
 `SIGINT`/`SIGTERM` graceful finalization,
 `--region`/`--output`/`--screen`/`--window` targets, `--fps`, `--duration`,
@@ -207,5 +249,5 @@ runs windowless with single-instance IPC (`--stop` / `--toggle`),
   exercises session reset and checks SPS/PPS on a Vulkan Video H.264 device
   without capturing a desktop.
 - `ffprobe_decodes_real_h264_fmp4` is `#[ignore]`d for minimal CI containers
-  and verifies real `ffmpeg`-encoded High-profile H.264 muxing and decoding
+  and verifies real `ffmpeg`-encoded High-profile H.264 through the native AVCC adapter, muxing and decoding
   when `ffmpeg` and `ffprobe` are installed.
