@@ -988,6 +988,7 @@ dependencies = [
  "system",
  "tempfile",
  "wayland",
+ "windows",
  "windows-registry",
  "windows-sys 0.61.2",
 ]
@@ -4817,6 +4818,7 @@ dependencies = [
  "tempfile",
  "tray",
  "ui",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -299,7 +299,9 @@ fn host(mut session: Session, screens: Vec<Screen>) -> Result<()> {
     }
 }
 
+mod recording;
 mod scroll_frame;
+pub(super) use recording::{record, record_progress};
 
 pub fn scroll(
     state: Rc<std::cell::RefCell<super::scroll::Controller>>,

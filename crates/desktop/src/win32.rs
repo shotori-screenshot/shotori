@@ -1,6 +1,8 @@
 //! Win32 session integration. Clipboard ownership transfers to the system,
 //! so there is no clipboard daemon or resident selection source.
 mod capture;
+pub(crate) mod record;
+mod record_ipc;
 mod windowsnap;
 
 use anyhow::{Result, ensure};
@@ -27,6 +29,24 @@ pub(super) fn initialize() {
 }
 
 impl Platform for Windows {
+    fn connect(
+        &self,
+        name: &str,
+        timeout: Duration,
+    ) -> Result<Option<Box<dyn platform::ipc::Stream>>> {
+        if name == "record" {
+            record_ipc::connect(timeout)
+        } else {
+            Ok(None)
+        }
+    }
+    fn connect_or_bind(&self, name: &str, timeout: Duration) -> Result<platform::ipc::Channel> {
+        if name == "record" {
+            record_ipc::bind(timeout)
+        } else {
+            Ok(platform::ipc::Channel::LocalOnly)
+        }
+    }
     fn session(&self) -> Session {
         Session {
             protocol: "Win32",
@@ -59,6 +79,12 @@ impl NotificationBackend for Windows {
     }
 }
 impl ClipboardBackend for Windows {
+    fn copy_file(&self, path: &std::path::Path) -> Result<()> {
+        arboard::Clipboard::new()?
+            .set()
+            .file_list(&[std::path::absolute(path)?])?;
+        Ok(())
+    }
     fn copy_image(&self, w: u32, h: u32, rgba: &[u8], _: &[u8], _: bool) -> Result<()> {
         ensure!(
             !rgba.is_empty() && pixels::frame_matches(rgba, (w, h)),

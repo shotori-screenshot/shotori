@@ -11,7 +11,7 @@
 //! - `ocr`: on-device text recognition from a screen capture or image file
 //! - `qr`: QR code scanning from a screen capture or image file
 //! - `pin`: float an image file or screen capture as an always-on-top pin
-//! - `record`: hardware H.264 video recording (Linux Wayland and macOS)
+//! - `record`: hardware H.264 video recording (Linux Wayland, macOS and Windows)
 //! - `outputs`: inspect connected displays and their geometry
 //! - `tray`: resident tray launcher; activating it starts a screenshot
 //! - `settings`: regular toplevel settings window (optionally on a page)

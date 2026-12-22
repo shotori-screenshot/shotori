@@ -46,7 +46,6 @@ pub mod effects;
 pub mod login;
 pub mod permission;
 pub mod pin;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod record;
 #[cfg(target_os = "linux")]
 pub use wayland::a11y;

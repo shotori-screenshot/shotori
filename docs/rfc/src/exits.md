@@ -111,9 +111,9 @@ GUI process it starts.
 
 ## Windows services
 
-The Windows clipboard receives image data through arboard (PNG and DIB)
-or Unicode text. It survives process exit without a daemon. File URI
-offers and notification activation are unavailable. The notification
+The Windows clipboard receives image data through arboard (PNG and DIB),
+Unicode text or a file list (CF_HDROP) for copied recordings. It survives
+process exit without a daemon. Notification activation is unavailable. The notification
 helper posts summary and body only. A native picker returns a path or
 cancellation through a channel. A timeout discards late replies.
 

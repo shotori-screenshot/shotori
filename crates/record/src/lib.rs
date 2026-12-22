@@ -65,6 +65,11 @@ pub enum RecordEvent {
 /// Pull-based source of encoded H.264 Annex-B packets owned by the recording worker.
 pub trait PacketSource {
     fn config(&self) -> VideoConfig;
+    /// Stop accepting frames and yield pending access units until exhausted.
+    /// Synchronous encoders have no outstanding work at a poll boundary.
+    fn drain_packet(&mut self) -> anyhow::Result<Option<EncodedPacket>> {
+        Ok(None)
+    }
     fn request_keyframe(&mut self);
     fn next_packet(&mut self, timeout: Duration) -> anyhow::Result<Option<EncodedPacket>>;
 }

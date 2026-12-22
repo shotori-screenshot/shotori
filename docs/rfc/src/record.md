@@ -19,6 +19,13 @@ vt: VideoToolbox
 desktop -> mac: macOS
 mac -> vt: CVPixelBuffer
 vt -> source: AVCC converted to Annex-B
+desktop -> wgc: Windows
+wgc: Windows Graphics Capture
+vp: D3D11 video processor
+mf: Media Foundation hardware MFT
+wgc -> vp: BGRA texture
+vp -> mf: NV12 texture
+mf -> source: Annex-B and PTS
 desktop -> backend: Linux
 backend: Native DMA-BUF source
 gpu: Vulkan preprocess + H.264 encoder
@@ -31,6 +38,7 @@ out: Atomic output MP4
 
 border: External grip drag
 hud -> border
+border -> vp: latest crop origin
 border -> mac: latest crop origin
 border -> gpu: presented origin + timestamp
 backend -> gpu: zero-copy DMA-BUF
@@ -51,20 +59,59 @@ disabled, because the encoder must always exclude the controls. See
 
 ## Shared controls and single-instance IPC
 
-Both hosts mount `canvas::record_bar`. The Rust controller owns pause,
+All three hosts mount `canvas::record_bar`. The Rust controller owns pause,
 resume, save, copy, cancel, finalization, progress and the picker handoff.
 It computes the same border color, grip bounds, drag threshold and position.
 `PhysicalRect::moved` maps the new logical origin to chroma pairs without
 changing the encoded dimensions. Only the host handles native input,
 placement and presentation timing.
 
-The CLI and editor elect one owner with `unix_system::ipc`. A per-display
+On Unix the CLI and editor elect one owner with `unix_system::ipc`. A per-display
 Wayland endpoint and a private macOS temporary directory select the socket.
 A stable file lock serializes stale socket recovery. Only the owner may
 unlink its own socket inode. Accepted streams explicitly switch to blocking
 mode with timeouts. A stop peer waits for EOF through finalization. Close
 the listener and stop peers before waiting for the user in a picker.
 `stop_peer_waits_for_owner_to_release_accepted_stream` covers the handoff.
+
+On Windows a named auto-reset event in the local login session elects
+the owner. A peer signals stop, drops its handle and waits for the name
+to disappear. This transport only implements the recording stop command.
+Pin sessions remain process-local.
+
+## Windows capture and controls
+
+Target Windows 10 version 2004 or later with Media Foundation and hardware
+H.264 support on the selected monitor's adapter. The worker resolves the
+Win32 device name to an HMONITOR, matches the DXGI output and filters MFT
+enumeration by adapter LUID. Failure to find a D3D11-aware hardware encoder
+ends startup. There is no CPU fallback.
+
+The free-threaded Windows Graphics Capture pool replaces the pending frame
+when the worker falls behind. It retains the current texture for a drag on
+an idle desktop. The D3D11 video processor crops BGRA and converts it to
+limited-range BT.709 NV12. Each submission owns a new surface so the next
+conversion cannot overwrite an outstanding encoder input. Only compressed
+bytes reach the CPU muxer. Baseline H.264 avoids frame reordering.
+
+The NSH bar and the five Win32 strips shared with scrolling use display
+affinity to exclude themselves before capture starts. Failure to set it
+aborts startup. The grip uses desktop pointer deltas under capture. Resume
+forces an IDR and rejects older pending output. Disconnect, resize, device
+loss or a stalled first frame or encoder enter partial recovery.
+
+On stop or duration expiry the shared session freezes active wall time,
+then drains outstanding packets through the same clock and muxer. A failed
+drain preserves usable fragments. Synchronous sources have an empty drain.
+See `finish_drains_delayed_samples_and_recovers_on_drain_failure`.
+
+Windows hardware verification is pending. Run `cargo test -p desktop
+synthetic_bgra_reaches_hardware_h264 -- --ignored` on Windows to exercise
+cropping, conversion and hardware drain without capturing a screen. Then run
+`shotori record --duration 5 --no-cursor demo.mp4`, decode the file,
+then repeat with Ctrl+C and a second process using `record --stop`.
+Check full-screen HUD exclusion, mixed-DPI grip movement, pause and resume,
+clipboard file paste and monitor removal on Windows.
 
 ## macOS capture and controls
 

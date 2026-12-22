@@ -39,6 +39,11 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/desktop/src/record.rs` | [Recording a region to H.264](record.md) |
 | `crates/desktop/src/win32.rs` | [Freezing the desktop](capture.md) |
 | `crates/desktop/src/win32/capture.rs` | [Freezing the desktop](capture.md) |
+| `crates/desktop/src/win32/record.rs` | [Recording a region to H.264](record.md) |
+| `crates/desktop/src/win32/record/capture.rs` | [Recording a region to H.264](record.md) |
+| `crates/desktop/src/win32/record/encoder.rs` | [Recording a region to H.264](record.md) |
+| `crates/desktop/src/win32/record/video.rs` | [Recording a region to H.264](record.md) |
+| `crates/desktop/src/win32/record_ipc.rs` | [Recording a region to H.264](record.md) |
 | `crates/desktop/src/win32/windowsnap.rs` | [Choosing a visible window](windows.md) |
 | `crates/desktop/src/windows_geometry.rs` | [Freezing the desktop](capture.md) |
 | `crates/desktop/src/windowsnap.rs` | [Choosing a visible window](windows.md) |
@@ -158,6 +163,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/shotori-nsh/src/windows.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/windows/pin_edit.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/shotori-nsh/src/windows/pin_popup.rs` | [Keeping a pin on screen](pins.md) |
+| `crates/shotori-nsh/src/windows/recording.rs` | [Recording a region to H.264](record.md) |
 | `crates/shotori-nsh/src/windows/scroll_frame.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/shotori/src/bench.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/shotori/src/bench/stitch.rs` | [Building and verifying Shotori](engineering.md) |

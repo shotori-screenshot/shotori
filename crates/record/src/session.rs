@@ -234,7 +234,9 @@ pub(crate) fn run<S: PacketSource>(
             return RecordEvent::Cancelled;
         }
 
-        while let Ok(cmd) = cmd_rx.try_recv() {
+        while phase != RecordPhase::Finalizing
+            && let Ok(cmd) = cmd_rx.try_recv()
+        {
             match cmd {
                 Cmd::Pause => {
                     if phase == RecordPhase::Recording {
@@ -262,12 +264,8 @@ pub(crate) fn run<S: PacketSource>(
                 }
                 Cmd::Finish => {
                     drop(ev_tx.try_send(RecordEvent::Phase(RecordPhase::Finalizing)));
-                    return finalize_to_output(
-                        muxer,
-                        part_path,
-                        &spec.output_path,
-                        active_wall(recording_wall, recording_since),
-                    );
+                    phase = RecordPhase::Finalizing;
+                    recording_wall = active_wall(recording_wall, recording_since.take());
                 }
                 Cmd::Cancel => {
                     drop(muxer);
@@ -282,7 +280,16 @@ pub(crate) fn run<S: PacketSource>(
             continue;
         }
 
-        let packet = match source.next_packet(POLL_TIMEOUT) {
+        let draining = phase == RecordPhase::Finalizing;
+        let next = if draining {
+            source.drain_packet()
+        } else {
+            source.next_packet(POLL_TIMEOUT)
+        };
+        let packet = match next {
+            Ok(None) if draining => {
+                return finalize_to_output(muxer, part_path, &spec.output_path, recording_wall);
+            }
             Ok(Some(pkt)) => pkt,
             Ok(None) => {
                 if last_stats_emit.elapsed() >= STATS_INTERVAL {
@@ -297,12 +304,8 @@ pub(crate) fn run<S: PacketSource>(
                         >= max_duration
                 {
                     drop(ev_tx.try_send(RecordEvent::Phase(RecordPhase::Finalizing)));
-                    return finalize_to_output(
-                        muxer,
-                        part_path,
-                        &spec.output_path,
-                        active_wall(recording_wall, recording_since),
-                    );
+                    phase = RecordPhase::Finalizing;
+                    recording_wall = active_wall(recording_wall, recording_since.take());
                 }
                 continue;
             }
@@ -342,16 +345,25 @@ pub(crate) fn run<S: PacketSource>(
             clock.clear_keyframe_request();
             awaiting_resume_idr = false;
         } else if clock.is_paused() {
-            // Resumed before the first frame was captured.
-            paused_at_raw = None;
+            // A stop while paused may still have samples submitted before
+            // the pause. Preserve their original spacing through drain.
+            let resume_at = paused_at_raw.take().unwrap_or(packet.pts_ns);
             pending_paused_ns = 0;
-            clock.resume(packet.pts_ns);
+            clock.resume(resume_at);
             clock.clear_keyframe_request();
         }
 
         let Some(pts_ticks) = clock.map_pts(packet.pts_ns) else {
             continue;
         };
+        if draining
+            && spec
+                .max_duration
+                .is_some_and(|limit| clock.elapsed() > limit)
+        {
+            // The encoder can have several submissions beyond the cap.
+            continue;
+        }
         last_raw_pts_ns = Some(last_raw_pts_ns.map_or(packet.pts_ns, |p| p.max(packet.pts_ns)));
 
         if let Err(err) = muxer.write_sample(&packet.data, pts_ticks) {
@@ -368,19 +380,16 @@ pub(crate) fn run<S: PacketSource>(
             last_stats_emit = Instant::now();
         }
 
-        if let Some(max_duration) = spec.max_duration
+        if phase != RecordPhase::Finalizing
+            && let Some(max_duration) = spec.max_duration
             && clock
                 .elapsed()
                 .max(active_wall(recording_wall, recording_since))
                 >= max_duration
         {
             drop(ev_tx.try_send(RecordEvent::Phase(RecordPhase::Finalizing)));
-            return finalize_to_output(
-                muxer,
-                part_path,
-                &spec.output_path,
-                active_wall(recording_wall, recording_since),
-            );
+            phase = RecordPhase::Finalizing;
+            recording_wall = active_wall(recording_wall, recording_since.take());
         }
     }
 }
@@ -425,6 +434,7 @@ mod tests {
         cfg: VideoConfig,
         items: VecDeque<anyhow::Result<EncodedPacket>>,
         keyframe_requests: Arc<AtomicUsize>,
+        tail: VecDeque<anyhow::Result<EncodedPacket>>,
     }
 
     impl ScriptedSource {
@@ -442,6 +452,7 @@ mod tests {
                     },
                     items: items.into(),
                     keyframe_requests: kf.clone(),
+                    tail: VecDeque::new(),
                 },
                 kf,
             )
@@ -449,6 +460,9 @@ mod tests {
     }
 
     impl PacketSource for ScriptedSource {
+        fn drain_packet(&mut self) -> anyhow::Result<Option<EncodedPacket>> {
+            self.tail.pop_front().transpose()
+        }
         fn config(&self) -> VideoConfig {
             self.cfg.clone()
         }
@@ -464,6 +478,45 @@ mod tests {
                     Ok(None)
                 }
             }
+        }
+    }
+
+    #[test]
+    fn finish_drains_delayed_samples_and_recovers_on_drain_failure() {
+        for fail in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("drain.mp4");
+            let (mut source, _) = ScriptedSource::new(vec![]);
+            source.tail.extend([Ok(idr(0)), Ok(pframe(33_000_000))]);
+            if fail {
+                source.tail.push_back(Err(anyhow::anyhow!("drain failed")));
+            }
+            let (tx, rx) = async_channel::unbounded();
+            let (events, _keep) = async_channel::unbounded();
+            tx.try_send(Cmd::Finish).unwrap();
+            let result = run(
+                source,
+                &RecordSpec {
+                    output_path: path.clone(),
+                    max_duration: None,
+                },
+                &events,
+                &rx,
+            );
+            if fail {
+                assert!(
+                    matches!(result, RecordEvent::Failed { partial_path: Some(p), .. } if p == path)
+                );
+            } else {
+                assert!(matches!(
+                    result,
+                    RecordEvent::Finished {
+                        frames_written: 2,
+                        ..
+                    }
+                ));
+            }
+            assert!(path.exists() && no_leftover_parts(dir.path()));
         }
     }
 
@@ -619,15 +672,53 @@ mod tests {
     }
 
     #[test]
+    fn stop_while_paused_preserves_pre_pause_encoder_spacing() {
+        struct Delayed(ScriptedSource, async_channel::Sender<Cmd>);
+        impl PacketSource for Delayed {
+            fn config(&self) -> VideoConfig {
+                self.0.config()
+            }
+            fn request_keyframe(&mut self) {
+                panic!("unexpected resume");
+            }
+            fn next_packet(&mut self, _: Duration) -> anyhow::Result<Option<EncodedPacket>> {
+                self.1.try_send(Cmd::Pause).unwrap();
+                self.1.try_send(Cmd::Finish).unwrap();
+                Ok(Some(idr(0)))
+            }
+            fn drain_packet(&mut self) -> anyhow::Result<Option<EncodedPacket>> {
+                self.0.drain_packet()
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (mut source, _) = ScriptedSource::new(vec![]);
+        source.tail.push_back(Ok(pframe(500_000_000)));
+        let (tx, rx) = async_channel::unbounded();
+        let (events, _keep) = async_channel::unbounded();
+        let result = run(
+            Delayed(source, tx),
+            &RecordSpec {
+                output_path: dir.path().join("paused-tail.mp4"),
+                max_duration: None,
+            },
+            &events,
+            &rx,
+        );
+        assert!(
+            matches!(result, RecordEvent::Finished{frames_written:2,duration,..} if duration>=Duration::from_millis(500))
+        );
+    }
+
+    #[test]
     fn max_duration_finalizes_automatically() {
         let dir = tempfile::tempdir().unwrap();
         let output = dir.path().join("capped.mp4");
-        let (src, _) = ScriptedSource::new(vec![
+        let (mut src, _) = ScriptedSource::new(vec![
             Ok(idr(0)),
             Ok(pframe(500_000_000)),
             Ok(pframe(1_000_000_000)),
-            Ok(pframe(1_500_000_000)),
         ]);
+        src.tail.push_back(Ok(pframe(1_500_000_000)));
         let (_controls, events, start) = prepare_with(
             RecordSpec {
                 output_path: output.clone(),

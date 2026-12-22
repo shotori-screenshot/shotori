@@ -61,3 +61,6 @@ ui.workspace = true
 
 [dev-dependencies]
 platform = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Console"] }

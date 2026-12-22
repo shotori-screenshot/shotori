@@ -623,6 +623,31 @@ fn run_pin_spec(spec: pin::PinSpec, layout: Vec<DisplayGeometry>) -> i32 {
     }
 }
 
+#[cfg(windows)]
+mod record_signal {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use windows_sys::Win32::System::Console::*;
+    static STOP: AtomicBool = AtomicBool::new(false);
+    unsafe extern "system" fn handle(signal: u32) -> i32 {
+        if matches!(signal, CTRL_C_EVENT | CTRL_BREAK_EVENT) {
+            STOP.store(true, Ordering::Relaxed);
+            return 1;
+        }
+        0
+    }
+    pub fn install() {
+        if unsafe { SetConsoleCtrlHandler(Some(handle), 1) } == 0 {
+            eprintln!(
+                "[shotori] console handler unavailable: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
+    pub fn requested() -> bool {
+        STOP.load(Ordering::Relaxed)
+    }
+}
+
 #[cfg(unix)]
 mod record_signal {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -669,14 +694,12 @@ mod record_signal {
     }
 }
 
-#[cfg(any(unix, test))]
 fn default_record_filename() -> String {
     chrono::Local::now()
         .format("shotori_%Y-%m-%d_%H-%M-%S.mp4")
         .to_string()
 }
 
-#[cfg(any(unix, test))]
 fn resolve_record_path(path: Option<&Path>) -> std::path::PathBuf {
     match path {
         Some(p) if p.is_dir() => p.join(default_record_filename()),
@@ -687,7 +710,6 @@ fn resolve_record_path(path: Option<&Path>) -> std::path::PathBuf {
     }
 }
 
-#[cfg(any(unix, test))]
 fn dominant_output(infos: &[OutputInfo], bounds: Bounds<Pixels>) -> Option<&OutputInfo> {
     let x1 = f32::from(bounds.left());
     let y1 = f32::from(bounds.top());
@@ -709,7 +731,6 @@ fn dominant_output(infos: &[OutputInfo], bounds: Bounds<Pixels>) -> Option<&Outp
         .map(|(_, o)| o)
 }
 
-#[cfg(any(unix, test))]
 fn resolve_record_target(
     infos: &[OutputInfo],
     explicit: Option<&SelectionTarget>,
@@ -874,7 +895,6 @@ fn resolve_record_target(
     }
 }
 
-#[cfg(unix)]
 fn send_record_stop(stream: &mut dyn platform::ipc::Stream) -> i32 {
     if let Err(err) = stream.write_all(b"stop\n").and_then(|()| stream.flush()) {
         eprintln!("[shotori] record stop failed: {err}");
@@ -905,14 +925,6 @@ fn send_record_stop(stream: &mut dyn platform::ipc::Stream) -> i32 {
 
 /// `shotori record`: zero-copy H.264 MP4 recording CLI (no overlay windows).
 pub fn run_record(args: &RecordArgs) -> i32 {
-    #[cfg(not(unix))]
-    {
-        let _ = args;
-        eprintln!("[shotori] record is currently supported on Linux Wayland and macOS");
-        return 1;
-    }
-
-    #[cfg(unix)]
     {
         use platform::driver::Platform as _;
         use platform::ipc::Channel;

@@ -53,7 +53,7 @@ session must resume on a fresh IDR and omit the paused interval.
    pause/resume, IPC and crop math. Host the controls in AppKit, move the
    ScreenCaptureKit crop and offer file URLs through NSPasteboard.
    Record over the old grip position and decode every frame for leaks.
-4. Add Windows CLI then HUD. Match the monitor and D3D adapter, negotiate
+4. **Implemented, pending native verification.** Add Windows CLI and HUD. Match the monitor and D3D adapter, negotiate
    NV12 with a hardware transform, handle device loss and drain on finish.
    Repeat at mixed DPI and with more than one graphics adapter.
 

@@ -5,19 +5,16 @@
 use super::linux as host;
 #[cfg(target_os = "macos")]
 use super::macos as host;
+#[cfg(windows)]
+use super::windows as host;
 use super::*;
 use platform::record::RecordRegion;
 use std::time::Duration;
 
-#[cfg(unix)]
 use ::record::{CropUpdate, RecordControls, RecordEvent, RecordPhase, RecordSpec};
-#[cfg(unix)]
 use model::placement::record_deck;
-#[cfg(unix)]
 use model::session::ScrollRect;
-#[cfg(unix)]
 use platform::ipc::{Listener, Stream};
-#[cfg(unix)]
 use std::time::Instant;
 
 /// Request returned by the frozen editor when the user chooses the `record` exit.
@@ -34,14 +31,12 @@ pub struct RecordLaunchSpec {
     pub outputs: Vec<platform::capture::DisplayGeometry>,
 }
 
-#[cfg(unix)]
 pub(super) struct RecordHud {
     pub output: String,
     pub rect: (i32, i32, i32, i32),
     pub root: nsh_core::element::Root,
 }
 
-#[cfg(unix)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum FinishAction {
     #[default]
@@ -49,20 +44,17 @@ pub(super) enum FinishAction {
     Copy,
 }
 
-#[cfg(unix)]
 enum ExportUpdate {
     Progress(f32),
     Done(Result<std::path::PathBuf>),
 }
 
-#[cfg(unix)]
 struct Drag {
     start: ScrollRect,
     target: ScrollRect,
     released: bool,
 }
 
-#[cfg(unix)]
 pub(super) struct Controller {
     pub output: String,
     pub rect: ScrollRect,
@@ -94,7 +86,6 @@ pub(super) struct Controller {
     pub result: Option<RecordEvent>,
 }
 
-#[cfg(unix)]
 impl Controller {
     pub fn local_deck(&self) -> Option<ScrollRect> {
         if self.local_hud {
@@ -475,16 +466,6 @@ impl Controller {
     }
 }
 
-#[cfg(not(unix))]
-pub fn record(_spec: RecordLaunchSpec) -> Result<()> {
-    notification::send(
-        i18n::t!("record.notify.unsupported.title").as_ref(),
-        i18n::t!("record.notify.unsupported.body").as_ref(),
-    );
-    anyhow::bail!("recording from the editor requires Linux Wayland or macOS")
-}
-
-#[cfg(unix)]
 pub fn record(spec: RecordLaunchSpec) -> Result<()> {
     use platform::driver::Platform as _;
     use platform::ipc::Channel;
@@ -541,9 +522,9 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
             ))
         });
 
-    // ScreenCaptureKit filters the recording process, so a single full
+    // Windows and macOS exclude the HUD from capture, so a single full
     // display can still offer stop controls over the captured area.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     if hud_placement.is_none() {
         let deck = model::placement::filtered_record_deck(screen_size)
             .context("display too small for recording controls")?;

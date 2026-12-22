@@ -17,6 +17,10 @@ pub fn open(
     fps: u32,
     host: Host,
 ) -> anyhow::Result<impl PacketSource + use<>> {
+    #[cfg(windows)]
+    {
+        crate::win32::record::open(output, region, show_cursor, fps, host)
+    }
     #[cfg(target_os = "linux")]
     {
         use platform::driver::Platform as _;

@@ -14,9 +14,14 @@ Check runtime behavior on Windows after cross-compilation.
 
 Keep GDI capture and DWM discovery on the same logical layout. Match the captured device name directly. Native popup placement uses the
 monitor handle, while the editor uses the logical coordinates in the
-frame. Pins are process-local. The clipboard transfers PNG/DIB or text
-to Windows and needs no resident child. Native notification actions
-and file URI clipboard offers are unavailable.
+frame. Pins are process-local. The clipboard transfers PNG/DIB, text or
+CF_HDROP file lists to Windows and needs no resident child. Native
+notification actions are unavailable.
+
+For [recording](../rfc/src/record.md), match WGC, D3D11 processing and the
+Media Foundation hardware transform to one adapter. Keep the worker MTA
+alive through drain. Exclude every HUD and border HWND before capture.
+Only the recording stop channel uses a session-local named event.
 
 ## macOS
 
