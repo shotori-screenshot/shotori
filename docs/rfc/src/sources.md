@@ -32,6 +32,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/desktop/src/capture.rs` | [Freezing the desktop](capture.md) |
 | `crates/desktop/src/effects.rs` | [Freezing the desktop](capture.md) |
 | `crates/desktop/src/lib.rs` | [Freezing the desktop](capture.md) |
+| `crates/desktop/src/permission.rs` | [Freezing the desktop](capture.md) |
 | `crates/desktop/src/pin.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/desktop/src/pin/scene.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/desktop/src/win32.rs` | [Freezing the desktop](capture.md) |

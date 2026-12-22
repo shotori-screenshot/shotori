@@ -543,15 +543,76 @@ int shotori_login_item_set(bool enabled, char *error, size_t capacity) {
     }
 }
 
-// Screen Recording permission guide. The system TCC prompt only offers a
-// link to System Settings; the guide keeps the icon visible as a file drag
-// source so the app bundle can be dropped straight into the Screen Recording
-// list while System Settings is frontmost. Polling preflight lets the
-// capture continue as soon as the switch is turned on.
+// Screen Recording permission guide. The system TCC prompt only links to
+// System Settings, and the Screen & System Audio Recording list accepts
+// a real .app bundle drop only while its window is active. The guide
+// therefore docks a non-activating card beside the Settings window
+// (clicking or dragging from it must never deactivate Settings), opens
+// the pane itself, and drags the app row as a file URL. Polling preflight
+// lets capture continue as soon as the switch is turned on.
 
 static NSURL *screenRecordingSettingsURL(void) {
     return [NSURL URLWithString:
+        @"x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture"];
+}
+
+static void openScreenRecordingSettings(void) {
+    NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
+    if ([workspace openURL:screenRecordingSettingsURL()]) return;
+    NSURL *legacy = [NSURL URLWithString:
         @"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"];
+    if (legacy) [workspace openURL:legacy];
+}
+
+static NSRunningApplication *settingsApplication(void) {
+    return [NSRunningApplication
+        runningApplicationsWithBundleIdentifier:@"com.apple.systempreferences"].firstObject;
+}
+
+// Bring Settings forward cooperatively so its list remains the active drop
+// target; called when the card first docks and whenever a drag begins.
+static void activateSettings(void) {
+    NSRunningApplication *settings = settingsApplication();
+    if (!settings) return;
+    if (@available(macOS 14.0, *)) {
+        NSRunningApplication *selfApp = NSRunningApplication.currentApplication;
+        if (selfApp) [settings activateFromApplication:selfApp options:0];
+    } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        [settings activateWithOptions:NSApplicationActivateIgnoringOtherApps];
+#pragma clang diagnostic pop
+    }
+}
+
+// AppKit frame of the largest on-screen Settings window, or NSZeroRect
+// before it appears. CGWindow bounds are top-left origin; AppKit global
+// coordinates are bottom-left relative to the main display.
+static NSRect settingsWindowFrame(void) {
+    NSRunningApplication *settings = settingsApplication();
+    NSScreen *main = NSScreen.screens.firstObject;
+    if (!settings || !main) return NSZeroRect;
+    CFArrayRef windows = CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+        kCGNullWindowID);
+    if (!windows) return NSZeroRect;
+    NSArray<NSDictionary *> *list = CFBridgingRelease(windows);
+    CGFloat mainHeight = NSHeight(main.frame);
+    NSRect best = NSZeroRect;
+    CGFloat bestArea = 0;
+    for (NSDictionary *info in list) {
+        if ([info[(id)kCGWindowOwnerPID] intValue] != settings.processIdentifier) continue;
+        if ([info[(id)kCGWindowLayer] intValue] != 0) continue;
+        NSDictionary *bounds = info[(id)kCGWindowBounds];
+        CGFloat x = [bounds[@"X"] doubleValue];
+        CGFloat y = [bounds[@"Y"] doubleValue];
+        CGFloat width = [bounds[@"Width"] doubleValue];
+        CGFloat height = [bounds[@"Height"] doubleValue];
+        if (width < 200 || height < 200 || width * height <= bestArea) continue;
+        bestArea = width * height;
+        best = NSMakeRect(x, mainHeight - y - height, width, height);
+    }
+    return best;
 }
 
 static NSURL *guideDragURL(void) {
@@ -563,10 +624,22 @@ static NSURL *guideDragURL(void) {
     return bundle.executableURL ?: url;
 }
 
+static NSString *guideAppName(void) {
+    NSBundle *bundle = NSBundle.mainBundle;
+    NSString *name = bundle.infoDictionary[@"CFBundleDisplayName"];
+    if (!name.length) name = bundle.infoDictionary[@"CFBundleName"];
+    if (!name.length) name = bundle.bundleURL.lastPathComponent;
+    if ([name.pathExtension isEqualToString:@"app"]) {
+        name = name.stringByDeletingPathExtension;
+    }
+    return name.length ? name : @"Shotori";
+}
+
 @interface ShotoriPermissionIconView : NSView <NSDraggingSource>
 @property (nonatomic, strong) NSImage *icon;
 @property (nonatomic, strong) NSURL *dragURL;
-@property (nonatomic, strong) NSEvent *pressEvent;
+@property (nonatomic, copy) NSString *appName;
+@property (nonatomic, copy) void (^onWillDrag)(void);
 @end
 
 @implementation ShotoriPermissionIconView
@@ -580,49 +653,68 @@ static NSURL *guideDragURL(void) {
 }
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
-    [self.icon drawInRect:NSInsetRect(self.bounds, 2, 2) fromRect:NSZeroRect
+    NSRect box = NSInsetRect(self.bounds, 0.5, 0.5);
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:box xRadius:7 yRadius:7];
+    [[NSColor controlBackgroundColor] setFill];
+    [path fill];
+    [[NSColor separatorColor] setStroke];
+    path.lineWidth = 1;
+    [path stroke];
+    const CGFloat side = 26;
+    NSRect iconRect = NSMakeRect(8, round((NSHeight(self.bounds) - side) / 2), side, side);
+    [self.icon drawInRect:iconRect fromRect:NSZeroRect
                operation:NSCompositingOperationSourceOver fraction:1.0
          respectFlipped:YES hints:nil];
+    if (!self.appName.length) return;
+    NSDictionary<NSAttributedStringKey, id> *attrs = @{
+        NSFontAttributeName: [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold],
+        NSForegroundColorAttributeName: NSColor.labelColor,
+    };
+    NSSize size = [self.appName sizeWithAttributes:attrs];
+    NSPoint point = NSMakePoint(NSMaxX(iconRect) + 8,
+        round((NSHeight(self.bounds) - size.height) / 2));
+    [self.appName drawAtPoint:point withAttributes:attrs];
 }
+- (NSImage *)snapshot {
+    NSBitmapImageRep *rep = [self bitmapImageRepForCachingDisplayInRect:self.bounds];
+    if (!rep) return self.icon ?: [[NSImage alloc] initWithSize:self.bounds.size];
+    [self cacheDisplayInRect:self.bounds toBitmapImageRep:rep];
+    NSImage *image = [[NSImage alloc] initWithSize:self.bounds.size];
+    [image addRepresentation:rep];
+    return image;
+}
+// Start the drag straight from mouse-down like a Finder row; the row is
+// a drag source, not a click target, so no press state or drag threshold
+// can swallow the gesture. NSURL on the pasteboard writes the file URL
+// plus legacy file-name types System Settings expects for an .app drop.
 - (void)mouseDown:(NSEvent *)event {
-    if (event.clickCount == 2) {
-        self.pressEvent = nil;
-        [[NSWorkspace sharedWorkspace] openURL:screenRecordingSettingsURL()];
-        return;
-    }
-    self.pressEvent = event;
-}
-- (void)mouseUp:(NSEvent *)event {
-    (void)event;
-    self.pressEvent = nil;
-}
-- (void)mouseDragged:(NSEvent *)event {
-    (void)event;
-    if (!self.pressEvent) return;
-    NSEvent *press = self.pressEvent;
-    self.pressEvent = nil;
     if (!self.dragURL) return;
-
-    NSPasteboardItem *writer = [[NSPasteboardItem alloc] init];
-    NSString *url = self.dragURL.absoluteString;
-    [writer setString:url forType:NSPasteboardTypeFileURL];
-    [writer setString:url forType:NSPasteboardTypeURL];
-    NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:writer];
-    NSRect frame = NSMakeRect(0, 0, NSWidth(self.bounds), NSHeight(self.bounds));
-    [item setDraggingFrame:frame contents:self.icon];
+    if (self.onWillDrag) self.onWillDrag();
+    NSDraggingItem *item =
+        [[NSDraggingItem alloc] initWithPasteboardWriter:self.dragURL];
+    [item setDraggingFrame:self.bounds contents:[self snapshot]];
     NSDraggingSession *session =
-        [self beginDraggingSessionWithItems:@[item] event:press source:self];
+        [self beginDraggingSessionWithItems:@[item] event:event source:self];
     session.animatesToStartingPositionsOnCancelOrFail = YES;
+    session.draggingFormation = NSDraggingFormationNone;
 }
 - (NSDragOperation)draggingSession:(NSDraggingSession *)session
     sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
     (void)session;
-    return context == NSDraggingContextOutsideApplication
-        ? NSDragOperationCopy : NSDragOperationNone;
+    (void)context;
+    return NSDragOperationCopy;
 }
-- (BOOL)ignoreModifierKeysForDraggingSession:(NSDraggingSession *)session {
+- (void)draggingSession:(NSDraggingSession *)session willBeginAt:(NSPoint)screenPoint {
     (void)session;
-    return YES;
+    (void)screenPoint;
+    self.alphaValue = 0.35;
+}
+- (void)draggingSession:(NSDraggingSession *)session endedAt:(NSPoint)screenPoint
+              operation:(NSDragOperation)operation {
+    (void)session;
+    (void)screenPoint;
+    (void)operation;
+    self.alphaValue = 1.0;
 }
 @end
 
@@ -649,21 +741,56 @@ static NSTextField *guideLabel(NSString *value, NSFont *font, NSColor *color,
     return label;
 }
 
+@interface ShotoriGuideButton : NSButton
+@end
+@implementation ShotoriGuideButton
+// The card lives in a non-activating panel while Settings is active, so
+// its buttons must consume the very first click.
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    (void)event;
+    return YES;
+}
+@end
+
 static NSButton *guideButton(NSString *title, id target, SEL action) {
-    NSButton *button = [NSButton buttonWithTitle:title target:target action:action];
+    ShotoriGuideButton *button = [[ShotoriGuideButton alloc] initWithFrame:NSZeroRect];
+    button.title = title;
+    button.target = target;
+    button.action = action;
     button.bezelStyle = NSBezelStyleRounded;
     [button sizeToFit];
     NSRect frame = button.frame;
-    frame.size.width = MAX(NSWidth(frame) + 24, 84);
+    frame.size.width = MAX(NSWidth(frame) + 24, 72);
     frame.size.height = 30;
     button.frame = frame;
     return button;
 }
 
-@interface ShotoriPermissionGuide : NSObject <NSWindowDelegate>
-@property (nonatomic, strong) NSPanel *panel;
-@property (nonatomic, strong) NSTimer *timer;
+@interface ShotoriGuidePanel : NSPanel
+@property (nonatomic, copy) void (^onCancel)(void);
+@end
+
+@implementation ShotoriGuidePanel
+- (BOOL)canBecomeKey { return YES; }
+- (BOOL)canBecomeMain { return NO; }
+- (void)keyDown:(NSEvent *)event {
+    if (event.keyCode == 53) {
+        if (self.onCancel) self.onCancel();
+        return;
+    }
+    [super keyDown:event];
+}
+- (void)cancelOperation:(id)sender {
+    (void)sender;
+    if (self.onCancel) self.onCancel();
+}
+@end
+
+@interface ShotoriPermissionGuide : NSObject
+@property (nonatomic, strong) ShotoriGuidePanel *panel;
 @property (nonatomic, assign) BOOL granted;
+@property (nonatomic, assign) BOOL dismissed;
+@property (nonatomic, assign) BOOL activated;
 @end
 
 @implementation ShotoriPermissionGuide
@@ -672,117 +799,171 @@ static NSButton *guideButton(NSString *title, id target, SEL action) {
     self = [super init];
     if (!self) return nil;
 
-    const CGFloat width = 440;
-    const CGFloat pad = 24;
-    const CGFloat iconSize = 64;
-    const CGFloat gap = 16;
-    const CGFloat textWidth = width - pad * 2 - iconSize - gap;
+    const CGFloat width = 500;
+    const CGFloat pad = 18;
+    const CGFloat inner = width - pad * 2;
+    const CGFloat rowHeight = 38;
 
+    CGFloat titleHeight = 0;
     NSTextField *titleLabel = guideLabel(title,
         [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold],
-        NSColor.labelColor, textWidth, NULL);
+        NSColor.labelColor, inner, &titleHeight);
     CGFloat messageHeight = 0;
-    NSTextField *messageLabel = guideLabel(message, [NSFont systemFontOfSize:13],
-        NSColor.secondaryLabelColor, textWidth, &messageHeight);
-    CGFloat titleHeight = NSHeight(titleLabel.frame);
-    CGFloat textBottom = pad + titleHeight + 6 + messageHeight;
-    CGFloat contentBottom = MAX(pad + iconSize, textBottom);
-    CGFloat buttonY = contentBottom + 20;
-    CGFloat height = buttonY + 30 + pad;
+    NSTextField *messageLabel = guideLabel(message, [NSFont systemFontOfSize:12.5],
+        NSColor.secondaryLabelColor, inner, &messageHeight);
+    CGFloat rowY = pad + titleHeight + 4 + messageHeight + 14;
+    CGFloat height = rowY + rowHeight + pad;
 
-    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, width, height)
-        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+    ShotoriGuidePanel *panel = [[ShotoriGuidePanel alloc]
+        initWithContentRect:NSMakeRect(0, 0, width, height)
+        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
         backing:NSBackingStoreBuffered defer:NO];
-    panel.title = @"Shotori";
     panel.releasedWhenClosed = NO;
+    panel.opaque = NO;
+    panel.backgroundColor = NSColor.clearColor;
+    panel.hasShadow = YES;
     panel.level = NSFloatingWindowLevel;
     panel.hidesOnDeactivate = NO;
     panel.becomesKeyOnlyIfNeeded = NO;
+    panel.movableByWindowBackground = NO;
     panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
-                               NSWindowCollectionBehaviorFullScreenAuxiliary;
-    panel.delegate = self;
+                               NSWindowCollectionBehaviorFullScreenAuxiliary |
+                               NSWindowCollectionBehaviorIgnoresCycle;
+    __weak ShotoriPermissionGuide *weakSelf = self;
+    panel.onCancel = ^{
+        weakSelf.dismissed = YES;
+    };
 
     ShotoriPermissionContentView *content =
         [[ShotoriPermissionContentView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
+    content.wantsLayer = YES;
+    content.layer.cornerRadius = 14;
+    content.layer.borderWidth = 1;
+    content.layer.masksToBounds = YES;
+    [panel.effectiveAppearance performAsCurrentDrawingAppearance:^{
+        content.layer.backgroundColor = NSColor.windowBackgroundColor.CGColor;
+        content.layer.borderColor = NSColor.separatorColor.CGColor;
+    }];
     panel.contentView = content;
 
     NSImage *icon = NSApp.applicationIconImage;
     if (!icon) icon = [NSImage imageNamed:NSImageNameApplicationIcon];
-    ShotoriPermissionIconView *iconView =
-        [[ShotoriPermissionIconView alloc] initWithFrame:NSMakeRect(pad, pad, iconSize, iconSize)];
+    NSString *appName = guideAppName();
+    NSSize nameSize = [appName sizeWithAttributes:@{
+        NSFontAttributeName: [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold],
+    }];
+    CGFloat pillWidth = MAX(132, 8 + 26 + 8 + ceil(nameSize.width) + 14);
+    ShotoriPermissionIconView *iconView = [[ShotoriPermissionIconView alloc]
+        initWithFrame:NSMakeRect(pad, rowY, pillWidth, rowHeight)];
     iconView.icon = icon;
     iconView.dragURL = guideDragURL();
+    iconView.appName = appName;
+    iconView.onWillDrag = ^{
+        ShotoriPermissionGuide *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.activated = YES;
+        activateSettings();
+    };
     [content addSubview:iconView];
 
-    titleLabel.frame = NSMakeRect(pad + iconSize + gap, pad, textWidth, titleHeight);
-    messageLabel.frame =
-        NSMakeRect(pad + iconSize + gap, pad + titleHeight + 6, textWidth, messageHeight);
+    titleLabel.frame = NSMakeRect(pad, pad, inner, titleHeight);
+    messageLabel.frame = NSMakeRect(pad, pad + titleHeight + 4, inner, messageHeight);
     [content addSubview:titleLabel];
     [content addSubview:messageLabel];
 
     NSButton *quit = guideButton(quitLabel, self, @selector(quitGuide:));
-    [quit setKeyEquivalent:@"\033"];
     NSButton *open = guideButton(openLabel, self, @selector(openSettings:));
-    [open setKeyEquivalent:@"\r"];
     CGFloat openX = width - pad - NSWidth(open.frame);
-    CGFloat quitX = openX - 10 - NSWidth(quit.frame);
+    CGFloat quitX = openX - 8 - NSWidth(quit.frame);
+    CGFloat buttonY = rowY + (rowHeight - NSHeight(open.frame)) / 2;
     quit.frame = NSMakeRect(quitX, buttonY, NSWidth(quit.frame), NSHeight(quit.frame));
     open.frame = NSMakeRect(openX, buttonY, NSWidth(open.frame), NSHeight(open.frame));
     [content addSubview:quit];
     [content addSubview:open];
 
-    // Keep the drag source clear of the System Settings list, which opens
-    // centered on the main display.
     NSScreen *screen = NSScreen.mainScreen ?: NSScreen.screens.firstObject;
     if (screen) {
-        NSRect area = screen.visibleFrame;
-        NSRect frame = panel.frame;
-        frame.origin.x = NSMinX(area) + 40;
-        frame.origin.y = round(NSMidY(area) - NSHeight(frame) / 2);
-        [panel setFrame:frame display:NO];
+        NSRect visible = screen.visibleFrame;
+        [panel setFrame:NSMakeRect(round(NSMidX(visible) - width / 2),
+            round(NSMinY(visible) + NSHeight(visible) * 0.16), width, height) display:NO];
     } else {
         [panel center];
     }
     self.panel = panel;
     return self;
 }
+- (NSRect)dockedFrameForSettings:(NSRect)settings {
+    NSScreen *screen = nil;
+    CGFloat bestOverlap = 0;
+    for (NSScreen *candidate in NSScreen.screens) {
+        NSRect overlap = NSIntersectionRect(candidate.frame, settings);
+        CGFloat area = NSWidth(overlap) * NSHeight(overlap);
+        if (area > bestOverlap) {
+            bestOverlap = area;
+            screen = candidate;
+        }
+    }
+    if (!screen) screen = NSScreen.mainScreen ?: NSScreen.screens.firstObject;
+    NSSize size = self.panel.frame.size;
+    CGFloat x = NSMaxX(settings) - size.width - 28;
+    CGFloat y = NSMinY(settings) + 28;
+    if (screen) {
+        NSRect visible = screen.visibleFrame;
+        CGFloat minX = NSMinX(visible) + 12;
+        CGFloat minY = NSMinY(visible) + 12;
+        CGFloat maxX = MAX(minX, NSMaxX(visible) - size.width - 12);
+        CGFloat maxY = MAX(minY, NSMaxY(visible) - size.height - 12);
+        x = MIN(MAX(x, minX), maxX);
+        y = MIN(MAX(y, minY), maxY);
+    }
+    return NSMakeRect(round(x), round(y), size.width, size.height);
+}
+- (void)trackSettingsWindow {
+    NSRect settings = settingsWindowFrame();
+    if (NSIsEmptyRect(settings)) return;
+    if (!self.activated) {
+        self.activated = YES;
+        activateSettings();
+    }
+    NSRect frame = [self dockedFrameForSettings:settings];
+    if (!NSEqualRects(self.panel.frame, frame)) {
+        [self.panel setFrame:frame display:YES];
+    }
+}
+// Non-activating card + plain event pump: System Settings must stay the
+// active application while the user drags, and a modal app window would
+// make Shotori active instead (Settings' list then refuses the drop).
 - (bool)run {
     if (CGPreflightScreenCaptureAccess()) {
         self.granted = YES;
         return true;
     }
-    [NSApp activateIgnoringOtherApps:YES];
-    [self.panel makeKeyAndOrderFront:nil];
-    self.timer = [NSTimer timerWithTimeInterval:0.2 target:self selector:@selector(poll:)
-                                      userInfo:nil repeats:YES];
-    NSRunLoop *loop = NSRunLoop.mainRunLoop;
-    [loop addTimer:self.timer forMode:NSModalPanelRunLoopMode];
-    [loop addTimer:self.timer forMode:NSDefaultRunLoopMode];
-    [NSApp runModalForWindow:self.panel];
-    [self.timer invalidate];
-    self.timer = nil;
-    self.panel.delegate = nil;
+    openScreenRecordingSettings();
+    [self.panel orderFrontRegardless];
+    while (!self.granted && !self.dismissed) {
+        @autoreleasepool {
+            NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]
+                inMode:NSDefaultRunLoopMode dequeue:YES];
+            if (event) [NSApp sendEvent:event];
+            if (CGPreflightScreenCaptureAccess()) {
+                self.granted = YES;
+                break;
+            }
+            [self trackSettingsWindow];
+        }
+    }
     [self.panel orderOut:nil];
     return self.granted;
 }
-- (void)poll:(NSTimer *)timer {
-    (void)timer;
-    if (CGPreflightScreenCaptureAccess()) {
-        self.granted = YES;
-        [NSApp stopModalWithCode:1];
-    }
-}
 - (void)openSettings:(id)sender {
     (void)sender;
-    [[NSWorkspace sharedWorkspace] openURL:screenRecordingSettingsURL()];
+    openScreenRecordingSettings();
+    activateSettings();
 }
 - (void)quitGuide:(id)sender {
     (void)sender;
-    [NSApp stopModalWithCode:0];
-}
-- (void)windowWillClose:(NSNotification *)notification {
-    (void)notification;
-    [NSApp stopModalWithCode:0];
+    self.dismissed = YES;
 }
 @end
 

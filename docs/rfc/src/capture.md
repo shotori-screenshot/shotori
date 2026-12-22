@@ -135,12 +135,15 @@ The UUID string is also the CLI output name. Enumeration needs no
 recording permission. A freeze requests Screen Recording access and
 propagates refusal as a permission error. Before an interactive capture
 starts on macOS, `shotori::commands::ensure_screen_recording` opens a
-native permission guide when `CGPreflightScreenCaptureAccess` is false:
-the app icon is an `NSDraggingSource` carrying the bundle's `file://`
-URL so it can be dropped into the Screen Recording list in System
-Settings, while the guide polls the preflight and closes as soon as the
-grant appears. Other backends report access as granted and skip the
-guide.
+native permission guide when `CGPreflightScreenCaptureAccess` is false.
+The guide opens the Screen & System Audio Recording pane and docks a
+borderless, non-activating card to the Settings window's bottom-right
+corner, so clicking or dragging from the card never deactivates
+Settings (its list rejects drops while its window is inactive). The
+card's app row is an `NSDraggingSource` whose `NSURL` writer carries the
+bundle's file URL into the list; the guide polls the preflight and
+closes as soon as the grant appears. Other backends report access as
+granted and skip the guide.
 
 Each display gets a ScreenCaptureKit request. Check the ID, UUID and
 logical extent again before capturing. Skip disconnected outputs and
