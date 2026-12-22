@@ -38,7 +38,7 @@ fn Resident() -> impl IntoElement {
     let launch = |label: String, args: &'static [&'static str]| {
         MenuItem::new(label).on_select(move || launcher::launch_detached_args(args))
     };
-    let mut tray = desktop::tray()
+    let tray = desktop::tray()
         .tooltip(i18n::t!("tray.tooltip").into_owned())
         .menu([
             launch(i18n::t!("tray.screenshot").into_owned(), &["gui"]),
@@ -62,8 +62,14 @@ fn Resident() -> impl IntoElement {
             launch(i18n::t!("tray.settings").into_owned(), &["settings"]),
             MenuItem::separator(),
             MenuItem::new(i18n::t!("tray.quit").into_owned()).on_select(desktop::quit),
-        ])
-        .on_click(|_| launcher::launch_detached("gui"));
+        ]);
+    // On macOS a status item with an `onClick` leaves the menu to secondary
+    // clicks; without one AppKit opens the menu on either mouse button, the
+    // menu-bar convention there. Other desktops keep the primary-click
+    // shortcut straight into a capture.
+    #[cfg(not(target_os = "macos"))]
+    let tray = tray.on_click(|_| launcher::launch_detached("gui"));
+    let mut tray = tray;
     match image::load_from_memory_with_format(
         include_bytes!("../../../assets/app/shotori-64.png"),
         image::ImageFormat::Png,

@@ -11,7 +11,8 @@ On macOS a bundled launch without a subcommand runs the tray instead of
 opening the overlay, so the app stays in the menu bar until the user quits
 it. The `launch_at_login` setting registers the main app through
 `SMAppService`; other backends currently hide the toggle. The tray's
-Screenshot entry and primary click still spawn `gui`.
+Screenshot entry spawns `gui`; on macOS the status item opens its menu on
+either click, while other backends also map a primary click to `gui`.
 
 All overlays share one session. [Recognition](recognition.md) requests the original pixels. Copy and save
 normally include the user's marks.

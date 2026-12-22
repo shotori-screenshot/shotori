@@ -297,7 +297,9 @@ and owns the D-Bus request, escaping, action wait and watchdog.
   `QuitMode::Explicit` (zero windows), and installs its native menu via
   NSH `desktop::set_tray`. The quit item calls `desktop::quit`. On macOS a
   bundled launch without a subcommand selects this mode so Finder and
-  login-item starts stay in the menu bar.
+  login-item starts stay in the menu bar. macOS omits `on_click` so AppKit
+  opens the tray menu on either mouse button; other desktops keep the
+  primary click launching `gui`.
 - The `launch_at_login` setting (macOS only for now) drives
   `SMAppService.mainAppService` from `crates/macos/src/native.m`; the
   settings toggle applies the OS registration immediately and rolls it
