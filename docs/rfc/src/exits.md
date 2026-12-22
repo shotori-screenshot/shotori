@@ -7,9 +7,7 @@ their own host. Menu entries launch isolated commands. Interactive
 exports run in the NSH session for copy and direct save, or in
 `shotori::commands::deliver` after the windows have been removed.
 
-`shotori tray` starts the launcher on all platforms. On macOS this is the default, and
-the `launch_at_login` setting registers the main app through
-`SMAppService`; other backends currently hide the toggle. The tray's
+`shotori tray` starts the launcher on all platforms. The tray's
 Screenshot entry spawns `capture`; on macOS the status item opens its menu on
 either click, while other backends also map a primary click to `capture`.
 On macOS, standalone panels run with NSH's accessory activation policy, so opening
@@ -18,10 +16,26 @@ its process. Because settings and tray are separate processes, the tray
 watches `settings.toml` and rebuilds its menu when the language changes.
 With `--no-config`, the tray uses the system language and skips this watcher.
 
-All overlays share one session. [Recognition](recognition.md) requests the original pixels. Copy and save
-normally include the user's marks.
+## Launch at login
+
+`desktop::login` registers only the current user's tray. Linux writes
+`autostart/top.mengh04.shotori.tray.desktop` under the XDG config directory
+atomically, escaping the executable for both desktop strings and Exec.
+The XDG session must process autostart entries. Windows enables the HKCU
+Run entry with `auto-launch` and removes it directly to avoid touching HKLM.
+Both pass `tray` so signing in cannot open a capture. macOS uses
+`auto-launch` with SMAppService for the main bundle, whose default is the
+menu bar. Querying `smappservice-rs` directly preserves pending approval.
+
+The [settings switch](settings.md) applies a change, reads it back and
+saves the requested value. If saving fails, restore the prior registration.
+Test pending consent, partial writes, rollback and XDG quoting with
+`cargo test -p desktop login::`.
 
 ## Copy and paste
+
+All overlays share one session. [Recognition](recognition.md) requests the original pixels. Copy and save
+normally include the user's marks.
 
 The shared clipboard API ranks input formats. The native reader matches
 those preferences against advertised types. For file-backed offers,

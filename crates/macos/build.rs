@@ -10,7 +10,6 @@ fn main() {
             "AppKit",
             "CoreGraphics",
             "ScreenCaptureKit",
-            "ServiceManagement",
             "UserNotifications",
         ] {
             println!("cargo:rustc-link-lib=framework={framework}");

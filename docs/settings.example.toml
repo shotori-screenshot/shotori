@@ -8,8 +8,9 @@
 # UI language: "auto" (follows system locale), "en", or "zh-CN".
 language = "auto"
 
-# Start Shotori at login. macOS registers the main app through SMAppService
-# from the settings window; other backends currently ignore this key.
+# Remember the requested tray startup at sign-in. Use the settings switch
+# to register or remove the current user's login item. Editing this key
+# alone never changes the OS registration.
 launch_at_login = false
 
 # Pixel-based smart region selection (hover highlight, click snap,

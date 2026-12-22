@@ -94,8 +94,6 @@ unsafe extern "C" {
     fn shotori_copy(bytes: *const u8, len: usize, image: bool) -> bool;
     fn shotori_paste(kind: i32, data: *mut *const u8, len: *mut usize) -> *mut c_void;
     fn shotori_release(owner: *mut c_void);
-    #[cfg(target_os = "macos")]
-    fn shotori_login_item_set(enabled: bool, error: *mut c_char, capacity: usize) -> i32;
     fn shotori_notify(
         title: *const c_char,
         body: *const c_char,
@@ -113,25 +111,6 @@ unsafe extern "C" {
         open_label: *const c_char,
         quit_label: *const c_char,
     ) -> bool;
-}
-
-/// Register or unregister the main app's login item through SMAppService.
-/// The OS error message is returned verbatim so the settings window can
-/// show it without inventing platform text.
-#[cfg(target_os = "macos")]
-pub fn set_login_item(enabled: bool) -> Result<(), String> {
-    let mut message = [0 as c_char; 512];
-    let result = unsafe { shotori_login_item_set(enabled, message.as_mut_ptr(), message.len()) };
-    if result == 0 {
-        Ok(())
-    } else {
-        Err(c_error(&message))
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn set_login_item(_enabled: bool) -> Result<(), String> {
-    Err("launch at login is only supported on macOS".to_owned())
 }
 
 /// Copy a NUL-terminated native message into an owned Rust string.

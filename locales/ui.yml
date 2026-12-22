@@ -158,8 +158,11 @@ settings:
         en: Launch at login
         zh-CN: 开机启动
       body:
-        en: Start Shotori in the menu bar when you log in
-        zh-CN: 登录系统时自动在菜单栏启动 Shotori
+        en: Start Shotori in the system tray or menu bar when you sign in
+        zh-CN: 登录系统时自动启动 Shotori，显示在系统托盘或菜单栏
+      approval:
+        en: Allow in Login Items…
+        zh-CN: 前往登录项允许启动…
     smart_region:
       title:
         en: Pixel-based region selection

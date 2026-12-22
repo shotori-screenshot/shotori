@@ -25,6 +25,7 @@ pub(super) fn icon(name: &str, size: f32) -> impl IntoElement {
 struct Editor {
     doc: Doc,
     status: Signal<String>,
+    login: Signal<desktop::login::State>,
     notice: Signal<Option<String>>,
     revision: Signal<u32>,
     #[cfg(target_os = "linux")]
@@ -200,10 +201,18 @@ fn control(
     let bg = p.pill_bg;
     if let Some(b) = v.as_bool() {
         let active = signal(b);
+        let login = e.login;
+        let checked = move || {
+            if path == "launch_at_login" {
+                login.get().registered()
+            } else {
+                active.get()
+            }
+        };
         let animate = animate && path != "capture.reduce_motion";
         return nsh_base::switch()
             .accessibility_label(label)
-            .checked(move || active.get())
+            .checked(checked)
             .track_style(move |s| {
                 let s = if animate {
                     s.transition_colors().duration(105_f32).ease_out()
@@ -214,13 +223,7 @@ fn control(
                     .h(px(20.))
                     .p(px(2.))
                     .rounded(px(10.))
-                    .bg(move || {
-                        if active.get() {
-                            primary
-                        } else {
-                            fg.opacity(0.18)
-                        }
-                    })
+                    .bg(move || if checked() { primary } else { fg.opacity(0.18) })
             })
             .thumb_style(move |s| {
                 let s = if animate {
@@ -231,21 +234,27 @@ fn control(
                 s.size(px(16.))
                     .rounded(px(8.))
                     .bg(fg)
-                    .translate_x(move || px(if active.get() { 16. } else { 0. }))
+                    .translate_x(move || px(if checked() { 16. } else { 0. }))
             })
             .on_change(move |v: &bool| {
                 if path == "follow_system" {
                     e.theme(|t| t.follow_system = *v)
                 } else if path == "launch_at_login" {
-                    if let Err(error) = desktop::login::set_enabled(*v) {
-                        e.status.set(error);
-                        return;
-                    }
-                    e.set(path, *v);
-                    if e.status.get().is_empty() {
-                        active.set(*v);
-                    } else if let Err(rollback) = desktop::login::set_enabled(!*v) {
-                        eprintln!("[shotori] launch at login rollback failed: {rollback}");
+                    let result = desktop::login::set_enabled(*v, || {
+                        e.set(path, *v);
+                        let error = e.status.get();
+                        ensure!(error.is_empty(), "{error}");
+                        Ok(())
+                    });
+                    match result {
+                        Ok(state) => login.set(state),
+                        Err(error) => {
+                            e.status.set(error.to_string());
+                            match desktop::login::state() {
+                                Ok(state) => login.set(state),
+                                Err(read) => eprintln!("[shotori] login item: {read}"),
+                            }
+                        }
                     }
                 } else {
                     e.set(path, *v);
@@ -686,9 +695,6 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
             .border_1()
             .border_color(p.hairline);
         for (i, &(path, key, hint)) in group.rows.iter().enumerate() {
-            if path == "launch_at_login" && !desktop::login::supported() {
-                continue;
-            }
             let label = tr(key);
             let mut row = view()
                 .h(px(55.))
@@ -739,6 +745,19 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
                 );
             }
             row = row.child(view().flex_1());
+            #[cfg(target_os = "macos")]
+            if path == "launch_at_login" {
+                let login = e.login;
+                row = row.child(when(
+                    move || login.get() == desktop::login::State::RequiresApproval,
+                    || {
+                        button(
+                            tr("settings.general.launch_at_login.approval"),
+                            desktop::login::open_settings,
+                        )
+                    },
+                ));
+            }
             if index == PAGE_KEYS {
                 row = row.child(controls::shortcut(
                     e.clone(),
@@ -874,7 +893,24 @@ pub(super) fn body() -> impl IntoElement {
             .position(|(_, v)| Some(v) == INITIAL.get())
             .unwrap_or(0),
     );
-    let status = signal(String::new());
+    let (login, error) = match desktop::login::state() {
+        Ok(state) => (state, String::new()),
+        Err(error) => (desktop::login::State::Off, error.to_string()),
+    };
+    let status = signal(error);
+    let login = signal(login);
+    // Returning from System Settings can change consent without a file edit.
+    let focused = nsh_core::element::computed(|| {
+        nsh_core::element::desktop::window_state().is_some_and(|w| w.focused)
+    });
+    effect(move || {
+        if focused.get() {
+            match desktop::login::state() {
+                Ok(state) => login.set(state),
+                Err(error) => status.set(error.to_string()),
+            }
+        }
+    });
     // Identical consecutive confirmations must restart the timeout.
     let notice = signal_with(None, SignalEquals::Never);
     let revision = signal(0u32);
@@ -913,6 +949,7 @@ pub(super) fn body() -> impl IntoElement {
         #[cfg(target_os = "linux")]
         bus,
         doc,
+        login,
         status,
         notice,
         revision,
