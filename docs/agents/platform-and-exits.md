@@ -304,6 +304,10 @@ and owns the D-Bus request, escaping, action wait and watchdog.
   `SMAppService.mainAppService` from `crates/macos/src/native.m`; the
   settings toggle applies the OS registration immediately and rolls it
   back if saving fails.
+- The tray polls `settings.toml` metadata (parsing only after a change) and
+  rebuilds its menu and tooltip when the language setting changes in the
+  separate settings window, so the resident process picks up the new locale
+  without a restart.
 - Menu actions launch isolated `shotori gui` or `shotori settings`
   processes via `crate::launch_detached`, which spawns a lightweight
   `child.wait()` reaper thread so long-lived tray sessions never leak

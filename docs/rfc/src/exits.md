@@ -15,7 +15,8 @@ Screenshot entry spawns `gui`; on macOS the status item opens its menu on
 either click, while other backends also map a primary click to `gui`.
 Standalone panels run with NSH's accessory activation policy, so opening
 settings or pin history never adds a Dock tile; closing the panel exits
-its process.
+its process. Because settings and tray are separate processes, the tray
+watches `settings.toml` and rebuilds its menu when the language changes.
 
 All overlays share one session. [Recognition](recognition.md) requests the original pixels. Copy and save
 normally include the user's marks.

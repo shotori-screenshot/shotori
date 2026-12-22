@@ -35,6 +35,41 @@ pub fn run() {
 
 #[component]
 fn Resident() -> impl IntoElement {
+    // The tray outlives the settings window, so a language change there is
+    // invisible here until the settings file is re-read. Polling metadata
+    // (a stat every half second, parsing only after a change) refreshes the
+    // menu and tooltip in place without restarting the resident process.
+    let language = signal(settings::load_language(false));
+    let stamp = std::cell::Cell::new(settings_stamp());
+    nsh_core::element::set_interval(std::time::Duration::from_millis(500), move || {
+        let current = settings_stamp();
+        if current == stamp.get() {
+            return;
+        }
+        stamp.set(current);
+        let next = settings::load_language(false);
+        if next != language.get_untracked() {
+            language.set(next);
+        }
+    });
+    nsh_core::element::effect(move || {
+        i18n::set(language.get());
+        install_tray();
+    });
+    desktop::set_quit_mode(nsh_core::desktop::QuitMode::Explicit);
+    view()
+}
+
+/// Identity of the settings file for the watcher. Modification time plus
+/// length catches in-place rewrites; a missing file maps to `None` so later
+/// creation also registers as a change.
+fn settings_stamp() -> Option<(std::time::SystemTime, u64)> {
+    let path = settings::config_path()?;
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+fn install_tray() {
     let launch = |label: String, args: &'static [&'static str]| {
         MenuItem::new(label).on_select(move || launcher::launch_detached_args(args))
     };
@@ -83,9 +118,7 @@ fn Resident() -> impl IntoElement {
         }
         Err(error) => eprintln!("[shotori] tray icon: {error}"),
     }
-    desktop::set_quit_mode(nsh_core::desktop::QuitMode::Explicit);
     desktop::set_tray(tray);
-    view()
 }
 
 mod instance_lock {

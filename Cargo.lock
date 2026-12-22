@@ -5364,6 +5364,7 @@ dependencies = [
  "nsh-platform-windows",
  "platform",
  "rust-i18n",
+ "settings",
  "system",
 ]
 
