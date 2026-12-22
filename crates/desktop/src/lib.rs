@@ -43,6 +43,8 @@ pub mod benchmark {
 
 pub mod capture;
 pub mod effects;
+pub mod login;
+pub mod permission;
 pub mod pin;
 #[cfg(target_os = "linux")]
 pub use wayland::a11y;

@@ -7,6 +7,17 @@ their own host. Menu entries launch isolated commands. Interactive
 exports run in the NSH session for copy and direct save, or in
 `shotori::commands::deliver` after the windows have been removed.
 
+On macOS a bundled launch without a subcommand runs the tray instead of
+opening the overlay, so the app stays in the menu bar until the user quits
+it. The `launch_at_login` setting registers the main app through
+`SMAppService`; other backends currently hide the toggle. The tray's
+Screenshot entry spawns `gui`; on macOS the status item opens its menu on
+either click, while other backends also map a primary click to `gui`.
+Standalone panels run with NSH's accessory activation policy, so opening
+settings or pin history never adds a Dock tile; closing the panel exits
+its process. Because settings and tray are separate processes, the tray
+watches `settings.toml` and rebuilds its menu when the language changes.
+
 All overlays share one session. [Recognition](recognition.md) requests the original pixels. Copy and save
 normally include the user's marks.
 
@@ -131,5 +142,7 @@ Reads follow the caller's format order and retain NSData through decoding.
 The driver offers no file URI. The picker child runs the native rfd dialog
 on its main thread. Linux and macOS share private directory checks, XDG
 paths and process-group timeouts. macOS opens targets with /usr/bin/open
-and sends text notifications through osascript with message arguments
-separate from the script. Notifications have no activation callback.
+and posts local notifications through UserNotifications under the app
+bundle identity (`UNUserNotificationCenter`), so banners and permissions
+belong to Shotori rather than Script Editor. Unbundled development CLI
+binaries fall back to osascript. Notifications have no activation callback.

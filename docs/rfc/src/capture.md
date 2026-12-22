@@ -150,7 +150,20 @@ The C ABI uses `ShotoriRect` (four floats) to avoid the legacy SDK
 CoreGraphics supplies signed logical bounds and the UUID used by AppKit.
 The UUID string is also the CLI output name. Enumeration needs no
 recording permission. A freeze requests Screen Recording access and
-propagates refusal as a permission error.
+propagates refusal as a permission error. Before an interactive capture
+starts on macOS, `shotori::commands::ensure_screen_recording` opens a
+native permission guide when `CGPreflightScreenCaptureAccess` is false.
+The guide opens the Screen & System Audio Recording pane and docks a
+borderless, non-activating card beside the Settings window, so clicking
+or dragging from the card never deactivates Settings (its list rejects
+drops while its window is inactive). Before macOS 27.3 the card's app
+row is an `NSDraggingSource` whose `NSURL` writer carries the bundle's
+file URL into the list. macOS 27.3 removed drag-to-add and refuses
+dropped bundles, so there the guide asks TCC to register the bundle in
+the list and instructs the user to flip the switch or use the list's
+"+" button when the app is missing. Polling preflight closes the guide
+as soon as the grant appears. Other backends report access as granted
+and skip the guide.
 
 Each display gets a ScreenCaptureKit request. Check the ID, UUID and
 logical extent again before capturing. Skip disconnected outputs and
@@ -159,6 +172,14 @@ independently of the caller. Only a successful wait within five seconds
 allows the caller to draw into the Rust buffer, using opaque sRGB RGBA.
 The [scroll worker](scroll.md) requests display-local regions, rounds
 the two pixel edges independently and excludes this process's windows.
+
+Window discovery uses `CGWindowListCopyWindowInfo`, which exposes bounds,
+layer, alpha and owner PID without extra permissions. Layer-0 windows keep
+their CoreGraphics global logical points, the frontmost normal window
+stands in for the focused one, and the display with the largest overlap
+becomes `focused_output`. Own overlays, menu-bar/Dock layers and fully
+transparent windows are excluded, feeding the same hover snapping and
+`--window` / `--screen` targets as the other backends.
 
 Run `cargo test -p macos` for Retina identity and rounding. On a
 dedicated Mac, check `shotori outputs` before granting access, refuse

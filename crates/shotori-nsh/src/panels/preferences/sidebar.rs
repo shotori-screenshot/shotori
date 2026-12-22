@@ -190,9 +190,10 @@ pub(super) fn navigation(
                     && !i18n::search_matches(&[key], &q)
                     && !GROUPS.iter().any(|g| {
                         g.page == j
-                            && g.rows
-                                .iter()
-                                .any(|(_, k, _)| i18n::search_matches(&[k], &q))
+                            && g.rows.iter().any(|&(path, k, _)| {
+                                (path != "launch_at_login" || desktop::login::supported())
+                                    && i18n::search_matches(&[k], &q)
+                            })
                     })
                 {
                     continue;

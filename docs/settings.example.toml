@@ -8,6 +8,10 @@
 # UI language: "auto" (follows system locale), "en", or "zh-CN".
 language = "auto"
 
+# Start Shotori at login. macOS registers the main app through SMAppService
+# from the settings window; other backends currently ignore this key.
+launch_at_login = false
+
 # Pixel-based smart region selection (hover highlight, click snap,
 # wheel hierarchy). Window snapping via compositor IPC is configured
 # separately under `[capture] window_snap`.
@@ -21,7 +25,7 @@ annotation_auto_select = true
 sidebar_collapsed = false
 
 [capture]
-# Snap hover and click to compositor windows (niri, sway, Hyprland).
+# Snap hover and click to open windows (niri, sway, Hyprland, Windows, macOS).
 window_snap = true
 # Linux only. Read AT-SPI2 bounds for visible controls. Compositor geometry
 # still anchors controls when window snapping is off.
@@ -235,6 +239,7 @@ join_lines = false
 
 [keys]
 # Configurable overlay shortcuts (`escape` and `enter` stay reserved).
+# On macOS the primary modifier is Command (⌘); `cmd` and `ctrl` are aliases.
 # Arrow keys (also with Shift), Ctrl+D and [ or ] (plain, Ctrl or
 # Ctrl+Shift) override canvas operations. Settings asks for confirmation.
 # File overrides, including custom actions, take effect with a warning.

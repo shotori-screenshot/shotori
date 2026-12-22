@@ -394,9 +394,19 @@ pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
         paused: false,
         result: None,
     }));
+    // The scroll preview's own keys stay fixed; format them for the
+    // platform so macOS users see Command glyphs.
+    let copy_hint = actions::pretty_keystroke("ctrl-c");
+    let save_hint = actions::pretty_keystroke("ctrl-s");
+    let pin_hint = actions::pretty_keystroke("ctrl-p");
     notification::send(
         &i18n::t!("scroll.notify.running.title"),
-        &i18n::t!("scroll.notify.running.body"),
+        &i18n::t!(
+            "scroll.notify.running.body",
+            copy = copy_hint.as_str(),
+            save = save_hint.as_str(),
+            pin = pin_hint.as_str()
+        ),
     );
     #[cfg(target_os = "linux")]
     super::linux::scroll(controller.clone(), hud, start)?;

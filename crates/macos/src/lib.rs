@@ -11,8 +11,12 @@ use platform::{
         Decoder, DesktopCapabilities, Notification, NotificationBackend, Platform, ScrollBackend,
     },
     scroll::{FrameSource, RegionFrame, ScrollRect, StartupError},
+    windowsnap::{CompositorSnapshot, SnapRect},
 };
-use std::{ffi::c_void, time::Duration};
+use std::{
+    ffi::{CString, c_char, c_void},
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
 
 pub struct Mac;
@@ -38,14 +42,170 @@ struct Rect {
     height: f32,
 }
 
+/// One on-screen window as reported by `CGWindowListCopyWindowInfo`. Bounds
+/// are already in the signed global logical points that `Screen` uses, so
+/// no scale or origin conversion is applied. `layer`, `alpha` and `pid`
+/// filtering lives in Rust to keep the policy testable without a display.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Window {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    alpha: f64,
+    pid: i32,
+    layer: i32,
+    owner: [u8; 256],
+}
+
+fn blank_window() -> Window {
+    Window {
+        x: 0.0,
+        y: 0.0,
+        width: 0.0,
+        height: 0.0,
+        alpha: 0.0,
+        pid: 0,
+        layer: 0,
+        owner: [0; 256],
+    }
+}
+
+const WINDOW_CAPACITY: usize = 512;
+
+impl Window {
+    fn owner_name(&self) -> String {
+        let len = self
+            .owner
+            .iter()
+            .position(|&byte| byte == 0)
+            .unwrap_or(self.owner.len());
+        String::from_utf8_lossy(&self.owner[..len]).into_owned()
+    }
+}
+
 // All slices are borrowed synchronously. Native completion handlers own
 // their results and never access a Rust allocation after a timeout.
 unsafe extern "C" {
     fn shotori_screens(screens: *mut Screen, capacity: usize) -> usize;
+    fn shotori_windows(windows: *mut Window, capacity: usize) -> usize;
     fn shotori_capture(screen: Screen, rect: Rect, width: u32, height: u32, rgba: *mut u8) -> i32;
     fn shotori_copy(bytes: *const u8, len: usize, image: bool) -> bool;
     fn shotori_paste(kind: i32, data: *mut *const u8, len: *mut usize) -> *mut c_void;
     fn shotori_release(owner: *mut c_void);
+    #[cfg(target_os = "macos")]
+    fn shotori_login_item_set(enabled: bool, error: *mut c_char, capacity: usize) -> i32;
+    fn shotori_notify(
+        title: *const c_char,
+        body: *const c_char,
+        error: *mut c_char,
+        capacity: usize,
+    ) -> i32;
+    #[cfg(target_os = "macos")]
+    fn shotori_screen_recording_granted() -> bool;
+    #[cfg(target_os = "macos")]
+    fn shotori_screen_recording_drag_supported() -> bool;
+    #[cfg(target_os = "macos")]
+    fn shotori_screen_recording_guide(
+        title: *const c_char,
+        message: *const c_char,
+        open_label: *const c_char,
+        quit_label: *const c_char,
+    ) -> bool;
+}
+
+/// Register or unregister the main app's login item through SMAppService.
+/// The OS error message is returned verbatim so the settings window can
+/// show it without inventing platform text.
+#[cfg(target_os = "macos")]
+pub fn set_login_item(enabled: bool) -> Result<(), String> {
+    let mut message = [0 as c_char; 512];
+    let result = unsafe { shotori_login_item_set(enabled, message.as_mut_ptr(), message.len()) };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(c_error(&message))
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn set_login_item(_enabled: bool) -> Result<(), String> {
+    Err("launch at login is only supported on macOS".to_owned())
+}
+
+/// Copy a NUL-terminated native message into an owned Rust string.
+fn c_error(message: &[c_char]) -> String {
+    let bytes: Vec<u8> = message
+        .iter()
+        .take_while(|&&byte| byte != 0)
+        .map(|&byte| byte.cast_unsigned())
+        .collect();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// Whether this process already holds the Screen Recording grant.
+pub fn screen_recording_granted() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe { shotori_screen_recording_granted() }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
+/// Whether the OS accepts an app bundle dropped into the Screen &
+/// System Audio Recording list. False from macOS 27.3, where the list
+/// only grows through its "+" button or the TCC request prompt.
+pub fn screen_recording_drag_supported() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe { shotori_screen_recording_drag_supported() }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+/// Show the native macOS permission guide until Screen Recording is granted
+/// or the user closes it. Returns true only once access is granted.
+pub fn ask_screen_recording(
+    title: &str,
+    message: &str,
+    open_label: &str,
+    quit_label: &str,
+) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let title = c_string(title);
+        let message = c_string(message);
+        let open = c_string(open_label);
+        let quit = c_string(quit_label);
+        unsafe {
+            shotori_screen_recording_guide(
+                title.as_ptr().cast(),
+                message.as_ptr().cast(),
+                open.as_ptr().cast(),
+                quit.as_ptr().cast(),
+            )
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (title, message, open_label, quit_label);
+        true
+    }
+}
+
+/// UTF-8 C string with the trailing NUL the C ABI expects. Interior NUL
+/// bytes cannot reach the native panel, so drop them instead of failing.
+fn c_string(text: &str) -> Vec<u8> {
+    let mut bytes: Vec<u8> = text.bytes().filter(|&byte| byte != 0).collect();
+    bytes.push(0);
+    bytes
 }
 
 fn screens() -> anyhow::Result<Vec<Screen>> {
@@ -57,6 +217,90 @@ fn screens() -> anyhow::Result<Vec<Screen>> {
     );
     screens.truncate(count);
     Ok(screens)
+}
+
+fn windows() -> anyhow::Result<Vec<Window>> {
+    let mut raw = vec![blank_window(); WINDOW_CAPACITY];
+    let count = unsafe { shotori_windows(raw.as_mut_ptr(), raw.len()) };
+    ensure!(
+        count != usize::MAX,
+        "CoreGraphics window enumeration failed"
+    );
+    raw.truncate(count.min(raw.len()));
+    Ok(raw)
+}
+
+/// Normal application windows in front-to-back order. CoreGraphics reports
+/// bounds in global logical points on every display, including negative
+/// secondary origins, so no scale or origin conversion is applied here.
+/// Own overlays, Dock/menu-bar layers, fully transparent windows and
+/// zero-area placeholders are excluded. The first surviving window is the
+/// frontmost normal window and stands in for the focused one; the rest keep
+/// their stacking rank as recency.
+fn snap_rects(windows: &[Window], own_pid: i32) -> Vec<SnapRect> {
+    let mut rects = Vec::new();
+    for (index, window) in windows.iter().enumerate() {
+        if window.pid == own_pid
+            || window.layer != 0
+            || window.alpha <= 0.0
+            || window.alpha.is_nan()
+        {
+            continue;
+        }
+        if !window.x.is_finite()
+            || !window.y.is_finite()
+            || !window.width.is_finite()
+            || !window.height.is_finite()
+            || window.width <= 0.0
+            || window.height <= 0.0
+        {
+            continue;
+        }
+        rects.push(SnapRect::from_xywh(
+            window.x as f32,
+            window.y as f32,
+            window.width as f32,
+            window.height as f32,
+            window.owner_name(),
+            rects.is_empty(),
+            u64::MAX - index as u64,
+        ));
+    }
+    rects
+}
+
+fn overlap(window: &SnapRect, screen: &Screen) -> f64 {
+    let left = f64::from(window.x).max(f64::from(screen.x));
+    let top = f64::from(window.y).max(f64::from(screen.y));
+    let right = (f64::from(window.x) + f64::from(window.width))
+        .min(f64::from(screen.x) + f64::from(screen.width));
+    let bottom = (f64::from(window.y) + f64::from(window.height))
+        .min(f64::from(screen.y) + f64::from(screen.height));
+    (right - left).max(0.0) * (bottom - top).max(0.0)
+}
+
+/// Focused output is the display with the largest overlap with the focused
+/// window; windows spanning a Retina and an external display land on the one
+/// showing most of their area instead of whichever display contains a corner.
+fn focused_output(rects: &[SnapRect], screens: &[Screen]) -> Option<String> {
+    let focused = rects.iter().find(|rect| rect.focused)?;
+    screens
+        .iter()
+        .map(|screen| (screen, overlap(focused, screen)))
+        .filter(|(_, area)| *area > 0.0)
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(screen, _)| screen.info().name)
+}
+
+fn snapshot(deadline: Instant) -> anyhow::Result<CompositorSnapshot> {
+    ensure!(Instant::now() < deadline, "window enumeration timed out");
+    let screens = screens()?;
+    let windows = windows()?;
+    let rects = snap_rects(&windows, std::process::id() as i32);
+    Ok(CompositorSnapshot {
+        focused_output: focused_output(&rects, &screens),
+        rects,
+    })
 }
 
 impl Screen {
@@ -222,6 +466,35 @@ impl ClipboardBackend for Pasteboard {
 }
 impl NotificationBackend for Mac {
     fn notify(&self, request: Notification<'_>) -> anyhow::Result<bool> {
+        let title = CString::new(request.summary).context("notification title contains NUL")?;
+        let body = CString::new(request.body).context("notification body contains NUL")?;
+        let mut message = [0 as c_char; 512];
+        let status = unsafe {
+            shotori_notify(
+                title.as_ptr(),
+                body.as_ptr(),
+                message.as_mut_ptr(),
+                message.len(),
+            )
+        };
+        match status {
+            1 => return Ok(false),
+            -1 => {
+                let reason = c_error(&message);
+                anyhow::bail!(
+                    "notification failed: {}",
+                    if reason.is_empty() {
+                        "unknown error"
+                    } else {
+                        &reason
+                    }
+                );
+            }
+            _ => {}
+        }
+        // Development CLI binaries run outside Shotori.app and have no
+        // bundle identity for UserNotifications. Keep osascript as a dev-only
+        // fallback; bundled builds never reach this path.
         const SCRIPT: &str = "on run argv\n\
             display notification (item 2 of argv) with title (item 1 of argv)\n\
             end run";
@@ -252,8 +525,11 @@ impl Platform for Mac {
             protocol: "AppKit",
             display: "CoreGraphics".into(),
             desktop: "macOS".into(),
-            snap_backend: None,
+            snap_backend: Some("CGWindowList"),
         }
+    }
+    fn snapshot(&self, deadline: Instant) -> anyhow::Result<CompositorSnapshot> {
+        snapshot(deadline)
     }
     fn clipboard(&self, decode: Decoder) -> impl ClipboardBackend {
         Pasteboard(decode)
@@ -299,5 +575,146 @@ mod tests {
         assert_eq!(span(0, 1, 2, 3), 2);
         assert_eq!(span(1, 1, 2, 3), 1);
         assert_eq!(span(0, 2, 2, 3), 3);
+    }
+
+    fn window(x: f64, y: f64, width: f64, height: f64, pid: i32, owner: &str) -> Window {
+        let mut window = blank_window();
+        window.x = x;
+        window.y = y;
+        window.width = width;
+        window.height = height;
+        window.alpha = 1.0;
+        window.pid = pid;
+        let bytes = owner.as_bytes();
+        let len = bytes.len().min(window.owner.len() - 1);
+        window.owner[..len].copy_from_slice(&bytes[..len]);
+        window
+    }
+
+    fn screen(x: i32, y: i32, width: i32, height: i32, uuid: [u8; 16]) -> Screen {
+        Screen {
+            uuid,
+            x,
+            y,
+            width,
+            height,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn native_error_message_stops_at_nul() {
+        let bytes: Vec<c_char> = b"denied\0trailing"
+            .iter()
+            .map(|&b| c_char::try_from(b).expect("ASCII fits c_char"))
+            .collect();
+        assert_eq!(c_error(&bytes), "denied");
+        assert_eq!(c_error(&[0]), "");
+    }
+
+    #[test]
+    fn snap_rects_keep_logical_points_and_stacking_order() {
+        let mut chrome = window(0., 0., 1512., 30., 8, "Window Server");
+        chrome.layer = 25;
+        let mut hidden = window(50., 50., 300., 300., 43, "Hidden");
+        hidden.alpha = 0.;
+        let windows = [
+            window(0., 0., 1512., 982., 7, "Shotori"),
+            chrome,
+            window(100., 120., 800., 600., 42, "Finder"),
+            hidden,
+            window(-1900., 50., 1200., 900., 44, "Terminal"),
+            window(10., 10., 0., 100., 45, "Empty"),
+        ];
+        let rects = snap_rects(&windows, 7);
+        assert_eq!(rects.len(), 2);
+
+        let finder = &rects[0];
+        assert_eq!(
+            (finder.x, finder.y, finder.width, finder.height),
+            (100., 120., 800., 600.)
+        );
+        assert_eq!(finder.app_id, "Finder");
+        assert!(finder.focused);
+        assert_eq!(finder.recency, u64::MAX - 2);
+
+        let terminal = &rects[1];
+        assert_eq!(
+            (terminal.x, terminal.y, terminal.width, terminal.height),
+            (-1900., 50., 1200., 900.)
+        );
+        assert_eq!(terminal.app_id, "Terminal");
+        assert!(!terminal.focused);
+        assert!(terminal.recency < finder.recency);
+    }
+
+    #[test]
+    fn focused_output_picks_the_display_with_the_largest_overlap() {
+        let screens = [
+            screen(0, 0, 1512, 982, [1; 16]),
+            screen(-1920, -200, 1920, 1080, [2; 16]),
+        ];
+        let focused = |x: f32, y: f32, width: f32, height: f32| {
+            vec![SnapRect::from_xywh(
+                x,
+                y,
+                width,
+                height,
+                String::new(),
+                true,
+                u64::MAX,
+            )]
+        };
+
+        // Straddles the seam at x = 0: 600 pt on the main display, 400 pt
+        // on the external one, including a negative vertical origin.
+        assert_eq!(
+            focused_output(&focused(-400., -100., 1000., 700.), &screens),
+            Some(Uuid::from_bytes([1; 16]).to_string())
+        );
+        assert_eq!(
+            focused_output(&focused(-1600., 80., 800., 600.), &screens),
+            Some(Uuid::from_bytes([2; 16]).to_string())
+        );
+        // A window completely outside every active display maps nowhere.
+        assert_eq!(
+            focused_output(&focused(2000., 2000., 400., 300.), &screens),
+            None
+        );
+        assert_eq!(focused_output(&[], &screens), None);
+    }
+
+    #[test]
+    fn window_bridge_layout_matches_native_struct() {
+        assert_eq!(size_of::<Window>(), 304);
+        assert_eq!(std::mem::offset_of!(Window, alpha), 32);
+        assert_eq!(std::mem::offset_of!(Window, pid), 40);
+        assert_eq!(std::mem::offset_of!(Window, layer), 44);
+        assert_eq!(std::mem::offset_of!(Window, owner), 48);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires a graphical session with visible windows"]
+    fn live_snapshot_reports_visible_windows() {
+        let snapshot = snapshot(Instant::now() + Duration::from_secs(2)).unwrap();
+        eprintln!(
+            "{} window(s), focused output {:?}",
+            snapshot.rects.len(),
+            snapshot.focused_output
+        );
+        for rect in &snapshot.rects {
+            eprintln!("{rect:?}");
+        }
+        assert!(snapshot.rects.iter().filter(|rect| rect.focused).count() <= 1);
+    }
+
+    #[test]
+    fn localized_prompt_strings_become_nul_terminated_c_strings() {
+        assert_eq!(
+            c_string("权限"),
+            vec![0xe6, 0x9d, 0x83, 0xe9, 0x99, 0x90, 0]
+        );
+        assert_eq!(c_string("a\0b"), b"ab\0".to_vec());
     }
 }

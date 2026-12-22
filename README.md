@@ -40,13 +40,13 @@ On Linux, run `sh scripts/install-desktop.sh` from the checkout to install the l
 
 **Windows** — Build with the MSVC toolchain and Windows SDK. Mixed DPI and taskbar coverage still need [hardware testing](https://github.com/shotori-screenshot/shotori/issues/103).
 
-**macOS** — [Apple Silicon test packages](docs/macos-build.md) are available from [manual Actions runs](https://github.com/shotori-screenshot/shotori/actions/workflows/macos-build.yml) for seven days. macOS 14 or newer and Screen Recording permission. Test builds are ad-hoc signed and not notarized.
+**macOS** — [Apple Silicon test packages](docs/macos-build.md) are available from [manual Actions runs](https://github.com/shotori-screenshot/shotori/actions/workflows/macos-build.yml) for seven days. macOS 14 or newer and Screen Recording permission. Test builds are ad-hoc signed and not notarized. Launching Shotori keeps it in the menu bar; Launch at login is in the settings window.
 
 </details>
 
 ## Your first capture
 
-Run `shotori` and drag to select a region. Press `A` to draw an arrow, then `Ctrl+C` to copy the image. Use `V` to move an annotation.
+Run `shotori` and drag to select a region. Press `A` to draw an arrow, then `Ctrl+C` to copy the image. Use `V` to move an annotation. On macOS, use Command (`⌘`) in place of `Ctrl` in every shortcut.
 
 | Shortcut | Action |
 | --- | --- |

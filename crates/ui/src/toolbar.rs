@@ -14,7 +14,7 @@ pub struct ButtonMeta {
     pub label_key: &'static str,
     /// Configurable keybinding id in `actions::CONFIGURABLE_KEYS` (`None` when fixed/none).
     pub key_id: Option<&'static str>,
-    /// Factory shortcut hint ("" when the button has none).
+    /// Factory shortcut as a canonical chord ("" when the button has none).
     pub shortcut: &'static str,
     pub icon: &'static str,
 }
@@ -25,7 +25,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-select",
         label_key: "toolbar.select",
         key_id: Some("tool_select"),
-        shortcut: "V",
+        shortcut: "v",
         icon: include_str!("../../../assets/icons/select.svg"),
     },
     ButtonMeta {
@@ -33,7 +33,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-rectangle",
         label_key: "toolbar.rectangle",
         key_id: Some("tool_rectangle"),
-        shortcut: "R",
+        shortcut: "r",
         icon: include_str!("../../../assets/icons/lucide/square.svg"),
     },
     ButtonMeta {
@@ -41,7 +41,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-ellipse",
         label_key: "toolbar.ellipse",
         key_id: Some("tool_ellipse"),
-        shortcut: "E",
+        shortcut: "e",
         icon: include_str!("../../../assets/icons/lucide/circle.svg"),
     },
     ButtonMeta {
@@ -49,7 +49,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-line",
         label_key: "toolbar.line",
         key_id: Some("tool_line"),
-        shortcut: "L",
+        shortcut: "l",
         icon: include_str!("../../../assets/icons/lucide/slash.svg"),
     },
     ButtonMeta {
@@ -57,7 +57,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-polyline",
         label_key: "toolbar.polyline",
         key_id: Some("tool_polyline"),
-        shortcut: "P",
+        shortcut: "p",
         icon: include_str!("../../../assets/icons/lucide/waypoints.svg"),
     },
     ButtonMeta {
@@ -65,7 +65,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-arrow",
         label_key: "toolbar.arrow",
         key_id: Some("tool_arrow"),
-        shortcut: "A",
+        shortcut: "a",
         icon: include_str!("../../../assets/icons/lucide/arrow-up-right.svg"),
     },
     ButtonMeta {
@@ -73,7 +73,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-number",
         label_key: "toolbar.number",
         key_id: Some("tool_number"),
-        shortcut: "N",
+        shortcut: "n",
         icon: include_str!("../../../assets/icons/lucide/list-ordered.svg"),
     },
     ButtonMeta {
@@ -81,7 +81,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-pencil",
         label_key: "toolbar.pencil",
         key_id: Some("tool_pencil"),
-        shortcut: "B",
+        shortcut: "b",
         icon: include_str!("../../../assets/icons/lucide/pencil.svg"),
     },
     ButtonMeta {
@@ -89,7 +89,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-highlighter",
         label_key: "toolbar.highlighter",
         key_id: Some("tool_highlighter"),
-        shortcut: "H",
+        shortcut: "h",
         icon: include_str!("../../../assets/icons/lucide/highlighter.svg"),
     },
     ButtonMeta {
@@ -97,7 +97,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-mosaic",
         label_key: "toolbar.mosaic",
         key_id: Some("tool_mosaic"),
-        shortcut: "M",
+        shortcut: "m",
         icon: include_str!("../../../assets/icons/mosaic.svg"),
     },
     ButtonMeta {
@@ -105,7 +105,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-magnifier",
         label_key: "toolbar.magnifier",
         key_id: Some("tool_magnifier"),
-        shortcut: "G",
+        shortcut: "g",
         icon: include_str!("../../../assets/icons/lucide/search.svg"),
     },
     ButtonMeta {
@@ -113,7 +113,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-spotlight",
         label_key: "toolbar.spotlight",
         key_id: Some("tool_spotlight"),
-        shortcut: "Shift+H",
+        shortcut: "shift-h",
         icon: include_str!("../../../assets/icons/lucide/sun.svg"),
     },
     ButtonMeta {
@@ -121,7 +121,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-eraser",
         label_key: "toolbar.eraser",
         key_id: Some("tool_eraser"),
-        shortcut: "D",
+        shortcut: "d",
         icon: include_str!("../../../assets/icons/lucide/eraser.svg"),
     },
     ButtonMeta {
@@ -129,7 +129,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-text",
         label_key: "toolbar.text",
         key_id: Some("tool_text"),
-        shortcut: "T",
+        shortcut: "t",
         icon: include_str!("../../../assets/icons/lucide/type.svg"),
     },
     ButtonMeta {
@@ -143,7 +143,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-clear",
         label_key: "toolbar.clear",
         key_id: Some("clear"),
-        shortcut: "Ctrl+Shift+Del",
+        shortcut: "ctrl-shift-delete",
         icon: include_str!("../../../assets/icons/lucide/trash.svg"),
     },
     ButtonMeta {
@@ -151,7 +151,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-ocr",
         label_key: "toolbar.ocr",
         key_id: Some("ocr"),
-        shortcut: "Ctrl+O",
+        shortcut: "ctrl-o",
         icon: include_str!("../../../assets/icons/lucide/scan-text.svg"),
     },
     ButtonMeta {
@@ -159,7 +159,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-qr",
         label_key: "toolbar.qr",
         key_id: Some("qr"),
-        shortcut: "Ctrl+Q",
+        shortcut: "ctrl-q",
         icon: include_str!("../../../assets/icons/lucide/scan-qr-code.svg"),
     },
     ButtonMeta {
@@ -167,7 +167,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-pin",
         label_key: "toolbar.pin",
         key_id: Some("pin"),
-        shortcut: "Ctrl+P",
+        shortcut: "ctrl-p",
         icon: include_str!("../../../assets/icons/pin.svg"),
     },
     ButtonMeta {
@@ -177,7 +177,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-scroll",
         label_key: "toolbar.scroll",
         key_id: Some("scroll"),
-        shortcut: "Ctrl+L",
+        shortcut: "ctrl-l",
         icon: include_str!("../../../assets/icons/scroll.svg"),
     },
     ButtonMeta {
@@ -193,7 +193,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-save",
         label_key: "toolbar.save",
         key_id: Some("save"),
-        shortcut: "Ctrl+S",
+        shortcut: "ctrl-s",
         icon: include_str!("../../../assets/icons/lucide/save.svg"),
     },
     ButtonMeta {
@@ -201,7 +201,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-copy",
         label_key: "toolbar.copy",
         key_id: Some("copy"),
-        shortcut: "Enter / Ctrl+C",
+        shortcut: "ctrl-c",
         icon: include_str!("../../../assets/icons/lucide/copy.svg"),
     },
     ButtonMeta {
@@ -215,7 +215,7 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-settings",
         label_key: "toolbar.settings",
         key_id: Some("settings"),
-        shortcut: "Ctrl+,",
+        shortcut: "ctrl-,",
         icon: include_str!("../../../assets/icons/lucide/settings.svg"),
     },
     ButtonMeta {
@@ -273,14 +273,16 @@ impl ButtonMeta {
     }
 
     /// Resolve the live shortcut string from the user's configured `keys` map,
-    /// falling back to the factory `shortcut` when absent.
+    /// falling back to the factory chord when absent, formatted for this
+    /// platform (Command glyphs on macOS).
     pub fn shortcut_for(&self, keys: &std::collections::BTreeMap<String, String>) -> String {
         let Some(id) = self.key_id else {
             return self.shortcut.to_string();
         };
-        let Some(chord) = keys.get(id) else {
-            return self.shortcut.to_string();
-        };
+        let chord = keys.get(id).map_or(self.shortcut, String::as_str);
+        if chord.is_empty() {
+            return String::new();
+        }
         let pretty = actions::pretty_keystroke(chord);
         if self.button == model::settings::ToolbarButton::Copy {
             format!("Enter / {pretty}")
@@ -414,6 +416,20 @@ mod tests {
             let svg = super::icon(button);
             assert!(svg.contains("<svg") && svg.contains("</svg>"));
         }
+    }
+
+    #[test]
+    fn toolbar_shortcut_defaults_render_for_this_platform() {
+        let keys = std::collections::BTreeMap::new();
+        let copy = super::meta_for(model::settings::ToolbarButton::Copy)
+            .expect("copy")
+            .shortcut_for(&keys);
+        let expected = if cfg!(target_os = "macos") {
+            "Enter / ⌘C"
+        } else {
+            "Enter / Ctrl+C"
+        };
+        assert_eq!(copy, expected);
     }
 
     #[test]

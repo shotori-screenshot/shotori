@@ -236,6 +236,17 @@ fn control(
             .on_change(move |v: &bool| {
                 if path == "follow_system" {
                     e.theme(|t| t.follow_system = *v)
+                } else if path == "launch_at_login" {
+                    if let Err(error) = desktop::login::set_enabled(*v) {
+                        e.status.set(error);
+                        return;
+                    }
+                    e.set(path, *v);
+                    if e.status.get().is_empty() {
+                        active.set(*v);
+                    } else if let Err(rollback) = desktop::login::set_enabled(!*v) {
+                        eprintln!("[shotori] launch at login rollback failed: {rollback}");
+                    }
                 } else {
                     e.set(path, *v);
                     if e.status.get().is_empty() {
@@ -675,6 +686,9 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
             .border_1()
             .border_color(p.hairline);
         for (i, &(path, key, hint)) in group.rows.iter().enumerate() {
+            if path == "launch_at_login" && !desktop::login::supported() {
+                continue;
+            }
             let label = tr(key);
             let mut row = view()
                 .h(px(55.))

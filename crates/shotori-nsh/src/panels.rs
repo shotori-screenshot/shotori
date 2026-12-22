@@ -40,6 +40,12 @@ fn launch(root: host::Root, title: String, size: (i32, i32)) -> i32 {
             title,
             app_id: format!("top.mengh04.{}.panels", platform::APP_ID),
             size,
+            // Shotori is a menu-bar app: its standalone panels (settings,
+            // pin history, OCR setup) must not add a Dock tile. They still
+            // activate and take focus like a regular window, and closing the
+            // window ends the process.
+            #[cfg(target_os = "macos")]
+            activation_policy: host::ActivationPolicy::Accessory,
             ..Default::default()
         },
     );
@@ -143,7 +149,7 @@ const TAB_COUNT: usize = 11;
 
 fn page(key: &str) -> usize {
     match key {
-        "language" | "sidebar_collapsed" => PAGE_APPEARANCE,
+        "language" | "sidebar_collapsed" | "launch_at_login" => PAGE_APPEARANCE,
         "capture" | "toolbar" | "scroll" | "smart_region" | "custom_actions" => PAGE_CAPTURE,
         "annotation" | "annotation_auto_select" => PAGE_ANNOTATION,
         "export" => PAGE_EXPORT,
@@ -317,6 +323,11 @@ fn install_menus(history: bool) {
 const HEADER_HEIGHT: f32 = 56.;
 
 fn panel_window() -> nsh_core::element::desktop::Window {
+    // Each standalone panel is a one-window process. Explicit NSH windows
+    // follow the platform default (macOS keeps a windowless process alive),
+    // which would leave `shotori settings` hidden after its close button and
+    // let Launch Services reuse it instead of starting a new tray.
+    nsh_core::element::desktop::set_quit_mode(nsh_core::desktop::QuitMode::LastWindowClosed);
     let mut bar = TitleBarOptions::default();
     bar.style = TitleBarStyle::Hidden;
     bar.controls = TitleBarControls::System;

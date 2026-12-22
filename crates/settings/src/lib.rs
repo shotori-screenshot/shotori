@@ -103,6 +103,10 @@ pub struct Settings {
     /// Settings-window sidebar collapsed (written through on every
     /// toggle; the next `shotori settings` restores the rail).
     sidebar_collapsed: bool,
+    /// Start Shotori at login (`launch_at_login`; macOS registers the
+    /// main app through SMAppService, other backends ignore it). The
+    /// settings window applies the OS registration on every toggle.
+    launch_at_login: bool,
     /// Pixel-based smart region selection (hover outline, click snap,
     /// wheel hierarchy over detector candidates). Off = every selection
     /// is drawn by hand. Compositor window snapping is a different
@@ -139,6 +143,7 @@ impl Default for Settings {
             ocr_custom_config: None,
             language: Language::Auto,
             sidebar_collapsed: false,
+            launch_at_login: false,
             smart_region: true,
             annotation_auto_select: true,
             capture: CaptureSettings::default(),
@@ -248,6 +253,15 @@ impl Settings {
 
     pub fn set_sidebar_collapsed(&mut self, collapsed: bool) {
         self.sidebar_collapsed = collapsed;
+    }
+
+    /// Whether Shotori registers itself to start at login (default off).
+    pub fn launch_at_login(&self) -> bool {
+        self.launch_at_login
+    }
+
+    pub fn set_launch_at_login(&mut self, enabled: bool) {
+        self.launch_at_login = enabled;
     }
 
     /// Whether pixel-based smart region selection is enabled (default on).
@@ -1017,6 +1031,21 @@ mod tests {
         assert!(Settings::default().smart_region());
         let (fresh, _) = Settings::load(Some(&dir.path().join("nonexistent.toml")));
         assert!(fresh.smart_region());
+    }
+
+    #[test]
+    fn launch_at_login_round_trips_and_defaults_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let mut s = Settings::default();
+        assert!(!s.launch_at_login());
+        s.set_launch_at_login(true);
+        s.save(&path).unwrap();
+        let (back, errors) = Settings::load(Some(&path));
+        assert!(errors.is_empty());
+        assert!(back.launch_at_login());
+        let (fresh, _) = Settings::load(Some(&dir.path().join("nonexistent.toml")));
+        assert!(!fresh.launch_at_login());
     }
 
     #[test]

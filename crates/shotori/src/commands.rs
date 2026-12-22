@@ -180,6 +180,29 @@ fn target_snapshot(target: &SelectionTarget) -> anyhow::Result<CompositorSnapsho
     }
 }
 
+/// Gate the interactive capture behind the platform's screen-recording
+/// permission. Returns false only when the user dismisses the macOS guide;
+/// other backends always report access as granted.
+pub fn ensure_screen_recording() -> bool {
+    if desktop::permission::screen_recording_granted() {
+        return true;
+    }
+    let title = i18n::t!("permission.screen_recording.title").into_owned();
+    let message = if desktop::permission::screen_recording_drag_supported() {
+        i18n::t!("permission.screen_recording.message").into_owned()
+    } else {
+        i18n::t!("permission.screen_recording.message_add").into_owned()
+    };
+    let open_settings = i18n::t!("permission.screen_recording.open_settings").into_owned();
+    let quit = i18n::t!("permission.screen_recording.quit").into_owned();
+    desktop::permission::request_screen_recording(&desktop::permission::ScreenRecordingGuide {
+        title: &title,
+        message: &message,
+        open_settings: &open_settings,
+        quit: &quit,
+    })
+}
+
 /// `shotori full`: non-interactive screen capture (all screens, focused screen,
 /// named output, region, or focused window) to clipboard, file, and/or stdout.
 pub fn run_full(args: &FullArgs) -> i32 {

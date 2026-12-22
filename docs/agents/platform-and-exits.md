@@ -219,6 +219,10 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
      returns only a path. The parent encodes PNG/JPEG/WebP, notifies
      and optionally copies the result.
 - Screenshots, pins, history and settings share `crates/save_dialog/src/picker.rs`.
+  On macOS `shotori_close` flushes the CoreAnimation transaction after
+  `[w close]`; window ordering only commits when the run loop spins, and
+  the parent blocks waiting for the picker child, so an unflushed
+  full-screen overlay would stay above the dialog until the 120 s timeout.
   The parent stops the picker process group after 120 s and discards
   any late reply. Pin boards restore visibility on every completion,
   including cancellation and worker startup failure. Path bytes travel
@@ -295,13 +299,38 @@ and owns the D-Bus request, escaping, action wait and watchdog.
   Notification summaries are plain text. Escape markup in the body.
 - Missing/failing notification daemons log/ignore silently — notifications
   must never fail a capture exit.
+- On macOS, [`crates/macos/src/lib.rs`](../../../crates/macos/src/lib.rs)
+  posts through `UNUserNotificationCenter` so notifications are attributed
+  to Shotori (`top.mengh04.shotori`) instead of Script Editor/osascript. The
+  disposable `--notify` helper waits on semaphores for the authorization
+  and delivery callbacks because it has no running NSApplication; the
+  system daemon retains the request after the helper exits. First use
+  prompts for notification permission. Binaries without a bundle identity
+  (development `cargo run`) keep the osascript fallback.
 
 ### System Tray (`crates/tray/src/lib.rs`)
 
 - `shotori tray` acquires an OS single-instance lock, runs under
   `QuitMode::Explicit` (zero windows), and installs its native menu via
-  NSH `desktop::set_tray`. The quit item calls `desktop::quit`.
+  NSH `desktop::set_tray`. The quit item calls `desktop::quit`. On macOS a
+  bundled launch without a subcommand selects this mode so Finder and
+  login-item starts stay in the menu bar. macOS omits `on_click` so AppKit
+  opens the tray menu on either mouse button; other desktops keep the
+  primary click launching `gui`.
+- The `launch_at_login` setting (macOS only for now) drives
+  `SMAppService.mainAppService` from `crates/macos/src/native.m`; the
+  settings toggle applies the OS registration immediately and rolls it
+  back if saving fails.
+- The tray polls `settings.toml` metadata (parsing only after a change) and
+  rebuilds its menu and tooltip when the language setting changes in the
+  separate settings window, so the resident process picks up the new locale
+  without a restart.
 - Menu actions launch isolated `shotori gui` or `shotori settings`
   processes via `crate::launch_detached`, which spawns a lightweight
   `child.wait()` reaper thread so long-lived tray sessions never leak
-  zombie processes.
+  zombie processes. Settings and Quit carry NSH `MenuItem::shortcut`
+  accelerators (`mod+,`, `mod+q`): macOS maps them to NSMenuItem key
+  equivalents and AppKit aligns them on the trailing edge, GTK does the
+  same for Linux menus. The other entries have no shortcut because they
+  launch fresh commands with no binding; do not add macOS-only menu code
+  for this.

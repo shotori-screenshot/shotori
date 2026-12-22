@@ -15,6 +15,11 @@ pub(super) const GROUPS: &[Group] = &[
         rows: &[
             ("language", "settings.general.language.label", ""),
             (
+                "launch_at_login",
+                "settings.general.launch_at_login.title",
+                "settings.general.launch_at_login.body",
+            ),
+            (
                 "capture.reduce_motion",
                 "settings.appearance.reduce_motion.title",
                 "settings.appearance.reduce_motion.body",
