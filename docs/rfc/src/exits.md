@@ -13,6 +13,9 @@ it. The `launch_at_login` setting registers the main app through
 `SMAppService`; other backends currently hide the toggle. The tray's
 Screenshot entry spawns `gui`; on macOS the status item opens its menu on
 either click, while other backends also map a primary click to `gui`.
+Standalone panels run with NSH's accessory activation policy, so opening
+settings or pin history never adds a Dock tile; closing the panel exits
+its process.
 
 All overlays share one session. [Recognition](recognition.md) requests the original pixels. Copy and save
 normally include the user's marks.

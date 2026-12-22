@@ -40,6 +40,12 @@ fn launch(root: host::Root, title: String, size: (i32, i32)) -> i32 {
             title,
             app_id: format!("top.mengh04.{}.panels", platform::APP_ID),
             size,
+            // Shotori is a menu-bar app: its standalone panels (settings,
+            // pin history, OCR setup) must not add a Dock tile. They still
+            // activate and take focus like a regular window, and closing the
+            // window ends the process.
+            #[cfg(target_os = "macos")]
+            activation_policy: host::ActivationPolicy::Accessory,
             ..Default::default()
         },
     );

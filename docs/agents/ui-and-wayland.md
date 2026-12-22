@@ -97,8 +97,10 @@ native buttons retain contrast. Check both GTK decoration layouts.
 Use `alert_dialog` for confirmations in standalone panels. Commit only
 the affirmative action. Use `open_path`, `open_url` and `reveal_path`
 from live NSH views. Keep detached child commands in `launcher`.
-Standalone macOS panels own the application and Dock menus. Embedded
-capture views must leave those menus to their host.
+Standalone macOS panels own the application and Dock menus and use
+NSH's accessory activation policy (no Dock tile); closing the panel
+exits its process. Embedded capture views must leave those menus to
+their host.
 
 ## Themes and settings
 
