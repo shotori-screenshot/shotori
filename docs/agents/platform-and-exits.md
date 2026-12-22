@@ -315,4 +315,9 @@ and owns the D-Bus request, escaping, action wait and watchdog.
 - Menu actions launch isolated `shotori gui` or `shotori settings`
   processes via `crate::launch_detached`, which spawns a lightweight
   `child.wait()` reaper thread so long-lived tray sessions never leak
-  zombie processes.
+  zombie processes. Settings and Quit carry NSH `MenuItem::shortcut`
+  accelerators (`mod+,`, `mod+q`): macOS maps them to NSMenuItem key
+  equivalents and AppKit aligns them on the trailing edge, GTK does the
+  same for Linux menus. The other entries have no shortcut because they
+  launch fresh commands with no binding; do not add macOS-only menu code
+  for this.

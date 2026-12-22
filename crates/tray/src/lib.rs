@@ -73,6 +73,11 @@ fn install_tray() {
     let launch = |label: String, args: &'static [&'static str]| {
         MenuItem::new(label).on_select(move || launcher::launch_detached_args(args))
     };
+    // NSH menu shortcuts reach every backend (macOS NSMenuItem key
+    // equivalents, GTK accelerators on Linux) and each platform lays them
+    // out on the trailing edge of the row; they are menu accelerators,
+    // not global hotkeys. Only Settings and Quit have established
+    // shortcuts — the other commands are new launches without a binding.
     let tray = desktop::tray()
         .tooltip(i18n::t!("tray.tooltip").into_owned())
         .menu([
@@ -94,9 +99,11 @@ fn install_tray() {
                 &["pin", "--unlock"],
             ),
             MenuItem::separator(),
-            launch(i18n::t!("tray.settings").into_owned(), &["settings"]),
+            launch(i18n::t!("tray.settings").into_owned(), &["settings"]).shortcut("mod+,"),
             MenuItem::separator(),
-            MenuItem::new(i18n::t!("tray.quit").into_owned()).on_select(desktop::quit),
+            MenuItem::new(i18n::t!("tray.quit").into_owned())
+                .shortcut("mod+q")
+                .on_select(desktop::quit),
         ]);
     // On macOS a status item with an `onClick` leaves the menu to secondary
     // clicks; without one AppKit opens the menu on either mouse button, the
