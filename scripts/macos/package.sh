@@ -2,31 +2,23 @@
 # Build a local ad-hoc app and smoke-test the actual distribution archive.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-profile=${1:-debug}
-case "$profile" in
-    debug)
-        export CARGO_PROFILE_DEV_DEBUG=1 CARGO_PROFILE_DEV_SPLIT_DEBUGINFO=packed
-        ;;
-    release) ;;
-    *) echo "Use debug or release" >&2; exit 2 ;;
-esac
+if (( $# > 1 )) || [[ ${1-release} != release ]]; then
+    echo "Usage: $0 [release]" >&2
+    exit 2
+fi
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || {
     echo "An Apple Silicon macOS host is required" >&2
     exit 1
 }
 export MACOSX_DEPLOYMENT_TARGET=14.0 CARGO_INCREMENTAL=0
 export CARGO_TARGET_DIR="$PWD/target"
-if [[ $profile == debug ]]; then
-    cargo build --locked -p shotori
-else
-    cargo build --locked -p shotori --release
-fi
-binary="$CARGO_TARGET_DIR/$profile/shotori"
+cargo build --locked -p shotori --release
+binary="$CARGO_TARGET_DIR/release/shotori"
 version=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c '
 import json, sys
 print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "shotori"))')
-name="Shotori-$version-arm64-$profile"
-out="$CARGO_TARGET_DIR/macos/$profile"
+name="Shotori-$version-arm64-release"
+out="$CARGO_TARGET_DIR/macos/release"
 mkdir -p "$out"
 work=$(mktemp -d "$CARGO_TARGET_DIR/shotori-mac.XXXXXX")
 mount="$work/mounted"
@@ -65,28 +57,13 @@ cat > "$contents/Info.plist" <<PLIST
 PLIST
 plutil -lint "$contents/Info.plist"
 codesign --force --sign - --timestamp=none "$app"
-if [[ $profile == debug ]]; then
-    ditto "$binary.dSYM" "$app.dSYM"
-    install -m 755 scripts/macos/debug.command "$stage/运行调试.command"
-    artifact="$name.zip"
-    ditto -c -k --keepParent "$stage" "$work/$artifact"
-    ditto -x -k "$work/$artifact" "$work/unpacked"
-    check="$work/unpacked/$name"
-    test -x "$check/运行调试.command"
-    "$check/运行调试.command" --version
-    uuid=$(dwarfdump --uuid "$check/Shotori.app/Contents/MacOS/shotori" | awk '{print $2}')
-    test -n "$uuid"
-    dwarfdump --uuid "$check/Shotori.app.dSYM" | grep -F "$uuid"
-else
-    ln -s /Applications "$stage/Applications"
-    artifact="$name.dmg"
-    hdiutil create -volname Shotori -format UDZO -srcfolder "$stage" "$work/$artifact"
-    hdiutil verify "$work/$artifact"
-    hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$work/$artifact"
-    check="$mount"
-fi
-codesign --verify --deep --strict "$check/Shotori.app"
-exe="$check/Shotori.app/Contents/MacOS/shotori"
+ln -s /Applications "$stage/Applications"
+artifact="$name.dmg"
+hdiutil create -volname Shotori -format UDZO -srcfolder "$stage" "$work/$artifact"
+hdiutil verify "$work/$artifact"
+hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$work/$artifact"
+codesign --verify --deep --strict "$mount/Shotori.app"
+exe="$mount/Shotori.app/Contents/MacOS/shotori"
 lipo "$exe" -verify_arch arm64
 otool -L "$exe" | awk 'NR > 1 && $1 !~ /^\/(usr\/lib|System\/Library)\// { print "External dependency", $1; bad=1 } END {exit bad}'
 "$exe" --version | grep -F "$version"

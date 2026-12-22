@@ -49,7 +49,7 @@ When two sources appear to disagree:
 | [`../headless-e2e.md`](../headless-e2e.md) | Private headless sway + `grim` recipe via `niri msg action spawn` (how to inspect pixels without touching the live desktop) |
 | [`../annotation-parity.md`](../annotation-parity.md) | Annotation capability matrix, PixPin parity scope, interaction rules, and visual acceptance gates |
 | [`../long-capture.md`](../long-capture.md) | Working design notes, open tradeoffs, and pixel-exact fixtures for `scroll_sheet` + `scroll_capture` |
-| [`../macos-build.md`](../macos-build.md) | Apple Silicon packaging, debug symbols and startup checks |
+| [`../macos-build.md`](../macos-build.md) | Apple Silicon release DMG and startup checks |
 | [`../ocr-custom-model.md`](../ocr-custom-model.md) | Custom `rapidocr-core` TOML schema, stage flags, and path resolution rules |
 | [`../settings.example.toml`](../settings.example.toml) | Canonical user-facing `settings.toml` reference — keep synced with `crates/settings/src/` |
 | [`../theme.example.toml`](../theme.example.toml) | Canonical user-facing `theme.toml` reference — keep synced with `crates/theme/src/load.rs` |

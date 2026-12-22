@@ -145,9 +145,8 @@ opt-level = 2
 [profile.test.package.cosmic-text]
 opt-level = 2
 
-# Strip the distributed executable. The macOS debug package keeps its
-# matching dSYM separately. Earlier LTO and single-codegen-unit trials
-# slowed incremental relinks, so leave those options at their defaults.
+# Strip the distributed executable. Earlier LTO and single-codegen-unit
+# trials slowed incremental relinks, so leave those options at their defaults.
 [profile.release]
 strip = "symbols"
 
