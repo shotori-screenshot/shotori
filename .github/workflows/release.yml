@@ -41,6 +41,7 @@ jobs:
       tag_sha: ${{ steps.meta.outputs.tag_sha }}
       is_release: ${{ steps.meta.outputs.is_release }}
       do_github_release: ${{ steps.meta.outputs.do_github_release }}
+      build_macos: ${{ steps.meta.outputs.build_macos }}
       do_aur: ${{ steps.meta.outputs.do_aur }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -101,7 +102,19 @@ jobs:
             TAG_SHA=$(git rev-parse --short=7 "refs/tags/${TAG}^{commit}")
           fi
 
+          # Backfill the platforms originally shipped by each tag. Adding a
+          # DMG to a Linux-only release would change its immutable SHA256SUMS.
+          BUILD_MACOS=false
+          if [ "$IS_RELEASE" = false ] || [ "$EVENT_NAME" = push ]; then
+            BUILD_MACOS=true
+          elif [ "$DO_GH" = true ] || [ "$DO_AUR" = false ]; then
+            if git grep -qE '^[[:space:]]+uses: \./\.github/workflows/macos-build\.yml$' "$CHECKOUT_REF" -- .github/workflows/release.yml; then
+              BUILD_MACOS=true
+            fi
+          fi
+
           {
+            echo "build_macos=${BUILD_MACOS}"
             echo "tag=${TAG}"
             echo "version=${VERSION}"
             echo "checkout_ref=${CHECKOUT_REF}"
@@ -204,13 +217,24 @@ jobs:
           path: out/*
           retention-days: 7
 
+  build-macos:
+    needs: resolve
+    if: needs.resolve.outputs.build_macos == 'true'
+    uses: ./.github/workflows/macos-build.yml
+    with:
+      checkout_ref: ${{ needs.resolve.outputs.checkout_ref }}
+
   github-release:
     permissions:
       contents: write
       id-token: write
       attestations: write
-    if: needs.resolve.outputs.do_github_release == 'true'
-    needs: [resolve, build]
+    if: >-
+      !cancelled() &&
+      needs.resolve.outputs.do_github_release == 'true' &&
+      needs.build.result == 'success' &&
+      (needs.resolve.outputs.build_macos == 'false' || needs.build-macos.result == 'success')
+    needs: [resolve, build, build-macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -221,7 +245,7 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: release-linux-*
+          pattern: release-*
           path: artifacts
           merge-multiple: true
 
@@ -229,11 +253,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.resolve.outputs.tag }}
+          BUILD_MACOS: ${{ needs.resolve.outputs.build_macos }}
         run: |
           set -euo pipefail
           (
             cd artifacts
-            sha256sum shotori-*.tar.gz shotori_*.deb > SHA256SUMS
+            files=(shotori-*.tar.gz shotori_*.deb)
+            if [[ "$BUILD_MACOS" == true ]]; then
+              dmg="Shotori-${TAG#v}-arm64-release.dmg"
+              sha256sum "$dmg" | cmp - "$dmg.sha256"
+              files+=("$dmg")
+              rm "$dmg.sha256"
+            fi
+            sha256sum "${files[@]}" > SHA256SUMS
           )
           cat artifacts/SHA256SUMS
 
@@ -282,6 +314,7 @@ jobs:
           subject-path: |
             artifacts/shotori-*.tar.gz
             artifacts/shotori_*.deb
+            artifacts/Shotori-*-arm64-release.dmg
 
   aur:
     # Render and push shotori (source), shotori-bin (x86_64 + aarch64), and
@@ -291,7 +324,7 @@ jobs:
       always() &&
       needs.resolve.outputs.do_aur == 'true' &&
       needs.build.result == 'success' &&
-      (needs.github-release.result == 'success' || needs.github-release.result == 'skipped')
+      (needs.github-release.result == 'success' || needs.resolve.outputs.do_github_release == 'false')
     needs: [resolve, build, github-release]
     runs-on: ubuntu-latest
     timeout-minutes: 30

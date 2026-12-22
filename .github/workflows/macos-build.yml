@@ -2,6 +2,11 @@ name: macOS build
 
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      checkout_ref:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -15,15 +20,16 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          ref: ${{ inputs.checkout_ref || github.sha }}
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: macos-arm64-release
       - name: Package and check the mounted application
-        run: scripts/macos/package.sh
+        run: scripts/macos/package.sh release
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: Shotori-macOS-arm64-release-${{ github.run_attempt }}
+          name: ${{ inputs.checkout_ref && 'release-macos-arm64' || format('Shotori-macOS-arm64-release-{0}', github.run_attempt) }}
           path: target/macos/release/
           compression-level: 0
           if-no-files-found: error

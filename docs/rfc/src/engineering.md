@@ -63,27 +63,32 @@ Rust 1.97 as their minimum version. Linux CI checks the locked workspace
 with Rust 1.97.0 before running the stable checks. Linux CI also compiles
 `shotori` with `system-onnxruntime` enabled. This checks the optional
 pkg-config probe without requiring an installed runtime or running OCR.
-The release workflow resolves
-the source revision, builds Linux artifacts by architecture, packages
-tarballs and Debian archives, publishes checksums and attaches GitHub build
-provenance attestations for every tarball and Debian package. Only the GitHub
+The release workflow builds Linux tarballs and Debian packages alongside
+an Apple Silicon DMG from the same resolved revision. The reusable
+`macos-build.yml` workflow mounts the DMG and checks the app before upload.
+The publisher verifies the DMG checksum, includes it in `SHA256SUMS` and
+attaches GitHub build provenance attestations for all three formats. Only the GitHub
 Release job can write repository contents, mint OIDC tokens or publish
 attestations with its workflow token. Release actions
 are pinned to full commit SHAs and checkouts do not persist credentials.
 
 All Release runs, including manual backfills and dry runs, share one
 queue because different tags can update the same AUR repositories.
-Up to 100 runs can wait. Within a run the two architectures still build
-in parallel. Timeouts are 10 minutes for tag resolution, 90 per build,
-20 for GitHub publication and 30 for AUR publication.
-Actions retains intermediate Linux build artifacts for seven days.
+Up to 100 runs can wait. Timeouts are 10 minutes for tag resolution,
+90 per Linux build, 60 for macOS, 20 for GitHub publication and 30 for AUR.
+Dry runs build both platforms. AUR-only runs and backfills of tags whose
+release workflow predates the macOS job keep the Linux-only asset set.
+If a required macOS build fails, both GitHub and AUR publication stop.
+Actions retains intermediate build artifacts for seven days.
 This limit does not apply to files published on GitHub Releases.
 
 On a rerun, the publisher compares each same-name asset, including
 `SHA256SUMS`, byte for byte before uploading any missing files. A mismatch
 or failed download stops publication and blocks the dependent AUR job.
-Changed archives require a new tag. To keep reruns stable, both archive
-formats use the target commit time as `SOURCE_DATE_EPOCH` and root ownership.
+Changed archives require a new tag. A fresh DMG can differ even for the
+same source revision. Retry failed publication jobs with the original
+build artifacts. Both Linux formats use the target commit time as
+`SOURCE_DATE_EPOCH` and root ownership.
 The tarball sorts directory entries and omits gzip timestamps and filenames.
 For standalone Debian builds, set `SOURCE_DATE_EPOCH` explicitly to normalize
 staged files and control metadata. Compare SHA256 sums from two packaging
