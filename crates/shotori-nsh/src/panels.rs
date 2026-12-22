@@ -307,6 +307,11 @@ fn install_menus(history: bool) {
 const HEADER_HEIGHT: f32 = 56.;
 
 fn panel_window() -> nsh_core::element::desktop::Window {
+    // Each standalone panel is a one-window process. Explicit NSH windows
+    // follow the platform default (macOS keeps a windowless process alive),
+    // which would leave `shotori settings` hidden after its close button and
+    // let Launch Services reuse it instead of starting a new tray.
+    nsh_core::element::desktop::set_quit_mode(nsh_core::desktop::QuitMode::LastWindowClosed);
     let mut bar = TitleBarOptions::default();
     bar.style = TitleBarStyle::Hidden;
     bar.controls = TitleBarControls::System;

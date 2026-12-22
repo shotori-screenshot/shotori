@@ -98,9 +98,12 @@ Use `alert_dialog` for confirmations in standalone panels. Commit only
 the affirmative action. Use `open_path`, `open_url` and `reveal_path`
 from live NSH views. Keep detached child commands in `launcher`.
 Standalone macOS panels own the application and Dock menus and use
-NSH's accessory activation policy (no Dock tile); closing the panel
-exits its process. Embedded capture views must leave those menus to
-their host.
+NSH's accessory activation policy (no Dock tile). Explicit NSH windows
+default to the platform quit mode, which on macOS leaves a windowless
+process alive after the last window closes, so `panel_window()` sets
+`QuitMode::LastWindowClosed`: closing the panel exits its process rather
+than lingering invisibly and blocking a fresh tray launch through Launch
+Services. Embedded capture views must leave those menus to their host.
 
 ## Themes and settings
 
