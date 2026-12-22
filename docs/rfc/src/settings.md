@@ -61,7 +61,7 @@ The About page centers its identity, links, technology credits and license
 within the measured viewport. The viewport height is a minimum so short
 windows can scroll. The links wrap independently of the diagnostic action,
 which shares the Advanced page's copy operation. Check both sidebar widths
-and both locales, including the Chinese website and documentation routes.
+and the Chinese and default website and documentation routes.
 
 The toolbar editor claims a drag after four points of movement. Clicking
 a current tile or dropping it anywhere in the Add buttons area hides it.
@@ -198,9 +198,22 @@ dark bases differ, while a flat override applies to both. For example, an
 explicit dim opacity stays fixed during an appearance switch. Keep the
 schema aligned with `docs/theme.example.toml`.
 
-`locales/ui.yml` supplies English and Simplified Chinese text with English
-fallback. `crates/ui/src/labels.rs` keeps translation on the presentation side of
-the model boundary.
+The UI and notification processes read the same top-level `language`
+setting. For example, `pt_BR.UTF-8` selects Portuguese in automatic mode,
+while an explicit `ja` selects Japanese regardless of the desktop locale.
+`i18n::system_language` matches the primary language after normalizing case,
+separators and encoding suffixes. Chinese uses the explicit Hans or Hant
+script first, then Traditional Chinese for Taiwan, Hong Kong and Macao,
+and Simplified Chinese elsewhere. Unsupported system languages fall back
+to English. An invalid explicit ID produces a settings warning and uses
+automatic mode. OCR model selection is independent.
+
+`Language::ALL` lists the choices documented in `docs/settings.example.toml`.
+`crates/ui/src/labels.rs` presents each language in its own spelling.
+The embedded `locales/ui.yml` table uses English fallback. The Shotori
+key audit checks every language column and interpolation variable before
+fallback can mask a missing translation. The i18n tests cover regional
+variants, settings search and notification actions.
 
 Run `cargo test -p settings`, `cargo test -p actions` and
 `cargo test -p shotori-nsh` to cover persistence, parsing and event routing.

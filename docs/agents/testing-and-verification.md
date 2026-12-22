@@ -93,9 +93,9 @@ verify delivery when the readings disagree.
     unknown future keys, and retry after failure (`OnceLock` must stay
     unset on `Err`).
 - **Locale / `locales/ui.yml` edits**:
-  - Verify both `"en"` and `"zh-CN"` resolve every added key (a missing
-    key returns the raw key path string — assert inequality against the
-    key name).
+  - Run `cargo test -p shotori --lib key_audit` to verify all locale
+    columns and matching placeholders. Run `cargo test -p i18n` for
+    system locale resolution, translated actions and settings search.
   - Serialize any test calling `rust_i18n::set_locale` behind a process
     mutex (`LOCALE_LOCK` in `crates/i18n/src/lib.rs`), because cargo runs unit tests
     on parallel threads.
