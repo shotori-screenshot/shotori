@@ -2046,6 +2046,10 @@ mod tests {
         let b = s.hover_bounds("right").unwrap();
         assert_eq!(b.origin, point(px(0.), px(0.)));
         assert_eq!(b.size, size(px(100.), px(80.)));
+        // A second pass on the same output must not replace the user's
+        // explicit wheel choice with the default child.
+        assert!(!s.set_region_detector("right", detector()));
+        assert_eq!(s.hover_bounds("right"), Some(b));
         // up again: no larger parent → the whole screen
         assert!(s.smart_step(1));
         assert_eq!(

@@ -74,11 +74,12 @@ mixed DPI and fractional edges.
 
 In `crates/desktop/src/capture.rs`, `probe_outputs` asks for metadata only.
 The CLI can list outputs or place a file pin even if the compositor lacks
-screencopy. `crates/desktop/src/effects.rs` passes reversible native operations from
-`crates/wayland/src/effects.rs` to the shared guard in `crates/system/src/effects.rs`.
-The guard handles custom commands and stays alive across
-the capture, waiting for repaint only when active. Returning releases it
-even if discovery fails. Capturing does its own discovery, so a previous
+screencopy. Ordinary captures call `capture_all_outputs` directly, preserving
+the displayed transparency and blur. They skip compositor changes, repaint
+delays and custom scroll commands. The retired `capture.disable_transparency`
+key is ignored on load and removed on the next settings save. A settings
+regression test verifies that custom scroll commands survive this migration.
+Capturing does its own discovery, so a previous
 list cannot silently decide which frames belong to this session.
 
 1. `capture_frames` calls `discover` to open a private connection. One round trip discovers
@@ -101,6 +102,22 @@ list cannot silently decide which frames belong to this session.
 3. Drop the connection before conversion. Consume the mappings one at a
    time. A failed conversion skips that display. No usable frame fails the
    operation. Keep a diagnostic for partial failure.
+
+### Restoring temporary effects during long screenshots
+
+Only `scroll_capture::prepare_for` enters the guard in `crates/desktop/src/effects.rs`.
+It passes the output and selection to native operations in
+`crates/wayland/src/effects.rs` or to custom hooks in `crates/system/src/effects.rs`.
+The worker waits for overlay dismissal and, when effects change, repaint.
+The guard restores effects when sampling ends, including cancellation and failure.
+Tests cover scroll hook coordinates and exactly-once restoration.
+
+KWin blur changes use a synchronous handoff. If capture times out before
+the worker reports a successful unload, the worker requests restoration
+itself. Only the receiver of an acknowledged unload owns the normal
+restore action. The timeout test releases a delayed worker after the
+caller has stopped waiting. Restoration is best effort if the process
+exits or the compositor disconnects.
 
 ## From native words to rows
 

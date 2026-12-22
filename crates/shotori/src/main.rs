@@ -165,7 +165,7 @@ fn main() {
         std::process::exit(shotori::commands::run_outputs(outputs_args));
     }
 
-    // ⓪' Non-overlay CLI subcommands (`full`, `ocr`, `qr`, `pin`)
+    // ⓪' Non-overlay CLI subcommands (`full`, `ocr`, `qr`, `pin`, `record`)
     let gui_args = match &args.command {
         Some(Command::Full(full_args)) => {
             std::process::exit(shotori::commands::run_full(full_args));
@@ -178,6 +178,9 @@ fn main() {
         }
         Some(Command::Pin(pin_args)) => {
             std::process::exit(shotori::commands::run_pin(pin_args));
+        }
+        Some(Command::Record(record_args)) => {
+            std::process::exit(shotori::commands::run_record(record_args));
         }
         Some(Command::Gui(g)) => g.clone(),
         None => GuiArgs::default(),
@@ -195,20 +198,20 @@ fn main() {
 
     // Window snapping + focused-output hint: ask the compositor (niri / sway /
     // Hyprland IPC) where every visible window is and which monitor holds focus.
-    // Skipped completely when `capture.window_snap` is disabled unless an
-    // explicit CLI target (`--window` / `--screen`) needs compositor IPC.
+    // AT-SPI needs all windows for anchoring and occlusion even when
+    // the user has disabled selecting whole windows.
     let window_snap_enabled = model::settings::current().capture().window_snap;
     let target_needs_ipc = gui_args
         .target()
         .as_ref()
         .is_some_and(|t| t.uses_compositor_ipc());
-    let pending_snapshot = (window_snap_enabled || target_needs_ipc)
-        .then(desktop::windowsnap::SnapshotQuery::start)
-        .flatten();
+    let pending_snapshot =
+        (window_snap_enabled || model::settings::current().semantic_regions() || target_needs_ipc)
+            .then(desktop::windowsnap::SnapshotQuery::start)
+            .flatten();
 
     // ① Freeze all screens (must complete before the overlays appear)
-    let effects = model::settings::current().capture_effects_config();
-    let caps = match capture::capture_all_outputs_with_effects(&effects) {
+    let caps = match capture::capture_all_outputs() {
         Ok(c) => c,
         Err(e) => {
             eprintln!("[shotori] capture failed: {e:#}");
@@ -282,12 +285,12 @@ fn main() {
     }
     #[cfg(feature = "perf")]
     let warm = (std::env::var_os("SHOTORI_PERF_WARM").is_some()).then(|| caps.clone());
-    let result = shotori_nsh::edit(caps, session).and_then(|exit| {
+    let result = shotori_nsh::edit(caps, session, snapshot.rects).and_then(|exit| {
         #[cfg(feature = "perf")]
         if let Some(frames) = warm {
             platform::boot_mark("warm reopen requested");
             let editor = model::session::ScreenshotSession::new(frames.clone(), vec![]);
-            drop(shotori_nsh::edit(frames, editor)?);
+            drop(shotori_nsh::edit(frames, editor, vec![])?);
         }
         if let Some(exit) = exit {
             shotori::commands::deliver(exit)?;

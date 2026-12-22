@@ -10,11 +10,9 @@ use std::path::PathBuf;
 
 use model::export;
 
-/// A cropped selection waiting for the user to pick a save location.
-pub struct PendingSave {
-    w: u32,
-    h: u32,
-    rgba: Vec<u8>,
+/// A cropped image waiting for the user to pick a save location.
+pub enum PendingSave {
+    Image { w: u32, h: u32, rgba: Vec<u8> },
 }
 
 /// Overlay → main-thread handoff. Shared by every overlay window (one per
@@ -26,7 +24,14 @@ static PENDING: std::sync::OnceLock<std::sync::Mutex<Option<PendingSave>>> =
 pub fn stash(w: u32, h: u32, rgba: Vec<u8>) {
     let slot = PENDING.get_or_init(|| std::sync::Mutex::new(None));
     *slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
-        Some(PendingSave { w, h, rgba });
+        Some(PendingSave::Image { w, h, rgba });
+}
+
+/// Suggested MP4 file name using the current local timestamp.
+pub fn suggested_video_name() -> String {
+    chrono::Local::now()
+        .format("shotori_%Y-%m-%d_%H-%M-%S.mp4")
+        .to_string()
 }
 
 fn take_pending() -> Option<PendingSave> {
@@ -81,19 +86,142 @@ pub fn auto_save() -> bool {
     FIXED_PATH.get().is_none() && model::settings::current().export().auto_save
 }
 
-pub fn needs_picker() -> bool {
-    FIXED_PATH.get().is_none() && !model::settings::current().export().auto_save
-}
-
 /// Open the picker only once all layer-shell windows have gone away.
 pub fn complete_pending() {
-    let Some(PendingSave { w, h, rgba }) = take_pending() else {
+    let Some(pending) = take_pending() else {
         return;
     };
-
-    if let Some(path) = image_path(w, h) {
-        write_and_notify(&path, w, h, &rgba, true);
+    match pending {
+        PendingSave::Image { w, h, rgba } => {
+            if let Some(path) = image_path(w, h) {
+                write_and_notify(&path, w, h, &rgba, true);
+            }
+        }
     }
+}
+
+fn clipboard_video_dir() -> anyhow::Result<PathBuf> {
+    use system::{DirectoryBackend, System};
+    let dir = System::cache()
+        .map(|d| d.join("clipboard"))
+        .unwrap_or_else(|| std::env::temp_dir().join("shotori-clipboard"));
+    System::private_dir(&dir)?;
+    Ok(dir)
+}
+
+/// Allocate a hidden temporary recording path in a private `0o700` directory
+/// (preferring disk-backed cache storage so active captures avoid RAM-backed
+/// `/tmp` and cannot be pruned by `stage_video`).
+pub fn temp_video_path() -> PathBuf {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let dir = clipboard_video_dir().unwrap_or_else(|_| {
+        use system::{DirectoryBackend, System};
+        let fallback = std::env::temp_dir().join("shotori-clipboard");
+        if let Err(err) = System::private_dir(&fallback) {
+            eprintln!(
+                "[shotori] failed creating private recording dir {}: {err}",
+                fallback.display()
+            );
+        }
+        fallback
+    });
+    system::clipboard_files::cleanup_stale_temp_recordings(
+        &dir,
+        std::time::Duration::from_secs(24 * 3600),
+    );
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+    dir.join(format!(
+        ".shotori_rec_{stamp}_{}_{seq}.mp4",
+        std::process::id()
+    ))
+}
+
+/// Move a finished recording into the private clipboard cache and offer it on
+/// the clipboard as a file URI.
+pub fn copy_video(temp_path: PathBuf) -> anyhow::Result<PathBuf> {
+    copy_video_with_progress(temp_path, |_, _| {})
+}
+
+/// Same as [`copy_video`], reporting byte transfer progress `(copied, total)`.
+pub fn copy_video_with_progress(
+    temp_path: PathBuf,
+    on_progress: impl FnMut(u64, u64),
+) -> anyhow::Result<PathBuf> {
+    let dir = clipboard_video_dir()?;
+    let staged = system::clipboard_files::stage_video_with_progress(
+        &dir,
+        &temp_path,
+        &suggested_video_name(),
+        on_progress,
+    )?;
+    clipboard::copy_file(&staged)?;
+    Ok(staged)
+}
+
+/// Move a finished recording directly into the default save directory without
+/// opening a dialog, reporting byte transfer progress `(copied, total)`,
+/// honoring `copy_on_save`, and sending a video notification.
+pub fn save_video_direct_with_progress(
+    temp_path: PathBuf,
+    on_progress: impl FnMut(u64, u64),
+) -> anyhow::Result<PathBuf> {
+    let dir = default_dir();
+    std::fs::create_dir_all(&dir)?;
+    let dest = system::clipboard_files::move_file_unique_with_progress(
+        &dir,
+        &temp_path,
+        &suggested_video_name(),
+        '_',
+        on_progress,
+    )?;
+    println!("[shotori] saved recording → {}", dest.display());
+    if model::settings::current().export().copy_on_save
+        && let Err(err) = clipboard::copy_file(&dest)
+    {
+        eprintln!("[shotori] video copy_on_save failed: {err:#}");
+    }
+    notification::video_saved(&dest);
+    Ok(dest)
+}
+
+/// Open the native save picker (or return `FIXED_PATH` in headless tests),
+/// appending `.mp4` when omitted and remembering the last chosen directory.
+pub fn choose_video_destination() -> Option<PathBuf> {
+    if let Some(path) = FIXED_PATH.get() {
+        return Some(path.clone());
+    }
+    let settings = model::settings::current();
+    let export_cfg = settings.export();
+    let mut chosen = Picker::Video.choose(Some(&default_dir()), &suggested_video_name())?;
+    if chosen.extension().is_none() {
+        chosen.set_extension("mp4");
+    }
+    if export_cfg.remember_last_dir
+        && let Some(parent) = chosen.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        model::settings::write_last_save_dir(parent);
+    }
+    Some(chosen)
+}
+
+/// Move a finished temporary recording to `dest` with progress reporting,
+/// honor `copy_on_save`, and send a saved-video notification.
+pub fn finish_video_save_to(
+    temp_path: PathBuf,
+    dest: PathBuf,
+    on_progress: impl FnMut(u64, u64),
+) -> anyhow::Result<PathBuf> {
+    system::clipboard_files::move_file_with_progress(&temp_path, &dest, on_progress)?;
+    println!("[shotori] saved recording → {}", dest.display());
+    if model::settings::current().export().copy_on_save
+        && let Err(err) = clipboard::copy_file(&dest)
+    {
+        eprintln!("[shotori] video copy_on_save failed: {err:#}");
+    }
+    notification::video_saved(&dest);
+    Ok(dest)
 }
 
 fn image_path(w: u32, h: u32) -> Option<PathBuf> {

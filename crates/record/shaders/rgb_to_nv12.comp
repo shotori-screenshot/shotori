@@ -1,0 +1,74 @@
+#version 450
+
+// Convert a cropped and oriented RGB(A)/BGR(A) frame into BT.709 limited-range
+// NV12 planes (Y + interleaved CbCr). Each invocation computes one 2x2 pixel
+// block so there are no write races on the subsampled chroma plane.
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D src_tex;
+layout(set = 0, binding = 1, r8) uniform writeonly image2D dst_y;
+layout(set = 0, binding = 2, rg8) uniform writeonly image2D dst_uv;
+
+layout(push_constant) uniform Params {
+    uvec2 src_size;
+    uvec2 crop_origin;
+    uvec2 visible_size;
+    uvec2 coded_size;
+    uint transform;
+} pc;
+
+// Map a logical upright pixel coordinate back into the compositor buffer using
+// `platform::capture::Transform` discriminant order (0..7).
+ivec2 sample_coord(uvec2 p) {
+    int ox = int(min(p.x, pc.visible_size.x - 1u) + pc.crop_origin.x);
+    int oy = int(min(p.y, pc.visible_size.y - 1u) + pc.crop_origin.y);
+    int sw = int(pc.src_size.x) - 1;
+    int sh = int(pc.src_size.y) - 1;
+
+    switch (pc.transform) {
+        case 1u: return ivec2(oy, sh - ox);       // Rot90
+        case 2u: return ivec2(sw - ox, sh - oy);  // Rot180
+        case 3u: return ivec2(sw - oy, ox);       // Rot270
+        case 4u: return ivec2(sw - ox, oy);       // Flipped
+        case 5u: return ivec2(oy, ox);            // Flipped90
+        case 6u: return ivec2(ox, sh - oy);       // Flipped180
+        case 7u: return ivec2(sw - oy, sh - ox);  // Flipped270
+        default: return ivec2(ox, oy);            // Normal
+    }
+}
+
+vec3 fetch_rgb(uvec2 p) {
+    ivec2 c = sample_coord(p);
+    c = clamp(c, ivec2(0), ivec2(pc.src_size) - ivec2(1));
+    return texelFetch(src_tex, c, 0).rgb;
+}
+
+float luma_bt709_limited(vec3 rgb) {
+    return (16.0 + 219.0 * (0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b)) / 255.0;
+}
+
+vec2 chroma_bt709_limited(vec3 rgb) {
+    float cb = (128.0 + 224.0 * (-0.1146 * rgb.r - 0.3854 * rgb.g + 0.5000 * rgb.b)) / 255.0;
+    float cr = (128.0 + 224.0 * ( 0.5000 * rgb.r - 0.4542 * rgb.g - 0.0458 * rgb.b)) / 255.0;
+    return vec2(cb, cr);
+}
+
+void main() {
+    uvec2 base = gl_GlobalInvocationID.xy * 2u;
+    if (base.x >= pc.coded_size.x || base.y >= pc.coded_size.y) {
+        return;
+    }
+
+    vec3 c00 = fetch_rgb(base + uvec2(0u, 0u));
+    vec3 c10 = fetch_rgb(base + uvec2(1u, 0u));
+    vec3 c01 = fetch_rgb(base + uvec2(0u, 1u));
+    vec3 c11 = fetch_rgb(base + uvec2(1u, 1u));
+
+    imageStore(dst_y, ivec2(base + uvec2(0u, 0u)), vec4(luma_bt709_limited(c00), 0.0, 0.0, 1.0));
+    imageStore(dst_y, ivec2(base + uvec2(1u, 0u)), vec4(luma_bt709_limited(c10), 0.0, 0.0, 1.0));
+    imageStore(dst_y, ivec2(base + uvec2(0u, 1u)), vec4(luma_bt709_limited(c01), 0.0, 0.0, 1.0));
+    imageStore(dst_y, ivec2(base + uvec2(1u, 1u)), vec4(luma_bt709_limited(c11), 0.0, 0.0, 1.0));
+
+    vec3 avg = 0.25 * (c00 + c10 + c01 + c11);
+    imageStore(dst_uv, ivec2(gl_GlobalInvocationID.xy), vec4(chroma_bt709_limited(avg), 0.0, 1.0));
+}

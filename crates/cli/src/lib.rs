@@ -10,7 +10,9 @@
 //! - `full`: non-interactive capture (all screens by default, or scoped to
 //!   focused screen / output / window / region; clipboard, file, or stdout)
 //! - `ocr`: on-device text recognition from a screen capture or image file
+//! - `qr`: QR code scanning from a screen capture or image file
 //! - `pin`: float an image file or screen capture as an always-on-top pin
+//! - `record`: zero-copy H.264 video recording (Linux Wayland)
 //! - `outputs`: inspect connected displays and their geometry
 //! - `tray`: resident tray launcher; activating it starts a screenshot
 //! - `settings`: regular toplevel settings window (optionally on a page)
@@ -68,6 +70,9 @@ pub enum Command {
 
     /// Float an image file or screen capture as an always-on-top desktop pin
     Pin(PinArgs),
+
+    /// Record a screen or region to H.264 MP4 using zero-copy GPU encoding
+    Record(RecordArgs),
 
     /// List connected displays and their geometry
     Outputs(OutputsArgs),
@@ -197,6 +202,86 @@ impl FullArgs {
         } else {
             SelectionTarget::AllScreens
         }
+    }
+}
+
+/// Non-interactive video recording flags (`shotori record [OPTIONS] [PATH]`).
+#[derive(Args, Debug, Clone, Default)]
+#[command(group(
+    ArgGroup::new("target")
+        .args(["screen", "output", "region", "window"])
+        .multiple(false)
+))]
+pub struct RecordArgs {
+    /// Record the currently focused screen (default when no target flag is given)
+    #[arg(short, long)]
+    pub screen: bool,
+
+    /// Record the named output (see `shotori outputs`)
+    #[arg(short, long, value_name = "NAME")]
+    pub output: Option<String>,
+
+    /// Record a desktop logical region (`x,y,w,h`, `x,y wxh`, or `wxh+x+y`)
+    #[arg(short, long, value_name = "GEOM", allow_hyphen_values = true)]
+    pub region: Option<RegionSpec>,
+
+    /// Record the currently focused window (via compositor IPC)
+    #[arg(short, long)]
+    pub window: bool,
+
+    /// Target maximum frame rate (1..=240); defaults to `[record].fps`
+    #[arg(long, value_parser = parse_fps)]
+    pub fps: Option<u32>,
+
+    /// Stop automatically after SECONDS; defaults to `[record].max_duration_secs`
+    #[arg(long, value_name = "SECONDS", value_parser = parse_duration_secs)]
+    pub duration: Option<f32>,
+
+    /// Hide the pointer cursor in the recorded video
+    #[arg(long)]
+    pub no_cursor: bool,
+
+    /// Copy the recorded video file to the clipboard (`text/uri-list`)
+    #[arg(short = 'c', long, conflicts_with = "stop")]
+    pub clipboard: bool,
+
+    /// Stop an active `shotori record` session over IPC
+    #[arg(long, conflicts_with_all = ["screen", "output", "region", "window", "fps", "duration", "no_cursor", "path", "toggle"])]
+    pub stop: bool,
+
+    /// Stop an active `shotori record` session if running, otherwise start recording
+    #[arg(long)]
+    pub toggle: bool,
+
+    /// Suppress desktop notifications
+    #[arg(short = 'n', long)]
+    pub no_notify: bool,
+
+    /// Output `.mp4` file path, or directory for a timestamped filename
+    #[arg(value_name = "FILE|DIR")]
+    pub path: Option<PathBuf>,
+}
+
+impl RecordArgs {
+    /// Returns the explicit target flag if one was supplied, or `None` when
+    /// `shotori record` was invoked with no target selector (best-effort default).
+    pub fn explicit_target(&self) -> Option<SelectionTarget> {
+        if let Some(output) = &self.output {
+            Some(SelectionTarget::Output(output.clone()))
+        } else if let Some(region) = self.region {
+            Some(SelectionTarget::Region(region))
+        } else if self.window {
+            Some(SelectionTarget::FocusedWindow)
+        } else if self.screen {
+            Some(SelectionTarget::FocusedScreen)
+        } else {
+            None
+        }
+    }
+
+    pub fn target(&self) -> SelectionTarget {
+        self.explicit_target()
+            .unwrap_or(SelectionTarget::FocusedScreen)
     }
 }
 
@@ -588,11 +673,15 @@ pub enum SettingsPage {
     Annotation,
     #[value(alias = "save")]
     Export,
-    #[value(aliases = ["notifications", "notify", "pin", "pins"])]
-    Desktop,
+    #[value(alias = "pins")]
+    Pin,
+    #[value(aliases = ["notify", "desktop"])]
+    Notifications,
     #[value(alias = "shortcuts")]
     Keys,
     Ocr,
+    #[value(alias = "record")]
+    Video,
     #[value(alias = "general")]
     Advanced,
     About,
@@ -686,6 +775,28 @@ fn parse_delay(raw: &str) -> Result<f32, String> {
         .map_err(|_| format!("invalid delay '{raw}' (expected non-negative seconds)"))?;
     if !val.is_finite() || val < 0.0 {
         return Err(format!("delay must be finite and >= 0 (got '{raw}')"));
+    }
+    Ok(val)
+}
+
+fn parse_fps(raw: &str) -> Result<u32, String> {
+    let val: u32 = raw
+        .trim()
+        .parse()
+        .map_err(|_| format!("invalid fps '{raw}' (expected integer 1..=240)"))?;
+    if !(1..=240).contains(&val) {
+        return Err(format!("fps must be between 1 and 240 (got '{raw}')"));
+    }
+    Ok(val)
+}
+
+fn parse_duration_secs(raw: &str) -> Result<f32, String> {
+    let val: f32 = raw
+        .trim()
+        .parse()
+        .map_err(|_| format!("invalid duration '{raw}' (expected positive seconds)"))?;
+    if !val.is_finite() || val <= 0.0 {
+        return Err(format!("duration must be finite and > 0 (got '{raw}')"));
     }
     Ok(val)
 }
@@ -990,6 +1101,14 @@ mod tests {
             cli(&["settings"]).command,
             Some(Command::Settings(SettingsArgs { page: None }))
         ));
+        for name in ["video", "record"] {
+            assert!(matches!(
+                cli(&["settings", name]).command,
+                Some(Command::Settings(SettingsArgs {
+                    page: Some(SettingsPage::Video)
+                }))
+            ));
+        }
         assert!(matches!(
             cli(&["settings", "ocr"]).command,
             Some(Command::Settings(SettingsArgs {
@@ -1022,11 +1141,19 @@ mod tests {
                 }))
             ));
         }
-        for alias in ["desktop", "notifications", "notify", "pin", "pins"] {
+        for alias in ["pin", "pins"] {
             assert!(matches!(
                 cli(&["settings", alias]).command,
                 Some(Command::Settings(SettingsArgs {
-                    page: Some(SettingsPage::Desktop)
+                    page: Some(SettingsPage::Pin)
+                }))
+            ));
+        }
+        for alias in ["notifications", "notify", "desktop"] {
+            assert!(matches!(
+                cli(&["settings", alias]).command,
+                Some(Command::Settings(SettingsArgs {
+                    page: Some(SettingsPage::Notifications)
                 }))
             ));
         }
@@ -1077,12 +1204,75 @@ mod tests {
             assert!(help.contains(term), "{help}");
         }
         for sub in [
-            "gui", "full", "ocr", "qr", "pin", "outputs", "tray", "settings",
+            "gui", "full", "ocr", "qr", "pin", "record", "outputs", "tray", "settings",
         ] {
             assert!(
                 help.contains(sub),
                 "missing subcommand {sub} in help:\n{help}"
             );
         }
+    }
+
+    #[test]
+    fn record_subcommand_parses_defaults_targets_and_stop() {
+        let a = cli(&["record"]);
+        let Some(Command::Record(r)) = a.command else {
+            panic!("expected record");
+        };
+        assert_eq!(r.fps, None);
+        assert_eq!(r.duration, None);
+        assert!(!r.no_cursor);
+        assert!(!r.stop);
+        assert_eq!(r.explicit_target(), None);
+        assert_eq!(r.target(), SelectionTarget::FocusedScreen);
+
+        let b = cli(&[
+            "record",
+            "--region",
+            "100,200,641,481",
+            "--fps",
+            "30",
+            "--duration",
+            "5.5",
+            "--no-cursor",
+            "out.mp4",
+        ]);
+        let Some(Command::Record(r)) = b.command else {
+            panic!("expected record");
+        };
+        assert_eq!(r.fps, Some(30));
+        assert_eq!(r.duration, Some(5.5));
+        assert!(r.no_cursor);
+        assert_eq!(r.path, Some(PathBuf::from("out.mp4")));
+        assert!(matches!(r.target(), SelectionTarget::Region(_)));
+
+        let c = cli(&["record", "--stop"]);
+        assert!(matches!(
+            c.command,
+            Some(Command::Record(RecordArgs { stop: true, .. }))
+        ));
+
+        let t = cli(&["record", "--toggle", "clip.mp4"]);
+        assert!(matches!(
+            t.command,
+            Some(Command::Record(RecordArgs { toggle: true, .. }))
+        ));
+
+        let clip = cli(&["record", "--clipboard"]);
+        assert!(matches!(
+            clip.command,
+            Some(Command::Record(RecordArgs {
+                clipboard: true,
+                ..
+            }))
+        ));
+
+        assert!(Cli::try_parse_from(["shotori", "record", "--fps", "0"]).is_err());
+        assert!(Cli::try_parse_from(["shotori", "record", "--fps", "300"]).is_err());
+        assert!(Cli::try_parse_from(["shotori", "record", "--duration", "0"]).is_err());
+        assert!(Cli::try_parse_from(["shotori", "record", "--screen", "--window"]).is_err());
+        assert!(Cli::try_parse_from(["shotori", "record", "--stop", "--screen"]).is_err());
+        assert!(Cli::try_parse_from(["shotori", "record", "--stop", "--toggle"]).is_err());
+        assert!(Cli::try_parse_from(["shotori", "record", "--stop", "--clipboard"]).is_err());
     }
 }

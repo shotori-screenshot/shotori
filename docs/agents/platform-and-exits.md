@@ -143,6 +143,14 @@ All backends return `SnapRect` in **desktop-global logical coordinates**.
 The overlay starts `SnapshotQuery` alongside screencopy. Its one-second
 startup budget starts at dispatch, including time spent freezing outputs.
 
+### AT-SPI2 controls
+
+Keep the full compositor snapshot for semantic anchoring and occlusion
+even with `capture.window_snap = false`. Only selectable windows belong in
+the editor snapshot. `capture.a11y_region` controls Linux semantic queries,
+and `smart_region` independently controls pixel analysis. Never enable the
+desktop accessibility bus on behalf of a settings viewer.
+
 ### Repeated region sampling
 
 - Implement `ScrollBackend::open_region`. Open and
@@ -160,12 +168,9 @@ startup budget starts at dispatch, including time spent freezing outputs.
 `crates/system/src/effects.rs` owns custom hooks, mode dispatch and restoration.
 Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
 
-- Shared by both regular screen capture (`[capture] disable_transparency = true`, scoped to `AllOutputs`) and scroll capture (`[scroll] transparency_mode` = `auto` | `custom` | `off`, default `auto`, scoped to `ScrollRegion`).
-- Scoped by `desktop::effects::enter` as an RAII `EffectsGuard`:
-  - For regular screen capture (`capture_all_outputs_with_effects`), dropped immediately once `capture_all_outputs()` returns (before overlays open, pins stay alive, or long capture starts — preventing niri double-toggles or leaked opaque state).
-  - For scroll capture (`scroll_capture::prepare_for`), kept alive until the scroll session ends (Copy, Save, Pin, Cancel, idle timeout, or failure — before a pinned result keeps the process alive or a portal dialog opens).
-- When `capture.disable_transparency = true`, `Settings::capture_effects_config()` reuses `[scroll]`'s `enter_command` / `exit_command` when `scroll.transparency_mode = "custom"`, and otherwise uses built-in `auto` detection.
-- Built-in `auto` mode only touches compositors whose prior state can be restored cleanly: **Hyprland** (`j/getoption` + `keyword` over the shared `windowsnap::hyprland::ipc_request` socket), **niri** (`ToggleWindowRuleOpacity` on visible active-workspace windows — intersecting the selection for scroll capture or across all outputs for full-screen capture — toggled back symmetrically), and **KDE KWin** (session D-Bus `org.kde.KWin /Effects` `isEffectLoaded`/`unloadEffect`/`loadEffect("blur")`).
+- Ordinary screenshots freeze the desktop as displayed. They never enter the guard, run scroll hooks or wait for effects to settle.
+- Only long screenshots use `[scroll] transparency_mode` (`auto` | `custom` | `off`, default `auto`). `scroll_capture::prepare_for` passes the selected output and rectangle to `desktop::effects::enter` and keeps the guard alive until sampling ends, including cancellation and failure.
+- Built-in `auto` mode only touches compositors whose prior state can be restored cleanly: **Hyprland** (`j/getoption` + `keyword` over the shared `windowsnap::hyprland::ipc_request` socket), **niri** (`ToggleWindowRuleOpacity` on visible active-workspace windows — intersecting the scroll selection — toggled back symmetrically), and **KDE KWin** (session D-Bus `org.kde.KWin /Effects` `isEffectLoaded`/`unloadEffect`/`loadEffect("blur")`).
 - `custom` mode runs user hooks via `/bin/sh -c` with a 3 s timeout; scroll-capture hooks also receive `SHOTORI_SCROLL_OUTPUT` / `SHOTORI_SCROLL_{X,Y,W,H}` env vars.
 
 ## 4. Selection Exits & Resident Helpers

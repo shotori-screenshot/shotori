@@ -1,0 +1,15 @@
+<!doctype html>
+<title>Control fixture</title>
+<style>
+  body { margin: 0 }
+  button { width: 180px; height: 60px }
+  #target { position: fixed; top: 150px; left: 120px; z-index: 2 }
+</style>
+<button id="target">Primary action</button>
+<main></main>
+<script>
+  const list = document.querySelector('main');
+  for (let i = 0; i < 250; i++) {
+    list.insertAdjacentHTML('beforeend', `<article><button>Action ${i}</button><p>Card text</p></article>`);
+  }
+</script>

@@ -181,6 +181,14 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         icon: include_str!("../../../assets/icons/scroll.svg"),
     },
     ButtonMeta {
+        button: model::settings::ToolbarButton::Record,
+        debug_id: "tb-record",
+        label_key: "toolbar.record",
+        key_id: Some("record"),
+        shortcut: "Ctrl+R",
+        icon: include_str!("../../../assets/icons/record.svg"),
+    },
+    ButtonMeta {
         button: model::settings::ToolbarButton::Save,
         debug_id: "tb-save",
         label_key: "toolbar.save",
@@ -327,6 +335,7 @@ pub fn looks_like_svg(bytes: &[u8]) -> bool {
 
 pub fn glyph(name: &str) -> &'static str {
     match name {
+        "record" => include_str!("../../../assets/icons/record.svg"),
         "sparkles" => include_str!("../../../assets/icons/lucide/sparkles.svg"),
         "cloud-upload" => include_str!("../../../assets/icons/lucide/cloud-upload.svg"),
         "upload" => include_str!("../../../assets/icons/lucide/upload.svg"),

@@ -27,12 +27,9 @@ sidebar_collapsed = false
 [capture]
 # Snap hover and click to open windows (niri, sway, Hyprland, Windows, macOS).
 window_snap = true
-
-# Temporarily disable compositor window transparency and background blur while
-# capturing the screen, then restore immediately. Uses built-in compositor
-# detection (Hyprland, niri, KDE KWin), or reuses `[scroll]`'s `enter_command`
-# and `exit_command` when `scroll.transparency_mode = "custom"`.
-disable_transparency = false
+# Linux only. Read AT-SPI2 bounds for visible controls. Compositor geometry
+# still anchors controls when window snapping is off.
+a11y_region = true
 
 # Full-screen alignment crosshairs while aiming or dragging a selection.
 crosshair = false
@@ -45,7 +42,7 @@ size_label = "logical"
 loupe = true
 # Also show the magnifier loupe while aiming and dragging a selection.
 loupe_on_select = false
-loupe_zoom = 3         # 2..=8
+loupe_zoom = 3         # 2..=16
 loupe_size = "medium"  # "small" | "medium" | "large"
 
 # Keep the capture overlay open after copying or after a direct save.
@@ -136,10 +133,10 @@ text_outline = false
 # are hidden (their keyboard shortcuts keep working). "separator" is
 # the thin vertical group break; any number may appear.
 #
-# Known button ids (all 23):
+# Known button ids (all 24):
 #   select, rectangle, ellipse, line, polyline, arrow, number,
 #   pencil, highlighter, mosaic, magnifier, spotlight, eraser, text,
-#   clear, ocr, qr, pin, scroll, save, copy, settings, cancel
+#   clear, ocr, qr, pin, scroll, record, save, copy, settings, cancel
 #
 # Custom actions are referenced as "custom:<id>" (defined below under
 # `[[custom_actions]]` or discovered from `~/.config/shotori/actions/`).
@@ -150,7 +147,7 @@ items = [
   "rectangle", "ellipse", "line", "polyline", "arrow",
   "number", "pencil", "highlighter", "mosaic", "magnifier",
   "eraser", "text", "clear", "separator",
-  "ocr", "qr", "pin", "scroll", "save", "copy", "separator",
+  "ocr", "qr", "pin", "scroll", "record", "save", "copy", "separator",
   "settings", "cancel",
 ]
 
@@ -208,6 +205,19 @@ transparency_mode = "auto"
 # enter_command = ""
 # exit_command = ""
 
+[record]
+# Maximum target frame rate for zero-copy H.264 recording (1..=240).
+fps = 60
+
+# Include the pointer cursor in recorded frames.
+show_cursor = true
+
+# Show the drag handle outside the recording frame. Moving does not pause recording.
+draggable = true
+
+# Optional automatic stop limit in seconds (0 = unlimited, max 86400).
+max_duration_secs = 0
+
 [ocr]
 # On first use, approve installation of missing ONNX Runtime and model
 # files into the cache directory ($XDG_DATA_HOME/shotori/ocr-models,
@@ -240,6 +250,7 @@ pin = "ctrl-p"
 ocr = "ctrl-o"
 qr = "ctrl-q"
 scroll = "ctrl-l"
+record = "ctrl-r"
 select_screen = "ctrl-a"
 # Selection fine-tuning: Ctrl+<arrow> grows the matching edge by 1 px,
 # Ctrl+Shift+<arrow> shrinks it. Plain/Shift+<arrow> (nudge the whole

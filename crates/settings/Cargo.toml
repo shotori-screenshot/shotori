@@ -15,7 +15,6 @@ annotation.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 image_codec.workspace = true
-platform.workspace = true
 serde.workspace = true
 stitch.workspace = true
 toml.workspace = true

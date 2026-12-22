@@ -27,6 +27,8 @@ struct Editor {
     status: Signal<String>,
     notice: Signal<Option<String>>,
     revision: Signal<u32>,
+    #[cfg(target_os = "linux")]
+    bus: Signal<Option<desktop::a11y::A11yBusStatus>>,
     palette_hover: Signal<bool>,
 }
 impl Editor {
@@ -154,8 +156,13 @@ fn choices(path: &str) -> Vec<SelectItem> {
 }
 fn range(path: &str) -> (i32, i32) {
     match path {
-        "capture.loupe_zoom" => (2, 8),
+        "capture.loupe_zoom" => (
+            i32::from(model::settings::LOUPE_ZOOM_MIN),
+            i32::from(model::settings::LOUPE_ZOOM_MAX),
+        ),
         "scroll.max_length" => (2000, 100000),
+        "record.fps" => (1, 240),
+        "record.max_duration_secs" => (0, 86400),
         "annotation.stroke_width" => (1, 20),
         "annotation.geometry_radius" => (0, 48),
         "annotation.highlighter_width" => (8, 60),
@@ -251,6 +258,34 @@ fn control(
     }
     if let Some(n) = v.as_integer() {
         let (min, max) = range(path);
+        if path.starts_with("record.") {
+            // A short slider cannot select exact frame rates or a limit up to 24 hours.
+            let draft = signal(n.to_string());
+            return view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    input()
+                        .default_value(n.to_string())
+                        .placeholder(label)
+                        .w(px(90.))
+                        .p_2()
+                        .bg(bg)
+                        .rounded(px(8.))
+                        .text_color(fg)
+                        .on_change(move |v: &str| draft.set(v.to_owned())),
+                )
+                .child(button(tr("common.save"), move || {
+                    match draft.get().trim().parse::<i32>() {
+                        Ok(value) if (min..=max).contains(&value) => e.set(path, i64::from(value)),
+                        _ => e.notice.set(Some(
+                            i18n::t!("settings.record.invalid", min = min, max = max).into_owned(),
+                        )),
+                    }
+                }))
+                .into_element();
+        }
         let val = signal(n);
         return view()
             .flex_row()
@@ -577,32 +612,33 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
         .pt(px(12.))
         .pb(px(40.));
     if let Some(key) = match index {
-        1 => Some("settings.capture.reset"),
-        2 => Some("settings.annotation.reset"),
-        3 => Some("settings.export.reset"),
-        4 => Some("settings.desktop.reset"),
-        5 => Some("settings.keys_page.reset"),
-        6 => Some("settings.ocr_page.reset"),
+        PAGE_CAPTURE => Some("settings.capture.reset"),
+        PAGE_ANNOTATION => Some("settings.annotation.reset"),
+        PAGE_EXPORT => Some("settings.export.reset"),
+        PAGE_PIN => Some("settings.pin.reset"),
+        PAGE_NOTIFY => Some("settings.notify.reset"),
+        PAGE_KEYS => Some("settings.keys_page.reset"),
+        PAGE_OCR => Some("settings.ocr_page.reset"),
+        PAGE_VIDEO => Some("settings.record.reset"),
         _ => None,
     } {
         let editor = e.clone();
         body = body.child(view().flex_row().child(button(tr(key), move || {
             editor.modify(move |cfg| {
                 match index {
-                    1 => cfg.reset_capture_defaults(),
-                    2 => cfg.reset_annotation_defaults(),
-                    3 => *cfg.export_mut() = Default::default(),
-                    4 => {
-                        *cfg.notify_mut() = Default::default();
-                        *cfg.pin_mut() = Default::default();
-                    }
-                    5 => cfg.reset_keys(),
-                    6 => cfg.reset_ocr_defaults(),
+                    PAGE_CAPTURE => cfg.reset_capture_defaults(),
+                    PAGE_ANNOTATION => cfg.reset_annotation_defaults(),
+                    PAGE_EXPORT => *cfg.export_mut() = Default::default(),
+                    PAGE_PIN => *cfg.pin_mut() = Default::default(),
+                    PAGE_NOTIFY => *cfg.notify_mut() = Default::default(),
+                    PAGE_KEYS => cfg.reset_keys(),
+                    PAGE_OCR => cfg.reset_ocr_defaults(),
+                    PAGE_VIDEO => *cfg.record_mut() = Default::default(),
                     _ => {}
                 }
                 Ok(())
             });
-            if index == 1 && editor.status.get().is_empty() {
+            if index == PAGE_CAPTURE && editor.status.get().is_empty() {
                 editor.theme(|t| t.dim_opacity = None);
             }
         })));
@@ -614,18 +650,18 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
         all.extend(toml::from_str::<toml::Table>(part)?);
     }
     let animate = motion_enabled(&all);
-    if index == 1 {
+    if index == PAGE_CAPTURE {
         body = body
             .child(tools::layout(e, &all, p)?)
             .child(custom::card(e, &doc, p)?);
     }
-    if index == 2 {
+    if index == PAGE_ANNOTATION {
         body = body.child(tools::swatches(e, &all, p)?);
     }
-    if index == 3 {
+    if index == PAGE_EXPORT {
         body = body.child(controls::directory(e, &all, p));
     }
-    if index == 6 {
+    if index == PAGE_OCR {
         let (cfg, errors) = Settings::load(Some(&doc.path));
         ensure!(errors.is_empty(), "{}", errors.join("\n"));
         body = body
@@ -685,8 +721,25 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
             } else {
                 field(&all, path).context(path)?
             };
+            #[cfg(target_os = "linux")]
+            if path == "capture.a11y_region" {
+                let bus = e.bus;
+                row = row.child(
+                    text(move || {
+                        use desktop::a11y::A11yBusStatus::*;
+                        match bus.get() {
+                            Some(Enabled) => tr("settings.capture.a11y_region.enabled"),
+                            Some(Disabled) => tr("settings.capture.a11y_region.disabled"),
+                            Some(Unavailable) => tr("settings.capture.a11y_region.unavailable"),
+                            None => String::new(),
+                        }
+                    })
+                    .text_sm()
+                    .text_color(p.sidebar_text),
+                );
+            }
             row = row.child(view().flex_1());
-            if index == 5 {
+            if index == PAGE_KEYS {
                 row = row.child(controls::shortcut(
                     e.clone(),
                     path,
@@ -744,7 +797,7 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
         );
     }
     match index {
-        0 => {
+        PAGE_APPEARANCE => {
             body = body
                 .child(
                     text(tr("settings.appearance.base_palette"))
@@ -753,27 +806,31 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
                 )
                 .child(gallery(e, &t, p))
         }
-        4 => {
-            let secs = field(&all, "notify.timeout_secs")
-                .and_then(toml::Value::as_integer)
-                .unwrap_or(10) as u8;
+        PAGE_PIN => {
             body = body.child(
                 view()
                     .flex_row()
-                    .gap_2()
-                    .child(button(tr("settings.notify.test_btn"), move || {
-                        notification::send_test(
-                            &tr("settings.notify.test_title"),
-                            &i18n::t!("settings.notify.test_body", secs = secs),
-                            secs,
-                        )
-                    }))
                     .child(button(tr("settings.pin.open_history_btn"), || {
                         launcher::launch_detached_args(&["pin", "--history"])
                     })),
             );
         }
-        7 => body = body.child(advanced::system(e, &doc, p, animate)),
+        PAGE_NOTIFY => {
+            let secs = field(&all, "notify.timeout_secs")
+                .and_then(toml::Value::as_integer)
+                .unwrap_or(10) as u8;
+            body = body.child(view().flex_row().child(button(
+                tr("settings.notify.test_btn"),
+                move || {
+                    notification::send_test(
+                        &tr("settings.notify.test_title"),
+                        &i18n::t!("settings.notify.test_body", secs = secs),
+                        secs,
+                    )
+                },
+            )));
+        }
+        PAGE_ADVANCED => body = body.child(advanced::system(e, &doc, p, animate)),
         _ => {}
     }
     Ok(body.into_element())
@@ -800,9 +857,14 @@ pub(super) fn body() -> impl IntoElement {
         ("settings.preferences.capture", SettingsPage::Capture),
         ("settings.preferences.annotation", SettingsPage::Annotation),
         ("settings.preferences.export", SettingsPage::Export),
-        ("settings.preferences.desktop", SettingsPage::Desktop),
+        ("settings.preferences.pin", SettingsPage::Pin),
+        (
+            "settings.preferences.notifications",
+            SettingsPage::Notifications,
+        ),
         ("settings.keys_page.title", SettingsPage::Keys),
         ("settings.ocr_page.title", SettingsPage::Ocr),
+        ("settings.preferences.video", SettingsPage::Video),
         ("settings.preferences.advanced", SettingsPage::Advanced),
         ("settings.about.nav", SettingsPage::About),
     ];
@@ -827,7 +889,29 @@ pub(super) fn body() -> impl IntoElement {
         });
     }
     let query = signal(String::new());
+    #[cfg(target_os = "linux")]
+    let bus = {
+        let status = signal(None);
+        let (tx, rx) = async_channel::bounded(1);
+        if let Err(err) = std::thread::Builder::new()
+            .name("shotori-bus-status".into())
+            .spawn(move || {
+                // The settings window may close while the bus is answering.
+                match tx.send_blocking(desktop::a11y::query_bus_status()) {
+                    Ok(()) | Err(async_channel::SendError(_)) => {}
+                }
+            })
+        {
+            eprintln!("[shotori] AT-SPI status unavailable: {err}");
+        }
+        spawn(async move {
+            status.set(Some(rx.recv().await.unwrap_or_default()));
+        });
+        status
+    };
     let e = Editor {
+        #[cfg(target_os = "linux")]
+        bus,
         doc,
         status,
         notice,
@@ -878,7 +962,7 @@ pub(super) fn body() -> impl IntoElement {
                     let height = signal(0_f32);
                     view()
                         .flex_1()
-                        .when(i == 8, |v| {
+                        .when(i == PAGE_ABOUT, |v| {
                             v.on_layout(move |frame: &Bounds<Points>| {
                                 height.set(frame.size.height.0)
                             })
@@ -905,7 +989,7 @@ pub(super) fn body() -> impl IntoElement {
                                     move || {
                                         revision.get();
                                         let p = surfaces();
-                                        if i == 8 {
+                                        if i == PAGE_ABOUT {
                                             return about::page(&editor, &p, height).into_element();
                                         }
                                         page_view(&editor, i, &p).unwrap_or_else(|err| {

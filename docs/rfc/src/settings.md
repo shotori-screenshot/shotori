@@ -6,15 +6,25 @@ It keeps the native window title and system buttons while NSH draws the
 after settings edits so a light desktop can show legible controls over a
 dark canvas. Check both directions with opposite desktop and app themes.
 
-The settings heading stays outside the scroll view. The sidebar extends
-to the top and reserves the control row when buttons sit on the left,
-since they can span the entire collapsed sidebar. In private Sway, drag
+The settings heading stays outside the scroll view. The sidebar floats
+12 points from the left, top and bottom edges with 18-point corners,
+a theme border and a card shadow. Only the sidebar has these margins so
+the heading stays aligned with the native title bar. The top margin counts
+toward the space reserved for left-side system buttons, which can span
+the collapsed sidebar. In private Sway, drag
 the heading, collapse the sidebar and switch pages. The title should
 follow the page and the toggle should stay clear of the system buttons.
 
 The NSH preferences window uses the groups in `panels/schema.rs`.
 The schema separates a field's presentation page from its TOML section.
 For example, the motion switch on Appearance writes `capture.reduce_motion`.
+The Video page (`shotori settings video`, alias `record`) owns `[record]`.
+Frame rate and duration accept exact integers on Save. Invalid values leave
+the file unchanged. Cursor capture and grip visibility apply on toggle.
+Resetting Capture preserves these preferences. Resetting Video restores
+60 FPS, unlimited duration, visible cursor and an external drag handle.
+See [recording](record.md) for the drag and pause lifecycle.
+
 The sidebar, responsive theme previews and contrast-adjusted surfaces
 live in `panels/preferences/sidebar.rs`, `panels/preferences.rs` and
 `panels/palette.rs`. After a successful save the sidebar eases between

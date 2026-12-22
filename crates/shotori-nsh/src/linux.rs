@@ -456,6 +456,149 @@ pub fn scroll(
     Ok(())
 }
 
+mod record_frame;
+fn install_record_css() -> Result<()> {
+    gtk::init()?;
+    ensure!(
+        gtk4_layer_shell::is_supported(),
+        "Wayland layer shell unavailable"
+    );
+    thread_local! {
+        static RECORD_CSS_INSTALLED: Cell<bool> = const { Cell::new(false) };
+    }
+    if RECORD_CSS_INSTALLED.with(|installed| installed.get()) {
+        return Ok(());
+    }
+    let css = gtk::CssProvider::new();
+    // Embedded AppViews paint a second theme background under transparent content.
+    css.load_from_string(
+        "window.shotori-record,
+         window.shotori-record.background,
+         window.shotori-record .nsh-dark,
+         window.shotori-record .nsh-light {
+             background: transparent;
+             background-color: transparent;
+             background-image: none;
+             box-shadow: none;
+         }",
+    );
+    gtk::style_context_add_provider_for_display(
+        &gdk::Display::default().context("no display")?,
+        &css,
+        gtk::STYLE_PROVIDER_PRIORITY_USER + 1,
+    );
+    RECORD_CSS_INSTALLED.with(|installed| installed.set(true));
+    Ok(())
+}
+
+fn open_record_hud(hud: super::record::RecordHud) -> Result<(gtk::Window, Rc<AppView>)> {
+    let win = gtk::Window::builder()
+        .decorated(false)
+        .default_width(hud.rect.2)
+        .default_height(hud.rect.3)
+        .build();
+    // Request the final HUD size before mapping so the layer surface avoids a
+    // 200x200 -> 248x38 double-configure roundtrip on startup.
+    win.set_size_request(hud.rect.2, hud.rect.3);
+    win.init_layer_shell();
+    win.set_namespace(Some("shotori-record-hud"));
+    win.set_monitor(Some(&scroll_monitor(&hud.output)?));
+    win.set_layer(Layer::Overlay);
+    // Never steal keyboard focus so the user can keep typing while recording.
+    win.set_keyboard_mode(KeyboardMode::None);
+    win.set_exclusive_zone(-1);
+    win.set_anchor(Edge::Top, true);
+    win.set_anchor(Edge::Left, true);
+    win.set_margin(Edge::Left, hud.rect.0);
+    win.set_margin(Edge::Top, hud.rect.1);
+    win.add_css_class("shotori-record");
+    let app = AppView::new(Default::default());
+    win.set_child(Some(&app.widget()));
+    app.load(App::Rust(hud.root));
+    win.present();
+    Ok((win, app))
+}
+
+pub(super) fn record(
+    state: Rc<RefCell<super::record::Controller>>,
+    hud: Option<super::record::RecordHud>,
+    start: impl FnOnce(),
+) -> Result<()> {
+    install_record_css()?;
+    let frame = record_frame::open(state.clone())?;
+    let (hud_win, hud_view) = match hud {
+        Some(hud) => match open_record_hud(hud) {
+            Ok((win, app)) => (Some(win), Some(app)),
+            Err(err) => {
+                eprintln!("[shotori] record HUD unavailable: {err:#}");
+                (None, None)
+            }
+        },
+        None => (None, None),
+    };
+
+    record_frame::attach_drag(&frame, hud_win.as_ref(), state.clone());
+    // Start the recording worker immediately and enter the GTK main loop so the
+    // red border renders right away while Vulkan encoder init runs in parallel.
+    start();
+
+    let main = glib::MainLoop::new(None, false);
+    let stop = main.clone();
+    let border = frame.clone();
+    let deck = hud_win.clone();
+    glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+        let (done, changed) = state.borrow_mut().tick();
+        if changed {
+            record_frame::refresh(&border, deck.as_ref(), &state.borrow());
+        }
+        if done {
+            stop.quit();
+            glib::ControlFlow::Break
+        } else {
+            glib::ControlFlow::Continue
+        }
+    });
+    main.run();
+    if let Some(win) = hud_win {
+        win.destroy();
+    }
+    if let Some(app) = hud_view {
+        app.stop();
+    }
+    let display = frame.surface().map(|s| s.display());
+    frame.destroy();
+    if let Some(display) = display {
+        display.sync();
+    }
+    Ok(())
+}
+
+pub(super) fn record_progress(
+    hud: super::record::RecordHud,
+    mut on_tick: impl FnMut() -> bool + 'static,
+) -> Result<()> {
+    install_record_css()?;
+    let (hud_win, hud_view) = open_record_hud(hud)?;
+    let main = glib::MainLoop::new(None, false);
+    let stop = main.clone();
+    glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+        if on_tick() {
+            stop.quit();
+            glib::ControlFlow::Break
+        } else {
+            glib::ControlFlow::Continue
+        }
+    });
+    main.run();
+    let display = hud_win.surface().map(|s| s.display());
+    hud_win.destroy();
+    hud_view.stop();
+    if let Some(display) = display {
+        display.sync();
+    }
+    Ok(())
+}
+
 mod pin_edit;
 mod pin_popup;
 mod pin_surface;

@@ -50,6 +50,8 @@ On Linux, keep one fullscreen Top layer per populated output in
 `linux/pin_surface.rs`. Keep fractional image rectangles in output space.
 Use the same back-to-front list for the NSH rows in `canvas/pin_board.rs`,
 reverse hit testing and the GTK input union. Exclude the focus glow.
+Key `pin_board` rows only by pin ID so focus, lock and z-order changes never
+remount `ImageSrc::rgba`, and stage replacement rasters in the hidden slot.
 Zoom changes destination geometry while keeping the source raster fixed.
 
 Keep pin actions in `pins.rs` and the unlock hit area aligned with the NSH
@@ -104,6 +106,18 @@ process alive after the last window closes, so `panel_window()` sets
 `QuitMode::LastWindowClosed`: closing the panel exits its process rather
 than lingering invisibly and blocking a fresh tray launch through Launch
 Services. Embedded capture views must leave those menus to their host.
+
+## Recording
+
+The GTK recording frame takes input only on its external grip when
+`record.draggable` is enabled. Keep the border and interior click-through.
+Match the recording toolbar with `toolbar_bg`, `toolbar_border` and
+`toolbar_text` for the grip surface, outline and dots. Moving must preserve
+the recording phase.
+Drive drag updates from the GTK frame clock. Never wait for the worker in
+the UI. Publish origins with compositor presentation timestamps. Use
+`model::placement::move_record_frame` and `record_deck` together.
+The Video page owns `[record]` and its reset independently of Capture.
 
 ## Themes and settings
 

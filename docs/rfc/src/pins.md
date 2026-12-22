@@ -92,7 +92,13 @@ all four edges, with on-demand keyboard focus and exclusive zone −1.
 The board releases it after the last pin on that output closes. There is
 no surface on unused outputs. The output owns a back-to-front list and
 passes its latest snapshot to `canvas/pin_board.rs` through a one-slot
-channel. Keyed NSH rows reuse the original raster across moves and zooms.
+channel. Rows are keyed solely by pin ID so moves, zooms, focus switches,
+z-order raises and lock toggles keep the loaded GDK texture mounted.
+Replacement rasters from transforms, filters, collapse and committed
+annotations decode in a hidden back slot at their target size while the
+visible slot holds its matching bounds until `on_load` swaps it forward.
+Verify slot retention and coalescing with
+`cargo test -p shotori-nsh canvas::pin_board::tests`.
 
 GTK installs the union of integer image rectangles, excluding hidden
 owners and reducing locked images to their unlock chips. Presses search

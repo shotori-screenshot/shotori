@@ -562,6 +562,7 @@ impl Pin {
         let (tx, rx) = async_channel::bounded(1);
         let out = Output {
             name: "pin".into(),
+            geometry: platform::capture::DisplayGeometry::from(self.frame.as_ref()),
             tx,
             scale: density,
             bar: None,

@@ -18,6 +18,7 @@
 - [Reading text and QR codes](recognition.md)
 - [Keeping a pin on screen](pins.md)
 - [Stitching a scrolling page](scroll.md)
+- [Recording a region to H.264](record.md)
 - [Settings, themes and input](settings.md)
 - [Building and verifying Shotori](engineering.md)
 

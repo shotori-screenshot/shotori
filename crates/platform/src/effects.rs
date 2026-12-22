@@ -1,5 +1,4 @@
-//! Capture policy is shared. Each native driver owns any temporary
-//! desktop changes and restores them when its capture scope ends.
+//! Temporary desktop changes for long screenshots.
 
 /// How Shotori disables compositor window transparency and background blur.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -37,12 +36,11 @@ impl EffectsConfig {
 /// `SHOTORI_SCROLL_*` hook variables.
 pub use crate::scroll::ScrollRect as CaptureRegion;
 
-/// Whether the effects guard covers all outputs (one-shot capture) or a
-/// single scroll-capture selection.
+/// The selected region at the start of a scroll session.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum EffectsScope {
-    AllOutputs,
-    ScrollRegion { output: String, rect: CaptureRegion },
+pub struct EffectsScope {
+    pub output: String,
+    pub rect: CaptureRegion,
 }
 
 /// Only successful native changes return an undo operation.

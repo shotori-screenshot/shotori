@@ -1,5 +1,7 @@
 use super::*;
 
+const ISLAND_INSET: f32 = 12.;
+
 fn toggle(editor: &Editor, collapsed: Signal<bool>, progress: Signal<f32>) {
     let next = !collapsed.get_untracked();
     editor.set("sidebar_collapsed", next);
@@ -35,13 +37,13 @@ pub(super) fn navigation(
     e: Editor,
     current: Signal<usize>,
     query: Signal<String>,
-    sections: [(&'static str, SettingsPage); 9],
+    sections: [(&'static str, SettingsPage); TAB_COUNT],
 ) -> impl IntoElement {
     let revision = e.revision;
     dynamic(move || {
         revision.get();
         let p = surfaces();
-        let collapsed = toml::from_str::<toml::Table>(&e.doc.borrow().sections[0])
+        let collapsed = toml::from_str::<toml::Table>(&e.doc.borrow().sections[PAGE_APPEARANCE])
             .ok()
             .and_then(|v| v.get("sidebar_collapsed")?.as_bool())
             .unwrap_or(false);
@@ -87,14 +89,23 @@ pub(super) fn navigation(
                 s.macos_backdrop(Some(backdrop))
                     .bg(p.sidebar_bg.opacity(0.58))
             })
-            .border_r_1()
+            .ml(px(ISLAND_INSET))
+            .my(px(ISLAND_INSET))
+            .shadow(p.card_shadow.clone())
+            .rounded(px(18.))
+            .border_1()
             .border_color(p.hairline)
             .px(px(11.))
             .pb(px(11.))
             // Left-side system buttons can be wider than the collapsed rail.
             .pt(|| {
                 let area = nsh_core::element::desktop::title_bar();
-                px(if area.left.0 > 0. { area.top.0 } else { 12. })
+                // The outer margin already contributes to title-bar clearance.
+                px(if area.left.0 > 0. {
+                    (area.top.0 - ISLAND_INSET).max(0.)
+                } else {
+                    0.
+                })
             })
             .child(
                 brand.child(
@@ -141,9 +152,11 @@ pub(super) fn navigation(
             "scan",
             "pencil",
             "save",
+            "pin",
             "bell",
             "keyboard",
             "scan-text",
+            "record",
             "sliders-horizontal",
             "info",
         ];
@@ -153,7 +166,7 @@ pub(super) fn navigation(
             let q = query.get();
             // Keep one indicator below every button. A shared-element overlay
             // would cover labels on the way to a distant row.
-            let positions = signal([None::<f32>; 9]);
+            let positions = signal([None::<f32>; TAB_COUNT]);
             let selected = move || positions.get()[current.get()];
             let animate = signal(false);
             let indicator = view()
@@ -185,7 +198,7 @@ pub(super) fn navigation(
                 {
                     continue;
                 }
-                if j == 8 {
+                if j == PAGE_ABOUT {
                     rows = rows.child(view().flex_1())
                 }
                 let hover = side.pill_hover;

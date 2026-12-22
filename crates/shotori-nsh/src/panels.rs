@@ -133,16 +133,32 @@ struct Document {
     palette: String,
 }
 
+const PAGE_APPEARANCE: usize = 0;
+const PAGE_CAPTURE: usize = 1;
+const PAGE_ANNOTATION: usize = 2;
+const PAGE_EXPORT: usize = 3;
+const PAGE_PIN: usize = 4;
+const PAGE_NOTIFY: usize = 5;
+const PAGE_KEYS: usize = 6;
+const PAGE_OCR: usize = 7;
+const PAGE_VIDEO: usize = 8;
+const PAGE_ADVANCED: usize = 9;
+const PAGE_ABOUT: usize = 10;
+const SECTION_COUNT: usize = 10;
+const TAB_COUNT: usize = 11;
+
 fn page(key: &str) -> usize {
     match key {
-        "language" | "sidebar_collapsed" | "launch_at_login" => 0,
-        "capture" | "toolbar" | "scroll" | "smart_region" | "custom_actions" => 1,
-        "annotation" | "annotation_auto_select" => 2,
-        "export" => 3,
-        "notify" | "pin" => 4,
-        "keys" => 5,
-        "ocr" => 6,
-        _ => 7,
+        "language" | "sidebar_collapsed" | "launch_at_login" => PAGE_APPEARANCE,
+        "capture" | "toolbar" | "scroll" | "smart_region" | "custom_actions" => PAGE_CAPTURE,
+        "annotation" | "annotation_auto_select" => PAGE_ANNOTATION,
+        "export" => PAGE_EXPORT,
+        "pin" => PAGE_PIN,
+        "notify" => PAGE_NOTIFY,
+        "keys" => PAGE_KEYS,
+        "ocr" => PAGE_OCR,
+        "record" => PAGE_VIDEO,
+        _ => PAGE_ADVANCED,
     }
 }
 
@@ -176,7 +192,7 @@ impl Document {
 
     fn sections(path: &Path) -> Result<Vec<String>> {
         let table: toml::Table = toml::from_str(&fs::config_text(path)?)?;
-        let mut parts = vec![toml::Table::new(); 8];
+        let mut parts = vec![toml::Table::new(); SECTION_COUNT];
         for (k, v) in table {
             parts[page(&k)].insert(k, v);
         }
@@ -522,7 +538,10 @@ mod tests {
                 doc.set_value(i, path, value.clone())?;
             }
         }
-        doc.sections[7].push_str("\n[unknown]\nvalue = 42\n");
+        assert_ne!(page("record"), page("capture"));
+        assert_ne!(page("pin"), page("notify"));
+        doc.set_value(page("record"), "record.draggable", false.into())?;
+        doc.sections[PAGE_ADVANCED].push_str("\n[unknown]\nvalue = 42\n");
         doc.save()?;
         assert!(!theme.exists());
         let mut palette: load::ThemeFile = toml::from_str(&doc.palette)?;
@@ -532,9 +551,10 @@ mod tests {
         let saved: load::ThemeFile = toml::from_str(&std::fs::read_to_string(&theme)?)?;
         assert_eq!(saved.dim_opacity, Some(0.65));
         let mut next = Document::open(path.clone(), theme)?;
-        assert!(next.sections[7].contains("value = 42"));
+        assert!(!Settings::load(Some(&path)).0.record().draggable);
+        assert!(next.sections[PAGE_ADVANCED].contains("value = 42"));
         let original = read(&path)?;
-        next.sections[2].push_str("[invalid");
+        next.sections[PAGE_ANNOTATION].push_str("[invalid");
         assert!(next.save().is_err());
         assert_eq!(read(&path)?, original);
         std::fs::write(&path, "smart_region = false")?;

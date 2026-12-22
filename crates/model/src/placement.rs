@@ -239,6 +239,175 @@ pub const FRAME_TB_H: f32 = 38.;
 /// Gap between the frame edge and its toolbar.
 pub const FRAME_TB_GAP: f32 = 10.;
 
+/// Compact floating control bar shown outside a live recording region.
+pub const RECORD_BAR_W: f32 = 248.;
+pub const RECORD_BAR_H: f32 = 38.;
+pub const RECORD_BAR_GAP: f32 = 10.;
+
+/// Keep a compact hit target around the dots outside the recording.
+const RECORD_GRIP_W: i32 = 54;
+const RECORD_GRIP_H: i32 = 18;
+
+/// Prefer the long-capture grip position. Near the top edge the HUD can
+/// occupy the same space below the frame. Slide the grip beside it, or
+/// use a free side for full-height regions. Never fall back inside the crop.
+pub fn record_grab_chip(
+    rect: ScrollRect,
+    screen: (i32, i32),
+    deck: Option<ScrollRect>,
+) -> Option<Bounds<Pixels>> {
+    let (w, h) = screen;
+    let (cw, ch, gap) = (RECORD_GRIP_W, RECORD_GRIP_H, 6);
+    if !rect.fits(w, h) || w < cw || h < ch {
+        return None;
+    }
+    let fits = |x: i32, y: i32| {
+        let chip = ScrollRect {
+            x,
+            y,
+            width: cw,
+            height: ch,
+        };
+        let clear = |r: ScrollRect| {
+            x + cw <= r.x || x >= r.x + r.width || y + ch <= r.y || y >= r.y + r.height
+        };
+        (chip.fits(w, h) && clear(rect) && deck.is_none_or(clear)).then(|| {
+            Bounds::new(
+                point(px(x as f32), px(y as f32)),
+                size(px(cw as f32), px(ch as f32)),
+            )
+        })
+    };
+    let x = (rect.x + (rect.width - cw) / 2).clamp(0, w - cw);
+    for y in [rect.y - gap - ch, rect.y + rect.height + gap] {
+        if y < 0 || y > h - ch {
+            continue;
+        }
+        if let Some(b) = fits(x, y) {
+            return Some(b);
+        }
+        if let Some(d) = deck {
+            for next in [d.x - gap - cw, d.x + d.width + gap] {
+                if let Some(b) = fits(next, y) {
+                    return Some(b);
+                }
+            }
+        }
+    }
+    let cy = (rect.y + (rect.height - ch) / 2).clamp(0, h - ch);
+    for x in [rect.x - gap - cw, rect.x + rect.width + gap] {
+        if let Some(b) = fits(x, cy) {
+            return Some(b);
+        }
+        if let Some(d) = deck {
+            for y in [d.y - gap - ch, d.y + d.height + gap] {
+                if let Some(b) = fits(x, y) {
+                    return Some(b);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Preserve an accessible local HUD even when a nearly full-screen frame
+/// would leave too little space on every side at the requested position.
+pub fn move_record_frame(
+    start: ScrollRect,
+    screen: (i32, i32),
+    delta: (i32, i32),
+    local_hud: bool,
+) -> ScrollRect {
+    let (w, h) = screen;
+    if !start.fits(w, h) {
+        return start;
+    }
+    let target = ScrollRect {
+        x: start.x.saturating_add(delta.0).clamp(0, w - start.width),
+        y: start.y.saturating_add(delta.1).clamp(0, h - start.height),
+        ..start
+    };
+    if !local_hud || record_deck(target, w, h).is_some() {
+        return target;
+    }
+    let dx = (RECORD_BAR_GAP + RECORD_BAR_W) as i32;
+    let dy = (RECORD_BAR_GAP + RECORD_BAR_H) as i32;
+    [
+        ScrollRect { y: dy, ..target },
+        ScrollRect {
+            y: h - target.height - dy,
+            ..target
+        },
+        ScrollRect { x: dx, ..target },
+        ScrollRect {
+            x: w - target.width - dx,
+            ..target
+        },
+    ]
+    .into_iter()
+    .filter(|r| record_deck(*r, w, h).is_some())
+    .min_by_key(|r| r.x.abs_diff(target.x) + r.y.abs_diff(target.y))
+    .unwrap_or(start)
+}
+
+/// Place the recording control bar strictly outside `rect` so it never burns
+/// into recorded frames: below → above → right → left → `None`.
+pub fn record_deck(rect: ScrollRect, out_w: i32, out_h: i32) -> Option<ScrollRect> {
+    if !rect.fits(out_w, out_h) {
+        return None;
+    }
+    let bw = RECORD_BAR_W as i32;
+    let bh = RECORD_BAR_H as i32;
+    let gap = RECORD_BAR_GAP as i32;
+    if out_w < bw || out_h < bh {
+        return None;
+    }
+    let cx = (rect.x + (rect.width - bw) / 2).clamp(0, out_w - bw);
+    let cy = (rect.y + (rect.height - bh) / 2).clamp(0, out_h - bh);
+
+    // Below
+    let below_y = rect.y + rect.height + gap;
+    if below_y + bh <= out_h {
+        return Some(ScrollRect {
+            x: cx,
+            y: below_y,
+            width: bw,
+            height: bh,
+        });
+    }
+    // Above
+    let above_y = rect.y - gap - bh;
+    if above_y >= 0 {
+        return Some(ScrollRect {
+            x: cx,
+            y: above_y,
+            width: bw,
+            height: bh,
+        });
+    }
+    // Right
+    let right_x = rect.x + rect.width + gap;
+    if right_x + bw <= out_w {
+        return Some(ScrollRect {
+            x: right_x,
+            y: cy,
+            width: bw,
+            height: bh,
+        });
+    }
+    // Left
+    let left_x = rect.x - gap - bw;
+    if left_x >= 0 {
+        return Some(ScrollRect {
+            x: left_x,
+            y: cy,
+            width: bw,
+            height: bh,
+        });
+    }
+    None
+}
+
 /// The preview panel's preferred logical width (`ui::scroll_bar` renders it).
 pub const SCROLL_PANEL_W: f32 = 264.;
 /// Minimum compact width when side clearance is tighter than [`SCROLL_PANEL_W`]
@@ -1067,6 +1236,142 @@ mod tests {
         assert_eq!(
             plan_scroll_panel(full(1920), 1920., false),
             ScrollPanelDock::Hidden
+        );
+    }
+
+    #[test]
+    fn recording_grip_avoids_the_crop_and_hud() {
+        use super::{record_deck, record_grab_chip};
+        let screen = (1600, 1000);
+        for (x, y, width, height) in [
+            (150, 150, 500, 400),
+            (0, 0, 500, 400),
+            (0, 0, 1600, 940),
+            (0, 600, 1600, 400),
+            (0, 0, 1100, 1000),
+            (600, 0, 1000, 1000),
+            (0, 0, 16, 16),
+        ] {
+            let rect = ScrollRect {
+                x,
+                y,
+                width,
+                height,
+            };
+            let deck = record_deck(rect, screen.0, screen.1);
+            let grip = record_grab_chip(rect, screen, deck).unwrap();
+            let (l, t, r, b) = (
+                f32::from(grip.left()),
+                f32::from(grip.top()),
+                f32::from(grip.right()),
+                f32::from(grip.bottom()),
+            );
+            assert!(l >= 0. && t >= 0. && r <= 1600. && b <= 1000.);
+            for area in [Some(rect), deck].into_iter().flatten() {
+                assert!(
+                    r <= area.x as f32
+                        || l >= (area.x + area.width) as f32
+                        || b <= area.y as f32
+                        || t >= (area.y + area.height) as f32
+                );
+            }
+        }
+        let full = ScrollRect {
+            x: 0,
+            y: 0,
+            width: 1600,
+            height: 1000,
+        };
+        assert!(record_grab_chip(full, screen, None).is_none());
+        assert!(record_grab_chip(full, (0, 0), None).is_none());
+    }
+
+    #[test]
+    fn recording_pan_clamps_and_keeps_a_local_deck_reachable() {
+        use super::{move_record_frame, record_deck};
+        let start = ScrollRect {
+            x: 0,
+            y: 0,
+            width: 960,
+            height: 740,
+        };
+        let screen = (1000, 800);
+        let edge = move_record_frame(start, screen, (i32::MAX, i32::MAX), true);
+        assert_eq!(
+            edge,
+            ScrollRect {
+                x: 40,
+                y: 60,
+                ..start
+            }
+        );
+        assert_eq!(move_record_frame(edge, screen, (-100, -100), true), start);
+        let free = move_record_frame(start, screen, (20, 30), false);
+        assert_eq!(free.y, 30);
+        assert!(record_deck(free, 1000, 800).is_none());
+        let docked = move_record_frame(start, screen, (20, 30), true);
+        assert_eq!(docked.x, 20);
+        assert!(record_deck(docked, 1000, 800).is_some());
+        assert_eq!(move_record_frame(start, (0, 0), (1, 1), false), start);
+    }
+
+    #[test]
+    fn record_deck_never_overlaps_selection() {
+        use super::record_deck;
+        let disjoint = |a: ScrollRect, b: ScrollRect| {
+            a.x + a.width <= b.x
+                || b.x + b.width <= a.x
+                || a.y + a.height <= b.y
+                || b.y + b.height <= a.y
+        };
+        let cases = [
+            // Prefers below
+            ScrollRect {
+                x: 200,
+                y: 200,
+                width: 400,
+                height: 300,
+            },
+            // Touches bottom -> above
+            ScrollRect {
+                x: 200,
+                y: 700,
+                width: 400,
+                height: 380,
+            },
+            // Full height, room on right
+            ScrollRect {
+                x: 100,
+                y: 0,
+                width: 500,
+                height: 1080,
+            },
+            // Full height touching right, room on left
+            ScrollRect {
+                x: 1000,
+                y: 0,
+                width: 920,
+                height: 1080,
+            },
+        ];
+        for rect in cases {
+            let deck = record_deck(rect, 1920, 1080).expect("expected deck placement");
+            assert!(deck.fits(1920, 1080));
+            assert!(disjoint(rect, deck), "rect={rect:?} deck={deck:?}");
+        }
+        // Fullscreen single monitor -> None
+        assert!(
+            record_deck(
+                ScrollRect {
+                    x: 0,
+                    y: 0,
+                    width: 1920,
+                    height: 1080,
+                },
+                1920,
+                1080,
+            )
+            .is_none()
         );
     }
 }

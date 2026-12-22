@@ -22,7 +22,7 @@ impl Document {
 }
 pub(super) fn restore_environment(doc: &Document) -> Result<()> {
     let t: load::ThemeFile = toml::from_str(&doc.palette)?;
-    let table: toml::Table = toml::from_str(&doc.sections[0])?;
+    let table: toml::Table = toml::from_str(&doc.sections[PAGE_APPEARANCE])?;
     let errors = theme::reinstall(&t);
     ensure!(errors.is_empty(), "{}", errors.join("\n"));
     if let Some(l) = field(&table, "language")
@@ -45,7 +45,7 @@ pub(super) fn copy_diagnostics(e: &Editor) -> impl Fn() + use<> {
             desktop,
             snap_backend,
         } = diagnostics::session();
-        let model = match toml::from_str::<toml::Table>(&doc.sections[6]) {
+        let model = match toml::from_str::<toml::Table>(&doc.sections[PAGE_OCR]) {
             Ok(t) => field(&t, "ocr.model")
                 .and_then(toml::Value::as_str)
                 .unwrap_or_default()

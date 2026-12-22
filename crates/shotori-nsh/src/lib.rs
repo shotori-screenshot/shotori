@@ -15,9 +15,13 @@ mod bar;
 mod canvas;
 mod editing;
 mod pins;
+mod record;
+#[cfg(target_os = "linux")]
+mod regions;
 mod scroll;
 pub use pins::pin;
 pub mod panels;
+pub use record::{RecordLaunchSpec, record};
 pub use scroll::scroll;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -35,9 +39,14 @@ pub enum Exit {
         annotated: bool,
     },
     Scroll(scroll_capture::ScrollSpec),
+    Record(RecordLaunchSpec),
 }
 
-pub fn edit(frames: Vec<Arc<Capture>>, editor: ScreenshotSession) -> Result<Option<Exit>> {
+pub fn edit(
+    frames: Vec<Arc<Capture>>,
+    editor: ScreenshotSession,
+    anchors: Vec<platform::windowsnap::SnapRect>,
+) -> Result<Option<Exit>> {
     platform::boot_mark("nsh run entered");
     let (mut session, screens) = Session::prepare(frames, editor)?;
     let scene = &*ui::e2e::SCENE;
@@ -52,7 +61,13 @@ pub fn edit(frames: Vec<Arc<Capture>>, editor: ScreenshotSession) -> Result<Opti
         }
         ui::e2e::debug_editing_scene(&mut session.editor, &out.name);
     }
-    if settings::current().smart_region() {
+    let pixels = settings::current().smart_region();
+    let semantic = settings::current().semantic_regions() && !anchors.is_empty();
+    #[cfg(target_os = "linux")]
+    let discovery = semantic
+        .then(|| regions::discover(anchors, session.first_pointer.clone()))
+        .flatten();
+    if pixels || semantic {
         let frames: Vec<_> = screens.iter().map(|s| s.frame.clone()).collect();
         let (tx, rx) = std::sync::mpsc::channel();
         session.detectors = Some(rx);
@@ -62,19 +77,52 @@ pub fn edit(frames: Vec<Arc<Capture>>, editor: ScreenshotSession) -> Result<Opti
         if let Err(err) = std::thread::Builder::new()
             .name("shotori-regions".into())
             .spawn(move || {
+                let publish = |f: &Capture, detector| {
+                    let delivered = tx.send((f.output_name.clone(), detector)).is_ok()
+                        && dispatch.try_send(bar::Action::RegionsReady).is_ok();
+                    #[cfg(windows)]
+                    if delivered {
+                        wake();
+                    }
+                    delivered
+                };
+                #[cfg(target_os = "linux")]
+                let mut pending = Vec::new();
                 for f in frames {
                     if f.width < 3 || f.height < 3 {
                         continue;
                     }
-                    let detector =
-                        model::regiondetect::RegionDetector::analyze(&f.rgba, f.width, f.height);
-                    if tx.send((f.output_name.clone(), detector)).is_err()
-                        || dispatch.try_send(bar::Action::RegionsReady).is_err()
-                    {
-                        break;
+                    if pixels {
+                        let detector = model::regiondetect::RegionDetector::analyze(
+                            &f.rgba, f.width, f.height,
+                        );
+                        #[cfg(target_os = "linux")]
+                        if discovery.is_some() {
+                            pending.push((f.clone(), detector.clone()));
+                        }
+                        if !publish(&f, detector) {
+                            return;
+                        }
+                    } else {
+                        #[cfg(target_os = "linux")]
+                        pending.push((
+                            f.clone(),
+                            model::regiondetect::RegionDetector::empty(
+                                f.width as i32,
+                                f.height as i32,
+                            ),
+                        ));
                     }
-                    #[cfg(windows)]
-                    wake();
+                }
+                #[cfg(target_os = "linux")]
+                if let Some(rx) = discovery
+                    && let Ok(items) = rx.recv()
+                {
+                    for (f, mut detector) in pending {
+                        if regions::merge(&f, &mut detector, &items) && !publish(&f, detector) {
+                            return;
+                        }
+                    }
                 }
             })
         {
@@ -99,6 +147,7 @@ struct Screen {
 struct Output {
     scale: f32,
     name: String,
+    geometry: platform::capture::DisplayGeometry,
     tx: async_channel::Sender<canvas::Scene>,
     bar: Option<bar::Bar>,
 }
@@ -109,12 +158,15 @@ struct Session {
     controls: bar::State,
     inbox: async_channel::Receiver<bar::Action>,
     dispatch: async_channel::Sender<bar::Action>,
+    #[cfg(target_os = "linux")]
+    first_pointer: Arc<std::sync::OnceLock<geometry::Point<Pixels>>>,
     detectors: Option<std::sync::mpsc::Receiver<(String, model::regiondetect::RegionDetector)>>,
     editor: ScreenshotSession,
     outputs: Vec<Output>,
     pressed: Option<usize>,
     last_drag: Option<(geometry::Point<Pixels>, bool, bool)>,
     wheel: f32,
+    loupe_zoom: u8,
     last_press: Option<(std::time::Instant, geometry::Point<Pixels>)>,
     exit: Rc<RefCell<Option<Exit>>>,
     text: Option<editing::Editing>,
@@ -156,6 +208,7 @@ impl Session {
             outputs.push(Output {
                 scale: frame.width as f32 / frame.logical_size_f32().0,
                 name: frame.output_name.clone(),
+                geometry: platform::capture::DisplayGeometry::from(frame.as_ref()),
                 tx,
                 bar: None,
             });
@@ -174,11 +227,17 @@ impl Session {
             #[cfg(target_os = "linux")]
             effects: None,
             preview: Default::default(),
+            #[cfg(target_os = "linux")]
+            first_pointer: Default::default(),
             detectors: None,
             outputs,
             pressed: None,
             last_drag: None,
             wheel: 0.,
+            loupe_zoom: settings::current()
+                .capture()
+                .loupe_zoom
+                .clamp(settings::LOUPE_ZOOM_MIN, settings::LOUPE_ZOOM_MAX),
             last_press: None,
             exit: Rc::default(),
             text: None,
@@ -187,6 +246,16 @@ impl Session {
             shift: false,
             alt: false,
         }
+    }
+
+    fn step_loupe_zoom(zoom: &mut u8, delta: i32) -> bool {
+        let next = (i32::from(*zoom) + delta).clamp(
+            i32::from(settings::LOUPE_ZOOM_MIN),
+            i32::from(settings::LOUPE_ZOOM_MAX),
+        ) as u8;
+        let changed = next != *zoom;
+        *zoom = next;
+        changed
     }
 
     fn paint(&mut self) -> Result<()> {
@@ -284,6 +353,7 @@ impl Session {
                     .local_crosshair(name)
                     .map(|p| [p.x.into(), p.y.into()]),
                 loupe: editor.local_loupe(name),
+                loupe_zoom: self.loupe_zoom,
                 eraser: editor.eraser_chrome(name),
                 rect,
                 hover: selection.is_none() && bounds.is_some(),
@@ -342,7 +412,9 @@ impl Session {
                 while self.wheel.abs() >= 1. {
                     let step = self.wheel.signum();
                     self.wheel -= step;
-                    if self.editor.annotations().edit_kind().is_some() {
+                    if !self.controls.pin && self.ctrl && self.editor.local_loupe(name).is_some() {
+                        changed |= Self::step_loupe_zoom(&mut self.loupe_zoom, step as i32);
+                    } else if self.editor.annotations().edit_kind().is_some() {
                         let position = self.editor.to_global(name, p);
                         use annotation::SpotlightAdjustment::*;
                         let adjustment = if self.ctrl {
@@ -492,6 +564,9 @@ impl Session {
             }
             Input::Motion if self.pressed.is_none() => {
                 let before = canvas::hud::cursor(&self.editor);
+                #[cfg(target_os = "linux")]
+                self.first_pointer
+                    .get_or_init(|| self.editor.to_global(name, p));
                 let moved = self.editor.pointer_move_with(name, p, self.shift, self.alt);
                 if !self.editor.hover_at(name, p)
                     && !moved
@@ -641,7 +716,10 @@ impl Session {
     }
 
     fn shortcut(&mut self, id: &str) -> Result<bool> {
-        let capture = matches!(id, "copy" | "save" | "pin" | "ocr" | "qr" | "scroll");
+        let capture = matches!(
+            id,
+            "copy" | "save" | "pin" | "ocr" | "qr" | "scroll" | "record"
+        );
         let export = capture || id.starts_with("custom:");
         let drag = (export || bar::kind(id).is_some()) && self.editor.confirm_selection_drag();
         if drag {
@@ -662,7 +740,7 @@ impl Session {
     fn scripted_action(&mut self) -> Result<bool> {
         match ui::e2e::SCENE.action.as_deref() {
             Some("quit") => Ok(true),
-            Some(id @ ("save" | "copy" | "ocr" | "qr" | "pin" | "scroll" | "clear")) => {
+            Some(id @ ("save" | "copy" | "ocr" | "qr" | "pin" | "scroll" | "record" | "clear")) => {
                 self.act(id)
             }
             _ => Ok(false),
@@ -726,6 +804,35 @@ impl Session {
                             config.scroll(),
                         ),
                     })));
+                return Ok(true);
+            }
+            "record" => {
+                let Some(rect) = editor.scroll_region(&output) else {
+                    return Ok(false);
+                };
+                if rect.width < platform::record::RecordRegion::MIN_DIM
+                    || rect.height < platform::record::RecordRegion::MIN_DIM
+                {
+                    return Ok(false);
+                }
+                let config = settings::current();
+                let rec = config.record();
+                let max_duration = (rec.max_duration_secs > 0)
+                    .then(|| std::time::Duration::from_secs(u64::from(rec.max_duration_secs)));
+                self.exit.replace(Some(Exit::Record(RecordLaunchSpec {
+                    output,
+                    region: platform::record::RecordRegion {
+                        x: rect.x,
+                        y: rect.y,
+                        width: rect.width,
+                        height: rect.height,
+                    },
+                    fps: rec.fps,
+                    show_cursor: rec.show_cursor,
+                    draggable: rec.draggable,
+                    max_duration,
+                    outputs: self.outputs.iter().map(|o| o.geometry.clone()).collect(),
+                })));
                 return Ok(true);
             }
             _ if matches!(id, "copy" | "save" | "ocr" | "qr" | "pin")
@@ -1236,6 +1343,119 @@ mod tests {
             panic!("no pin")
         };
         assert!(crop.rgba == marked.2);
+        Ok(())
+    }
+
+    #[test]
+    fn ctrl_wheel_steps_live_loupe_zoom_only_when_loupe_is_visible() -> Result<()> {
+        let (mut s, _screens) = selected_session()?;
+        let (tx, scenes) = async_channel::bounded(1);
+        s.outputs[0].tx = tx;
+        let start = s.loupe_zoom;
+        assert!((settings::LOUPE_ZOOM_MIN..=settings::LOUPE_ZOOM_MAX).contains(&start));
+
+        // With selection finalized (loupe hidden), Ctrl+wheel still zooms the selection.
+        assert!(s.editor.local_loupe("display-0").is_none());
+        let bounds_before = s.editor.selection().bounds();
+        s.ctrl = true;
+        s.input(0, Input::Wheel(1.), 200., 170.)?;
+        assert_eq!(s.loupe_zoom, start);
+        assert_ne!(s.editor.selection().bounds(), bounds_before);
+        drop(scenes.try_recv());
+
+        // Start a corner resize drag (selection bottom-right shifted by wheel zoom).
+        let br = s.editor.selection().bounds().unwrap().bottom_right();
+        let (bx, by) = (f32::from(br.x), f32::from(br.y));
+        s.ctrl = false;
+        s.input(0, Input::Press, bx, by)?;
+        s.input(0, Input::Motion, bx + 12., by + 10.)?;
+        assert!(matches!(
+            s.editor.selection(),
+            model::selection::Selection::Resizing { .. }
+        ));
+        assert!(s.editor.local_loupe("display-0").is_some());
+        drop(scenes.try_recv());
+
+        // Bare wheel during corner drag must not change loupe zoom.
+        s.input(0, Input::Wheel(1.), bx + 12., by + 10.)?;
+        assert_eq!(s.loupe_zoom, start);
+
+        // Ctrl+wheel while corner-resizing steps and clamps loupe zoom live.
+        s.ctrl = true;
+        s.input(0, Input::Wheel(1.), bx + 12., by + 10.)?;
+        let expected = (start + 1).min(settings::LOUPE_ZOOM_MAX);
+        assert_eq!(s.loupe_zoom, expected);
+        assert_eq!(scenes.try_recv()?.loupe_zoom, expected);
+        assert!(matches!(
+            s.editor.selection(),
+            model::selection::Selection::Resizing { .. }
+        ));
+
+        s.input(0, Input::Wheel(20.), bx + 12., by + 10.)?;
+        assert_eq!(s.loupe_zoom, settings::LOUPE_ZOOM_MAX);
+        assert_eq!(scenes.try_recv()?.loupe_zoom, settings::LOUPE_ZOOM_MAX);
+
+        s.input(0, Input::Wheel(-20.), bx + 12., by + 10.)?;
+        assert_eq!(s.loupe_zoom, settings::LOUPE_ZOOM_MIN);
+        assert_eq!(scenes.try_recv()?.loupe_zoom, settings::LOUPE_ZOOM_MIN);
+
+        s.ctrl = false;
+        s.input(0, Input::Release, bx + 12., by + 10.)?;
+        assert!(s.editor.selection().is_selected());
+
+        // Resting Spotlight selected (loupe hidden): Ctrl+wheel adjusts outline, not loupe zoom.
+        let zoom_after_resize = s.loupe_zoom;
+        let area = s.editor.selection().bounds().unwrap();
+        s.editor.edit_annotations(|a| {
+            a.toggle(ShapeKind::Spotlight);
+            a.set_spotlight_outline(true);
+            a.begin(area.origin + point(px(20.), px(20.)), area, false);
+            a.drag_to(area.origin + point(px(160.), px(120.)), area, false);
+            a.end();
+            a.select_index(0);
+        });
+        assert!(s.editor.local_loupe("display-0").is_none());
+        let outline_before = s.editor.annotations().spotlight_outline().1;
+        s.ctrl = true;
+        s.input(0, Input::Wheel(1.), 200., 170.)?;
+        assert_eq!(s.loupe_zoom, zoom_after_resize);
+        let outline_after = s.editor.annotations().spotlight_outline().1;
+        assert!(outline_after > outline_before);
+
+        // During an active annotation handle drag (loupe visible), Ctrl+wheel zooms the loupe.
+        let handle = s
+            .editor
+            .annotations()
+            .selected()
+            .unwrap()
+            .bounds
+            .bottom_right();
+        s.ctrl = false;
+        s.input(0, Input::Press, f32::from(handle.x), f32::from(handle.y))?;
+        s.input(
+            0,
+            Input::Motion,
+            f32::from(handle.x) + 10.,
+            f32::from(handle.y) + 8.,
+        )?;
+        assert!(s.editor.local_loupe("display-0").is_some());
+        drop(scenes.try_recv());
+        s.ctrl = true;
+        s.input(
+            0,
+            Input::Wheel(2.),
+            f32::from(handle.x) + 10.,
+            f32::from(handle.y) + 8.,
+        )?;
+        assert_eq!(s.loupe_zoom, zoom_after_resize + 2);
+        assert_eq!(scenes.try_recv()?.loupe_zoom, zoom_after_resize + 2);
+        s.ctrl = false;
+        s.input(
+            0,
+            Input::Release,
+            f32::from(handle.x) + 10.,
+            f32::from(handle.y) + 8.,
+        )?;
         Ok(())
     }
 }

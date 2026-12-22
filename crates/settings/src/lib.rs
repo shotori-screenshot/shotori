@@ -46,9 +46,10 @@ pub use annotation::{
     number_format_id,
 };
 pub use capture::{
-    CaptureSettings, LoupeSize, NotifySettings, PinDoubleClick, PinOpacityModifier, PinSettings,
-    PinWheelAction, PinZoomModifier, ScrollAxisSetting, ScrollSettings, ScrollTransparencyMode,
-    SizeLabelMode, resolve_pin_wheel_action,
+    CaptureSettings, LOUPE_ZOOM_MAX, LOUPE_ZOOM_MIN, LoupeSize, NotifySettings, PinDoubleClick,
+    PinOpacityModifier, PinSettings, PinWheelAction, PinZoomModifier, RecordSettings,
+    ScrollAxisSetting, ScrollSettings, ScrollTransparencyMode, SizeLabelMode,
+    resolve_pin_wheel_action,
 };
 pub use custom_action::{
     ACTIONS_SUBDIR, BUILTIN_ICON_IDS, CUSTOM_TOOLBAR_PREFIX, CustomAction, CustomActionInput,
@@ -119,6 +120,7 @@ pub struct Settings {
     notify: NotifySettings,
     pin: PinSettings,
     scroll: ScrollSettings,
+    record: RecordSettings,
     /// The annotation swatch board (`[toolbar] colors`) — the brush
     /// colors the overlay's row two offers. See [`PALETTE`].
     annotation_colors: [u32; PALETTE],
@@ -150,6 +152,7 @@ impl Default for Settings {
             notify: NotifySettings::default(),
             pin: PinSettings::default(),
             scroll: ScrollSettings::default(),
+            record: RecordSettings::default(),
             annotation_colors: DEFAULT_ANNOTATION_COLORS,
             keys: actions::default_keys(),
             custom_actions: Vec::new(),
@@ -266,6 +269,10 @@ impl Settings {
         self.smart_region
     }
 
+    pub fn semantic_regions(&self) -> bool {
+        cfg!(target_os = "linux") && self.capture.a11y_region
+    }
+
     pub fn set_smart_region(&mut self, enabled: bool) {
         self.smart_region = enabled;
     }
@@ -351,29 +358,12 @@ impl Settings {
         &mut self.scroll
     }
 
-    /// Resolve the compositor transparency/blur guard configuration for
-    /// one-shot screen captures. When `[capture] disable_transparency` is
-    /// enabled, reuses `[scroll]`'s `Custom` shell commands if `scroll.transparency_mode`
-    /// is `"custom"`, or uses built-in `Auto` compositor detection otherwise.
-    pub fn capture_effects_config(&self) -> platform::effects::EffectsConfig {
-        use platform::effects::{EffectsConfig, EffectsMode};
+    pub fn record(&self) -> &RecordSettings {
+        &self.record
+    }
 
-        if !self.capture.disable_transparency {
-            return EffectsConfig::off();
-        }
-        if self.scroll.transparency_mode == ScrollTransparencyMode::Custom {
-            EffectsConfig {
-                mode: EffectsMode::Custom,
-                enter_command: self.scroll.enter_command.clone(),
-                exit_command: self.scroll.exit_command.clone(),
-            }
-        } else {
-            EffectsConfig {
-                mode: EffectsMode::Auto,
-                enter_command: None,
-                exit_command: None,
-            }
-        }
+    pub fn record_mut(&mut self) -> &mut RecordSettings {
+        &mut self.record
     }
 
     /// Restore capture and scroll preferences to factory defaults without
@@ -740,7 +730,7 @@ mod tests {
         assert!(!s.toolbar_visible(ToolbarButton::Scroll));
         assert!(s.toolbar_visible(ToolbarButton::Copy));
         // factory order otherwise, both separators intact
-        assert_eq!(s.row1_button_count(), 19);
+        assert_eq!(s.row1_button_count(), 20);
         assert_eq!(s.row1_separator_count(), 2);
         assert_eq!(errors.len(), 1, "unknown hidden id reported");
     }
@@ -847,6 +837,7 @@ mod tests {
             "notify",
             "pin",
             "scroll",
+            "record",
             "ocr",
             "toolbar",
             "keys",
@@ -1027,6 +1018,13 @@ mod tests {
         let (back, errors) = Settings::load(Some(&path));
         assert!(errors.is_empty());
         assert!(!back.smart_region());
+        assert!(back.capture().a11y_region);
+        s.capture_mut().a11y_region = false;
+        s.save(&path).unwrap();
+        let (disabled, errors) = Settings::load(Some(&path));
+        assert!(errors.is_empty());
+        assert!(!disabled.capture().a11y_region);
+        assert!(disabled.capture().window_snap);
         // The factory default is enabled, and an absent key (a
         // preference file written before the key existed) loads as
         // enabled — turning the feature off is an explicit act.
@@ -1158,9 +1156,7 @@ mod tests {
         let path = dir.path().join(FILE_NAME);
 
         let mut s = Settings::default();
-        assert!(!s.capture().disable_transparency);
         s.capture_mut().window_snap = false;
-        s.capture_mut().disable_transparency = true;
         s.capture_mut().crosshair = true;
         s.capture_mut().size_label = SizeLabelMode::Bounds;
         assert!(!s.capture().loupe_on_select);
@@ -1287,13 +1283,24 @@ mod tests {
         let (degraded, errors) = Settings::load(Some(&path));
         assert_eq!(degraded, Settings::default());
         assert_eq!(errors.len(), 18, "errors: {errors:?}");
+
+        // Loupe zoom upper bound (16) is accepted; 1 and 17 degrade to default.
+        std::fs::write(&path, "[capture]\nloupe_zoom = 16\n").unwrap();
+        let (maxed, errors) = Settings::load(Some(&path));
+        assert!(errors.is_empty(), "errors: {errors:?}");
+        assert_eq!(maxed.capture().loupe_zoom, LOUPE_ZOOM_MAX);
+        for bad in [1, 17] {
+            std::fs::write(&path, format!("[capture]\nloupe_zoom = {bad}\n")).unwrap();
+            let (fallback, errors) = Settings::load(Some(&path));
+            assert_eq!(fallback.capture().loupe_zoom, 3);
+            assert_eq!(errors.len(), 1, "bad={bad}: {errors:?}");
+        }
     }
 
     #[test]
     fn reset_helpers_preserve_cross_page_fields_and_single_keys() {
         let mut s = Settings::default();
         s.capture_mut().reduce_motion = true;
-        s.capture_mut().disable_transparency = true;
         s.capture_mut().crosshair = true;
         s.capture_mut().loupe_on_select = true;
         s.capture_mut().double_click_copy = true;
@@ -1302,6 +1309,9 @@ mod tests {
         s.scroll_mut().transparency_mode = ScrollTransparencyMode::Custom;
         s.scroll_mut().set_enter_command(Some("echo on".into()));
         s.scroll_mut().set_exit_command(Some("echo off".into()));
+        s.record_mut().fps = 120;
+        s.record_mut().show_cursor = false;
+        s.record_mut().max_duration_secs = 90;
         s.reset_capture_defaults();
         assert!(
             s.capture().reduce_motion,
@@ -1309,13 +1319,15 @@ mod tests {
         );
         assert!(!s.capture().crosshair);
         assert!(!s.capture().loupe_on_select);
-        assert!(!s.capture().disable_transparency);
         assert!(!s.capture().double_click_copy);
         assert!(s.smart_region());
         assert_eq!(s.scroll().max_length, 20_000);
         assert_eq!(s.scroll().transparency_mode, ScrollTransparencyMode::Auto);
         assert!(s.scroll().enter_command.is_none());
         assert!(s.scroll().exit_command.is_none());
+        assert_eq!(s.record().fps, 120);
+        assert!(!s.record().show_cursor);
+        assert_eq!(s.record().max_duration_secs, 90);
 
         s.set_key("copy", "ctrl-shift-c".into());
         s.set_key("save", "ctrl-shift-s".into());
@@ -1335,6 +1347,48 @@ mod tests {
         assert!(!s.ocr_assume_upright());
         assert!(!s.ocr_join_lines());
         assert!(s.ocr_custom_config().is_none());
+    }
+
+    #[test]
+    fn record_settings_parse_validate_and_preserve_unknown_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+
+        let (defaults, errs) = Settings::load(Some(&path));
+        assert!(errs.is_empty());
+        assert_eq!(defaults.record().fps, 60);
+        assert!(defaults.record().show_cursor);
+        assert!(defaults.record().draggable);
+        assert_eq!(defaults.record().max_duration_secs, 0);
+
+        std::fs::write(
+            &path,
+            "[record]\nfps = 30\nshow_cursor = false\nmax_duration_secs = 120\nfuture_knob = \"keep\"\n",
+        )
+        .unwrap();
+        let (mut loaded, errs) = Settings::load(Some(&path));
+        assert!(errs.is_empty(), "{errs:?}");
+        assert_eq!(loaded.record().fps, 30);
+        assert!(!loaded.record().show_cursor);
+        assert_eq!(loaded.record().max_duration_secs, 120);
+
+        loaded.record_mut().draggable = false;
+        loaded.record_mut().fps = 120;
+        loaded.save(&path).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("future_knob = \"keep\""), "{saved}");
+        let (reloaded, errs) = Settings::load(Some(&path));
+        assert!(errs.is_empty(), "{errs:?}");
+        assert_eq!(reloaded.record().fps, 120);
+        assert!(!reloaded.record().draggable);
+        assert!(!reloaded.record().show_cursor);
+        assert_eq!(reloaded.record().max_duration_secs, 120);
+
+        std::fs::write(&path, "[record]\nfps = 999\nmax_duration_secs = -5\n").unwrap();
+        let (bad, errs) = Settings::load(Some(&path));
+        assert_eq!(bad.record().fps, 60);
+        assert_eq!(bad.record().max_duration_secs, 0);
+        assert_eq!(errs.len(), 2, "{errs:?}");
     }
 
     #[test]
@@ -1415,46 +1469,35 @@ mod tests {
     }
 
     #[test]
-    fn capture_effects_config_reuses_scroll_custom_or_falls_back_to_auto() {
-        use platform::effects::{EffectsConfig, EffectsMode};
-
-        let mut s = Settings::default();
-        assert_eq!(s.capture_effects_config(), EffectsConfig::off());
-
-        s.capture_mut().disable_transparency = true;
+    fn retired_capture_effect_does_not_affect_scroll_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        std::fs::write(
+            &path,
+            r#"[capture]
+disable_transparency = true
+window_snap = false
+future_option = 123
+[scroll]
+transparency_mode = "custom"
+enter_command = "begin"
+exit_command = "end"
+"#,
+        )
+        .unwrap();
+        let (settings, errors) = Settings::load(Some(&path));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(!settings.capture().window_snap);
         assert_eq!(
-            s.capture_effects_config(),
-            EffectsConfig {
-                mode: EffectsMode::Auto,
-                enter_command: None,
-                exit_command: None,
-            }
+            settings.scroll().transparency_mode,
+            ScrollTransparencyMode::Custom
         );
-
-        // Even when scroll transparency is Off, capture.disable_transparency uses Auto.
-        s.scroll_mut().transparency_mode = ScrollTransparencyMode::Off;
-        assert_eq!(
-            s.capture_effects_config(),
-            EffectsConfig {
-                mode: EffectsMode::Auto,
-                enter_command: None,
-                exit_command: None,
-            }
-        );
-
-        // When scroll is Custom, capture reuses its enter/exit hooks.
-        s.scroll_mut().transparency_mode = ScrollTransparencyMode::Custom;
-        s.scroll_mut()
-            .set_enter_command(Some("swaymsg blur disable".into()));
-        s.scroll_mut()
-            .set_exit_command(Some("swaymsg blur enable".into()));
-        assert_eq!(
-            s.capture_effects_config(),
-            EffectsConfig {
-                mode: EffectsMode::Custom,
-                enter_command: Some("swaymsg blur disable".into()),
-                exit_command: Some("swaymsg blur enable".into()),
-            }
-        );
+        assert_eq!(settings.scroll().enter_command.as_deref(), Some("begin"));
+        assert_eq!(settings.scroll().exit_command.as_deref(), Some("end"));
+        settings.save(&path).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("disable_transparency"));
+        assert!(saved.contains("future_option = 123"));
+        assert_eq!(Settings::load(Some(&path)).0, settings);
     }
 }

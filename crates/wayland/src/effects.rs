@@ -1,13 +1,5 @@
-//! Temporary compositor transparency & blur guard for captures and long screenshots.
-//!
-//! Semi-transparent and blurred windows leave the stationary wallpaper or
-//! underlying window visible behind foreground content (which confuses the
-//! scroll stitcher or leaks backdrop into static screenshots when
-//! `[capture] disable_transparency = true`).
-//!
-//! The shared guard runs right before capturing and its [`Drop`]
-//! restores state immediately when the capture or scroll session ends
-//! (before overlays open, pins stay alive, or a portal save dialog opens).
+//! Transparent backgrounds can confuse stitching by keeping the wallpaper
+//! stationary behind scrolling content. Restore effects when sampling ends.
 //!
 //! Built-in `Auto` mode only touches compositors whose prior state can be
 //! restored cleanly:
@@ -16,8 +8,7 @@
 //!   sets only the modified options to opaque/unblurred, and restores the exact
 //!   original values on drop.
 //! - **niri** (`NIRI_SOCKET`): toggles `ToggleWindowRuleOpacity` on visible
-//!   active-workspace windows (scoped to the capture rect for scroll capture,
-//!   or across all outputs for full-screen capture; falling back to unpositioned
+//!   active-workspace windows (intersecting the scroll region, falling back to unpositioned
 //!   active-workspace windows on niri ≤ 26.04) and toggles the exact same
 //!   window IDs back on drop.
 //! - **KDE KWin** (session D-Bus `org.kde.KWin /Effects`): if `blur` is loaded,
@@ -33,7 +24,6 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
-use system::effects::log_tag;
 
 use niri_ipc::{Action, Output, Reply, Request, Response, Window, Workspace};
 use serde_json::Value;
@@ -87,15 +77,14 @@ fn is_kde_session(
 // ── Auto dispatch ────────────────────────────────────────────────────
 
 pub fn enter_auto(scope: &EffectsScope) -> Option<Restore> {
-    let tag = log_tag(scope);
     if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-        return enter_hyprland(tag);
+        return enter_hyprland();
     }
     if std::env::var_os(niri_ipc::socket::SOCKET_PATH_ENV).is_some() {
         return enter_niri(scope);
     }
     if is_kde_session_env() {
-        return enter_kwin_blur(tag);
+        return enter_kwin_blur();
     }
     None
 }
@@ -153,7 +142,7 @@ fn hyprland_keyword_ok(reply: &str) -> bool {
     !trimmed.is_empty() && !trimmed.to_ascii_lowercase().contains("err")
 }
 
-fn enter_hyprland(tag: &'static str) -> Option<Restore> {
+fn enter_hyprland() -> Option<Restore> {
     use crate::windowsnap::hyprland::ipc_request;
 
     let blur = ipc_request(&format!("j/getoption {HYPR_BLUR}"))
@@ -182,7 +171,7 @@ fn enter_hyprland(tag: &'static str) -> Option<Restore> {
             }
             other => {
                 eprintln!(
-                    "[shotori] {tag}: Hyprland `keyword {opt} {disable_val}` did not succeed ({other:?})"
+                    "[shotori] scroll: Hyprland `keyword {opt} {disable_val}` did not succeed ({other:?})"
                 );
             }
         }
@@ -191,24 +180,24 @@ fn enter_hyprland(tag: &'static str) -> Option<Restore> {
         return None;
     }
     println!(
-        "[shotori] {tag}: temporarily disabled Hyprland transparency/blur ({} option(s))",
+        "[shotori] scroll: temporarily disabled Hyprland transparency/blur ({} option(s))",
         applied.len()
     );
-    Some(Box::new(move || restore_hyprland(tag, &applied)))
+    Some(Box::new(move || restore_hyprland(&applied)))
 }
 
-fn restore_hyprland(tag: &'static str, pairs: &[(&'static str, String)]) {
+fn restore_hyprland(pairs: &[(&'static str, String)]) {
     use crate::windowsnap::hyprland::ipc_request;
 
     for (opt, orig_val) in pairs {
         if let Some(reply) = ipc_request(&format!("keyword {opt} {orig_val}")) {
             if !hyprland_keyword_ok(&reply) {
                 eprintln!(
-                    "[shotori] {tag}: Hyprland restore `keyword {opt} {orig_val}` replied {reply:?}"
+                    "[shotori] scroll: Hyprland restore `keyword {opt} {orig_val}` replied {reply:?}"
                 );
             }
         } else {
-            eprintln!("[shotori] {tag}: Hyprland restore `keyword {opt} {orig_val}` failed");
+            eprintln!("[shotori] scroll: Hyprland restore `keyword {opt} {orig_val}` failed");
         }
     }
 }
@@ -340,53 +329,7 @@ fn select_niri_window_ids(
     }
 }
 
-/// Choose which niri window IDs across ALL outputs' active workspaces should
-/// have `ToggleWindowRuleOpacity` toggled for a full-desktop screenshot.
-///
-/// Includes visible positioned tiled/floating windows (skipping scrolled-away
-/// off-screen columns) as well as unpositioned active-workspace windows on
-/// legacy niri ≤ 26.04.
-fn select_niri_window_ids_all_outputs(
-    windows: &[Window],
-    workspaces: &[Workspace],
-    outputs: &HashMap<String, Output>,
-) -> Vec<u64> {
-    let active_ws_bounds: HashMap<u64, Option<(f64, f64)>> = workspaces
-        .iter()
-        .filter(|ws| ws.is_active)
-        .map(|ws| {
-            let bounds = ws
-                .output
-                .as_deref()
-                .and_then(|name| niri_output_logical_bounds(outputs, name));
-            (ws.id, bounds)
-        })
-        .collect();
-    if active_ws_bounds.is_empty() {
-        return Vec::new();
-    }
-
-    let mut ids = Vec::new();
-    for w in windows {
-        let Some(ws_id) = w.workspace_id else {
-            continue;
-        };
-        let Some(&output_bounds) = active_ws_bounds.get(&ws_id) else {
-            continue;
-        };
-        if w.layout.tile_pos_in_workspace_view.is_some() {
-            if niri_window_visible_rect(w, output_bounds).is_some() {
-                ids.push(w.id);
-            }
-        } else {
-            ids.push(w.id);
-        }
-    }
-    ids
-}
-
 fn enter_niri(scope: &EffectsScope) -> Option<Restore> {
-    let tag = log_tag(scope);
     let mut socket = connect_niri()?;
     let windows = match niri_send(&mut socket, Request::Windows) {
         Some(Reply::Ok(Response::Windows(v))) => v,
@@ -401,14 +344,8 @@ fn enter_niri(scope: &EffectsScope) -> Option<Restore> {
         _ => return None,
     };
 
-    let targets = match scope {
-        EffectsScope::AllOutputs => {
-            select_niri_window_ids_all_outputs(&windows, &workspaces, &outputs)
-        }
-        EffectsScope::ScrollRegion { output, rect } => {
-            select_niri_window_ids(&windows, &workspaces, &outputs, output, *rect)
-        }
-    };
+    let targets =
+        select_niri_window_ids(&windows, &workspaces, &outputs, &scope.output, scope.rect);
     if targets.is_empty() {
         return None;
     }
@@ -422,7 +359,7 @@ fn enter_niri(scope: &EffectsScope) -> Option<Restore> {
             Some(Reply::Ok(_)) => toggled.push(id),
             other => {
                 eprintln!(
-                    "[shotori] {tag}: niri ToggleWindowRuleOpacity(id={id}) failed: {other:?}"
+                    "[shotori] scroll: niri ToggleWindowRuleOpacity(id={id}) failed: {other:?}"
                 );
             }
         }
@@ -431,15 +368,15 @@ fn enter_niri(scope: &EffectsScope) -> Option<Restore> {
         return None;
     }
     println!(
-        "[shotori] {tag}: toggled niri window-rule opacity for {} window(s)",
+        "[shotori] scroll: toggled niri window-rule opacity for {} window(s)",
         toggled.len()
     );
-    Some(Box::new(move || restore_niri(tag, &toggled)))
+    Some(Box::new(move || restore_niri(&toggled)))
 }
 
-fn restore_niri(tag: &'static str, ids: &[u64]) {
+fn restore_niri(ids: &[u64]) {
     let Some(mut socket) = connect_niri() else {
-        eprintln!("[shotori] {tag}: could not reconnect to niri to restore window opacity");
+        eprintln!("[shotori] scroll: could not reconnect to niri to restore window opacity");
         return;
     };
     for &id in ids {
@@ -450,7 +387,7 @@ fn restore_niri(tag: &'static str, ids: &[u64]) {
             ),
             Some(Reply::Ok(_))
         ) {
-            eprintln!("[shotori] {tag}: failed to restore niri opacity for window {id}");
+            eprintln!("[shotori] scroll: failed to restore niri opacity for window {id}");
         }
     }
 }
@@ -460,77 +397,114 @@ fn restore_niri(tag: &'static str, ids: &[u64]) {
 fn run_with_timeout<T: Send + 'static>(
     timeout: Duration,
     f: impl FnOnce() -> T + Send + 'static,
+    late: impl FnOnce(T) + Send + 'static,
 ) -> Option<T> {
-    let (tx, rx) = std::sync::mpsc::channel();
+    // A buffered send could succeed just as recv_timeout expires, losing
+    // ownership of the restore action. Require a synchronous handoff.
+    let (tx, rx) = std::sync::mpsc::sync_channel(0);
     std::thread::spawn(move || {
-        drop(tx.send(f()));
+        if let Err(err) = tx.send(f()) {
+            late(err.0);
+        }
     });
     rx.recv_timeout(timeout).ok()
 }
 
-fn enter_kwin_blur(tag: &'static str) -> Option<Restore> {
-    let unloaded = run_with_timeout(DBUS_TIMEOUT, || -> Result<bool, zbus::Error> {
-        let conn = zbus::blocking::Connection::session()?;
-        let reply = conn.call_method(
-            Some("org.kde.KWin"),
-            "/Effects",
-            Some("org.kde.kwin.Effects"),
-            "isEffectLoaded",
-            &("blur",),
-        )?;
-        let loaded: bool = reply.body().deserialize()?;
-        if !loaded {
-            return Ok(false);
-        }
-        conn.call_method(
-            Some("org.kde.KWin"),
-            "/Effects",
-            Some("org.kde.kwin.Effects"),
-            "unloadEffect",
-            &("blur",),
-        )?;
-        Ok(true)
-    });
+fn enter_kwin_blur() -> Option<Restore> {
+    let unloaded = run_with_timeout(
+        DBUS_TIMEOUT,
+        || -> Result<bool, zbus::Error> {
+            let conn = zbus::blocking::Connection::session()?;
+            let reply = conn.call_method(
+                Some("org.kde.KWin"),
+                "/Effects",
+                Some("org.kde.kwin.Effects"),
+                "isEffectLoaded",
+                &("blur",),
+            )?;
+            let loaded: bool = reply.body().deserialize()?;
+            if !loaded {
+                return Ok(false);
+            }
+            conn.call_method(
+                Some("org.kde.KWin"),
+                "/Effects",
+                Some("org.kde.kwin.Effects"),
+                "unloadEffect",
+                &("blur",),
+            )?;
+            Ok(true)
+        },
+        move |result| {
+            if let Ok(true) = result {
+                restore_kwin_blur();
+            }
+        },
+    );
 
     match unloaded {
         Some(Ok(true)) => {
-            println!("[shotori] {tag}: temporarily unloaded KDE KWin blur effect");
-            Some(Box::new(move || restore_kwin_blur(tag)))
+            println!("[shotori] scroll: temporarily unloaded KDE KWin blur effect");
+            Some(Box::new(restore_kwin_blur))
         }
         Some(Ok(false)) => None,
         Some(Err(e)) => {
-            eprintln!("[shotori] {tag}: KDE KWin blur check/unload failed: {e}");
+            eprintln!("[shotori] scroll: KDE KWin blur check/unload failed: {e}");
             None
         }
         None => {
-            eprintln!("[shotori] {tag}: KDE KWin D-Bus call timed out");
+            eprintln!("[shotori] scroll: KDE KWin D-Bus call timed out");
             None
         }
     }
 }
 
-fn restore_kwin_blur(tag: &'static str) {
-    let res = run_with_timeout(DBUS_TIMEOUT, || -> Result<(), zbus::Error> {
-        let conn = zbus::blocking::Connection::session()?;
-        conn.call_method(
-            Some("org.kde.KWin"),
-            "/Effects",
-            Some("org.kde.kwin.Effects"),
-            "loadEffect",
-            &("blur",),
-        )?;
-        Ok(())
-    });
+fn restore_kwin_blur() {
+    let res = run_with_timeout(
+        DBUS_TIMEOUT,
+        || -> Result<(), zbus::Error> {
+            let conn = zbus::blocking::Connection::session()?;
+            conn.call_method(
+                Some("org.kde.KWin"),
+                "/Effects",
+                Some("org.kde.kwin.Effects"),
+                "loadEffect",
+                &("blur",),
+            )?;
+            Ok(())
+        },
+        move |result| {
+            if let Err(err) = result {
+                eprintln!("[shotori] scroll: late KWin restore failed: {err}");
+            }
+        },
+    );
     match res {
         Some(Ok(())) => {}
-        Some(Err(e)) => eprintln!("[shotori] {tag}: KDE KWin blur restore failed: {e}"),
-        None => eprintln!("[shotori] {tag}: KDE KWin blur restore timed out"),
+        Some(Err(e)) => eprintln!("[shotori] scroll: KDE KWin blur restore failed: {e}"),
+        None => eprintln!("[shotori] scroll: KDE KWin blur restore timed out"),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timeout_returns_late_effect_to_worker_for_restoration() {
+        let (release, wait) = std::sync::mpsc::channel();
+        let (restored, done) = std::sync::mpsc::channel();
+        assert_eq!(
+            run_with_timeout(
+                Duration::ZERO,
+                move || wait.recv().unwrap(),
+                move |value| restored.send(value).unwrap()
+            ),
+            None
+        );
+        release.send(true).unwrap();
+        assert!(done.recv_timeout(Duration::from_secs(2)).unwrap());
+    }
 
     #[test]
     fn hyprland_parsers_and_override_planner_handle_all_option_states() {
@@ -695,105 +669,6 @@ mod tests {
                 rect_float
             ),
             vec![22]
-        );
-    }
-
-    #[test]
-    fn niri_all_outputs_selection_picks_visible_and_legacy_windows_across_active_workspaces() {
-        let outputs: HashMap<String, Output> = [
-            (
-                "HDMI-A-1".to_owned(),
-                serde_json::from_str(
-                    r#"{"name":"HDMI-A-1","make":"","model":"","serial":null,
-                        "physical_size":[540,300],"modes":[],"current_mode":1,"is_custom_mode":false,
-                        "vrr_supported":false,"vrr_enabled":false,
-                        "logical":{"x":0,"y":0,"width":1920,"height":1080,"scale":1.0,"transform":"Normal"}}"#,
-                )
-                .unwrap(),
-            ),
-            (
-                "DP-1".to_owned(),
-                serde_json::from_str(
-                    r#"{"name":"DP-1","make":"","model":"","serial":null,
-                        "physical_size":[600,340],"modes":[],"current_mode":1,"is_custom_mode":false,
-                        "vrr_supported":false,"vrr_enabled":false,
-                        "logical":{"x":1920,"y":0,"width":2560,"height":1440,"scale":1.0,"transform":"Normal"}}"#,
-                )
-                .unwrap(),
-            ),
-        ]
-        .into_iter()
-        .collect();
-
-        let workspaces: Vec<Workspace> = vec![
-            serde_json::from_str(
-                r#"{"id":1,"idx":1,"name":"1","output":"HDMI-A-1","is_urgent":false,
-                    "is_active":true,"is_focused":true,"active_window_id":10}"#,
-            )
-            .unwrap(),
-            serde_json::from_str(
-                r#"{"id":2,"idx":2,"name":"2","output":"HDMI-A-1","is_urgent":false,
-                    "is_active":false,"is_focused":false,"active_window_id":99}"#,
-            )
-            .unwrap(),
-            serde_json::from_str(
-                r#"{"id":3,"idx":1,"name":"3","output":"DP-1","is_urgent":false,
-                    "is_active":true,"is_focused":false,"active_window_id":30}"#,
-            )
-            .unwrap(),
-        ];
-
-        let windows: Vec<Window> = vec![
-            // Visible tiled on HDMI-A-1
-            serde_json::from_str(
-                r#"{"id":10,"title":"visible-tile","app_id":"kitty","pid":1,"workspace_id":1,
-                    "is_focused":true,"is_floating":false,"is_urgent":false,
-                    "layout":{"pos_in_scrolling_layout":[1,1],"tile_size":[900.0,1000.0],
-                    "window_size":[900,1000],"tile_pos_in_workspace_view":[10.0,20.0],
-                    "window_offset_in_tile":[0.0,0.0]},"focus_timestamp":null}"#,
-            )
-            .unwrap(),
-            // Scrolled off-screen to the right on HDMI-A-1 (x >= 1920)
-            serde_json::from_str(
-                r#"{"id":11,"title":"offscreen-right","app_id":"zen","pid":1,"workspace_id":1,
-                    "is_focused":false,"is_floating":false,"is_urgent":false,
-                    "layout":{"pos_in_scrolling_layout":[3,1],"tile_size":[900.0,1000.0],
-                    "window_size":[900,1000],"tile_pos_in_workspace_view":[2100.0,20.0],
-                    "window_offset_in_tile":[0.0,0.0]},"focus_timestamp":null}"#,
-            )
-            .unwrap(),
-            // Visible floating on HDMI-A-1
-            serde_json::from_str(
-                r#"{"id":12,"title":"floating","app_id":"imv","pid":1,"workspace_id":1,
-                    "is_focused":false,"is_floating":true,"is_urgent":false,
-                    "layout":{"pos_in_scrolling_layout":null,"tile_size":[300.0,200.0],
-                    "window_size":[300,200],"tile_pos_in_workspace_view":[400.0,300.0],
-                    "window_offset_in_tile":[0.0,0.0]},"focus_timestamp":null}"#,
-            )
-            .unwrap(),
-            // Inactive workspace on HDMI-A-1
-            serde_json::from_str(
-                r#"{"id":99,"title":"inactive-ws","app_id":"foot","pid":1,"workspace_id":2,
-                    "is_focused":false,"is_floating":false,"is_urgent":false,
-                    "layout":{"pos_in_scrolling_layout":[1,1],"tile_size":[900.0,1000.0],
-                    "window_size":[900,1000],"tile_pos_in_workspace_view":[10.0,20.0],
-                    "window_offset_in_tile":[0.0,0.0]},"focus_timestamp":null}"#,
-            )
-            .unwrap(),
-            // Legacy unpositioned tiled window on active workspace on DP-1
-            serde_json::from_str(
-                r#"{"id":30,"title":"legacy-dp1","app_id":"alacritty","pid":1,"workspace_id":3,
-                    "is_focused":false,"is_floating":false,"is_urgent":false,
-                    "layout":{"pos_in_scrolling_layout":[1,1],"tile_size":[1200.0,1400.0],
-                    "window_size":[1200,1400],"tile_pos_in_workspace_view":null,
-                    "window_offset_in_tile":[0.0,0.0]},"focus_timestamp":null}"#,
-            )
-            .unwrap(),
-        ];
-
-        assert_eq!(
-            select_niri_window_ids_all_outputs(&windows, &workspaces, &outputs),
-            vec![10, 12, 30]
         );
     }
 

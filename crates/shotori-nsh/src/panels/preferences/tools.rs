@@ -516,13 +516,13 @@ pub(super) fn swatches(e: &Editor, all: &toml::Table, p: &SettingsSurfaces) -> R
         row = row.child(color_button(value, move |s| {
             editor.commit(
                 |doc| {
-                    let t = toml::from_str::<toml::Table>(&doc.sections[1])?;
+                    let t = toml::from_str::<toml::Table>(&doc.sections[PAGE_CAPTURE])?;
                     let mut values = field(&t, "toolbar.colors")
                         .and_then(toml::Value::as_array)
                         .context("toolbar.colors")?
                         .clone();
                     *values.get_mut(i).context("color index")? = toml::Value::String(s);
-                    doc.set_value(1, "toolbar.colors", toml::Value::Array(values))
+                    doc.set_value(PAGE_CAPTURE, "toolbar.colors", toml::Value::Array(values))
                 },
                 true,
             )

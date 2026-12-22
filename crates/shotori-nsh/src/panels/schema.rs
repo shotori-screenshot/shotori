@@ -1,4 +1,8 @@
 //! Settings pages use the same persisted IDs and labels as the editor.
+use super::{
+    PAGE_ANNOTATION, PAGE_APPEARANCE, PAGE_CAPTURE, PAGE_EXPORT, PAGE_KEYS, PAGE_NOTIFY, PAGE_OCR,
+    PAGE_PIN, PAGE_VIDEO,
+};
 pub(super) struct Group {
     pub page: usize,
     pub heading: &'static str,
@@ -6,7 +10,7 @@ pub(super) struct Group {
 }
 pub(super) const GROUPS: &[Group] = &[
     Group {
-        page: 0,
+        page: PAGE_APPEARANCE,
         heading: "settings.appearance.group.interface",
         rows: &[
             ("language", "settings.general.language.label", ""),
@@ -28,7 +32,7 @@ pub(super) const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        page: 1,
+        page: PAGE_CAPTURE,
         heading: "settings.capture.group.hud",
         rows: &[
             ("dim_opacity", "settings.appearance.dim_opacity", ""),
@@ -65,7 +69,7 @@ pub(super) const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        page: 1,
+        page: PAGE_CAPTURE,
         heading: "settings.capture.group.behavior",
         rows: &[
             (
@@ -73,15 +77,16 @@ pub(super) const GROUPS: &[Group] = &[
                 "settings.general.smart_region.title",
                 "settings.general.smart_region.body",
             ),
+            #[cfg(target_os = "linux")]
+            (
+                "capture.a11y_region",
+                "settings.capture.a11y_region.title",
+                "settings.capture.a11y_region.body",
+            ),
             (
                 "capture.window_snap",
                 "settings.capture.window_snap.title",
                 "settings.capture.window_snap.body",
-            ),
-            (
-                "capture.disable_transparency",
-                "settings.capture.disable_transparency.title",
-                "settings.capture.disable_transparency.body",
             ),
             (
                 "capture.double_click_copy",
@@ -106,7 +111,7 @@ pub(super) const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        page: 1,
+        page: PAGE_CAPTURE,
         heading: "settings.capture.group.scroll",
         rows: &[
             (
@@ -127,7 +132,33 @@ pub(super) const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        page: 2,
+        page: PAGE_VIDEO,
+        heading: "settings.capture.group.record",
+        rows: &[
+            (
+                "record.fps",
+                "settings.record.fps.title",
+                "settings.record.fps.body",
+            ),
+            (
+                "record.draggable",
+                "settings.record.draggable.title",
+                "settings.record.draggable.body",
+            ),
+            (
+                "record.show_cursor",
+                "settings.record.show_cursor.title",
+                "settings.record.show_cursor.body",
+            ),
+            (
+                "record.max_duration_secs",
+                "settings.record.max_duration.title",
+                "settings.record.max_duration.body",
+            ),
+        ],
+    },
+    Group {
+        page: PAGE_ANNOTATION,
         heading: "settings.annotation.group.behavior",
         rows: &[
             (
@@ -148,7 +179,7 @@ pub(super) const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        page: 2,
+        page: PAGE_ANNOTATION,
         heading: "settings.annotation.group.colors",
         rows: &[
             (
@@ -164,7 +195,7 @@ pub(super) const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        page: 2,
+        page: PAGE_ANNOTATION,
         heading: "settings.annotation.group.shapes",
         rows: &[
             (
@@ -190,7 +221,7 @@ pub(super) const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        page: 2,
+        page: PAGE_ANNOTATION,
         heading: "settings.annotation.group.highlighter",
         rows: &[
             (
@@ -206,7 +237,7 @@ pub(super) const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        page: 2,
+        page: PAGE_ANNOTATION,
         heading: "settings.annotation.group.text_badge",
         rows: &[
             (
@@ -247,7 +278,7 @@ pub(super) const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        page: 2,
+        page: PAGE_ANNOTATION,
         heading: "settings.annotation.group.effects",
         rows: &[
             (
@@ -288,7 +319,7 @@ pub(super) const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        page: 3,
+        page: PAGE_EXPORT,
         heading: "settings.export.group.location",
         rows: &[
             (
@@ -319,7 +350,7 @@ pub(super) const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        page: 3,
+        page: PAGE_EXPORT,
         heading: "settings.export.group.naming",
         rows: &[(
             "export.filename_template",
@@ -328,7 +359,7 @@ pub(super) const GROUPS: &[Group] = &[
         )],
     },
     Group {
-        page: 3,
+        page: PAGE_EXPORT,
         heading: "settings.export.group.encoding",
         rows: &[
             (
@@ -349,7 +380,7 @@ pub(super) const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        page: 4,
+        page: PAGE_NOTIFY,
         heading: "settings.notify.group",
         rows: &[
             (
@@ -374,7 +405,7 @@ pub(super) const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        page: 4,
+        page: PAGE_PIN,
         heading: "settings.pin.group",
         rows: &[
             ("pin.opacity", "settings.pin.opacity.title", ""),
@@ -410,12 +441,12 @@ pub(super) const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        page: 6,
+        page: PAGE_OCR,
         heading: "settings.ocr_page.group.models",
         rows: &[("ocr.model", "settings.ocr_page.group.models", "")],
     },
     Group {
-        page: 6,
+        page: PAGE_OCR,
         heading: "settings.ocr_page.group.behavior",
         rows: &[
             (
@@ -431,7 +462,7 @@ pub(super) const GROUPS: &[Group] = &[
         ],
     },
     Group {
-        page: 5,
+        page: PAGE_KEYS,
         heading: "settings.keys_page.group.custom",
         rows: &[
             ("keys.clear", "settings.keys_page.clear", ""),
@@ -445,6 +476,7 @@ pub(super) const GROUPS: &[Group] = &[
             ("keys.pin", "settings.keys_page.pin", ""),
             ("keys.qr", "settings.keys_page.qr", ""),
             ("keys.redo", "settings.keys_page.redo", ""),
+            ("keys.record", "settings.keys_page.record_video", ""),
             ("keys.save", "settings.keys_page.save", ""),
             ("keys.scroll", "settings.keys_page.scroll", ""),
             ("keys.select_screen", "settings.keys_page.select_screen", ""),

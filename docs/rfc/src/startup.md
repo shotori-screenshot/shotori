@@ -48,7 +48,7 @@ motion setting skips the transition. Hit testing and export use the session
 bounds throughout. An empty intersection dims the whole screen. Motion outside the press
 window stays valid until release. A click can snap to a window or a detected
 region. With a hover outline and no selection, the copy (including Enter),
-save, pin, OCR, QR and scroll shortcuts accept that same target before
+save, pin, OCR, QR, scroll and record shortcuts accept that same target before
 dispatch. If the editor stays open after copy or save, it shows the
 confirmed selection. Annotation shortcuts leave the hover preview alone.
 
@@ -149,12 +149,27 @@ Dragging a slider updates the mark without remounting the thumb.
 The end event completes the size edit. Narrow and fractional layout
 cases are tested in `bar/row.rs`.
 The size label uses the global bounds and the highest participating scale.
-The loupe uses the local frozen frame and shared placement math. Its
-8-unit corner radius clips the magnified image and crosshair together
-at all three sizes without changing the sampled point. A visibility signal
-mounts the loupe once per gesture. Position signals move its frame and
-source together. The crop border and its handles have their own signal
-so editing a mark does not rebuild them.
+The loupe (`canvas/loupe.rs`) samples the local frozen frame on the CPU
+into a 1:1 device-pixel nearest-neighbor RGBA8 patch and draws it at exact
+output pixel dimensions, avoiding GTK4's `ScaledTextureNode` resampling
+when `scale > 1` (which blurred both integer HiDPI and fractional outputs)
+and avoiding oversized GPU textures at high zoom. Two double-buffered
+image slots keep the visible patch mounted while a single coalesced
+background load completes (keyed by shifted offset and zoom), preventing
+rapid drags from canceling image loads until motion stops. Magnification
+spans `2..=16` (`LOUPE_ZOOM_MIN..=LOUPE_ZOOM_MAX`); `Ctrl + wheel` while
+the loupe is visible steps the live session zoom without canceling the
+gesture, updating the crosshair arms and the bottom-right `N×` readout
+pill in place. Its 8-unit corner radius clips
+the magnified patch, crosshair, readout pill and overlay border together
+at all three sizes without changing the sampled point. Four translucent
+crosshair arms match one magnified physical capture pixel (`zoom / scale`),
+aligned to the device pixel grid and stopping at the target pixel cell so
+it stays unobstructed without double blending; the 1-unit accent border
+renders as the top overlay so no border inset shifts child snapping on
+fractional scales. A visibility signal mounts the loupe once per gesture
+and a position signal moves its frame. The crop border and its handles
+have their own signal so editing a mark does not rebuild them.
 [NSH preview layers](marks.md#native-preview-layers) share the frozen frame
 and clip drawing to each output. Export rasterizes the model independently. Press Enter to copy or
 Escape to unwind the current tool or selection. The editor returns a
@@ -199,6 +214,7 @@ compositor-free parts see [selection](selection.md) and [export](export.md).
 | Pin | The [pin transport](pins.md) forwards the crop or creates a native host. |
 | Custom action | The [action worker](export.md) uses the selected source. A returned pin opens after native teardown. |
 | Scroll | After teardown the [scroll worker](scroll.md) samples a single output. The native frame and NSH preview use separate input regions. A cross-output selection stays in the editor. |
+| Record | After teardown the [recording worker](record.md) captures a single output via DMA-BUF/Vulkan H.264 with a click-through border and non-focus-stealing HUD. |
 
 ### Reproducing the native checks
 

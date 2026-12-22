@@ -1,4 +1,4 @@
-//! `[capture]`, `[scroll]`, `[notify]`, and `[pin]` settings blocks.
+//! `[capture]`, `[scroll]`, `[record]`, `[notify]`, and `[pin]` settings blocks.
 
 use std::path::Path;
 
@@ -70,15 +70,18 @@ impl LoupeSize {
     }
 }
 
+/// Bounds for the precision loupe magnification factor (`settings.toml` `capture.loupe_zoom`).
+pub const LOUPE_ZOOM_MIN: u8 = 2;
+pub const LOUPE_ZOOM_MAX: u8 = 16;
+
 /// `[capture]` configuration block: selection HUD, loupe, post-exit behavior,
 /// and motion preferences.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CaptureSettings {
     /// Query compositor IPC (`niri`, `sway`, `Hyprland`) for window snapping.
     pub window_snap: bool,
-    /// Temporarily disable compositor window transparency & background blur
-    /// while capturing the screen (`false` by default).
-    pub disable_transparency: bool,
+    /// Use Linux accessibility bounds independently of window snapping.
+    pub a11y_region: bool,
     /// Draw full-output alignment crosshairs while aiming or dragging a region.
     pub crosshair: bool,
     /// Selection size chip content (`logical` | `physical` | `bounds` | `hidden`).
@@ -87,7 +90,7 @@ pub struct CaptureSettings {
     pub loupe: bool,
     /// Also show the magnifier loupe while aiming and dragging a selection.
     pub loupe_on_select: bool,
-    /// Loupe magnification factor (`2..=8`, default `3`).
+    /// Loupe magnification factor (`2..=16`, default `3`).
     pub loupe_zoom: u8,
     /// Loupe inset square size (`small` | `medium` | `large`).
     pub loupe_size: LoupeSize,
@@ -107,7 +110,7 @@ impl Default for CaptureSettings {
     fn default() -> Self {
         Self {
             window_snap: true,
-            disable_transparency: false,
+            a11y_region: true,
             crosshair: false,
             size_label: SizeLabelMode::Logical,
             loupe: true,
@@ -127,7 +130,7 @@ impl Default for CaptureSettings {
 #[serde(default)]
 pub(super) struct CaptureFile {
     window_snap: Option<bool>,
-    disable_transparency: Option<bool>,
+    a11y_region: Option<bool>,
     crosshair: Option<bool>,
     size_label: Option<String>,
     loupe: Option<bool>,
@@ -156,10 +159,12 @@ impl CaptureFile {
         };
         let loupe_zoom = match self.loupe_zoom {
             None => d.loupe_zoom,
-            Some(z) if (2..=8).contains(&z) => z as u8,
+            Some(z) if (i64::from(LOUPE_ZOOM_MIN)..=i64::from(LOUPE_ZOOM_MAX)).contains(&z) => {
+                z as u8
+            }
             Some(z) => {
                 errors.push(format!(
-                    "{}: capture.loupe_zoom = {z} must be in 2..=8 (using {})",
+                    "{}: capture.loupe_zoom = {z} must be in {LOUPE_ZOOM_MIN}..={LOUPE_ZOOM_MAX} (using {})",
                     path.display(),
                     d.loupe_zoom
                 ));
@@ -178,7 +183,7 @@ impl CaptureFile {
         };
         CaptureSettings {
             window_snap: self.window_snap.unwrap_or(d.window_snap),
-            disable_transparency: self.disable_transparency.unwrap_or(d.disable_transparency),
+            a11y_region: self.a11y_region.unwrap_or(d.a11y_region),
             crosshair: self.crosshair.unwrap_or(d.crosshair),
             size_label,
             loupe: self.loupe.unwrap_or(d.loupe),
@@ -210,10 +215,8 @@ impl CaptureSettings {
             ));
         };
         t.insert("window_snap".into(), toml::Value::from(self.window_snap));
-        t.insert(
-            "disable_transparency".into(),
-            toml::Value::from(self.disable_transparency),
-        );
+        t.insert("a11y_region".into(), toml::Value::from(self.a11y_region));
+        t.remove("disable_transparency");
         t.insert("crosshair".into(), toml::Value::from(self.crosshair));
         t.insert("size_label".into(), toml::Value::from(self.size_label.id()));
         t.insert("loupe".into(), toml::Value::from(self.loupe));
@@ -887,6 +890,101 @@ impl PinSettings {
         t.insert(
             "max_history".into(),
             toml::Value::from(i64::from(self.max_history)),
+        );
+        Ok(())
+    }
+}
+
+/// Settings for the `[record]` section (zero-copy H.264 video recording).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordSettings {
+    /// Target maximum frame rate (`1..=240`).
+    pub fps: u32,
+    /// Include the pointer cursor in recorded frames.
+    pub show_cursor: bool,
+    /// Show the external grip for moving the capture area.
+    pub draggable: bool,
+    /// Optional automatic stop limit in seconds (`0` = unlimited, max `86_400`).
+    pub max_duration_secs: u32,
+}
+
+impl Default for RecordSettings {
+    fn default() -> Self {
+        Self {
+            fps: 60,
+            show_cursor: true,
+            draggable: true,
+            max_duration_secs: 0,
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(super) struct RecordFile {
+    fps: Option<i64>,
+    show_cursor: Option<bool>,
+    draggable: Option<bool>,
+    max_duration_secs: Option<i64>,
+}
+
+impl RecordFile {
+    pub(super) fn resolve(&self, path: &Path, errors: &mut Vec<String>) -> RecordSettings {
+        let d = RecordSettings::default();
+        let fps = match self.fps {
+            None => d.fps,
+            Some(v) if (1..=240).contains(&v) => v as u32,
+            Some(v) => {
+                errors.push(format!(
+                    "{}: record.fps = {v} must be in 1..=240 (using {})",
+                    path.display(),
+                    d.fps
+                ));
+                d.fps
+            }
+        };
+        let max_duration_secs = match self.max_duration_secs {
+            None => d.max_duration_secs,
+            Some(v) if (0..=86_400).contains(&v) => v as u32,
+            Some(v) => {
+                errors.push(format!(
+                    "{}: record.max_duration_secs = {v} must be in 0..=86400 (using {})",
+                    path.display(),
+                    d.max_duration_secs
+                ));
+                d.max_duration_secs
+            }
+        };
+        RecordSettings {
+            fps,
+            show_cursor: self.show_cursor.unwrap_or(d.show_cursor),
+            draggable: self.draggable.unwrap_or(d.draggable),
+            max_duration_secs,
+        }
+    }
+}
+
+impl RecordSettings {
+    pub(super) fn write_toml(
+        &self,
+        root: &mut toml::map::Map<String, toml::Value>,
+        path: &Path,
+    ) -> Result<(), String> {
+        let section = root
+            .entry("record")
+            .or_insert_with(|| toml::Value::Table(toml::map::Map::new()));
+        let Some(t) = section.as_table_mut() else {
+            return Err(format!(
+                "{}: [record] is not a table — refusing to overwrite",
+                path.display()
+            ));
+        };
+        t.insert("fps".into(), toml::Value::from(i64::from(self.fps)));
+        t.insert("draggable".into(), toml::Value::from(self.draggable));
+        t.insert("show_cursor".into(), toml::Value::from(self.show_cursor));
+        t.insert(
+            "max_duration_secs".into(),
+            toml::Value::from(i64::from(self.max_duration_secs)),
         );
         Ok(())
     }
