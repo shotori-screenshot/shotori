@@ -8,16 +8,27 @@ dark canvas. Check both directions with opposite desktop and app themes.
 
 The settings heading stays outside the scroll view. The sidebar floats
 12 points from the left, top and bottom edges with 18-point corners,
-a theme border and a card shadow. Only the sidebar has these margins so
+a theme border and a card shadow except in the System palette. Only the sidebar has these margins so
 the heading stays aligned with the native title bar. The top margin counts
 toward the space reserved for left-side system buttons, which can span
 the collapsed sidebar. In private Sway, drag
 the heading, collapse the sidebar and switch pages. The title should
 follow the page and the toggle should stay clear of the system buttons.
 
-The NSH preferences window uses the groups in `panels/schema.rs`.
-The schema separates a field's presentation page from its TOML section.
-For example, the motion switch on Appearance writes `capture.reduce_motion`.
+`shotori settings` opens General. Its Language & motion group holds language
+and reduced motion. Startup contains the login switch. `settings general`
+selects this page (formerly an alias for Advanced). Use `settings advanced`
+for diagnostics and maintenance. `settings appearance` opens system theme
+following, the palette gallery and custom colors.
+
+`panels/schema.rs` pairs each CLI page with its label and icon in `TABS`.
+The sidebar searches translated page, group and control names plus the
+palette and custom color headings. Presentation and storage stay separate.
+General writes `capture.reduce_motion` in the capture table, and resetting
+Capture preserves it. Appearance keeps its values in the theme file.
+Test the routes with `navigation_matches_cli_order_and_separates_general_from_theme`
+and `search_routes_language_startup_and_palette_to_their_pages`.
+
 The Video page (`shotori settings video`, alias `record`) owns `[record]`.
 Frame rate and duration accept exact integers on Save. Invalid values leave
 the file unchanged. Cursor capture and grip visibility apply on toggle.
@@ -197,6 +208,33 @@ overrides through ColorKey. With system following enabled the light and
 dark bases differ, while a flat override applies to both. For example, an
 explicit dim opacity stays fixed during an appearance switch. Keep the
 schema aligned with `docs/theme.example.toml`.
+
+### System palette
+
+With no explicit base, the Mac gallery selects the System palette. Other
+platforms retain Shotori Dark. Selecting the System tile clears the
+relevant name. The light and dark tiles work independently when separate
+palettes are enabled. Saving an unrelated edit or resetting the preferences
+must preserve this distinction, even when a named base matches the default.
+
+Before opening a window, `macos::refresh_appearance` reads AppKit window,
+label, secondary label, accent and separator colors on the main thread.
+`theme::native` keeps this snapshot and reapplies flat overrides after
+each refresh. The settings window observes NSH appearance and accent
+changes and asks NSH to follow the system for native controls. The
+sidebar uses the system sidebar material. Grouped settings use subtle
+separators and no card shadow. Named palettes retain their own surfaces.
+A custom toolbar fill or border keeps the heavier toolbar treatment
+and disables glass on pin popups.
+
+Run `native_defaults_preserve_edits_and_named_halves` and
+`defaults_round_trip_and_stale_writes_fail`. On a Mac, change the
+system accent and appearance with Settings open, switch to a named
+palette and back, edit dim opacity, then relaunch and verify the
+selection. Check text contrast over light and dark captures with
+Reduce Transparency both on and off.
+
+## Interface and notification languages
 
 The UI and notification processes read the same top-level `language`
 setting. For example, `pt_BR.UTF-8` selects Portuguese in automatic mode,

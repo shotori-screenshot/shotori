@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 /// Every solid-color field is an optional hex override keyed by
 /// [`ColorKey::key`] — serde sees flat fields, the `ColorKey` registry
 /// is the one place that knows which strings exist.
-#[derive(Deserialize, Serialize, Default, Debug, PartialEq)]
+#[derive(Clone, Deserialize, Serialize, Default, Debug, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct ThemeFile {
     pub base: Option<String>,
@@ -313,7 +313,7 @@ fn validate_opacity(value: f32) -> Result<(), String> {
     }
 }
 
-fn apply(theme: &mut Theme, file: &ThemeFile) -> Vec<String> {
+pub(super) fn apply(theme: &mut Theme, file: &ThemeFile) -> Vec<String> {
     let mut errors = Vec::new();
     let mut accent_applied = false;
     for key in ColorKey::ALL {
@@ -481,10 +481,13 @@ pub fn load_editable(path: Option<&Path>) -> (ThemeFile, Vec<String>) {
 /// manages it; unknown keys cannot exist (`deny_unknown_fields`).
 pub fn save(path: &Path, file: &ThemeFile) -> Result<(), String> {
     let mut table = toml::Table::new();
-    table.insert(
-        "base".into(),
-        toml::Value::String(file.base.clone().unwrap_or_else(|| "shotori-dark".into())),
-    );
+    if let Some(base) = file
+        .base
+        .as_deref()
+        .or((!cfg!(target_os = "macos")).then_some("shotori-dark"))
+    {
+        table.insert("base".into(), toml::Value::String(base.into()));
+    }
     for key in ColorKey::ALL {
         if let Some(value) = file.color(key) {
             table.insert(key.key().into(), toml::Value::String(value.clone()));
@@ -515,7 +518,7 @@ pub fn save(path: &Path, file: &ThemeFile) -> Result<(), String> {
     let body = table.to_string();
     let text = format!(
         "# Shotori theme — managed by `shotori settings`; base + overrides.\n\
-         # base = shotori-dark (default), shotori-light or a preinstalled palette; every other key is optional.\n{body}"
+         # Omit base for the platform default, or choose a built-in palette; every other key is optional.\n{body}"
     );
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
@@ -586,11 +589,23 @@ pub fn print_theme(
     out: &mut impl std::io::Write,
 ) -> std::io::Result<()> {
     let src = match source {
+        #[cfg(target_os = "macos")]
+        Source::Default => "default (System)".to_string(),
+        #[cfg(not(target_os = "macos"))]
         Source::Default => "default (shotori-dark)".to_string(),
         Source::BuiltIn(n) => format!("built-in {n}"),
         Source::File(p) => p.display().to_string(),
     };
     writeln!(out, "shotori theme — source: {src}")?;
+    #[cfg(target_os = "macos")]
+    if (file.follow_system && (file.light.is_none() || file.dark.is_none()))
+        || (!file.follow_system && file.base.is_none())
+    {
+        writeln!(
+            out,
+            "System colors resolve when a window opens. Unnamed palettes below show fallback values."
+        )?;
+    }
     if file.follow_system {
         writeln!(
             out,
@@ -804,7 +819,9 @@ mod tests {
         // base-only files round-trip too
         let file = ThemeFile::default();
         save(&path, &file).unwrap();
-        assert!(load_file(&path).unwrap().is_base_only());
+        let saved = load_file(&path).unwrap();
+        assert!(saved.is_base_only());
+        assert_eq!(saved.base.is_none(), cfg!(target_os = "macos"));
     }
 
     #[test]

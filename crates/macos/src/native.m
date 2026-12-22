@@ -316,7 +316,7 @@ void shotori_scroll_frame(void *base, void *grip, const ShotoriRect *edges, Shot
 
 bool shotori_panel_colors(uint32_t *colors) {
     @autoreleasepool {
-        NSAppearance *appearance = NSApp.effectiveAppearance;
+        NSAppearance *appearance = [NSApplication sharedApplication].effectiveAppearance;
         [appearance performAsCurrentDrawingAppearance:^{
             NSArray *tokens = @[NSColor.windowBackgroundColor, NSColor.labelColor,
                 NSColor.secondaryLabelColor, NSColor.controlAccentColor, NSColor.separatorColor];

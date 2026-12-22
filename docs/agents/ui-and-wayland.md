@@ -91,6 +91,10 @@ Keep overflow containing a slider or color palette in the editor so the
 native pointer grab can span the gesture. Forward keys to an open system
 menu, including Escape and Enter. Check both dismissal and selection.
 
+Keep `panels/schema.rs` tabs in CLI `SettingsPage` order. General is the
+default for language, reduced motion and login. Appearance holds the theme
+controls. Route writes by TOML key even when the visible page differs.
+
 Use `panels::panel_window` and `header` for standalone windows. NSH reserves
 space for native buttons inside the title bar. Keep its drag region outside
 the page scroll and sync the host appearance with the Shotori palette so
@@ -120,6 +124,11 @@ the UI. Publish origins with compositor presentation timestamps. Use
 The Video page owns `[record]` and its reset independently of Capture.
 
 ## Themes and settings
+
+On macOS refresh AppKit colors on the main thread before building NSH
+roots. Preserve an absent theme base on save and reset. It selects the
+system palette, including for each unnamed light or dark half. Keep
+glass on controls so exported pixels and the pinned raster stay unchanged.
 
 Keep color keys in `theme` and update [the example](../theme.example.toml).
 Brush swatches are annotation configuration. Keep inline edits in

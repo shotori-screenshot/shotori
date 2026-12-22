@@ -317,17 +317,28 @@ settings:
       de: "Video"
       pt: "Vídeo"
       ru: "Видео"
+    general:
+      en: General
+      zh-CN: 通用
+      zh-TW: 一般
+      ja: 一般
+      ko: 일반
+      es: General
+      fr: Général
+      de: Allgemein
+      pt: Geral
+      ru: Общие
     appearance:
-      en: Appearance & language
-      zh-CN: 外观与语言
-      zh-TW: 外觀與語言
-      ja: "外観と言語"
-      ko: "모양 및 언어"
-      es: "Apariencia e idioma"
-      fr: "Apparence et langue"
-      de: "Darstellung und Sprache"
-      pt: "Aparência e idioma"
-      ru: "Внешний вид и язык"
+      en: Appearance
+      zh-CN: 外观
+      zh-TW: 外觀
+      ja: 外観
+      ko: 모양
+      es: Apariencia
+      fr: Apparence
+      de: Darstellung
+      pt: Aparência
+      ru: Внешний вид
     capture:
       en: Capture & toolbar
       zh-CN: 截图与工具栏
@@ -484,6 +495,52 @@ settings:
       pt: "Erro ao ler %{path}. Verifique as permissões.\n%{detail}"
       ru: "Не удалось прочитать %{path}. Проверьте права.\n%{detail}"
   general:
+    group:
+      interface:
+        en: Language & motion
+        zh-CN: 语言与界面动效
+        zh-TW: 語言與介面動效
+        ja: "言語とアニメーション"
+        ko: "언어 및 동작"
+        es: "Idioma y movimiento"
+        fr: "Langue et animations"
+        de: "Sprache und Bewegung"
+        pt: "Idioma e movimento"
+        ru: "Язык и анимация"
+      startup:
+        en: Startup
+        zh-CN: 启动
+        zh-TW: 啟動
+        ja: 起動
+        ko: 시작
+        es: Inicio
+        fr: Démarrage
+        de: Start
+        pt: Inicialização
+        ru: Запуск
+    reduce_motion:
+      title:
+        en: Reduce motion
+        zh-CN: 减少动态效果
+        zh-TW: 減少動態效果
+        ja: "視差効果を減らす"
+        ko: "동작 줄이기"
+        es: "Reducir movimiento"
+        fr: "Réduire les animations"
+        de: "Bewegung reduzieren"
+        pt: "Reduzir movimento"
+        ru: "Уменьшить анимацию"
+      body:
+        en: Skip non-essential chrome animations such as loupe fade and OSD orbit
+        zh-CN: 跳过放大镜淡入、识别动画等非必要的界面过渡效果
+        zh-TW: 跳過放大鏡淡入、識別動畫等非必要的介面過渡效果
+        ja: "拡大鏡のフェードや OSD の移動などを省略"
+        ko: "돋보기 페이드 및 OSD 이동 등 생략"
+        es: "Omite animaciones como el fundido de la lupa y el movimiento del OSD"
+        fr: "Évite les animations de loupe et de déplacement de l’OSD"
+        de: "Lupenüberblendung und OSD-Bewegung überspringen"
+        pt: "Ignora animações da lupa e do OSD"
+        ru: "Отключает плавное появление лупы и движение OSD"
     language:
       english:
         en: English
@@ -2159,40 +2216,17 @@ settings:
         pt: "Borda da amostra"
         ru: "Рамка образца"
     group:
-      interface:
-        en: Language & motion
-        zh-CN: 语言与界面动效
-        zh-TW: 語言與介面動效
-        ja: "言語とアニメーション"
-        ko: "언어 및 동작"
-        es: "Idioma y movimiento"
-        fr: "Langue et animations"
-        de: "Sprache und Bewegung"
-        pt: "Idioma e movimento"
-        ru: "Язык и анимация"
-    reduce_motion:
-      title:
-        en: Reduce motion
-        zh-CN: 减少动态效果
-        zh-TW: 減少動態效果
-        ja: "視差効果を減らす"
-        ko: "동작 줄이기"
-        es: "Reducir movimiento"
-        fr: "Réduire les animations"
-        de: "Bewegung reduzieren"
-        pt: "Reduzir movimento"
-        ru: "Уменьшить анимацию"
-      body:
-        en: Skip non-essential chrome animations such as loupe fade and OSD orbit
-        zh-CN: 跳过放大镜淡入、识别动画等非必要的界面过渡效果
-        zh-TW: 跳過放大鏡淡入、識別動畫等非必要的介面過渡效果
-        ja: "拡大鏡のフェードや OSD の移動などを省略"
-        ko: "돋보기 페이드 및 OSD 이동 등 생략"
-        es: "Omite animaciones como el fundido de la lupa y el movimiento del OSD"
-        fr: "Évite les animations de loupe et de déplacement de l’OSD"
-        de: "Lupenüberblendung und OSD-Bewegung überspringen"
-        pt: "Ignora animações da lupa e do OSD"
-        ru: "Отключает плавное появление лупы и движение OSD"
+      theme:
+        en: Theme
+        zh-CN: 主题
+        zh-TW: 主題
+        ja: テーマ
+        ko: 테마
+        es: Tema
+        fr: Thème
+        de: Design
+        pt: Tema
+        ru: Тема
     follow_system:
       title:
         en: Follow system appearance
@@ -2249,6 +2283,28 @@ settings:
       de: "Dunkles Design"
       pt: "Tema escuro"
       ru: "Тёмная тема"
+    separate_palettes:
+      en: Choose separate light and dark themes
+      zh-CN: 分别设置浅色和深色主题
+      zh-TW: 分別設定淺色和深色主題
+      ja: ライトとダークのテーマを個別に設定
+      ko: 라이트 및 다크 테마를 따로 설정
+      es: Elegir temas claro y oscuro por separado
+      fr: Choisir séparément les thèmes clair et sombre
+      de: Helles und dunkles Design getrennt wählen
+      pt: Escolher temas claro e escuro separadamente
+      ru: Выбирать светлую и тёмную темы отдельно
+    system_palette:
+      en: System
+      zh-CN: 系统配色
+      zh-TW: 系統配色
+      ja: システム
+      ko: 시스템
+      es: Sistema
+      fr: Système
+      de: System
+      pt: Sistema
+      ru: Системная
     shotori_light:
       en: Shotori Light
       zh-CN: Shotori Light

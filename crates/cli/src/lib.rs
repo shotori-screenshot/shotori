@@ -679,6 +679,7 @@ pub enum ToolArg {
 /// Settings window section selectable via `shotori settings [PAGE]`.
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsPage {
+    General,
     Appearance,
     #[value(alias = "toolbar")]
     Capture,
@@ -694,7 +695,6 @@ pub enum SettingsPage {
     Ocr,
     #[value(alias = "record")]
     Video,
-    #[value(alias = "general")]
     Advanced,
     About,
 }
@@ -1123,6 +1123,16 @@ mod tests {
             cli(&["settings"]).command,
             Some(Command::Settings(SettingsArgs { page: None }))
         ));
+        for (name, expected) in [
+            ("general", SettingsPage::General),
+            ("appearance", SettingsPage::Appearance),
+            ("advanced", SettingsPage::Advanced),
+        ] {
+            assert!(matches!(
+                cli(&["settings", name]).command,
+                Some(Command::Settings(SettingsArgs { page: Some(page) })) if page == expected
+            ));
+        }
         for name in ["video", "record"] {
             assert!(matches!(
                 cli(&["settings", name]).command,

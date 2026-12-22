@@ -235,7 +235,9 @@ impl Content {
                     shadow(6., 10., -2., 0x00000036),
                 ]);
             let mut panel = panel.when(cfg!(target_os = "macos"), |s| {
-                s.bg(rgba(t.capsule_surface()).opacity(0.72))
+                let native = theme::native_material();
+                s.when(native, |v| v.border_color(rgba(0)).shadow_none())
+                    .bg(rgba(t.capsule_surface()).opacity(if native { 0.10 } else { 0.72 }))
                     .backdrop_blur(px(14.))
                     .glass_effect(nsh_core::GlassEffect::Regular)
             });

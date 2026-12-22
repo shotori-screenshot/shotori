@@ -33,17 +33,35 @@ fn toggle(editor: &Editor, collapsed: Signal<bool>, progress: Signal<f32>) {
     });
 }
 
+fn matches_page(index: usize, query: &str) -> bool {
+    i18n::search_matches(&[TABS[index].1], query)
+        || (index == PAGE_APPEARANCE
+            && i18n::search_matches(
+                &[
+                    "settings.appearance.base_palette",
+                    "settings.preferences.custom_colors",
+                ],
+                query,
+            ))
+        || GROUPS.iter().any(|g| {
+            g.page == index
+                && (i18n::search_matches(&[g.heading], query)
+                    || g.rows
+                        .iter()
+                        .any(|&(_, key, _)| i18n::search_matches(&[key], query)))
+        })
+}
+
 pub(super) fn navigation(
     e: Editor,
     current: Signal<usize>,
     query: Signal<String>,
-    sections: [(&'static str, SettingsPage); TAB_COUNT],
 ) -> impl IntoElement {
     let revision = e.revision;
     dynamic(move || {
         revision.get();
         let p = surfaces();
-        let collapsed = toml::from_str::<toml::Table>(&e.doc.borrow().sections[PAGE_APPEARANCE])
+        let collapsed = toml::from_str::<toml::Table>(&e.doc.borrow().sections[PAGE_GENERAL])
             .ok()
             .and_then(|v| v.get("sidebar_collapsed")?.as_bool())
             .unwrap_or(false);
@@ -86,8 +104,9 @@ pub(super) fn navigation(
             .when(cfg!(target_os = "macos"), |s| {
                 let mut backdrop = nsh_core::MacOsBackdrop::default();
                 backdrop.material = nsh_core::MacOsBackdropMaterial::Sidebar;
+                let tint = if theme::native_material() { 0.10 } else { 0.58 };
                 s.macos_backdrop(Some(backdrop))
-                    .bg(p.sidebar_bg.opacity(0.58))
+                    .bg(p.sidebar_bg.opacity(tint))
             })
             .ml(px(ISLAND_INSET))
             .my(px(ISLAND_INSET))
@@ -147,19 +166,6 @@ pub(super) fn navigation(
                     })
                 })),
         );
-        let names = [
-            "palette",
-            "scan",
-            "pencil",
-            "save",
-            "pin",
-            "bell",
-            "keyboard",
-            "scan-text",
-            "record",
-            "sliders-horizontal",
-            "info",
-        ];
         let side = p.clone();
         let editor = e.clone();
         nav.child(dynamic(move || {
@@ -185,16 +191,8 @@ pub(super) fn navigation(
                 .duration(move || if animate.get() { 175_f32 } else { 0. })
                 .ease_out();
             let mut rows = view().flex_1().gap(px(4.)).child(indicator);
-            for (j, (key, _)) in sections.iter().enumerate() {
-                if !q.is_empty()
-                    && !i18n::search_matches(&[key], &q)
-                    && !GROUPS.iter().any(|g| {
-                        g.page == j
-                            && g.rows
-                                .iter()
-                                .any(|&(_, k, _)| i18n::search_matches(&[k], &q))
-                    })
-                {
+            for (j, &(_, key, glyph)) in TABS.iter().enumerate() {
+                if !q.is_empty() && !matches_page(j, &q) {
                     continue;
                 }
                 if j == PAGE_ABOUT {
@@ -235,12 +233,7 @@ pub(super) fn navigation(
                             current.set(j);
                         }
                     })
-                    .child(
-                        view()
-                            .size(px(16.))
-                            .flex_shrink_0()
-                            .child(icon(names[j], 16.)),
-                    );
+                    .child(view().size(px(16.)).flex_shrink_0().child(icon(glyph, 16.)));
                 let b = b.overflow_hidden().child(
                     text(tr(key))
                         .whitespace_nowrap()
@@ -254,4 +247,21 @@ pub(super) fn navigation(
             rows
         }))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_routes_language_startup_and_palette_to_their_pages() {
+        for query in ["language", "开机启动", "reduce motion"] {
+            assert!(matches_page(PAGE_GENERAL, query));
+            assert!(!matches_page(PAGE_APPEARANCE, query));
+        }
+        for query in ["配色", "palette", "跟随系统外观"] {
+            assert!(matches_page(PAGE_APPEARANCE, query));
+            assert!(!matches_page(PAGE_GENERAL, query));
+        }
+    }
 }

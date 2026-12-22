@@ -5,12 +5,13 @@
 # base picks a complete palette (surfaces and control states switch
 # together by construction); every other key is an optional single-field
 # override on top of that base. Colors are opaque #RRGGBB or #RRGGBBAA.
-base = "shotori-dark" # shotori-dark (default) | shotori-light | capsule-{light,dark} | catppuccin-{frappe,macchiato,mocha,latte} | dracula | gruvbox-{dark,light} | nord | rose-pine{-dawn} | tokyo-night{-day} | solarized-light | github-light
+# base = "shotori-dark" # shotori-dark (Linux and Windows default) | shotori-light | capsule-{light,dark} | catppuccin-{frappe,macchiato,mocha,latte} | dracula | gruvbox-{dark,light} | nord | rose-pine{-dawn} | tokyo-night{-day} | solarized-light | github-light
 
-# macOS pin menus and badges use system colors and material when no
-# base or menu color override is set. When following the desktop, each
-# unnamed half uses native styling unless menu colors are overridden.
-# A named palette keeps its colors. Linux delegates effects to the compositor.
+# On macOS, omit base for the System palette. AppKit supplies the current
+# appearance and accent. Selecting a named base keeps that palette.
+# With follow_system enabled each unnamed half uses the System palette.
+# Flat overrides still apply. Explicit toolbar_bg or toolbar_border
+# keeps the custom surface treatment. Linux delegates effects to the compositor.
 
 # Follow the desktop appearance instead (issue #66): the overlay,
 # toolbar and pins use the `light` palette on light desktops and the

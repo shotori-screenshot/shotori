@@ -366,7 +366,7 @@ impl Settings {
     }
 
     /// Restore capture and scroll preferences to factory defaults without
-    /// altering `reduce_motion` (which lives on the Appearance page) or the
+    /// altering `reduce_motion` (which lives on the General page) or the
     /// custom toolbar button order.
     pub fn reset_capture_defaults(&mut self) {
         let reduce_motion = self.capture.reduce_motion;
@@ -1315,7 +1315,7 @@ mod tests {
         s.reset_capture_defaults();
         assert!(
             s.capture().reduce_motion,
-            "reduce_motion belongs to Appearance and must survive Capture reset"
+            "reduce_motion belongs to General and must survive Capture reset"
         );
         assert!(!s.capture().crosshair);
         assert!(!s.capture().loupe_on_select);

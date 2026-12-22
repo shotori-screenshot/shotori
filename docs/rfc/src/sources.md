@@ -183,6 +183,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/system/src/win32.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/theme/src/lib.rs` | [Settings, themes and input](settings.md) |
 | `crates/theme/src/load.rs` | [Settings, themes and input](settings.md) |
+| `crates/theme/src/native.rs` | [Settings, themes and input](settings.md) |
 | `crates/tray/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/ui/src/e2e.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/ui/src/hud.rs` | [Selection across displays](selection.md) |

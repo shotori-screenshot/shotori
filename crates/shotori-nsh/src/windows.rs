@@ -17,6 +17,12 @@ struct Overlay {
     scale: f32,
 }
 
+// Placement also runs on live pins after zoom, rotation and keyboard nudges.
+// Only ShowWindow should change visibility, including while the editor is open.
+fn popup_style(current: u32) -> u32 {
+    WS_POPUP | WS_CLIPCHILDREN | (current & WS_VISIBLE)
+}
+
 impl Overlay {
     fn hwnd(&self) -> HWND {
         self.view.hwnd().0
@@ -27,10 +33,9 @@ impl Overlay {
         // NSH may accept WM_DPICHANGED's suggested rectangle on the first
         // move. Reassert the captured rectangle after the DPI transition.
         unsafe {
+            let style = popup_style(GetWindowLongW(h, GWL_STYLE) as u32);
             SetLastError(0);
-            if SetWindowLongW(h, GWL_STYLE, (WS_POPUP | WS_CLIPCHILDREN) as i32) == 0
-                && GetLastError() != 0
-            {
+            if SetWindowLongW(h, GWL_STYLE, style as i32) == 0 && GetLastError() != 0 {
                 return Err(io::Error::last_os_error().into());
             }
             let corner = DWMWCP_DONOTROUND;
@@ -421,6 +426,41 @@ fn scroll_input(
 
 mod pin_edit;
 mod pin_popup;
+
+// NSH already composites transparent pixels with DirectComposition. An
+// additional Win32 layer starts invisible until its global alpha is set.
+fn pin_style(current: u32, opacity: u8, pass: bool) -> u32 {
+    let base = current & !(WS_EX_LAYERED | WS_EX_TRANSPARENT);
+    if pass {
+        base | WS_EX_LAYERED | WS_EX_TRANSPARENT
+    } else if opacity < 100 {
+        base | WS_EX_LAYERED
+    } else {
+        base
+    }
+}
+
+fn present_pin(hwnd: HWND, pin: &super::pins::Pin, pass: bool) -> Result<()> {
+    let opacity = if pin.setting_up { 0 } else { pin.opacity };
+    unsafe {
+        let current = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let style = pin_style(current, opacity, pass);
+        if current != style {
+            SetLastError(0);
+            if SetWindowLongW(hwnd, GWL_EXSTYLE, style as i32) == 0 && GetLastError() != 0 {
+                return Err(io::Error::last_os_error()).context("set pin window style");
+            }
+        }
+        if style & WS_EX_LAYERED != 0 {
+            let alpha = (u16::from(opacity) * 255 / 100) as u8;
+            if SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA) == 0 {
+                return Err(io::Error::last_os_error()).context("set pin opacity");
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
     with_ole(|| {
         let monitor = desktop::monitor_rects()?
@@ -459,25 +499,9 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
         let mut editor = None;
         surface.view.load(App::Rust(root));
         let hwnd = surface.hwnd();
-        let mut opacity = pin.opacity as i32;
-        let set_alpha = |percent: i32| -> Result<()> {
-            ensure!(
-                unsafe {
-                    SetLayeredWindowAttributes(hwnd, 0, (percent * 255 / 100) as u8, LWA_ALPHA)
-                } != 0,
-                "pin opacity failed"
-            );
-            Ok(())
-        };
+        let mut pass = false;
+        present_pin(hwnd, &pin, pass)?;
         unsafe {
-            let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
-            SetLastError(0);
-            if SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED as i32) == 0
-                && GetLastError() != 0
-            {
-                return Err(io::Error::last_os_error().into());
-            }
-            set_alpha(opacity)?;
             surface.view.show();
             ensure!(SetTimer(hwnd, 0x107, 30, None) != 0, "pin timer failed");
             let mut msg = MSG::default();
@@ -510,12 +534,10 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
                                 Err(e) => eprintln!("[shotori] pin editor: {e:#}"),
                             }
                         }
-                        WindowChange::Setup(active) => set_alpha(if active { 0 } else { opacity })?,
-                        WindowChange::Input => {}
-                        WindowChange::Alpha => {
-                            opacity = pin.opacity.into();
-                            set_alpha(opacity)?;
+                        WindowChange::Setup(_) | WindowChange::Alpha => {
+                            present_pin(hwnd, &pin, pass)?;
                         }
+                        WindowChange::Input => {}
                         WindowChange::Move(dx, dy) => {
                             let x = (dx as f32 * scale).round() as i32;
                             let y = (dy as f32 * scale).round() as i32;
@@ -560,25 +582,20 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
                 }
                 // WS_EX_TRANSPARENT applies to the entire layered window. Keep
                 // the unlock button interactive even when mouse messages bypass us.
-                if pin.ghost || matches!(msg.message, WM_TIMER) {
+                if pin.ghost || pass {
                     let mut pt = POINT::default();
                     let mut r = RECT::default();
                     let chip = (super::pins::CHIP as f32 * scale).ceil() as i32;
-                    let pass = pin.ghost
+                    let next = pin.ghost
                         && GetCursorPos(&mut pt) != 0
                         && GetWindowRect(hwnd, &mut r) != 0
                         && !(pt.x >= r.right - chip
                             && pt.x < r.right
                             && pt.y >= r.top
                             && pt.y < r.top + chip);
-                    let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
-                    let mask = WS_EX_TRANSPARENT as i32;
-                    let new = if pass { style | mask } else { style & !mask };
-                    if new != style {
-                        SetLastError(0);
-                        if SetWindowLongW(hwnd, GWL_EXSTYLE, new) == 0 && GetLastError() != 0 {
-                            return Err(io::Error::last_os_error().into());
-                        }
+                    if next != pass {
+                        pass = next;
+                        present_pin(hwnd, &pin, pass)?;
                     }
                 }
                 pin.pump_edit()?;
@@ -718,10 +735,11 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
                                 continue;
                             };
                             if matches!(action, model::settings::PinWheelAction::Opacity) {
-                                opacity = (opacity + (steps * 5.).round() as i32).clamp(20, 100);
-                                pin.opacity = opacity as u8;
+                                pin.opacity = (i32::from(pin.opacity) + (steps * 5.).round() as i32)
+                                    .clamp(20, 100)
+                                    as u8;
                                 pin.opacity_badge();
-                                set_alpha(opacity)?;
+                                present_pin(hwnd, &pin, pass)?;
                             } else {
                                 let r = &mut surface.bounds;
                                 ensure!(GetWindowRect(hwnd, r) != 0, "cannot locate pin");
@@ -750,4 +768,29 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placement_preserves_visible_and_hidden_popups() {
+        let popup = WS_POPUP | WS_CLIPCHILDREN;
+        assert_eq!(popup_style(WS_OVERLAPPEDWINDOW), popup);
+        assert_eq!(popup_style(popup | WS_VISIBLE), popup | WS_VISIBLE);
+    }
+
+    #[test]
+    fn opaque_pins_leave_the_layer_after_unlock_or_opacity_reset() {
+        let base = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP;
+        assert_eq!(pin_style(base, 100, false), base);
+        let ghost = pin_style(base, 100, true);
+        assert_eq!(ghost, base | WS_EX_LAYERED | WS_EX_TRANSPARENT);
+        assert_eq!(pin_style(ghost, 100, false), base);
+        let dim = pin_style(ghost, 70, false);
+        assert_eq!(dim, base | WS_EX_LAYERED);
+        assert_eq!(pin_style(dim, 0, false), dim);
+        assert_eq!(pin_style(dim, 100, false), base);
+    }
 }

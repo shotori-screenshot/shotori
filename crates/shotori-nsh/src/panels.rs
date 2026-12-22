@@ -26,6 +26,10 @@ mod palette;
 mod preferences;
 fn panel_appearance() -> nsh_core::platform::Appearance {
     use nsh_core::platform::Appearance;
+    #[cfg(target_os = "macos")]
+    if theme::uses_native() {
+        return Appearance::System;
+    }
     if theme::c().is_dark() {
         Appearance::Dark
     } else {
@@ -34,6 +38,8 @@ fn panel_appearance() -> nsh_core::platform::Appearance {
 }
 
 fn launch(root: host::Root, title: String, size: (i32, i32)) -> i32 {
+    #[cfg(target_os = "macos")]
+    crate::macos::refresh_appearance();
     let code = host::run_app(
         host::AppSource::Rust(root.appearance(panel_appearance())),
         host::AppOptions {
@@ -54,7 +60,7 @@ fn launch(root: host::Root, title: String, size: (i32, i32)) -> i32 {
 
 static INITIAL: OnceLock<SettingsPage> = OnceLock::new();
 pub fn run_preferences(page: Option<SettingsPage>) -> i32 {
-    INITIAL.get_or_init(|| page.unwrap_or(SettingsPage::Appearance));
+    INITIAL.get_or_init(|| page.unwrap_or(SettingsPage::General));
     launch(
         host::Root::of::<Preferences>(),
         i18n::t!("settings.title").into_owned(),
@@ -133,23 +139,24 @@ struct Document {
     palette: String,
 }
 
-const PAGE_APPEARANCE: usize = 0;
-const PAGE_CAPTURE: usize = 1;
-const PAGE_ANNOTATION: usize = 2;
-const PAGE_EXPORT: usize = 3;
-const PAGE_PIN: usize = 4;
-const PAGE_NOTIFY: usize = 5;
-const PAGE_KEYS: usize = 6;
-const PAGE_OCR: usize = 7;
-const PAGE_VIDEO: usize = 8;
-const PAGE_ADVANCED: usize = 9;
-const PAGE_ABOUT: usize = 10;
-const SECTION_COUNT: usize = 10;
-const TAB_COUNT: usize = 11;
+const PAGE_GENERAL: usize = SettingsPage::General as usize;
+const PAGE_APPEARANCE: usize = SettingsPage::Appearance as usize;
+const PAGE_CAPTURE: usize = SettingsPage::Capture as usize;
+const PAGE_ANNOTATION: usize = SettingsPage::Annotation as usize;
+const PAGE_EXPORT: usize = SettingsPage::Export as usize;
+const PAGE_PIN: usize = SettingsPage::Pin as usize;
+const PAGE_NOTIFY: usize = SettingsPage::Notifications as usize;
+const PAGE_KEYS: usize = SettingsPage::Keys as usize;
+const PAGE_OCR: usize = SettingsPage::Ocr as usize;
+const PAGE_VIDEO: usize = SettingsPage::Video as usize;
+const PAGE_ADVANCED: usize = SettingsPage::Advanced as usize;
+const PAGE_ABOUT: usize = SettingsPage::About as usize;
+const SECTION_COUNT: usize = PAGE_ABOUT;
+const TAB_COUNT: usize = PAGE_ABOUT + 1;
 
 fn page(key: &str) -> usize {
     match key {
-        "language" | "sidebar_collapsed" | "launch_at_login" => PAGE_APPEARANCE,
+        "language" | "sidebar_collapsed" | "launch_at_login" => PAGE_GENERAL,
         "capture" | "toolbar" | "scroll" | "smart_region" | "custom_actions" => PAGE_CAPTURE,
         "annotation" | "annotation_auto_select" => PAGE_ANNOTATION,
         "export" => PAGE_EXPORT,
@@ -170,6 +177,12 @@ fn field<'a>(table: &'a toml::Table, key: &str) -> Option<&'a toml::Value> {
 }
 
 mod schema;
+const DEFAULT_PALETTE: &str = if cfg!(target_os = "macos") {
+    ""
+} else {
+    "base = \"shotori-dark\"\n"
+};
+
 impl Document {
     fn set_value(&mut self, index: usize, key: &str, value: toml::Value) -> Result<()> {
         let mut table = toml::from_str::<toml::Table>(&self.sections[index])?;
@@ -217,7 +230,7 @@ impl Document {
         let sections = Self::sections(&tmp)?;
         let palette = theme_before
             .clone()
-            .unwrap_or_else(|| "base = \"shotori-dark\"\n".into());
+            .unwrap_or_else(|| DEFAULT_PALETTE.into());
         Ok(Self {
             path,
             before,
@@ -272,12 +285,7 @@ impl Document {
         file.write_all(body.as_bytes())?;
         file.persist(&self.path)?;
         self.before = Some(body);
-        if self
-            .theme_before
-            .as_deref()
-            .unwrap_or("base = \"shotori-dark\"\n")
-            != self.palette
-        {
+        if self.theme_before.as_deref().unwrap_or(DEFAULT_PALETTE) != self.palette {
             load::save(&self.theme_path, &palette).map_err(anyhow::Error::msg)?;
             self.theme_before = read(&self.theme_path)?;
         }
@@ -519,6 +527,50 @@ mod tests {
         assert!(nsh_core::desktop::Shortcut::parse(SETTINGS_SHORTCUT, true).is_ok());
     }
     #[test]
+    fn navigation_matches_cli_order_and_separates_general_from_theme() {
+        let locales = || {
+            i18n::Language::ALL
+                .into_iter()
+                .filter(|l| *l != i18n::Language::Auto)
+                .map(i18n::Language::id)
+        };
+        for (index, &(page, label, _)) in schema::TABS.iter().enumerate() {
+            assert_eq!(index, page as usize);
+            for locale in locales() {
+                assert_ne!(i18n::t!(label, locale = locale), label);
+            }
+        }
+        for group in schema::GROUPS
+            .iter()
+            .filter(|g| matches!(g.page, PAGE_GENERAL | PAGE_APPEARANCE))
+        {
+            for locale in locales() {
+                assert_ne!(i18n::t!(group.heading, locale = locale), group.heading);
+                for &(_, title, hint) in group.rows {
+                    for key in [title, hint].into_iter().filter(|k| !k.is_empty()) {
+                        assert_ne!(i18n::t!(key, locale = locale), key);
+                    }
+                }
+            }
+        }
+        for (path, expected) in [
+            ("language", PAGE_GENERAL),
+            ("launch_at_login", PAGE_GENERAL),
+            ("capture.reduce_motion", PAGE_GENERAL),
+            ("follow_system", PAGE_APPEARANCE),
+        ] {
+            let pages: Vec<_> = schema::GROUPS
+                .iter()
+                .filter(|g| g.rows.iter().any(|row| row.0 == path))
+                .map(|g| g.page)
+                .collect();
+            assert_eq!(pages, [expected], "{path}");
+        }
+        assert_eq!(page("sidebar_collapsed"), PAGE_GENERAL);
+        assert_eq!(page("capture"), PAGE_CAPTURE);
+    }
+
+    #[test]
     fn defaults_round_trip_and_stale_writes_fail() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("settings.toml");
@@ -550,6 +602,7 @@ mod tests {
         doc.save()?;
         let saved: load::ThemeFile = toml::from_str(&std::fs::read_to_string(&theme)?)?;
         assert_eq!(saved.dim_opacity, Some(0.65));
+        assert_eq!(saved.base.is_none(), cfg!(target_os = "macos"));
         let mut next = Document::open(path.clone(), theme)?;
         assert!(!Settings::load(Some(&path)).0.record().draggable);
         assert!(next.sections[PAGE_ADVANCED].contains("value = 42"));

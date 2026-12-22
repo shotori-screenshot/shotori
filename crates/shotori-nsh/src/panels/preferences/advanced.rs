@@ -22,7 +22,7 @@ impl Document {
 }
 pub(super) fn restore_environment(doc: &Document) -> Result<()> {
     let t: load::ThemeFile = toml::from_str(&doc.palette)?;
-    let table: toml::Table = toml::from_str(&doc.sections[PAGE_APPEARANCE])?;
+    let table: toml::Table = toml::from_str(&doc.sections[PAGE_GENERAL])?;
     let errors = theme::reinstall(&t);
     ensure!(errors.is_empty(), "{}", errors.join("\n"));
     if let Some(l) = field(&table, "language")
@@ -562,7 +562,7 @@ mod tests {
                 .map_err(anyhow::Error::msg)?
                 .base
                 .as_deref(),
-            Some("shotori-dark")
+            (!cfg!(target_os = "macos")).then_some("shotori-dark")
         );
         Ok(())
     }

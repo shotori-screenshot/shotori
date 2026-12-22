@@ -5,6 +5,7 @@
 # preserved by the editor, comments are not. Changes apply the next
 # time you take a screenshot.
 
+# General (shotori settings general)
 # UI and notification language. "auto" follows the system locale.
 # Explicit choices: "en", "zh-CN", "zh-TW", "ja", "ko", "es", "fr", "de", "pt", "ru".
 # This does not change the OCR model or recognition languages.

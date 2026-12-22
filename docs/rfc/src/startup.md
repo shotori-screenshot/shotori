@@ -175,7 +175,9 @@ The host forwards pointer events, Enter and Escape while the menu is
 open. Selection and cancellation both release that guard. Overflow with
 continuous controls or swatches stays in a panel with the same hit grid.
 On macOS the capture and pin annotation bars request NSH glass with a
-blur fallback. This affects window chrome only.
+blur fallback. [the System palette](settings.md#system-palette) lets AppKit draw
+the rim and elevation with a light tint over the material. Named palettes
+retain denser fills and shadows. This affects window chrome only.
 Dragging a slider updates the mark without remounting the thumb.
 The end event completes the size edit. Narrow and fractional layout
 cases are tested in `bar/row.rs`.
