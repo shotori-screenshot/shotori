@@ -1,8 +1,47 @@
 //! Settings pages use the same persisted IDs and labels as the editor.
 use super::{
-    PAGE_ANNOTATION, PAGE_APPEARANCE, PAGE_CAPTURE, PAGE_EXPORT, PAGE_KEYS, PAGE_NOTIFY, PAGE_OCR,
-    PAGE_PIN, PAGE_VIDEO,
+    PAGE_ANNOTATION, PAGE_APPEARANCE, PAGE_CAPTURE, PAGE_EXPORT, PAGE_GENERAL, PAGE_KEYS,
+    PAGE_NOTIFY, PAGE_OCR, PAGE_PIN, PAGE_VIDEO, SettingsPage, TAB_COUNT,
 };
+pub(super) const TABS: [(SettingsPage, &str, &str); TAB_COUNT] = [
+    (
+        SettingsPage::General,
+        "settings.preferences.general",
+        "settings",
+    ),
+    (
+        SettingsPage::Appearance,
+        "settings.preferences.appearance",
+        "palette",
+    ),
+    (
+        SettingsPage::Capture,
+        "settings.preferences.capture",
+        "scan",
+    ),
+    (
+        SettingsPage::Annotation,
+        "settings.preferences.annotation",
+        "pencil",
+    ),
+    (SettingsPage::Export, "settings.preferences.export", "save"),
+    (SettingsPage::Pin, "settings.preferences.pin", "pin"),
+    (
+        SettingsPage::Notifications,
+        "settings.preferences.notifications",
+        "bell",
+    ),
+    (SettingsPage::Keys, "settings.keys_page.title", "keyboard"),
+    (SettingsPage::Ocr, "settings.ocr_page.title", "scan-text"),
+    (SettingsPage::Video, "settings.preferences.video", "record"),
+    (
+        SettingsPage::Advanced,
+        "settings.preferences.advanced",
+        "sliders-horizontal",
+    ),
+    (SettingsPage::About, "settings.about.nav", "info"),
+];
+
 pub(super) struct Group {
     pub page: usize,
     pub heading: &'static str,
@@ -10,26 +49,34 @@ pub(super) struct Group {
 }
 pub(super) const GROUPS: &[Group] = &[
     Group {
-        page: PAGE_APPEARANCE,
-        heading: "settings.appearance.group.interface",
+        page: PAGE_GENERAL,
+        heading: "settings.general.group.interface",
         rows: &[
             ("language", "settings.general.language.label", ""),
             (
-                "launch_at_login",
-                "settings.general.launch_at_login.title",
-                "settings.general.launch_at_login.body",
-            ),
-            (
                 "capture.reduce_motion",
-                "settings.appearance.reduce_motion.title",
-                "settings.appearance.reduce_motion.body",
-            ),
-            (
-                "follow_system",
-                "settings.appearance.follow_system.title",
-                "settings.appearance.follow_system.body",
+                "settings.general.reduce_motion.title",
+                "settings.general.reduce_motion.body",
             ),
         ],
+    },
+    Group {
+        page: PAGE_GENERAL,
+        heading: "settings.general.group.startup",
+        rows: &[(
+            "launch_at_login",
+            "settings.general.launch_at_login.title",
+            "settings.general.launch_at_login.body",
+        )],
+    },
+    Group {
+        page: PAGE_APPEARANCE,
+        heading: "settings.appearance.group.theme",
+        rows: &[(
+            "follow_system",
+            "settings.appearance.follow_system.title",
+            "settings.appearance.follow_system.body",
+        )],
     },
     Group {
         page: PAGE_CAPTURE,

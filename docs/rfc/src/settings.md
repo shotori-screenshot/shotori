@@ -15,9 +15,20 @@ the collapsed sidebar. In private Sway, drag
 the heading, collapse the sidebar and switch pages. The title should
 follow the page and the toggle should stay clear of the system buttons.
 
-The NSH preferences window uses the groups in `panels/schema.rs`.
-The schema separates a field's presentation page from its TOML section.
-For example, the motion switch on Appearance writes `capture.reduce_motion`.
+`shotori settings` opens General. Its Language & motion group holds language
+and reduced motion. Startup contains the login switch. `settings general`
+selects this page (formerly an alias for Advanced). Use `settings advanced`
+for diagnostics and maintenance. `settings appearance` opens system theme
+following, the palette gallery and custom colors.
+
+`panels/schema.rs` pairs each CLI page with its label and icon in `TABS`.
+The sidebar searches translated page, group and control names plus the
+palette and custom color headings. Presentation and storage stay separate.
+General writes `capture.reduce_motion` in the capture table, and resetting
+Capture preserves it. Appearance keeps its values in the theme file.
+Test the routes with `navigation_matches_cli_order_and_separates_general_from_theme`
+and `search_routes_language_startup_and_palette_to_their_pages`.
+
 The Video page (`shotori settings video`, alias `record`) owns `[record]`.
 Frame rate and duration accept exact integers on Save. Invalid values leave
 the file unchanged. Cursor capture and grip visibility apply on toggle.
