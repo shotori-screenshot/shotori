@@ -19,7 +19,7 @@ extracted directory.
 Open the verified DMG and drag Shotori into Applications.
 
 Launching Shotori starts its menu bar icon. Click it for Screenshot and
-Settings. Use `open -a Shotori --args gui` to open the capture overlay
+Settings. Use `open -a Shotori --args capture` to open the capture overlay
 directly. The Launch at login switch lives in Settings → Appearance.
 
 These builds target macOS 14+ and use ad-hoc signatures without Apple

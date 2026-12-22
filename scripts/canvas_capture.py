@@ -77,7 +77,7 @@ def capture(app, vptr, device):
         with child([vptr, "keep", "1536", "960"], "vptr.log", env,
                    stdin=subprocess.PIPE, text=True) as keeper:
             time.sleep(0.5)
-            with child([app], "app.log", dict(env, WAYLAND_DEBUG="client")) as editor:
+            with child([app, "capture"], "app.log", dict(env, WAYLAND_DEBUG="client")) as editor:
                 time.sleep(2)
                 for name, keys, route in CASES:
                     if any(p.poll() is not None for p in (sway, keeper, editor)):

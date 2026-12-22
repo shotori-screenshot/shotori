@@ -1,9 +1,8 @@
 //! # Command-line interface (clap)
 //!
 //! Subcommands follow standard Wayland screenshot-tool conventions:
-//! - no subcommand: `gui` on Linux and Windows; `tray` on macOS so a
-//!   bundled launch stays in the menu bar
-//! - `gui`: interactive selection & annotation overlay
+//! - no subcommand: `capture` on Linux and Windows, `tray` on macOS
+//! - `capture` (alias `gui`): interactive selection & annotation overlay
 //!   (optionally pre-selecting all screens, the focused screen, a named
 //!   output, the focused window, or an explicit region, and optionally
 //!   pre-arming an annotation tool)
@@ -56,8 +55,9 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-    /// Interactive selection and annotation overlay (default on Linux and Windows)
-    Gui(GuiArgs),
+    /// Take an interactive screenshot (default on Linux and Windows)
+    #[command(visible_alias = "gui")]
+    Capture(GuiArgs),
 
     /// Capture without an overlay (all screens by default, or a chosen target)
     Full(FullArgs),
@@ -77,14 +77,26 @@ pub enum Command {
     /// List connected displays and their geometry
     Outputs(OutputsArgs),
 
-    /// Stay resident as a tray icon; activating it starts a screenshot (default on macOS)
+    /// Start the resident tray or menu bar icon (default on macOS)
     Tray,
 
     /// Open the settings window (optionally on a specific section)
     Settings(SettingsArgs),
 }
 
-/// Interactive overlay flags (`shotori gui [OPTIONS]`).
+impl Default for Command {
+    fn default() -> Self {
+        // Existing desktop shortcuts invoke the bare executable. Finder and
+        // macOS login items use the same invocation to start the menu bar app.
+        if cfg!(target_os = "macos") {
+            Self::Tray
+        } else {
+            Self::Capture(GuiArgs::default())
+        }
+    }
+}
+
+/// Interactive overlay flags (`shotori capture [OPTIONS]`).
 #[derive(Args, Debug, Default, Clone)]
 #[command(group(
     ArgGroup::new("target")
@@ -643,7 +655,7 @@ impl SelectionTarget {
     }
 }
 
-/// Annotation tool selectable via `shotori gui --tool <TOOL>`.
+/// Annotation tool selectable via `shotori capture --tool <TOOL>`.
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolArg {
     Select,
@@ -854,17 +866,27 @@ mod tests {
     }
 
     #[test]
-    fn no_subcommand_is_a_gui_run() {
-        let a = cli(&[]);
-        assert!(a.command.is_none());
-        assert_eq!(a.theme, None);
+    fn bare_invocation_preserves_platform_defaults() {
+        let command = cli(&[]).command.unwrap_or_default();
+        #[cfg(target_os = "macos")]
+        assert!(matches!(command, Command::Tray));
+        #[cfg(not(target_os = "macos"))]
+        {
+            let Command::Capture(args) = command else {
+                panic!("bare screenshot shortcut must start capture");
+            };
+            assert_eq!(args.target(), None);
+            assert_eq!(args.tool, None);
+            assert_eq!(args.delay, 0.0);
+        }
+        assert!(matches!(cli(&["tray"]).command, Some(Command::Tray)));
     }
 
     #[test]
-    fn gui_supports_fullscreen_and_tool_preselection() {
-        let a = cli(&["gui", "--full", "--tool", "arrow", "-d", "1.5"]);
+    fn capture_supports_fullscreen_and_tool_preselection() {
+        let a = cli(&["capture", "--full", "--tool", "arrow", "-d", "1.5"]);
         match a.command {
-            Some(Command::Gui(g)) => {
+            Some(Command::Capture(g)) => {
                 assert_eq!(g.target(), Some(SelectionTarget::AllScreens));
                 assert_eq!(g.tool, Some(ToolArg::Arrow));
                 assert_eq!(g.delay, 1.5);
@@ -875,7 +897,7 @@ mod tests {
         // Short flags and rect alias
         let b = cli(&["gui", "-f", "-t", "rect"]);
         match b.command {
-            Some(Command::Gui(g)) => {
+            Some(Command::Capture(g)) => {
                 assert_eq!(g.target(), Some(SelectionTarget::AllScreens));
                 assert_eq!(g.tool, Some(ToolArg::Rectangle));
             }
@@ -904,7 +926,7 @@ mod tests {
         // Negative multi-monitor global coordinates via clap without `--`
         let a = cli(&["gui", "-r", "-720,-100,1080,1920"]);
         match a.command {
-            Some(Command::Gui(g)) => assert_eq!(
+            Some(Command::Capture(g)) => assert_eq!(
                 g.region,
                 Some(RegionSpec {
                     x: -720.0,
@@ -1174,8 +1196,14 @@ mod tests {
     }
 
     #[test]
-    fn gui_is_explicit() {
-        assert!(matches!(cli(&["gui"]).command, Some(Command::Gui(_))));
+    fn capture_and_legacy_gui_accept_the_same_options() {
+        for name in ["capture", "gui"] {
+            let Some(Command::Capture(args)) = cli(&[name, "--window"]).command else {
+                panic!("expected interactive capture");
+            };
+            assert_eq!(args.target(), Some(SelectionTarget::FocusedWindow));
+            assert!(Cli::try_parse_from(["shotori", name, "--window", "--full"]).is_err());
+        }
     }
 
     #[test]
@@ -1204,7 +1232,7 @@ mod tests {
             assert!(help.contains(term), "{help}");
         }
         for sub in [
-            "gui", "full", "ocr", "qr", "pin", "record", "outputs", "tray", "settings",
+            "capture", "gui", "full", "ocr", "qr", "pin", "record", "outputs", "tray", "settings",
         ] {
             assert!(
                 help.contains(sub),

@@ -5,7 +5,7 @@
 
 use annotation::ShapeKind;
 use clap::Parser as _;
-use cli::{Command, GuiArgs, ToolArg};
+use cli::{Command, ToolArg};
 use desktop::capture;
 
 use shotori::commands::TargetError;
@@ -102,20 +102,11 @@ fn main() {
     let args = cli::Cli::parse();
     ui::e2e::init();
 
-    // A macOS app launch arrives without a subcommand. Stay resident in the
-    // menu bar (tray) instead of opening an overlay and exiting; the tray's
-    // Screenshot item launches `gui` (and other desktops also map a primary
-    // click to it). `--print-theme` still runs as a one-shot CLI command.
-    let tray_mode = matches!(args.command, Some(Command::Tray))
-        || (cfg!(target_os = "macos") && args.command.is_none() && !args.print_theme);
-
-    // Capture and export already need the full settings snapshot. Only
-    // early exits use the standalone locale loader.
+    let command = args.command.unwrap_or_default();
     if args.print_theme
-        || tray_mode
         || matches!(
-            args.command,
-            Some(Command::Tray | Command::Settings(_) | Command::Outputs(_))
+            command,
+            Command::Tray | Command::Settings(_) | Command::Outputs(_)
         )
     {
         i18n::set(model::settings::load_language(args.no_config));
@@ -126,8 +117,8 @@ fn main() {
 
     // Tray mode: a resident launcher, not a screenshot session — bail
     // out before theme init / capture. Returns when the user quits the tray.
-    if tray_mode {
-        tray::run();
+    if !args.print_theme && matches!(command, Command::Tray) {
+        tray::run(args.no_config);
         return;
     }
 
@@ -152,39 +143,18 @@ fn main() {
     }
     ::platform::boot_mark("settings and theme ready");
 
-    // ⓪" The settings window: a regular toplevel, not a capture
-    // session — nothing below (settings pickup, capture, overlays)
-    // applies. The window loads and reports the file itself.
-    if let Some(Command::Settings(settings_args)) = &args.command {
-        std::process::exit(shotori_nsh::panels::run_preferences(settings_args.page));
-    }
-
-    // Output listing (`shotori outputs`): lightweight Wayland metadata probe,
-    // no screencopy or settings needed.
-    if let Some(Command::Outputs(outputs_args)) = &args.command {
-        std::process::exit(shotori::commands::run_outputs(outputs_args));
-    }
-
-    // ⓪' Non-overlay CLI subcommands (`full`, `ocr`, `qr`, `pin`, `record`)
-    let gui_args = match &args.command {
-        Some(Command::Full(full_args)) => {
-            std::process::exit(shotori::commands::run_full(full_args));
+    let gui_args = match &command {
+        Command::Settings(settings) => {
+            std::process::exit(shotori_nsh::panels::run_preferences(settings.page));
         }
-        Some(Command::Ocr(ocr_args)) => {
-            std::process::exit(shotori::commands::run_ocr(ocr_args));
-        }
-        Some(Command::Qr(qr_args)) => {
-            std::process::exit(shotori::commands::run_qr(qr_args));
-        }
-        Some(Command::Pin(pin_args)) => {
-            std::process::exit(shotori::commands::run_pin(pin_args));
-        }
-        Some(Command::Record(record_args)) => {
-            std::process::exit(shotori::commands::run_record(record_args));
-        }
-        Some(Command::Gui(g)) => g.clone(),
-        None => GuiArgs::default(),
-        Some(Command::Tray | Command::Settings(_) | Command::Outputs(_)) => return,
+        Command::Outputs(outputs) => std::process::exit(shotori::commands::run_outputs(outputs)),
+        Command::Full(a) => std::process::exit(shotori::commands::run_full(a)),
+        Command::Ocr(a) => std::process::exit(shotori::commands::run_ocr(a)),
+        Command::Qr(a) => std::process::exit(shotori::commands::run_qr(a)),
+        Command::Pin(a) => std::process::exit(shotori::commands::run_pin(a)),
+        Command::Record(a) => std::process::exit(shotori::commands::run_record(a)),
+        Command::Capture(a) => a,
+        Command::Tray => return,
     };
 
     // macOS gates ScreenCaptureKit behind Screen Recording. Ask before the

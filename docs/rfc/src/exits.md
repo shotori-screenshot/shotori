@@ -7,16 +7,16 @@ their own host. Menu entries launch isolated commands. Interactive
 exports run in the NSH session for copy and direct save, or in
 `shotori::commands::deliver` after the windows have been removed.
 
-On macOS a bundled launch without a subcommand runs the tray instead of
-opening the overlay, so the app stays in the menu bar until the user quits
-it. The `launch_at_login` setting registers the main app through
+`shotori tray` starts the launcher on all platforms. On macOS this is the default, and
+the `launch_at_login` setting registers the main app through
 `SMAppService`; other backends currently hide the toggle. The tray's
-Screenshot entry spawns `gui`; on macOS the status item opens its menu on
-either click, while other backends also map a primary click to `gui`.
-Standalone panels run with NSH's accessory activation policy, so opening
+Screenshot entry spawns `capture`; on macOS the status item opens its menu on
+either click, while other backends also map a primary click to `capture`.
+On macOS, standalone panels run with NSH's accessory activation policy, so opening
 settings or pin history never adds a Dock tile; closing the panel exits
 its process. Because settings and tray are separate processes, the tray
 watches `settings.toml` and rebuilds its menu when the language changes.
+With `--no-config`, the tray uses the system language and skips this watcher.
 
 All overlays share one session. [Recognition](recognition.md) requests the original pixels. Copy and save
 normally include the user's marks.

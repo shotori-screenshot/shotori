@@ -14,13 +14,15 @@ use nsh_platform_macos as host;
 #[cfg(windows)]
 use nsh_platform_windows as host;
 
-pub fn run() {
+pub fn run(no_config: bool) {
     let Some(_guard) = instance_lock::acquire() else {
         eprintln!("[shotori] tray already running");
         return;
     };
     let code = host::run_app(
-        host::AppSource::Rust(host::Root::of::<Resident>()),
+        host::AppSource::Rust(host::Root::new::<Resident>(move || ResidentProps {
+            no_config,
+        })),
         host::AppOptions {
             background: true,
             app_id: format!("top.mengh04.{}.tray", platform::APP_ID),
@@ -33,8 +35,18 @@ pub fn run() {
     }
 }
 
+#[derive(Clone, PartialEq, Props)]
+struct ResidentProps {
+    no_config: bool,
+}
+
 #[component]
-fn Resident() -> impl IntoElement {
+fn Resident(props: ResidentProps) -> impl IntoElement {
+    desktop::set_quit_mode(nsh_core::desktop::QuitMode::Explicit);
+    if props.no_config {
+        install_tray();
+        return view();
+    }
     // The tray outlives the settings window, so a language change there is
     // invisible here until the settings file is re-read. Polling metadata
     // (a stat every half second, parsing only after a change) refreshes the
@@ -56,7 +68,6 @@ fn Resident() -> impl IntoElement {
         i18n::set(language.get());
         install_tray();
     });
-    desktop::set_quit_mode(nsh_core::desktop::QuitMode::Explicit);
     view()
 }
 
@@ -81,7 +92,7 @@ fn install_tray() {
     let tray = desktop::tray()
         .tooltip(i18n::t!("tray.tooltip").into_owned())
         .menu([
-            launch(i18n::t!("tray.screenshot").into_owned(), &["gui"]),
+            launch(i18n::t!("tray.screenshot").into_owned(), &["capture"]),
             launch(
                 i18n::t!("tray.pin_clipboard").into_owned(),
                 &["pin", "--clipboard"],
@@ -110,7 +121,7 @@ fn install_tray() {
     // menu-bar convention there. Other desktops keep the primary-click
     // shortcut straight into a capture.
     #[cfg(not(target_os = "macos"))]
-    let tray = tray.on_click(|_| launcher::launch_detached("gui"));
+    let tray = tray.on_click(|_| launcher::launch_detached("capture"));
     let mut tray = tray;
     match image::load_from_memory_with_format(
         include_bytes!("../../../assets/app/shotori-64.png"),

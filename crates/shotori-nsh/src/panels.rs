@@ -296,7 +296,7 @@ fn install_menus(history: bool) {
     let commands = || {
         let mut entries = vec![
             MenuItem::new(i18n::t!("tray.screenshot").into_owned())
-                .on_select(|| launcher::launch_detached("gui")),
+                .on_select(|| launcher::launch_detached("capture")),
             MenuItem::new(i18n::t!("tray.pin_clipboard").into_owned())
                 .on_select(|| launcher::launch_detached_args(&["pin", "--clipboard"])),
             MenuItem::new(i18n::t!("tray.restore_pin").into_owned())

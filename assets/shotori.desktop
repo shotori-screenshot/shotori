@@ -18,4 +18,4 @@ Actions=Screenshot;
 [Desktop Action Screenshot]
 Name=Take a screenshot
 Name[zh_CN]=立即截图
-Exec=shotori gui
+Exec=shotori capture

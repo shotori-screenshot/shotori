@@ -5,14 +5,19 @@ That constraint explains why `crates/shotori/src/main.rs` examines private child
 arguments before clap parses the public commands in `crates/cli/src/lib.rs`.
 Re-execution gives clipboard and notification work their own lifetimes.
 The tray can launch short-lived captures without taking over their editor state.
-On macOS a bundled launch without a subcommand enters the tray so a Finder
-or login-item launch stays in the menu bar.
+On Linux and Windows, existing shortcuts that invoke `shotori` still open
+interactive capture. On macOS, Finder and login items launch `shotori`
+without arguments to start the menu bar app. Use `shotori capture` to
+take a screenshot on any platform. The older `shotori gui` spelling
+accepts the same flags. `--print-theme` still exits without starting a tray.
+See `bare_invocation_preserves_platform_defaults` and `capture_and_legacy_gui_accept_the_same_options` in the CLI tests.
 
 ```text
 main
 ├─ private helper invocation → clipboard or notification worker
+├─ tray (default on macOS) → resident launcher
 ├─ command runner → outputs, file processing, full capture, pin, settings …
-└─ interactive capture
+└─ capture (alias gui, default on Linux and Windows) → interactive capture
    ├─ start compositor query ──────────────────┐
    └─ freeze outputs                           │
                      → warm cached OCR        │
@@ -22,7 +27,7 @@ main
 
 ## Native Shell capture
 
-Run `cargo run --locked -p shotori`. The CLI calls the `shotori-nsh` library
+Run `cargo run --locked -p shotori -- capture`. The CLI calls the `shotori-nsh` library
 for editing, pin windows, history and preferences. The tray runs its own
 background NSH application. The editor embeds NSH views in native windows.
 The dependency-free `geometry` crate supplies points, sizes and bounds.

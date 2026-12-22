@@ -57,11 +57,11 @@ entry points rather than one monolithic background daemon:
 
 | Entry Point | Dispatch Path | Lifecycle & Why |
 | --- | --- | --- |
-| `shotori` / `shotori gui` | `clap` → `main.rs` | **Run-and-exit capture session.** Loads `settings.toml`, `theme.toml`, and locale once at startup (`init`), freezes screens and opens one native overlay per output, runs one exit, and terminates. No live config reload is needed or wanted. |
+| `shotori capture` / `shotori gui` / bare `shotori` on Linux and Windows | `clap` → `main.rs` | **Run-and-exit capture session.** Loads `settings.toml`, `theme.toml`, and locale once at startup (`init`), freezes screens and opens one native overlay per output, runs one exit, and terminates. No live config reload is needed or wanted. |
 | `shotori full \| ocr \| qr \| record \| outputs` | `clap` → `commands.rs` | Non-interactive CLI pipelines (capture/decode/record/stdout/file/clipboard) that exit on completion. |
 | `shotori pin` (or Pin exit) | `clap` / in-process transition | Uses `shotori-nsh/src/pins.rs` and the platform window host. |
 | `shotori settings` | CLI or detached launch | Preferences in `shotori-nsh/src/panels.rs` validate the draft on save. |
-| `shotori tray` | `clap` → `tray.rs` | Resident NSH tray application. Spawns fresh `shotori` child sessions via `launch_detached` and reaps them on a helper thread to prevent zombies. |
+| `shotori tray` / bare `shotori` on macOS | `clap` → `tray/src/lib.rs` | Resident NSH tray application. Spawns fresh `shotori capture` child sessions via `launch_detached` and reaps them on a helper thread to prevent zombies. |
 | `shotori --notify ...` | `argv[1]` pre-`clap` in `main.rs` | Re-exec'd child owning D-Bus notification lifetime + action callbacks ("View image", "Open text") after the parent overlay exits. Calls `i18n::set(settings::load_language(false))`. |
 | `shotori --file-dialog ...` | `argv[1]` pre-`clap` in `main.rs` | Path-only picker with the parent locale and a two-minute deadline. Only the parent writes user files. |
 | `shotori --clipboard-daemon ...` | `argv[1]` pre-`clap` in `main.rs` (Linux) | Re-exec'd Wayland clipboard seat owner (`wlr-data-control`) that serves paste requests until another client replaces the selection. |
@@ -129,7 +129,7 @@ function boundary must know which of the three spaces its numbers inhabit:
 1. Define clap structs/enums in `crates/cli/src/lib.rs` (respect existing
    `ArgGroup` mutual-exclusion groups such as `"target"`).
 2. Implement non-GUI execution in `crates/shotori/src/commands.rs` (or pre-selection
-   plumbing in `main.rs` + `crates/model/src/session/preset.rs` for `gui`).
+   plumbing in `main.rs` + `crates/model/src/session/preset.rs` for `capture`).
 3. Add argument-parsing unit tests in `crates/cli/src/lib.rs` covering defaults,
    aliases, and conflicting-flag rejections.
 

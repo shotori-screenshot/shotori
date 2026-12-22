@@ -65,7 +65,7 @@ KP=$!
 exec 3>"$RT/input.fifo"
 sleep 0.3
 
-"$APP" > $RT/app.log 2>&1 &
+"$APP" capture > $RT/app.log 2>&1 &
 AP=$!
 sleep 3.5
 printf "drag 180 120 1060 660 20\nsleep 150\nkey r\nsleep 120\ndrag 240 190 520 390 16\nmove 380 190\nscroll 1 8\n" >&3
@@ -86,7 +86,7 @@ Swap the last part for other runs:
 
 ```sh
 "$APP" settings                                  # the settings window
-SHOTORI_DEBUG_SELECTION=200,150,700,500 "$APP"    # the selection overlay
+SHOTORI_DEBUG_SELECTION=200,150,700,500 "$APP" capture  # the selection overlay
 "$APP" full -p /abs/path/out.png -d 0.5           # the non-interactive capture path
 ```
 

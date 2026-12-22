@@ -69,8 +69,8 @@ stage. Both work with the release binary without the Cargo `perf` feature.
 Run each command separately inside the [private Sway session](../headless-e2e.md#high-refresh-drags).
 
 ```sh
-NSH_FPS=1 shotori
-SHOTORI_DEBUG_FPS=1 shotori
+NSH_FPS=1 shotori capture
+SHOTORI_DEBUG_FPS=1 shotori capture
 ```
 
 - **NSH** shows GTK's drawn FPS, a frame-cost graph, mean and P95 frame

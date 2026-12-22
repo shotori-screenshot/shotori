@@ -317,7 +317,7 @@ and owns the D-Bus request, escaping, action wait and watchdog.
   bundled launch without a subcommand selects this mode so Finder and
   login-item starts stay in the menu bar. macOS omits `on_click` so AppKit
   opens the tray menu on either mouse button; other desktops keep the
-  primary click launching `gui`.
+  primary click launching `capture`.
 - The `launch_at_login` setting (macOS only for now) drives
   `SMAppService.mainAppService` from `crates/macos/src/native.m`; the
   settings toggle applies the OS registration immediately and rolls it
@@ -325,8 +325,8 @@ and owns the D-Bus request, escaping, action wait and watchdog.
 - The tray polls `settings.toml` metadata (parsing only after a change) and
   rebuilds its menu and tooltip when the language setting changes in the
   separate settings window, so the resident process picks up the new locale
-  without a restart.
-- Menu actions launch isolated `shotori gui` or `shotori settings`
+  without a restart. The tray skips the watcher under `--no-config`.
+- Menu actions launch isolated `shotori capture` or `shotori settings`
   processes via `crate::launch_detached`, which spawns a lightweight
   `child.wait()` reaper thread so long-lived tray sessions never leak
   zombie processes. Settings and Quit carry NSH `MenuItem::shortcut`

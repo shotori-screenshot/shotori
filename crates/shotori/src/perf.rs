@@ -164,7 +164,8 @@ type ChildReport = (Vec<(f64, String)>, Option<f64>);
 fn run_gui_child(extra_env: &[(&str, &str)]) -> anyhow::Result<ChildReport> {
     let exe = std::env::current_exe()?;
     let mut cmd = Command::new(&exe);
-    cmd.env("SHOTORI_BOOT", "1")
+    cmd.arg("capture")
+        .env("SHOTORI_BOOT", "1")
         .env("SHOTORI_DEBUG_ACTION", "quit")
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
