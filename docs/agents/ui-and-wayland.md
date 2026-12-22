@@ -23,6 +23,13 @@ verifies its screen-space client bounds. AppKit uses a key-capable
 borderless window and converts the global top edge into Cocoa coordinates.
 All hosts must release overlays before a file picker starts.
 
+Keep Linux [font setup](../rfc/src/startup.md) ahead of NSH engine startup.
+For a new embedded host, use `linux::init_gtk`. Standalone panels must let
+NSH initialize GTK. In private Sway with GTK 4.16+ and default settings,
+run the ignored `panel_text_is_configured_before_activation_and_respects_manual_settings`
+test. Check the bottom stroke of 通 in the Simplified Chinese General and
+Notifications tabs, body and test button at 1×, 1.25× and 2× with GPU rendering.
+
 GTK can deliver a scroll without coordinates. Use the shared Linux
 pointer tracker for overlay and pin editing, subtracting the layer margins
 before routing to NSH controls. Preserve discrete multi-step deltas and

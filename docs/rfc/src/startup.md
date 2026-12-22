@@ -82,6 +82,15 @@ Until the compositor supplies a position, the overlay has no hover target.
 See [candidate selection](regions.md) for the press and wheel rules. Failed copies keep the selection available for retry.
 The Wayland clipboard helper runs before capture to avoid recursive startup.
 
+On Linux, NSH 0.10.1 measures text without hinting but normally draws with
+slight hinting. On GTK 4.24.2 the GPU renderers dropped the bottom row of
+some 14 px CJK glyphs. With GTK 4.16 or newer, Shotori uses unhinted
+drawing and fractional advances in automatic mode. This affects only
+the current process. Explicit manual settings and GTK 4.14 stay unchanged.
+Embedded views configure text after GTK initialization. Standalone panels
+let NSH initialize GTK and use a one-shot application activation hook
+before the first engine reads its font options.
+
 On Linux the host matches GDK connectors before presenting any window.
 GTK 4.14+ and gtk4-layer-shell 1.x supply the four-edge overlay with
 exclusive keyboard input and an exclusive zone of −1. A missing connector

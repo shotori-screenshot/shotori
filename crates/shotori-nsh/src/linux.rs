@@ -15,6 +15,70 @@ mod effects;
 pub(super) use effects::Effects;
 mod fps;
 
+fn init_gtk() -> Result<()> {
+    gtk::init()?;
+    configure_text();
+    Ok(())
+}
+
+// run_app owns the application and does pre-GTK setup. Its activate
+// handlers create the first engine, which snapshots the font options.
+// Intercept that one signal after GTK startup, before those handlers.
+pub(super) fn prepare_panel_text() {
+    use glib::{gobject_ffi, subclass::SignalId, translate::IntoGlib};
+
+    unsafe extern "C" fn activate(
+        _: *mut gobject_ffi::GSignalInvocationHint,
+        _: u32,
+        _: *const gobject_ffi::GValue,
+        _: glib::ffi::gpointer,
+    ) -> glib::ffi::gboolean {
+        if gtk::is_initialized_main_thread() {
+            configure_text();
+        }
+        glib::ffi::GFALSE
+    }
+
+    let ty = gtk::gio::Application::static_type();
+    let _class = glib::Class::<gtk::gio::Application>::from_type(ty);
+    if let Some(signal) = SignalId::lookup("activate", ty) {
+        // SAFETY: no borrowed state or user data. The hook ignores the
+        // signal arguments and GLib removes it on the first emission.
+        unsafe {
+            gobject_ffi::g_signal_add_emission_hook(
+                signal.into_glib(),
+                0,
+                Some(activate),
+                std::ptr::null_mut(),
+                None,
+            );
+        }
+    }
+}
+
+fn configure_text() {
+    // NSH 0.10.1 measures unhinted but draws with slight hinting. GSK's
+    // GPU renderers can drop the last row of ink (e.g. 通 at 14 px).
+    // Match drawing to measurement without rounding fractional advances.
+    const RENDERING: &str = "gtk-font-rendering";
+    let Some(settings) = gtk::Settings::default() else {
+        return;
+    };
+    // GTK 4.14 lacks this property. Respect explicit desktop overrides.
+    if settings.find_property(RENDERING).is_none() {
+        return;
+    }
+    let current = settings.property_value(RENDERING);
+    if let Some((class, mode)) = glib::EnumValue::from_value(&current)
+        && mode.nick() == "automatic"
+        && let Some(manual) = class.to_value_by_nick("manual")
+    {
+        settings.set_gtk_xft_hintstyle(Some("hintnone"));
+        settings.set_gtk_hint_font_metrics(false);
+        settings.set_property_from_value(RENDERING, &manual);
+    }
+}
+
 type Pointer = Rc<Cell<Option<(f64, f64)>>>;
 
 fn track_pointer(win: &gtk::Window) -> (Pointer, gtk::EventControllerMotion) {
@@ -112,7 +176,7 @@ fn pointer_input(
 }
 
 pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
-    gtk::init()?;
+    init_gtk()?;
     ensure!(
         gtk4_layer_shell::is_supported(),
         "Wayland layer shell unavailable"
@@ -557,7 +621,7 @@ pub fn scroll(
 
 mod record_frame;
 fn install_record_css() -> Result<()> {
-    gtk::init()?;
+    init_gtk()?;
     ensure!(
         gtk4_layer_shell::is_supported(),
         "Wayland layer shell unavailable"
@@ -705,7 +769,38 @@ pub use pin_surface::Board;
 
 #[cfg(test)]
 mod tests {
-    use super::{gdk, wheel_lines};
+    use super::{gdk, gtk, wheel_lines};
+
+    #[test]
+    #[ignore = "requires private headless GTK 4.16+ with automatic font rendering"]
+    fn panel_text_is_configured_before_activation_and_respects_manual_settings() {
+        use gtk::prelude::*;
+        use std::{cell::Cell, rc::Rc};
+
+        super::prepare_panel_text();
+        let app = gtk::Application::builder()
+            .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
+            .build();
+        let observed = Rc::new(Cell::new(false));
+        let activated = observed.clone();
+        app.connect_activate(move |_| {
+            if let Some(settings) = gtk::Settings::default() {
+                activated.set(
+                    settings.gtk_xft_hintstyle().as_deref() == Some("hintnone")
+                        && !settings.is_gtk_hint_font_metrics(),
+                );
+            }
+        });
+        assert_eq!(
+            app.run_with_args(&["shotori"]),
+            gtk::glib::ExitCode::SUCCESS
+        );
+        assert!(observed.get());
+        let settings = gtk::Settings::default().unwrap();
+        settings.set_gtk_xft_hintstyle(Some("hintfull"));
+        super::configure_text();
+        assert_eq!(settings.gtk_xft_hintstyle().as_deref(), Some("hintfull"));
+    }
 
     #[test]
     fn wheel_frames_preserve_detents_and_ignore_horizontal_and_stop_events() {

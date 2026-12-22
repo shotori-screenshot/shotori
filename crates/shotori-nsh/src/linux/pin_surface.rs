@@ -30,7 +30,7 @@ pub struct Board {
 
 impl Board {
     pub fn new() -> Result<Self> {
-        gtk::init()?;
+        init_gtk()?;
         ensure!(gtk4_layer_shell::is_supported(), "pin requires layer shell");
         let css = gtk::CssProvider::new();
         // Embedded AppViews paint a second theme background under transparent content.
