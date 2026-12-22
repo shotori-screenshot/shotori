@@ -457,6 +457,19 @@ impl Surface {
         events.connect_event(move |_, e| {
             if let Some(output) = weak.upgrade() {
                 output.pointer(e, &cursor);
+                // Forwarding board drags to NSH reduced presentation to one
+                // frame in three at 100 Hz. The board owns these motions,
+                // but press/release and idle hover still belong to GTK too.
+                if e.event_type() == gdk::EventType::MotionNotify && output.press.get().is_some() {
+                    // Stop also bypasses track_pointer. Keep the wheel anchor
+                    // current without accepting GTK's synthetic layout replay.
+                    if e.time() != gdk::CURRENT_TIME
+                        && let Some(at) = e.position()
+                    {
+                        cursor.set(Some(at));
+                    }
+                    return glib::Propagation::Stop;
+                }
             }
             glib::Propagation::Proceed
         });

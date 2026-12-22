@@ -174,6 +174,21 @@ suppress click actions even after returning to the press point. Verify
 that dragging a collapsed thumbnail preserves its size, then click to
 expand. Below the threshold, pointer jitter does not move the window.
 
+While the board holds a pin press, its capture controller consumes motion
+after updating the drag and the wheel anchor. Forwarding that motion to
+NSH as well reduced steady dragging to one update every three refreshes
+on a 100 Hz headless output. Press, release and idle hover still propagate.
+Ignore synthetic layout replays when updating the anchor.
+
+To check production dragging, use the private Sway setup in
+`docs/headless-e2e.md` at 2560 × 1440, 100 Hz and scale 1.25.
+Run `shotori pin` with a 400 × 250 PNG at `--at 120,160` and send
+`drag 180 220 1420 220 700 3` through vptr at 2048 × 1152.
+Use the P1 compositor probe below to compare changed bounds and buffers
+with actual presentations from 150 to 1950 ms after starting the drag.
+Expect one update per presentation. Check that the image ends at
+(1360, 160) and a subsequent wheel step zooms around (1420, 220).
+
 The wheel uses the configured step and the pointer as the zoom anchor.
 Wayland axis events carry no position. GTK tracks the pointer in output
 coordinates. The model projects both axes about that point from the
