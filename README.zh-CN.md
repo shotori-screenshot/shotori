@@ -46,7 +46,7 @@ Linux 用户可在仓库根目录执行 `sh scripts/install-desktop.sh`，为当
 
 ## 第一次截图
 
-运行 `shotori`，拖动鼠标框选区域。按 `A` 画箭头，再按 `Ctrl+C` 复制图片。要调整标注位置，按 `V` 后拖动。
+运行 `shotori`，拖动鼠标框选区域。按 `A` 画箭头，再按 `Ctrl+C` 复制图片。要调整标注位置，按 `V` 后拖动。macOS 上，下文快捷键中的 Ctrl 对应 Command（⌘）。
 
 | 快捷键 | 操作 |
 | --- | --- |

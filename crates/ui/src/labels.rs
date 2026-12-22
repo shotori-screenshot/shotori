@@ -76,7 +76,11 @@ impl Label for PinZoomModifier {
     fn label(self) -> Self::Text {
         match self {
             Self::None => i18n::t!("settings.pin.zoom_modifier.none"),
-            Self::Ctrl => i18n::t!("settings.pin.zoom_modifier.ctrl"),
+            Self::Ctrl => i18n::t!(if cfg!(target_os = "macos") {
+                "settings.pin.zoom_modifier.ctrl_mac"
+            } else {
+                "settings.pin.zoom_modifier.ctrl"
+            }),
             Self::Alt => i18n::t!("settings.pin.zoom_modifier.alt"),
             Self::Shift => i18n::t!("settings.pin.zoom_modifier.shift"),
         }
@@ -87,7 +91,11 @@ impl Label for PinOpacityModifier {
     type Text = std::borrow::Cow<'static, str>;
     fn label(self) -> Self::Text {
         match self {
-            Self::Ctrl => i18n::t!("settings.pin.opacity_modifier.ctrl"),
+            Self::Ctrl => i18n::t!(if cfg!(target_os = "macos") {
+                "settings.pin.opacity_modifier.ctrl_mac"
+            } else {
+                "settings.pin.opacity_modifier.ctrl"
+            }),
             Self::Alt => i18n::t!("settings.pin.opacity_modifier.alt"),
             Self::Shift => i18n::t!("settings.pin.opacity_modifier.shift"),
             Self::None => i18n::t!("settings.pin.opacity_modifier.none"),

@@ -329,12 +329,14 @@ fn commands(a: Actions, c: Theme, animate: bool) -> impl IntoElement {
         .child(line())
         .child(controls)
         .child(line());
+    // Pin shortcuts are fixed; render their chord for this platform
+    // (`⌘C` on macOS, `Ctrl+C` elsewhere).
     let row = |cmd: Command, name: &str, key: &str, hint: &str| {
         let sender = a.clone();
-        let hint = if cfg!(target_os = "macos") {
-            hint.replace("Ctrl+", "⌘")
+        let hint = if hint.is_empty() {
+            String::new()
         } else {
-            hint.to_owned()
+            actions::pretty_keystroke(hint)
         };
         button()
             .flex_1()
@@ -348,18 +350,18 @@ fn commands(a: Actions, c: Theme, animate: bool) -> impl IntoElement {
             .child(text(hint).text_xs().text_color(rgba(c.hint_text)))
     };
     for (cmd, name, key, hint) in [
-        (Copy, "copy", "toolbar.copy", "Ctrl+C"),
-        (Save, "save", "toolbar.save", "Ctrl+S"),
-        (Ocr, "scan-text", "pin.menu.ocr", "Ctrl+O"),
-        (Qr, "qr", "pin.menu.qr", "Ctrl+Q"),
-        (Paste, "paste", "pin.menu.paste", "Ctrl+V"),
+        (Copy, "copy", "toolbar.copy", "ctrl-c"),
+        (Save, "save", "toolbar.save", "ctrl-s"),
+        (Ocr, "scan-text", "pin.menu.ocr", "ctrl-o"),
+        (Qr, "qr", "pin.menu.qr", "ctrl-q"),
+        (Paste, "paste", "pin.menu.paste", "ctrl-v"),
     ] {
         body = body.child(view().flex_row().child(row(cmd, name, key, hint)));
     }
     body = body.child(
         view()
             .flex_row()
-            .child(row(History, "history", "pin.menu.history", "Ctrl+H"))
+            .child(row(History, "history", "pin.menu.history", "ctrl-h"))
             .child(tool(Restore, "restore", "pin.menu.restore_closed", false)),
     );
     #[cfg(target_os = "linux")]
@@ -373,7 +375,7 @@ fn commands(a: Actions, c: Theme, animate: bool) -> impl IntoElement {
     body.child(
         view()
             .flex_row()
-            .child(row(Close, "x", "common.close", "Esc")),
+            .child(row(Close, "x", "common.close", "escape")),
     )
 }
 

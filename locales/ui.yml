@@ -1225,6 +1225,9 @@ settings:
       ctrl:
         en: Hold Ctrl + wheel
         zh-CN: 按住 Ctrl + 滚轮
+      ctrl_mac:
+        en: Hold ⌘ + wheel
+        zh-CN: 按住 ⌘ + 滚轮
       alt:
         en: Hold Alt + wheel
         zh-CN: 按住 Alt + 滚轮
@@ -1235,6 +1238,9 @@ settings:
       ctrl:
         en: Hold Ctrl + wheel
         zh-CN: 按住 Ctrl + 滚轮
+      ctrl_mac:
+        en: Hold ⌘ + wheel
+        zh-CN: 按住 ⌘ + 滚轮
       alt:
         en: Hold Alt + wheel
         zh-CN: 按住 Alt + 滚轮
@@ -1445,8 +1451,8 @@ scroll:
         en: Long screenshot running
         zh-CN: 长截图进行中
       body:
-        en: Scroll the content to capture. Space pauses, Enter or Ctrl+C copies, Ctrl+S saves, Ctrl+P pins, Esc cancels.
-        zh-CN: 滚动页面以捕获内容。Space 暂停，Enter 或 Ctrl+C 复制，Ctrl+S 保存，Ctrl+P 贴图，Esc 取消。
+        en: Scroll the content to capture. Space pauses, Enter or %{copy} copies, %{save} saves, %{pin} pins, Esc cancels.
+        zh-CN: 滚动页面以捕获内容。Space 暂停，Enter 或 %{copy} 复制，%{save} 保存，%{pin} 贴图，Esc 取消。
     stopped_early:
       title:
         en: Long screenshot stopped early

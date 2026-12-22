@@ -297,11 +297,33 @@ pub fn resolve_keys(
 
 /// Human-facing chord: `"ctrl-,"` → `"Ctrl+,"`, `"alt-escape"` →
 /// `"Alt+Esc"`. Parses first so the `-` key (`"ctrl--"`) splits right.
+/// On macOS the primary accelerator is Command, shown with the native
+/// menu glyphs in Apple's order (`⌥⇧⌘`).
 pub fn pretty_keystroke(keystroke: &str) -> String {
     let Ok(parsed) = parse_keystroke(keystroke) else {
         return keystroke.to_owned();
     };
     let m = &parsed.modifiers;
+    if cfg!(target_os = "macos") {
+        let mut text = String::new();
+        if m.alt {
+            text.push('⌥');
+        }
+        if m.shift {
+            text.push('⇧');
+        }
+        if m.control {
+            text.push('⌘');
+        }
+        if m.platform {
+            text.push_str("Super");
+        }
+        if m.function {
+            text.push_str("Fn");
+        }
+        text.push_str(&pretty_key(&parsed.key));
+        return text;
+    }
     let mut parts: Vec<String> = Vec::new();
     if m.control {
         parts.push("Ctrl".into());
@@ -395,9 +417,18 @@ mod tests {
             assert!(normalized_chord(invalid).is_none());
         }
         assert_eq!(normalized_chord("ctrl--").as_deref(), Some("ctrl--"));
-        assert_eq!(pretty_keystroke("ctrl-,"), "Ctrl+,");
-        assert_eq!(pretty_keystroke("shift-h"), "Shift+H");
-        assert_eq!(pretty_keystroke("ctrl-shift-delete"), "Ctrl+Shift+Delete");
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(pretty_keystroke("ctrl-,"), "⌘,");
+            assert_eq!(pretty_keystroke("shift-h"), "⇧H");
+            assert_eq!(pretty_keystroke("ctrl-shift-delete"), "⇧⌘Delete");
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert_eq!(pretty_keystroke("ctrl-,"), "Ctrl+,");
+            assert_eq!(pretty_keystroke("shift-h"), "Shift+H");
+            assert_eq!(pretty_keystroke("ctrl-shift-delete"), "Ctrl+Shift+Delete");
+        }
     }
 
     #[test]

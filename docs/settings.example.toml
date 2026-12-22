@@ -229,6 +229,7 @@ join_lines = false
 
 [keys]
 # Configurable overlay shortcuts (`escape` and `enter` stay reserved).
+# On macOS the primary modifier is Command (⌘); `cmd` and `ctrl` are aliases.
 # Arrow keys (also with Shift), Ctrl+D and [ or ] (plain, Ctrl or
 # Ctrl+Shift) override canvas operations. Settings asks for confirmation.
 # File overrides, including custom actions, take effect with a warning.
