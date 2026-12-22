@@ -543,13 +543,21 @@ int shotori_login_item_set(bool enabled, char *error, size_t capacity) {
     }
 }
 
-// Screen Recording permission guide. The system TCC prompt only links to
-// System Settings, and the Screen & System Audio Recording list accepts
-// a real .app bundle drop only while its window is active. The guide
-// therefore docks a non-activating card beside the Settings window
-// (clicking or dragging from it must never deactivate Settings), opens
-// the pane itself, and drags the app row as a file URL. Polling preflight
-// lets capture continue as soon as the switch is turned on.
+// Screen Recording permission guide. Before macOS 27.3 the Screen &
+// System Audio Recording list accepts a real .app bundle drop while its
+// window is active, so the guide docks a non-activating card beside the
+// Settings window and drags the app row as a file URL. macOS 27.3
+// removed drag-to-add and refuses dropped bundles: there the card opens
+// the pane, asks TCC to register the bundle, and tells the user to flip
+// the switch or use the list's "+" button. Polling preflight lets
+// capture continue as soon as the grant appears.
+
+// macOS 27.3 stopped accepting app drops in the Screen & System Audio
+// Recording list (adding is handled by "+" or the TCC request prompt).
+static bool screenRecordingDragSupported(void) {
+    return ![[NSProcessInfo processInfo]
+        isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){27, 3, 0}];
+}
 
 static NSURL *screenRecordingSettingsURL(void) {
     return [NSURL URLWithString:
@@ -803,6 +811,7 @@ static NSButton *guideButton(NSString *title, id target, SEL action) {
     const CGFloat pad = 18;
     const CGFloat inner = width - pad * 2;
     const CGFloat rowHeight = 38;
+    const BOOL draggable = screenRecordingDragSupported();
 
     CGFloat titleHeight = 0;
     NSTextField *titleLabel = guideLabel(title,
@@ -812,7 +821,8 @@ static NSButton *guideButton(NSString *title, id target, SEL action) {
     NSTextField *messageLabel = guideLabel(message, [NSFont systemFontOfSize:12.5],
         NSColor.secondaryLabelColor, inner, &messageHeight);
     CGFloat rowY = pad + titleHeight + 4 + messageHeight + 14;
-    CGFloat height = rowY + rowHeight + pad;
+    CGFloat footerHeight = draggable ? rowHeight : 30;
+    CGFloat height = rowY + footerHeight + pad;
 
     ShotoriGuidePanel *panel = [[ShotoriGuidePanel alloc]
         initWithContentRect:NSMakeRect(0, 0, width, height)
@@ -846,25 +856,27 @@ static NSButton *guideButton(NSString *title, id target, SEL action) {
     }];
     panel.contentView = content;
 
-    NSImage *icon = NSApp.applicationIconImage;
-    if (!icon) icon = [NSImage imageNamed:NSImageNameApplicationIcon];
-    NSString *appName = guideAppName();
-    NSSize nameSize = [appName sizeWithAttributes:@{
-        NSFontAttributeName: [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold],
-    }];
-    CGFloat pillWidth = MAX(132, 8 + 26 + 8 + ceil(nameSize.width) + 14);
-    ShotoriPermissionIconView *iconView = [[ShotoriPermissionIconView alloc]
-        initWithFrame:NSMakeRect(pad, rowY, pillWidth, rowHeight)];
-    iconView.icon = icon;
-    iconView.dragURL = guideDragURL();
-    iconView.appName = appName;
-    iconView.onWillDrag = ^{
-        ShotoriPermissionGuide *strongSelf = weakSelf;
-        if (!strongSelf) return;
-        strongSelf.activated = YES;
-        activateSettings();
-    };
-    [content addSubview:iconView];
+    if (draggable) {
+        NSImage *icon = NSApp.applicationIconImage;
+        if (!icon) icon = [NSImage imageNamed:NSImageNameApplicationIcon];
+        NSString *appName = guideAppName();
+        NSSize nameSize = [appName sizeWithAttributes:@{
+            NSFontAttributeName: [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold],
+        }];
+        CGFloat pillWidth = MAX(132, 8 + 26 + 8 + ceil(nameSize.width) + 14);
+        ShotoriPermissionIconView *iconView = [[ShotoriPermissionIconView alloc]
+            initWithFrame:NSMakeRect(pad, rowY, pillWidth, rowHeight)];
+        iconView.icon = icon;
+        iconView.dragURL = guideDragURL();
+        iconView.appName = appName;
+        iconView.onWillDrag = ^{
+            ShotoriPermissionGuide *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            strongSelf.activated = YES;
+            activateSettings();
+        };
+        [content addSubview:iconView];
+    }
 
     titleLabel.frame = NSMakeRect(pad, pad, inner, titleHeight);
     messageLabel.frame = NSMakeRect(pad, pad + titleHeight + 4, inner, messageHeight);
@@ -875,7 +887,7 @@ static NSButton *guideButton(NSString *title, id target, SEL action) {
     NSButton *open = guideButton(openLabel, self, @selector(openSettings:));
     CGFloat openX = width - pad - NSWidth(open.frame);
     CGFloat quitX = openX - 8 - NSWidth(quit.frame);
-    CGFloat buttonY = rowY + (rowHeight - NSHeight(open.frame)) / 2;
+    CGFloat buttonY = rowY + (footerHeight - NSHeight(open.frame)) / 2;
     quit.frame = NSMakeRect(quitX, buttonY, NSWidth(quit.frame), NSHeight(quit.frame));
     open.frame = NSMakeRect(openX, buttonY, NSWidth(open.frame), NSHeight(open.frame));
     [content addSubview:quit];
@@ -892,6 +904,9 @@ static NSButton *guideButton(NSString *title, id target, SEL action) {
     self.panel = panel;
     return self;
 }
+// Keep the card beside Settings so its list and "+" button stay clear.
+// Prefer the right side, then left, below and above before falling back
+// to overlaying the Settings window's bottom-right corner.
 - (NSRect)dockedFrameForSettings:(NSRect)settings {
     NSScreen *screen = nil;
     CGFloat bestOverlap = 0;
@@ -905,17 +920,40 @@ static NSButton *guideButton(NSString *title, id target, SEL action) {
     }
     if (!screen) screen = NSScreen.mainScreen ?: NSScreen.screens.firstObject;
     NSSize size = self.panel.frame.size;
-    CGFloat x = NSMaxX(settings) - size.width - 28;
-    CGFloat y = NSMinY(settings) + 28;
-    if (screen) {
-        NSRect visible = screen.visibleFrame;
-        CGFloat minX = NSMinX(visible) + 12;
-        CGFloat minY = NSMinY(visible) + 12;
-        CGFloat maxX = MAX(minX, NSMaxX(visible) - size.width - 12);
-        CGFloat maxY = MAX(minY, NSMaxY(visible) - size.height - 12);
-        x = MIN(MAX(x, minX), maxX);
-        y = MIN(MAX(y, minY), maxY);
+    if (!screen) {
+        return NSMakeRect(round(NSMaxX(settings) - size.width - 28),
+            round(NSMinY(settings) + 28), size.width, size.height);
     }
+    NSRect visible = screen.visibleFrame;
+    CGFloat margin = 8;
+    BOOL (^fits)(NSRect) = ^BOOL(NSRect rect) {
+        return NSMinX(rect) >= NSMinX(visible) + margin &&
+               NSMaxX(rect) <= NSMaxX(visible) - margin &&
+               NSMinY(rect) >= NSMinY(visible) + margin &&
+               NSMaxY(rect) <= NSMaxY(visible) - margin;
+    };
+    const CGFloat gap = 16;
+    const CGFloat anchorY = NSMinY(settings) + 28;
+    NSRect candidates[4] = {
+        NSMakeRect(NSMaxX(settings) + gap, anchorY, size.width, size.height),
+        NSMakeRect(NSMinX(settings) - gap - size.width, anchorY, size.width, size.height),
+        NSMakeRect(NSMidX(settings) - size.width / 2,
+            NSMinY(settings) - gap - size.height, size.width, size.height),
+        NSMakeRect(NSMidX(settings) - size.width / 2,
+            NSMaxY(settings) + gap, size.width, size.height),
+    };
+    for (int i = 0; i < 4; i++) {
+        if (fits(candidates[i])) {
+            return NSMakeRect(round(NSMinX(candidates[i])), round(NSMinY(candidates[i])),
+                size.width, size.height);
+        }
+    }
+    CGFloat minX = NSMinX(visible) + 12;
+    CGFloat minY = NSMinY(visible) + 12;
+    CGFloat maxX = MAX(minX, NSMaxX(visible) - size.width - 12);
+    CGFloat maxY = MAX(minY, NSMaxY(visible) - size.height - 12);
+    CGFloat x = MIN(MAX(NSMaxX(settings) - size.width - 28, minX), maxX);
+    CGFloat y = MIN(MAX(NSMinY(settings) + 28, minY), maxY);
     return NSMakeRect(round(x), round(y), size.width, size.height);
 }
 - (void)trackSettingsWindow {
@@ -940,6 +978,15 @@ static NSButton *guideButton(NSString *title, id target, SEL action) {
     }
     openScreenRecordingSettings();
     [self.panel orderFrontRegardless];
+    if (!screenRecordingDragSupported()) {
+        // 27.3 no longer accepts the drag, so ask TCC to register this
+        // bundle in the list (it appears with its switch off). Keep the
+        // call off the main thread: it may wait on the system prompt
+        // while the Settings window and guide stay usable.
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            CGRequestScreenCaptureAccess();
+        });
+    }
     while (!self.granted && !self.dismissed) {
         @autoreleasepool {
             NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
@@ -970,6 +1017,14 @@ static NSButton *guideButton(NSString *title, id target, SEL action) {
 bool shotori_screen_recording_granted(void) {
     @autoreleasepool {
         return CGPreflightScreenCaptureAccess();
+    }
+}
+
+// False from macOS 27.3, where the Settings list no longer accepts app
+// bundles dropped from a drag source.
+bool shotori_screen_recording_drag_supported(void) {
+    @autoreleasepool {
+        return screenRecordingDragSupported();
     }
 }
 

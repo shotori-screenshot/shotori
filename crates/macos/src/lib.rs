@@ -96,6 +96,7 @@ unsafe extern "C" {
     fn shotori_release(owner: *mut c_void);
     fn shotori_login_item_set(enabled: bool, error: *mut c_char, capacity: usize) -> i32;
     fn shotori_screen_recording_granted() -> bool;
+    fn shotori_screen_recording_drag_supported() -> bool;
     fn shotori_screen_recording_guide(
         title: *const c_char,
         message: *const c_char,
@@ -142,6 +143,20 @@ pub fn screen_recording_granted() -> bool {
     #[cfg(not(target_os = "macos"))]
     {
         true
+    }
+}
+
+/// Whether the OS accepts an app bundle dropped into the Screen &
+/// System Audio Recording list. False from macOS 27.3, where the list
+/// only grows through its "+" button or the TCC request prompt.
+pub fn screen_recording_drag_supported() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe { shotori_screen_recording_drag_supported() }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
     }
 }
 

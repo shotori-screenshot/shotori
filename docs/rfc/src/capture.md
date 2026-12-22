@@ -137,13 +137,16 @@ propagates refusal as a permission error. Before an interactive capture
 starts on macOS, `shotori::commands::ensure_screen_recording` opens a
 native permission guide when `CGPreflightScreenCaptureAccess` is false.
 The guide opens the Screen & System Audio Recording pane and docks a
-borderless, non-activating card to the Settings window's bottom-right
-corner, so clicking or dragging from the card never deactivates
-Settings (its list rejects drops while its window is inactive). The
-card's app row is an `NSDraggingSource` whose `NSURL` writer carries the
-bundle's file URL into the list; the guide polls the preflight and
-closes as soon as the grant appears. Other backends report access as
-granted and skip the guide.
+borderless, non-activating card beside the Settings window, so clicking
+or dragging from the card never deactivates Settings (its list rejects
+drops while its window is inactive). Before macOS 27.3 the card's app
+row is an `NSDraggingSource` whose `NSURL` writer carries the bundle's
+file URL into the list. macOS 27.3 removed drag-to-add and refuses
+dropped bundles, so there the guide asks TCC to register the bundle in
+the list and instructs the user to flip the switch or use the list's
+"+" button when the app is missing. Polling preflight closes the guide
+as soon as the grant appears. Other backends report access as granted
+and skip the guide.
 
 Each display gets a ScreenCaptureKit request. Check the ID, UUID and
 logical extent again before capturing. Skip disconnected outputs and

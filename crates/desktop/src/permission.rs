@@ -21,6 +21,19 @@ pub fn screen_recording_granted() -> bool {
     }
 }
 
+/// Whether the native guide can offer drag-to-add. macOS 27.3 dropped
+/// app drops from the Screen & System Audio Recording list.
+pub fn screen_recording_drag_supported() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos::screen_recording_drag_supported()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
 /// Show the OS permission guide and wait until the grant is present or the
 /// user dismisses it. Returns true when capture may proceed.
 pub fn request_screen_recording(guide: &ScreenRecordingGuide<'_>) -> bool {

@@ -44,6 +44,9 @@ permission:
     message:
       en: "Shotori needs Screen Recording access to capture your screen.\nDrag Shotori into the Screen & System Audio Recording list, then turn Shotori on."
       zh-CN: "Shotori 需要屏幕录制权限才能截取屏幕。\n请将 Shotori 拖入“录屏与系统录音”列表，然后打开 Shotori 的开关。"
+    message_add:
+      en: "Shotori needs Screen Recording access to capture your screen.\nTurn Shotori on in the Screen & System Audio Recording list. If Shotori isn’t listed, click “+” below the list and choose Shotori from Applications."
+      zh-CN: "Shotori 需要屏幕录制权限才能截取屏幕。\n请在“录屏与系统录音”列表中打开 Shotori 的开关；如果列表里没有 Shotori，请点列表下方的“+”按钮，从“应用程序”中选择 Shotori。"
     open_settings:
       en: Open System Settings
       zh-CN: 打开系统设置
