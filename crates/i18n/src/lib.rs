@@ -134,6 +134,12 @@ mod tests {
             ("zh-CN", "截图失败", "无效", "再次"),
         ] {
             assert_eq!(t!("notify.capture_failed.title", locale = locale), capture);
+            for key in [
+                "settings.general.launch_at_login.body",
+                "settings.general.launch_at_login.approval",
+            ] {
+                assert_ne!(t!(key, locale = locale), key);
+            }
             let display = t!(
                 "settings.advanced.diag.display",
                 locale = locale,

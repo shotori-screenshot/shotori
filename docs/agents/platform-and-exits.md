@@ -318,10 +318,11 @@ and owns the D-Bus request, escaping, action wait and watchdog.
   login-item starts stay in the menu bar. macOS omits `on_click` so AppKit
   opens the tray menu on either mouse button; other desktops keep the
   primary click launching `capture`.
-- The `launch_at_login` setting (macOS only for now) drives
-  `SMAppService.mainAppService` from `crates/macos/src/native.m`; the
-  settings toggle applies the OS registration immediately and rolls it
-  back if saving fails.
+- `desktop::login` owns per-user tray registration. Linux XDG and Windows
+  HKCU Run need an explicit `tray` argument. macOS registers the main app
+  through SMAppService. Keep pending approval distinct from disabled.
+  Read registration on focus, apply changes only on explicit toggle,
+  and restore the previous registration if saving fails.
 - The tray polls `settings.toml` metadata (parsing only after a change) and
   rebuilds its menu and tooltip when the language setting changes in the
   separate settings window, so the resident process picks up the new locale

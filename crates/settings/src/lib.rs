@@ -103,9 +103,8 @@ pub struct Settings {
     /// Settings-window sidebar collapsed (written through on every
     /// toggle; the next `shotori settings` restores the rail).
     sidebar_collapsed: bool,
-    /// Start Shotori at login (`launch_at_login`; macOS registers the
-    /// main app through SMAppService, other backends ignore it). The
-    /// settings window applies the OS registration on every toggle.
+    /// Requested tray startup at login. Only an explicit settings toggle
+    /// changes registration, so loading a config cannot override OS consent.
     launch_at_login: bool,
     /// Pixel-based smart region selection (hover outline, click snap,
     /// wheel hierarchy over detector candidates). Off = every selection

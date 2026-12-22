@@ -144,6 +144,11 @@ keeps the copy action available when closed.
 Reset requires confirmation and runs the normal merge in a scratch
 directory to preserve unknown settings before validation and writing.
 
+The Launch at login switch reads the [OS registration](exits.md#launch-at-login)
+when the window opens and regains focus. On macOS a registered item awaiting
+consent stays removable and offers a button to open Login Items. Loading
+`launch_at_login` from TOML never changes OS settings.
+
 Opening the panel expands
 defaults in a temporary directory. Saving validates all sections and
 the theme, checks both originals for concurrent edits, then replaces the
