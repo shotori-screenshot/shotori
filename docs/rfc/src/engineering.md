@@ -63,28 +63,36 @@ Rust 1.97 as their minimum version. Linux CI checks the locked workspace
 with Rust 1.97.0 before running the stable checks. Linux CI also compiles
 `shotori` with `system-onnxruntime` enabled. This checks the optional
 pkg-config probe without requiring an installed runtime or running OCR.
-The release workflow builds Linux tarballs and Debian packages alongside
-an Apple Silicon DMG from the same resolved revision. The reusable
+The Linux Release workflow and separate Release macOS workflow build
+their respective packages from the tagged revision. The reusable
 `macos-build.yml` workflow mounts the DMG and checks the app before upload.
-The publisher verifies the DMG checksum, includes it in `SHA256SUMS` and
-attaches GitHub build provenance attestations for all three formats. Only the GitHub
-Release job can write repository contents, mint OIDC tokens or publish
-attestations with its workflow token. Release actions
+Linux and macOS publish independently to the same tag. Linux publishes
+`SHA256SUMS` for its tarballs and Debian packages; macOS publishes the DMG
+and its verified standalone `.sha256`. Publisher jobs serialize same-tag
+release creation and uploads without coupling the builds. Only the two
+GitHub publisher jobs can write contents, mint OIDC tokens or publish
+per-platform provenance attestations. Release actions
 are pinned to full commit SHAs and checkouts do not persist credentials.
 
-All Release runs, including manual backfills and dry runs, share one
-queue because different tags can update the same AUR repositories.
+Linux Release runs share one queue because different tags can update
+the same AUR repositories. macOS runs have a separate per-tag queue.
 Up to 100 runs can wait. Timeouts are 10 minutes for tag resolution,
 90 per Linux build, 60 for macOS, 20 for GitHub publication and 30 for AUR.
-Dry runs build both platforms. AUR-only runs and backfills of tags whose
-release workflow predates the macOS job keep the Linux-only asset set.
-If a required macOS build fails, both GitHub and AUR publication stop.
+Each workflow supports a dry run (leave its Tag input empty). Linux-only
+historical tags cannot be backfilled by Release macOS.
+Either platform can publish if the other fails or waits for a runner.
+Retry the failed platform and its dependent jobs on the original run.
+For a tag created before the split, use fresh manual dispatches of the
+updated workflows from main with that existing tag. Rerunning an older
+workflow retains its original job dependencies.
 Actions retains intermediate build artifacts for seven days.
 This limit does not apply to files published on GitHub Releases.
 
 On a rerun, the publisher compares each same-name asset, including
-`SHA256SUMS`, byte for byte before uploading any missing files. A mismatch
-or failed download stops publication and blocks the dependent AUR job.
+its checksum, byte for byte before uploading any missing files. Legacy
+combined manifests remain unchanged, with the platform's entries verified.
+A mismatch or failed download stops the affected publisher. Only Linux
+publication gates AUR.
 Changed archives require a new tag. A fresh DMG can differ even for the
 same source revision. Retry failed publication jobs with the original
 build artifacts. Both Linux formats use the target commit time as

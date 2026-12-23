@@ -1,0 +1,114 @@
+name: Release macOS
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build or backfill. Leave empty for a dry-run build."
+        required: false
+        type: string
+        default: ""
+      publish_github_release:
+        description: "Publish GitHub Release assets (requires tag)"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# Never wait behind a Linux/AUR release, or block a later Linux tag.
+concurrency:
+  group: shotori-macos-release-${{ inputs.tag || github.ref_name }}
+  queue: max
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      checkout_ref: ${{ steps.meta.outputs.checkout_ref }}
+      do_github_release: ${{ steps.meta.outputs.do_github_release }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_GH: ${{ inputs.publish_github_release }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" = push ]; then
+            TAG="$GITHUB_REF_NAME"
+            DO_GH=true
+          else
+            TAG="$INPUT_TAG"
+            DO_GH="$INPUT_GH"
+          fi
+
+          if [ -z "$TAG" ]; then
+            CHECKOUT_REF="$GITHUB_SHA"
+            DO_GH=false
+          else
+            case "$TAG" in
+              v*) VERSION="${TAG#v}" ;;
+              *)
+                echo "::error::Release tag must start with 'v' (got '$TAG')"
+                exit 1
+                ;;
+            esac
+            if ! git rev-parse --verify "refs/tags/${TAG}^{commit}" >/dev/null 2>&1; then
+              echo "::error::Tag '${TAG}' does not exist in this repository"
+              exit 1
+            fi
+            CHECKOUT_REF="refs/tags/${TAG}"
+            CARGO_VER=$(git show "${CHECKOUT_REF}:Cargo.toml" | sed -n '/^\[\(workspace\.\)\?package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' | head -n1)
+            if [ "$CARGO_VER" != "$VERSION" ]; then
+              echo "::error::Tag '${TAG}' does not match Cargo.toml version ('${CARGO_VER}')"
+              exit 1
+            fi
+            # Older macOS tags used the combined workflow.
+            # Do not add Mac packages to historical Linux-only releases.
+            if ! git cat-file -e "$CHECKOUT_REF:.github/workflows/release-macos.yml" 2>/dev/null &&
+                ! git grep -qE '^[[:space:]]+uses: \./\.github/workflows/macos-build\.yml$' "$CHECKOUT_REF" -- .github/workflows/release.yml; then
+              echo "::error::Tag $TAG did not support a macOS release"
+              exit 1
+            fi
+          fi
+
+          {
+            echo "tag=$TAG"
+            echo "checkout_ref=$CHECKOUT_REF"
+            echo "do_github_release=$DO_GH"
+          } >> "$GITHUB_OUTPUT"
+
+  build-macos:
+    needs: resolve
+    uses: ./.github/workflows/macos-build.yml
+    with:
+      checkout_ref: ${{ needs.resolve.outputs.checkout_ref }}
+
+  github-release-macos:
+    if: >-
+      !cancelled() &&
+      needs.resolve.outputs.do_github_release == 'true' &&
+      needs.build-macos.result == 'success'
+    needs: [resolve, build-macos]
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/publish-release-platform.yml
+    with:
+      tag: ${{ needs.resolve.outputs.tag }}
+      checkout_ref: ${{ needs.resolve.outputs.checkout_ref }}
+      platform: macos

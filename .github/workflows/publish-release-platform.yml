@@ -1,0 +1,166 @@
+name: Publish release platform
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      checkout_ref:
+        required: true
+        type: string
+      platform:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Both platforms may become ready at once. Serialize the short publisher
+    # section for a tag, including release creation, but not their builds.
+    concurrency:
+      group: shotori-publish-${{ inputs.tag }}
+      queue: max
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.checkout_ref }}
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: ${{ inputs.platform == 'linux' && 'release-linux-*' || 'release-macos-arm64' }}
+          path: artifacts
+          merge-multiple: true
+
+      - name: Verify and publish platform assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          dmg="Shotori-${TAG#v}-arm64-release.dmg"
+          case "$PLATFORM" in
+            linux)
+              linux_files=(artifacts/shotori-*.tar.gz artifacts/shotori_*.deb)
+              if [[ ${#linux_files[@]} != 4 ||
+                    ! -f "artifacts/shotori-${TAG}-x86_64.tar.gz" ||
+                    ! -f "artifacts/shotori-${TAG}-aarch64.tar.gz" ||
+                    ! -f "artifacts/shotori_${TAG#v}_amd64.deb" ||
+                    ! -f "artifacts/shotori_${TAG#v}_arm64.deb" ]]; then
+                echo "::error::Expected both Linux tarballs and both Debian packages"
+                exit 1
+              fi
+              (cd artifacts; sha256sum shotori-*.tar.gz shotori_*.deb > SHA256SUMS)
+              files=("${linux_files[@]}" artifacts/SHA256SUMS)
+              ;;
+            macos)
+              (cd artifacts; sha256sum "$dmg" | cmp - "$dmg.sha256")
+              files=("artifacts/$dmg" "artifacts/$dmg.sha256")
+              ;;
+            *)
+              echo "::error::Unknown platform: $PLATFORM"
+              exit 1
+              ;;
+          esac
+
+          release="$RUNNER_TEMP/release.json"
+          status=$(curl -sS -o "$release" -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$TAG")
+          if [[ "$status" == 404 ]]; then
+            NOTES="docs/releases/${TAG}.md"
+            # Keep tag-pinned release notes useful when one platform is late
+            # (including tags predating this independent checksum convention).
+            release_notes="$RUNNER_TEMP/release-notes.md"
+            if [ -f "$NOTES" ]; then
+              cp "$NOTES" "$release_notes"
+            else
+              gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+                -f "tag_name=$TAG" --jq '.body' > "$release_notes"
+            fi
+            printf '\n\nPlatform assets are published independently and may appear at different times. Verify Linux packages with `SHA256SUMS` and the macOS DMG with its matching `.dmg.sha256` (this supersedes older combined-checksum instructions).\n' >> "$release_notes"
+            notes=(--notes-file "$release_notes")
+            gh release create "$TAG" "${files[@]}" --verify-tag --title "shotori $TAG" "${notes[@]}"
+            exit 0
+          elif [[ "$status" != 200 ]]; then
+            echo "::error::Release lookup failed (HTTP $status)"
+            exit 1
+          fi
+
+          # Preserve older combined checksums byte-for-byte. A Linux-only
+          # SHA256SUMS on a new release never changes when macOS arrives.
+          manifest_id=$(jq -r '.assets[] | select(.name == "SHA256SUMS") | .id' "$release")
+          if [[ -n "$manifest_id" ]]; then
+            gh api -H 'Accept: application/octet-stream' \
+              "repos/$GITHUB_REPOSITORY/releases/assets/$manifest_id" > "$RUNNER_TEMP/manifest"
+            if [[ "$PLATFORM" == linux ]]; then
+              # An older combined manifest is the canonical Linux list plus
+              # exactly the one Mac digest. Do not replace it on a backfill.
+              if ! cmp -s artifacts/SHA256SUMS "$RUNNER_TEMP/manifest"; then
+                awk -v dmg="$dmg" '$2 != dmg' "$RUNNER_TEMP/manifest" > "$RUNNER_TEMP/linux-sums"
+                if ! cmp -s artifacts/SHA256SUMS "$RUNNER_TEMP/linux-sums" ||
+                    [[ $(awk -v dmg="$dmg" '$2 == dmg { n++ } END { print n+0 }' "$RUNNER_TEMP/manifest") != 1 ]]; then
+                  echo "::error::Refusing to replace SHA256SUMS on $TAG"
+                  exit 1
+                fi
+              fi
+              # The downloaded manifest was already verified above.
+              files=("${linux_files[@]}")
+            else
+              # For a pre-split release, the legacy combined checksum must
+              # agree with the proposed DMG; keep its original asset set.
+              awk -v dmg="$dmg" '$2 == dmg' "$RUNNER_TEMP/manifest" > "$RUNNER_TEMP/mac-sum"
+              if [[ -s "$RUNNER_TEMP/mac-sum" ]]; then
+                cmp "$RUNNER_TEMP/mac-sum" "artifacts/$dmg.sha256"
+                files=("artifacts/$dmg")
+              fi
+            fi
+          fi
+
+          # Validate every existing asset in this platform before adding any
+          # missing assets. Never clobber an asset from a previous attempt.
+          missing=()
+          for file in "${files[@]}"; do
+            name=${file##*/}
+            id=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' "$release")
+            if [[ -z "$id" ]]; then
+              missing+=("$file")
+              continue
+            fi
+            gh api -H 'Accept: application/octet-stream' \
+              "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$RUNNER_TEMP/published"
+            if ! cmp -s "$file" "$RUNNER_TEMP/published"; then
+              echo "::error::Refusing to replace $name on $TAG. Publish changed files under a new tag."
+              exit 1
+            fi
+            echo "Skipping identical asset $name"
+          done
+          if (( ${#missing[@]} )); then
+            gh release upload "$TAG" "${missing[@]}"
+          fi
+
+      - name: Attest Linux build provenance
+        if: inputs.platform == 'linux'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            artifacts/shotori-*.tar.gz
+            artifacts/shotori_*.deb
+
+      - name: Attest macOS build provenance
+        if: inputs.platform == 'macos'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: artifacts/Shotori-*-arm64-release.dmg

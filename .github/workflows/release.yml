@@ -24,8 +24,8 @@ on:
 permissions:
   contents: read
 
-# Different tags still update the same AUR repositories. Keep pending releases
-# instead of letting a third run replace the second one.
+# Different Linux tags still update the same AUR repositories. Keep pending
+# releases in order. macOS has a separate workflow and never joins this queue.
 concurrency:
   group: shotori-release
   queue: max
@@ -41,7 +41,6 @@ jobs:
       tag_sha: ${{ steps.meta.outputs.tag_sha }}
       is_release: ${{ steps.meta.outputs.is_release }}
       do_github_release: ${{ steps.meta.outputs.do_github_release }}
-      build_macos: ${{ steps.meta.outputs.build_macos }}
       do_aur: ${{ steps.meta.outputs.do_aur }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -102,19 +101,7 @@ jobs:
             TAG_SHA=$(git rev-parse --short=7 "refs/tags/${TAG}^{commit}")
           fi
 
-          # Backfill the platforms originally shipped by each tag. Adding a
-          # DMG to a Linux-only release would change its immutable SHA256SUMS.
-          BUILD_MACOS=false
-          if [ "$IS_RELEASE" = false ] || [ "$EVENT_NAME" = push ]; then
-            BUILD_MACOS=true
-          elif [ "$DO_GH" = true ] || [ "$DO_AUR" = false ]; then
-            if git grep -qE '^[[:space:]]+uses: \./\.github/workflows/macos-build\.yml$' "$CHECKOUT_REF" -- .github/workflows/release.yml; then
-              BUILD_MACOS=true
-            fi
-          fi
-
           {
-            echo "build_macos=${BUILD_MACOS}"
             echo "tag=${TAG}"
             echo "version=${VERSION}"
             echo "checkout_ref=${CHECKOUT_REF}"
@@ -217,108 +204,26 @@ jobs:
           path: out/*
           retention-days: 7
 
-  build-macos:
-    needs: resolve
-    if: needs.resolve.outputs.build_macos == 'true'
-    uses: ./.github/workflows/macos-build.yml
-    with:
-      checkout_ref: ${{ needs.resolve.outputs.checkout_ref }}
-
   github-release:
+    # Linux publication is not gated by macOS runner availability.
+    if: >-
+      !cancelled() &&
+      needs.resolve.outputs.do_github_release == 'true' &&
+      needs.build.result == 'success'
+    needs: [resolve, build]
     permissions:
       contents: write
       id-token: write
       attestations: write
-    if: >-
-      !cancelled() &&
-      needs.resolve.outputs.do_github_release == 'true' &&
-      needs.build.result == 'success' &&
-      (needs.resolve.outputs.build_macos == 'false' || needs.build-macos.result == 'success')
-    needs: [resolve, build, build-macos]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-          ref: ${{ needs.resolve.outputs.checkout_ref }}
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: release-*
-          path: artifacts
-          merge-multiple: true
-
-      - name: Generate SHA256SUMS and publish GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.resolve.outputs.tag }}
-          BUILD_MACOS: ${{ needs.resolve.outputs.build_macos }}
-        run: |
-          set -euo pipefail
-          (
-            cd artifacts
-            files=(shotori-*.tar.gz shotori_*.deb)
-            if [[ "$BUILD_MACOS" == true ]]; then
-              dmg="Shotori-${TAG#v}-arm64-release.dmg"
-              sha256sum "$dmg" | cmp - "$dmg.sha256"
-              files+=("$dmg")
-              rm "$dmg.sha256"
-            fi
-            sha256sum "${files[@]}" > SHA256SUMS
-          )
-          cat artifacts/SHA256SUMS
-
-          release="$RUNNER_TEMP/release.json"
-          status=$(curl -sS -o "$release" -w '%{http_code}' \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$TAG")
-          if [[ "$status" == 404 ]]; then
-            NOTES="docs/releases/${TAG}.md"
-            if [ -f "$NOTES" ]; then
-              notes=(--notes-file "$NOTES")
-            else
-              notes=(--generate-notes)
-            fi
-            gh release create "$TAG" artifacts/* --verify-tag --title "shotori $TAG" "${notes[@]}"
-            exit 0
-          elif [[ "$status" != 200 ]]; then
-            echo "::error::Release lookup failed (HTTP $status)"
-            exit 1
-          fi
-
-          # Check every published file, including SHA256SUMS, before adding any.
-          missing=()
-          for file in artifacts/*; do
-            name=${file##*/}
-            id=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' "$release")
-            if [[ -z "$id" ]]; then
-              missing+=("$file")
-              continue
-            fi
-            gh api -H 'Accept: application/octet-stream' \
-              "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$RUNNER_TEMP/published"
-            if ! cmp -s "$file" "$RUNNER_TEMP/published"; then
-              echo "::error::Refusing to replace $name on $TAG. Publish changed files under a new tag."
-              exit 1
-            fi
-            echo "Skipping identical asset $name"
-          done
-          if (( ${#missing[@]} )); then
-            gh release upload "$TAG" "${missing[@]}"
-          fi
-
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            artifacts/shotori-*.tar.gz
-            artifacts/shotori_*.deb
-            artifacts/Shotori-*-arm64-release.dmg
+    uses: ./.github/workflows/publish-release-platform.yml
+    with:
+      tag: ${{ needs.resolve.outputs.tag }}
+      checkout_ref: ${{ needs.resolve.outputs.checkout_ref }}
+      platform: linux
 
   aur:
     # Render and push shotori (source), shotori-bin (x86_64 + aarch64), and
-    # shotori-git (VCS) to AUR after GitHub Release assets are live.
+    # shotori-git (VCS) to AUR after Linux GitHub Release assets are live.
     # Requires the AUR_SSH_KEY secret (private key registered on AUR).
     if: >-
       always() &&

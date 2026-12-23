@@ -1,9 +1,11 @@
 # Apple Silicon release DMG
 
 For tagged releases, download `Shotori-<version>-arm64-release.dmg` and
-`SHA256SUMS` from the same GitHub Release. Compare the output of
-`shasum -a 256 Shotori-<version>-arm64-release.dmg` with the matching line
-in `SHA256SUMS`, substituting the version number in the filename.
+its corresponding `.dmg.sha256` from the same GitHub Release. In the
+download directory, run `shasum -a 256 -c *.dmg.sha256`.
+For older releases that used a combined `SHA256SUMS`, compare the
+DMG's SHA-256 digest against its line in that file. Linux packages can
+appear before the Mac DMG while its runner is queued.
 
 For a standalone test build, select **macOS build** in GitHub Actions, choose the branch and click
 **Run workflow**. Each run builds one release DMG. On an Apple Silicon
