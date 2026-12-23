@@ -23,7 +23,7 @@ These captures show the same selection with motion enabled and disabled.
 | Command | 32 square, radius 8, gap 3, glyph 18 | Center the glyph. Keep the full target during press and hover. |
 | Tool marker | Cell size, radius 8, underline 12 × 2 inset 2 from bottom | Tint with accent at 61/255 alpha in dark themes and 41/255 in light. Use the normal glyph ink. |
 | Options | 8 below the first row | Group related values. Use a separator between groups. Keep live previews visible. |
-| Swatch | 18 disc in a 28 control | Show a ring for the chosen sample. A second activation opens the picker. |
+| Swatch | 18 disc in a 28 control | Show a ring for the chosen sample. Slide the accent ring between samples on the same line over 150 ms. A second activation opens the picker. |
 | Size | 108 track, 14 thumb | Update the value during drag and commit at release. |
 | Hint | 9 horizontal and 4 vertical padding, radius 7 | Include the translated label and configured key when available. |
 
@@ -62,7 +62,9 @@ Run `cargo test -p shotori-nsh bar::` and follow the
    moving marker, legible icons and a stable primary row.
 2. Hover the ellipse, hold, release, then move away. Repeat with a cancelled
    press. Confirm the tool changes only after a valid activation.
-3. Drag the stroke slider, open the active swatch, dismiss the picker,
+3. Drag the stroke slider, switch between the outermost swatches and
+   check that one ring moves while the discs stay fixed. Open the active
+   swatch, dismiss the picker,
    and drag the grip. Watch for repeated entrances, stale hover and clipping.
 4. Repeat at 125% output scale, at a width that forces overflow, and with
    a reordered toolbar. Check the first and last targets and menu focus.

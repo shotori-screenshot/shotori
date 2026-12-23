@@ -337,7 +337,7 @@ pub(super) fn items(a: &Annotations) -> Vec<Item> {
                 active,
                 Action::Edit(Swatch(i)),
             );
-            item.width = 28.;
+            item.width = super::SWATCH_SIZE;
             item.paint = super::Paint::Color(color);
             v.push(item);
         }

@@ -289,6 +289,7 @@ impl Content {
                     panel = panel.child(marker);
                 }
             }
+            let mut swatch_ring = None;
             for (cell, action) in self
                 .cells
                 .iter()
@@ -334,37 +335,61 @@ impl Content {
                     }
                     // ColorSwatch alone has no hit slop. Keep the full button
                     // target and let its non-interactive preview show the color.
-                    Paint::Color(color) => nsh_base::color_picker()
-                        .default_value(Hsla::from(rgba(*color)))
-                        .child(
-                            button()
-                                .accessibility_label(cell.hint.clone())
-                                .selected(active)
-                                .on_press(move || post(&tx, event.clone()))
-                                .size(px(28.))
-                                .rounded(px(14.))
-                                .items_center()
-                                .justify_center()
+                    Paint::Color(color) => {
+                        if active {
+                            // Paint last so the moving ring stays above every sample.
+                            let ring = view()
+                                .absolute()
+                                .pointer_events(PointerEvents::None)
+                                .left(px(cell.x - 1. + (cell.w - SWATCH_SIZE) / 2.))
+                                .top(px(cell.y - 1. + (BTN_SIZE - SWATCH_SIZE) / 2.))
+                                .size(px(SWATCH_SIZE))
+                                .rounded(px(SWATCH_SIZE / 2.))
                                 .border_2()
-                                .border_color(rgba(if active { t.accent } else { 0 }))
-                                .hover(move |s| {
-                                    s.border_color(rgba(if active {
-                                        t.accent
-                                    } else {
-                                        theme::alpha(t.toolbar_text, 0x66)
-                                    }))
-                                })
-                                .child(
-                                    view().pointer_events(PointerEvents::None).child(
-                                        nsh_base::color_swatch()
-                                            .size(px(18.))
-                                            .rounded(px(9.))
-                                            .border_1()
-                                            .border_color(rgba(t.swatch_border)),
+                                .border_color(rgba(t.accent));
+                            swatch_ring = Some(
+                                if animate && let Some(dx) = layout.swatch_offset(previous) {
+                                    ring.bind_motion(&motion().entering(capsule::slide(dx)))
+                                } else {
+                                    ring
+                                },
+                            );
+                        }
+                        nsh_base::color_picker()
+                            .default_value(Hsla::from(rgba(*color)))
+                            .child(
+                                button()
+                                    .accessibility_label(cell.hint.clone())
+                                    .selected(active)
+                                    .on_press(move || post(&tx, event.clone()))
+                                    .size(px(SWATCH_SIZE))
+                                    .rounded(px(SWATCH_SIZE / 2.))
+                                    .when(animate, |v| {
+                                        v.transition_colors().duration(capsule::HOVER_MS).ease_out()
+                                    })
+                                    .items_center()
+                                    .justify_center()
+                                    .border_2()
+                                    .border_color(rgba(0))
+                                    .hover(move |s| {
+                                        s.border_color(rgba(if active {
+                                            0
+                                        } else {
+                                            theme::alpha(t.toolbar_text, 0x66)
+                                        }))
+                                    })
+                                    .child(
+                                        view().pointer_events(PointerEvents::None).child(
+                                            nsh_base::color_swatch()
+                                                .size(px(18.))
+                                                .rounded(px(9.))
+                                                .border_1()
+                                                .border_color(rgba(t.swatch_border)),
+                                        ),
                                     ),
-                                ),
-                        )
-                        .into_element(),
+                            )
+                            .into_element()
+                    }
                     paint => {
                         let svg_icon = |svg: &str| {
                             image(ImageSrc::svg_markup(
@@ -454,6 +479,9 @@ impl Content {
                     }
                 };
                 panel = panel.child(outer.child(child));
+            }
+            if let Some(ring) = swatch_ring {
+                panel = panel.child(ring);
             }
             root = root.child(panel);
         }

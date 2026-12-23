@@ -26,6 +26,8 @@ pub fn kind(id: &str) -> Option<ShapeKind> {
     })
 }
 
+const SWATCH_SIZE: f32 = 28.;
+
 mod motion;
 mod options;
 mod picker;

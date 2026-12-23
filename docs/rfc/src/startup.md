@@ -181,7 +181,12 @@ The shared capture and pin toolbar compares its last rendered layout with
 the incoming one. Only newly visible rows and the color picker enter.
 A non-interactive accent behind the primary tool slides between visible
 tools on a stable row. A hidden tool, an overflow command or a changed
-row width breaks that transition. Hover lifts the glyph one point and
+row width breaks that transition.
+A separate pointer-transparent ring follows the active swatch for 150 ms
+on the same palette line. A tool change, overflow wrap or panel resize
+skips ring travel. The button retains the full hit area and the picker
+opens on a second press.
+Hover lifts the glyph one point and
 press compresses it inside a fixed cell. Release or cancellation restores
 the glyph. System or capture reduced motion shows the final state directly.
 The Capsule values live in `capsule.rs`. Tests in `bar/motion.rs` cover
