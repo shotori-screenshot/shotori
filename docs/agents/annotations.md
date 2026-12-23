@@ -137,7 +137,3 @@ frames during both creation and handle dragging before testing release. See the
 Copy, save and pin include marks. Recognition calls `original_selection`
 to preserve the original image. The model also supports detached
 `crop_job` snapshots. Keep in-flight buffers immutable when editing.
-
-## Wayland recording annotations
-
-The recording palette uses pencil, arrow, rectangle, ellipse, line, translucent highlighter, number and text with shared history. Verify click-through after toggling the active tool, screen-fixed clipping after moving the frame, and laser expiry. Pixel-sampling effects are unavailable on the live overlay.

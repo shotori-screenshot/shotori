@@ -619,8 +619,7 @@ pub fn scroll(
     Ok(())
 }
 
-mod record_frame;
-pub(super) mod record_ink;
+pub(super) mod record_frame;
 fn install_record_css() -> Result<()> {
     init_gtk()?;
     ensure!(
@@ -738,8 +737,6 @@ pub(super) fn record(
     let wake = Rc::new(Cell::new(false));
     let strip = edge.then(|| edge_target(&hud_win, wake.clone()));
     let target = strip.clone();
-    let palette = record_ink::palette(state.clone(), &frame, &hud_win);
-    let menu = palette.clone();
     record_frame::attach_drag(&frame, Some(&hud_win), state.clone());
     // Start the recording worker immediately and enter the GTK main loop so the
     // red border renders right away while Vulkan encoder init runs in parallel.
@@ -754,18 +751,13 @@ pub(super) fn record(
         if changed {
             record_frame::refresh(&border, Some(&deck), &state.borrow());
         }
-        let show = state.borrow().ink.menu && !state.borrow().finalizing;
-        if menu.is_visible() != show {
-            menu.set_visible(show);
-        }
-        if state.borrow_mut().ink.fade(std::time::Instant::now())
+        if state.borrow_mut().laser.fade(std::time::Instant::now())
             && let Some(area) = border.child()
         {
             area.queue_draw();
         }
         if let Some(strip) = &target {
             if wake.replace(false)
-                || show
                 || hover.get()
                 || state.borrow().finalizing
                 || state.borrow().paused
@@ -789,7 +781,6 @@ pub(super) fn record(
     if let Some(strip) = strip {
         strip.destroy();
     }
-    palette.destroy();
     hud_win.destroy();
     hud_view.stop();
     let display = frame.surface().map(|s| s.display());

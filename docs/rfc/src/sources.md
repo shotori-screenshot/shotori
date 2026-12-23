@@ -145,7 +145,6 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/shotori-nsh/src/linux/pin_popup.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/shotori-nsh/src/linux/pin_surface.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/shotori-nsh/src/linux/record_frame.rs` | [Recording a region to H.264](record.md) |
-| `crates/shotori-nsh/src/linux/record_ink.rs` | [Recording a region to H.264](record.md) |
 | `crates/shotori-nsh/src/linux/scroll_frame.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/shotori-nsh/src/macos.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/panels.rs` | [Settings, themes and input](settings.md) |

@@ -335,6 +335,7 @@ pub fn looks_like_svg(bytes: &[u8]) -> bool {
 
 pub fn glyph(name: &str) -> &'static str {
     match name {
+        "laser" => include_str!("../../../assets/icons/laser.svg"),
         "record" => include_str!("../../../assets/icons/record.svg"),
         "sparkles" => include_str!("../../../assets/icons/lucide/sparkles.svg"),
         "cloud-upload" => include_str!("../../../assets/icons/lucide/cloud-upload.svg"),

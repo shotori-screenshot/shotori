@@ -762,6 +762,8 @@ pub enum RecordHudUpdate {
     Recording {
         elapsed: String,
         paused: bool,
+        #[cfg(target_os = "linux")]
+        laser: bool,
     },
     Progress {
         label: String,
@@ -793,7 +795,7 @@ fn progress_bar_geometry(track_w: f32, fraction: Option<f32>, pulse: u32) -> (f3
 #[derive(Clone, Copy, Debug)]
 pub enum RecordHudCmd {
     #[cfg(target_os = "linux")]
-    Ink,
+    ToggleLaser,
     TogglePause,
     Save,
     Copy,
@@ -840,6 +842,8 @@ impl Component for RecordBar {
         let in_progress = signal(tx.is_none());
         let elapsed = signal("00:00".to_owned());
         let paused = signal(false);
+        #[cfg(target_os = "linux")]
+        let laser = signal(false);
         let prog_label = signal(i18n::t!("record.hud.finalizing").into_owned());
         let prog_frac = signal::<Option<f32>>(None);
         let prog_pulse = signal(0u32);
@@ -850,10 +854,14 @@ impl Component for RecordBar {
                         RecordHudUpdate::Recording {
                             elapsed: e,
                             paused: p,
+                            #[cfg(target_os = "linux")]
+                                laser: enabled,
                         } => {
                             in_progress.set(false);
                             elapsed.set(e);
                             paused.set(p);
+                            #[cfg(target_os = "linux")]
+                            laser.set(enabled);
                         }
                         RecordHudUpdate::Progress {
                             label,
@@ -1012,11 +1020,15 @@ impl Component for RecordBar {
                         }));
                 for (icon, key, command) in [
                     #[cfg(target_os = "linux")]
-                    ("pencil", "toolbar.pencil", RecordHudCmd::Ink),
+                    ("laser", "record.hud.laser", RecordHudCmd::ToggleLaser),
                     ("save", "record.hud.save", RecordHudCmd::Save),
                     ("copy", "record.hud.copy", RecordHudCmd::Copy),
                     ("x", "record.hud.cancel", RecordHudCmd::Cancel),
                 ] {
+                    #[cfg(target_os = "linux")]
+                    let active = matches!(command, RecordHudCmd::ToggleLaser) && laser.get();
+                    #[cfg(not(target_os = "linux"))]
+                    let active = false;
                     let send = tx.clone();
                     buttons = buttons.child(
                         nsh_base::button()
@@ -1024,12 +1036,20 @@ impl Component for RecordBar {
                             .rounded(px(6.))
                             .items_center()
                             .justify_center()
+                            .when(active, |s| s.bg(rgba(c.toolbar_selected)))
                             .hover(move |s| s.bg(rgba(c.toolbar_hover)))
                             .accessibility_label(i18n::t!(key).into_owned())
                             .child(
                                 image(ImageSrc::svg_markup(&ui::toolbar::glyph(icon).replace(
                                     "currentColor",
-                                    &format!("#{:06x}", c.toolbar_text >> 8),
+                                    &format!(
+                                        "#{:06x}",
+                                        if active {
+                                            0xff4747
+                                        } else {
+                                            c.toolbar_text >> 8
+                                        }
+                                    ),
                                 )))
                                 .size(px(15.)),
                             )

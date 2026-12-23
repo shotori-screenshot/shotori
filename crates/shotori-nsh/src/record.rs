@@ -60,7 +60,7 @@ pub(super) struct Controller {
     pub rect: ScrollRect,
     pub screen: (i32, i32),
     #[cfg(target_os = "linux")]
-    pub ink: host::record_ink::Ink,
+    pub laser: host::record_frame::Laser,
     pub local_hud: bool,
     pub moves: Option<async_channel::Sender<CropUpdate>>,
     drag: Option<Drag>,
@@ -193,6 +193,8 @@ impl Controller {
             canvas::RecordHudUpdate::Recording {
                 elapsed: Self::format_elapsed(self.elapsed),
                 paused: self.paused,
+                #[cfg(target_os = "linux")]
+                laser: self.laser.enabled(),
             }
         };
         // Bounded(1) + force_send guarantees the latest state (including 100%)
@@ -348,9 +350,11 @@ impl Controller {
         while let Ok(cmd) = self.buttons.try_recv() {
             match cmd {
                 #[cfg(target_os = "linux")]
-                canvas::RecordHudCmd::Ink => {
+                canvas::RecordHudCmd::ToggleLaser => {
                     if !self.finalizing && self.drag.is_none() {
-                        self.ink.menu = !self.ink.menu;
+                        self.laser.toggle();
+                        border_changed = true;
+                        self.push_hud();
                     }
                 }
                 canvas::RecordHudCmd::TogglePause => {
@@ -573,7 +577,7 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
         rect,
         screen: screen_size,
         #[cfg(target_os = "linux")]
-        ink: Default::default(),
+        laser: Default::default(),
         local_hud: panel.is_some(),
         moves: spec.draggable.then_some(moves),
         drag: None,

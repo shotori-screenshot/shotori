@@ -1,4 +1,4 @@
-//! Route drags to either the external grip or the live annotation surface.
+//! Route drags to either the external grip or the laser pointer.
 use super::scroll_frame::{color, grip_input};
 use super::*;
 use crate::record::Controller;
@@ -6,14 +6,83 @@ use ::record::CropUpdate;
 use gtk::cairo::Context as Paint;
 use std::time::{Duration, Instant};
 
-fn paint(ctx: &Paint, controller: &mut Controller, width: i32, height: i32) -> Result<()> {
+use geometry::{Bounds, Pixels, point, px, size};
+use model::session::ScrollRect;
+
+const FADE: Duration = Duration::from_millis(850);
+
+#[derive(Default)]
+pub(crate) struct Laser {
+    enabled: bool,
+    dot: Option<(f64, f64, Option<Instant>)>,
+}
+
+impl Laser {
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn toggle(&mut self) {
+        self.enabled = !self.enabled;
+        self.dot = None;
+    }
+
+    fn point_at(&mut self, x: f64, y: f64, released: bool) {
+        self.dot = Some((x, y, released.then(Instant::now)));
+    }
+
+    pub fn fade(&mut self, now: Instant) -> bool {
+        let Some((_, _, Some(start))) = self.dot else {
+            return false;
+        };
+        if now.duration_since(start) >= FADE {
+            self.dot = None;
+        }
+        true
+    }
+
+    fn paint(&self, ctx: &Paint, r: ScrollRect) -> Result<()> {
+        let Some((x, y, released)) = self.dot else {
+            return Ok(());
+        };
+        ctx.save()?;
+        ctx.rectangle(r.x.into(), r.y.into(), r.width.into(), r.height.into());
+        ctx.clip();
+        let alpha = released.map_or(1., |t| {
+            (1. - t.elapsed().as_secs_f64() / FADE.as_secs_f64()).max(0.)
+        });
+        let glow = gtk::cairo::RadialGradient::new(x, y, 0., x, y, 22.);
+        for (radius, g, b, a) in [
+            (0., 1., 1., 1.),
+            (0.12, 1., 1., 1.),
+            (0.21, 0., 0., 1.),
+            (0.45, 0., 0., 0.45),
+            (1., 0., 0., 0.),
+        ] {
+            glow.add_color_stop_rgba(radius, 1., g, b, a * alpha);
+        }
+        ctx.set_source(&glow)?;
+        ctx.paint()?;
+        ctx.restore()?;
+        Ok(())
+    }
+}
+
+fn bounds(r: ScrollRect) -> Bounds<Pixels> {
+    Bounds::new(
+        point(px(r.x as f32), px(r.y as f32)),
+        size(px(r.width as f32), px(r.height as f32)),
+    )
+}
+
+fn paint(ctx: &Paint, controller: &Controller, width: i32, height: i32) -> Result<()> {
     ctx.set_operator(gtk::cairo::Operator::Clear);
     ctx.paint()?;
     if controller.finalizing {
         return Ok(());
     }
     ctx.set_operator(gtk::cairo::Operator::Over);
-    controller.ink.paint(ctx, controller.rect)?;
+    controller.laser.paint(ctx, controller.rect)?;
     color(ctx, controller.border_color());
     let screen = geometry::Bounds::new(
         geometry::point(geometry::px(0.), geometry::px(0.)),
@@ -29,7 +98,7 @@ fn paint(ctx: &Paint, controller: &mut Controller, width: i32, height: i32) -> R
         );
     }
     ctx.fill()?;
-    if !controller.ink.drawing()
+    if !controller.laser.enabled()
         && let Some(b) = controller.grip()
     {
         paint_grip(ctx, b)?;
@@ -73,10 +142,10 @@ fn paint_grip(ctx: &Paint, b: geometry::Bounds<geometry::Pixels>) -> Result<()> 
 
 pub(super) fn refresh(win: &gtk::Window, hud: Option<&gtk::Window>, state: &Controller) {
     if let Some(surface) = win.surface() {
-        let drawing = state.ink.drawing() && !state.finalizing;
+        let drawing = state.laser.enabled() && !state.finalizing;
         win.set_cursor_from_name(Some(if drawing { "crosshair" } else { "move" }));
         let input = if drawing {
-            grip_input(Some(super::record_ink::bounds(state.rect)))
+            grip_input(Some(bounds(state.rect)))
         } else {
             grip_input(state.grip())
         };
@@ -108,8 +177,8 @@ pub(super) fn open(state: Rc<RefCell<Controller>>) -> Result<gtk::Window> {
     let area = gtk::DrawingArea::new();
     let session = state.clone();
     area.set_draw_func(move |_, ctx, w, h| {
-        let mut controller = session.borrow_mut();
-        if let Err(err) = paint(ctx, &mut controller, w, h) {
+        let controller = session.borrow();
+        if let Err(err) = paint(ctx, &controller, w, h) {
             eprintln!("[shotori] record frame: {err}");
         }
     });
@@ -131,9 +200,8 @@ pub(super) fn attach_drag(
     drag.connect_drag_begin(move |g, x, y| {
         origin.set((x, y));
         let mut s = session.borrow_mut();
-        let r = s.rect;
-        if s.ink.drawing() && !s.finalizing {
-            s.ink.press(r, x, y);
+        if s.laser.enabled() && !s.finalizing {
+            s.laser.point_at(x, y, false);
             if let Some(widget) = g.widget().and_then(|w| w.first_child()) {
                 widget.queue_draw();
             }
@@ -143,12 +211,11 @@ pub(super) fn attach_drag(
     let window = win.downgrade();
     let deck = hud.filter(|_| state.borrow().local_hud).cloned();
     let motion = move |g: &gtk::GestureDrag, x, y, released| {
-        if state.borrow().ink.drawing() {
+        if state.borrow().laser.enabled() {
             let mut s = state.borrow_mut();
-            let r = s.rect;
             if !s.finalizing {
                 let (sx, sy) = start.get();
-                s.ink.motion(r, sx + x, sy + y, released);
+                s.laser.point_at(sx + x, sy + y, released);
                 if let Some(widget) = g.widget().and_then(|w| w.first_child()) {
                     widget.queue_draw();
                 }
@@ -230,6 +297,36 @@ fn drive_drag(
 
 #[cfg(test)]
 mod tests {
+    use super::{FADE, Instant, Laser};
+
+    #[test]
+    fn laser_only_animates_after_release_and_stops_on_expiry() {
+        let mut laser = Laser::default();
+        assert!(!laser.enabled());
+        laser.toggle();
+        laser.point_at(30., 45., false);
+        assert!(!laser.fade(Instant::now() + FADE));
+        laser.point_at(40., 55., true);
+        let released = laser.dot.unwrap().2.unwrap();
+        assert!(laser.fade(released + FADE / 2));
+        assert!(laser.dot.is_some());
+        assert!(laser.fade(released + FADE));
+        assert!(laser.dot.is_none());
+        assert!(!laser.fade(released + FADE));
+        assert!(laser.enabled());
+    }
+
+    #[test]
+    fn toggling_off_clears_the_dot_and_restores_pointer_mode() {
+        let mut laser = Laser::default();
+        laser.toggle();
+        laser.point_at(10., 20., true);
+        laser.toggle();
+        assert!(!laser.enabled());
+        assert!(laser.dot.is_none());
+        assert!(!laser.fade(Instant::now()));
+    }
+
     #[test]
     fn only_grip_receives_pointer_events() {
         let rect = model::session::ScrollRect {

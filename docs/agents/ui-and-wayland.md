@@ -126,7 +126,8 @@ AppKit uses nonactivating panels. Prefer outside placement, then another display
 On GTK, reveal overlapping controls at bottom center and auto-hide them
 after two seconds away. Visible controls appear in the video.
 In pointer mode the GTK recording frame takes input only on its external grip when
-`record.draggable` is enabled. Drawing replaces grip input with the crop. Only the palette text entry requests keyboard focus.
+`record.draggable` is enabled. The laser button toggles crop input directly.
+Keep keyboard focus on the desktop and restore grip input on toggle-off.
 Match the recording toolbar with `toolbar_bg`, `toolbar_border` and
 `toolbar_text` for the grip surface, outline and dots. Moving must preserve
 the recording phase.
