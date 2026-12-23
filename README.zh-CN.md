@@ -20,7 +20,7 @@
 
 ## 安装
 
-上图是基于 <a href="https://github.com/longbridge/nsh">Native Shell (NSH)</a> 的新版编辑器，可从 `main` 构建体验。[Linux v0.20.1](https://github.com/shotori-screenshot/shotori/releases/tag/v0.20.1) 仍使用旧界面。
+上图是基于 <a href="https://github.com/longbridge/nsh">Native Shell (NSH)</a> 的编辑器，可在[发行版页面](https://github.com/shotori-screenshot/shotori/releases)下载预构建包或从源码构建。
 
 **Linux · Wayland** 需要合成器支持 wlr-screencopy 和 layer-shell。暂不支持 X11 和 GNOME Mutter。Arch Linux 可用 `paru -S shotori-git` 安装。
 
@@ -40,7 +40,7 @@ Linux 用户可在仓库根目录执行 `sh scripts/install-desktop.sh`，为当
 
 **Windows** — 使用 MSVC 工具链和 Windows SDK 构建。混合 DPI 和任务栏覆盖情况仍需[实机验证](https://github.com/shotori-screenshot/shotori/issues/103)。
 
-**macOS** — 从 [Actions 手动构建记录](https://github.com/shotori-screenshot/shotori/actions/workflows/macos-build.yml)下载 [Apple Silicon 测试包](docs/macos-build.md)，产物保留 7 天。需要 macOS 14 或更新版本并授予屏幕录制权限。测试包使用临时签名，未经 Apple 公证。
+**macOS** — 需要 Apple Silicon、macOS 14 或更新版本并授予屏幕录制权限。发行版 DMG 使用临时签名，未经 Apple 公证（见[安装说明](docs/macos-build.md)）。启动后常驻菜单栏，可在「设置 → 通用」中开启开机启动。
 
 </details>
 

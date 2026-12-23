@@ -20,7 +20,7 @@
 
 ## Install
 
-The editor shown above uses <a href="https://github.com/longbridge/nsh">Native Shell (NSH)</a>. Build from `main` to try it. [Linux v0.20.1](https://github.com/shotori-screenshot/shotori/releases/tag/v0.20.1) uses the previous interface.
+The editor shown above uses <a href="https://github.com/longbridge/nsh">Native Shell (NSH)</a>. Download prebuilt packages from [Releases](https://github.com/shotori-screenshot/shotori/releases) or build from source.
 
 **Linux · Wayland** requires wlr-screencopy and layer-shell. X11 and GNOME Mutter are unsupported. On Arch Linux, install with `paru -S shotori-git`.
 
@@ -40,7 +40,7 @@ On Linux, run `sh scripts/install-desktop.sh` from the checkout to install the l
 
 **Windows** — Build with the MSVC toolchain and Windows SDK. Mixed DPI and taskbar coverage still need [hardware testing](https://github.com/shotori-screenshot/shotori/issues/103).
 
-**macOS** — [Apple Silicon test packages](docs/macos-build.md) are available from [manual Actions runs](https://github.com/shotori-screenshot/shotori/actions/workflows/macos-build.yml) for seven days. macOS 14 or newer and Screen Recording permission. Test builds are ad-hoc signed and not notarized. Launching Shotori keeps it in the menu bar; Launch at login is in the settings window.
+**macOS** — Requires Apple Silicon, macOS 14 or newer and Screen Recording permission. Release DMGs are ad-hoc signed and not notarized ([details](docs/macos-build.md)). Launching Shotori keeps it in the menu bar; Launch at login is in Settings → General.
 
 </details>
 
