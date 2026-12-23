@@ -140,6 +140,9 @@ The capture caches icons per editing session and falls back to a short
 label when a file disappears. Tests in `panels/preferences/custom.rs` cover conflicts, reserved
 keys, the icon set and a rename/delete round trip with an unknown table.
 The export template preview uses the real filename formatter at 1920 × 1080.
+The Export page also hosts `[history]` (`enabled`, off by default, and
+`max_entries`, `1..=200`) for opt-in local screenshot history, kept separate
+from `[export].save_on_copy` and `[pin].max_history`.
 Preferences use NSH 0.11's single-path file dialogs. The export page
 opens a folder, SVG import and OCR configuration open one file, and
 creating an OCR template suggests `shotori-custom-ocr.toml` in the save

@@ -99,6 +99,14 @@ save_on_copy = false
 # Disabled by default so clipboard managers watching `text/*` are not polluted.
 clipboard_file_uri = false
 
+[history]
+# Opt-in local cache for interactive screenshot copies ($XDG_DATA_HOME/shotori/screenshot-history).
+# Independent of `[export] save_on_copy` and `[pin] max_history`. Off by default.
+enabled = false
+# Maximum cached copied screenshots kept before oldest entries are evicted (1..=200).
+# Eviction never touches files explicitly saved to `save_dir` or pin history.
+max_entries = 50
+
 [annotation]
 # Default text-box wrapping mode: "word" | "character" | "none".
 text_wrap = "word"

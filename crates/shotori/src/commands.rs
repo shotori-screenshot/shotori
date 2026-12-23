@@ -18,8 +18,8 @@ use desktop::pin;
 use geometry::*;
 
 use cli::{
-    FullArgs, OcrArgs, OutputsArgs, PinArgs, PointSpec, QrArgs, RecordArgs, RegionSpec,
-    SelectionTarget,
+    FullArgs, HistoryArgs, HistoryTab, OcrArgs, OutputsArgs, PinArgs, PointSpec, QrArgs,
+    RecordArgs, RegionSpec, SelectionTarget,
 };
 use desktop::capture::{self, Capture, DisplayGeometry, OutputInfo};
 use desktop::windowsnap::{self, CompositorSnapshot};
@@ -549,7 +549,7 @@ fn install_ocr_components_cli() -> anyhow::Result<()> {
 /// `--toggle-hide`, `--close-all`).
 pub fn run_pin(args: &PinArgs) -> i32 {
     if args.history {
-        return shotori_nsh::panels::run_history();
+        return shotori_nsh::panels::run_history(HistoryTab::Pins);
     }
     if args.unlock {
         return match pin::send_control(pin::ControlCommand::UnlockAll) {
@@ -621,6 +621,62 @@ fn run_pin_spec(spec: pin::PinSpec, layout: Vec<DisplayGeometry>) -> i32 {
             1
         }
     }
+}
+
+/// `shotori history`: open the unified History window (`screenshots` or `pins`
+/// tab), or launch an editor / pin session from a cached copied screenshot ID.
+pub fn run_history(args: &HistoryArgs) -> i32 {
+    if let Some(id) = &args.edit {
+        return match edit_history_entry(id) {
+            Ok(()) => 0,
+            Err(error) => {
+                eprintln!("[shotori] history edit: {error:#}");
+                1
+            }
+        };
+    }
+    if let Some(id) = &args.pin {
+        return match pin_history_screenshot(id) {
+            Ok((spec, layout)) => run_pin_spec(spec, layout),
+            Err(error) => {
+                eprintln!("[shotori] history pin: {error:#}");
+                1
+            }
+        };
+    }
+    shotori_nsh::panels::run_history(args.tab.unwrap_or_default())
+}
+
+fn edit_history_entry(id: &str) -> anyhow::Result<()> {
+    let store = model::screenshot_history::ScreenshotHistoryStore::default_store()?;
+    let (entry, rgba) = store.load_entry(id)?;
+    let infos = capture::probe_outputs()?;
+    let target_info = select_target_output_info(&infos, None)?;
+    let backdrop = if ui::theme::c().is_dark() {
+        [18, 18, 22, 255]
+    } else {
+        [236, 236, 242, 255]
+    };
+    let (session, frame) =
+        ScreenshotSession::for_image(target_info, entry.width, entry.height, rgba, backdrop)?;
+    if let Some(exit) = shotori_nsh::edit_image(frame, session)? {
+        deliver(exit)?;
+    }
+    save_dialog::complete_pending();
+    Ok(())
+}
+
+fn pin_history_screenshot(id: &str) -> anyhow::Result<(pin::PinSpec, Vec<DisplayGeometry>)> {
+    let store = model::screenshot_history::ScreenshotHistoryStore::default_store()?;
+    let (entry, rgba) = store.load_entry(id)?;
+    let infos = capture::probe_outputs()?;
+    let target_info = select_target_output_info(&infos, None)?;
+    let rect = compute_image_pin_bounds(entry.width, entry.height, target_info, None);
+    let layout = infos.into_iter().map(DisplayGeometry::from).collect();
+    Ok((
+        pin::PinSpec::new(entry.width, entry.height, rgba, rect),
+        layout,
+    ))
 }
 
 #[cfg(windows)]
@@ -1207,7 +1263,7 @@ pub fn deliver(exit: shotori_nsh::Exit) -> anyhow::Result<()> {
     let (w, h, rgba, bounds) = (crop.width, crop.height, crop.rgba, crop.bounds);
     let pin_image = |width, height, data| open_pin(pin::PinSpec::new(width, height, data, bounds));
     match action.as_str() {
-        "copy" => shotori_nsh::copy(w, h, &rgba)?,
+        "copy" => shotori_nsh::copy_interactive(w, h, &rgba)?,
         "save" => {
             if save_dialog::auto_save() {
                 anyhow::ensure!(

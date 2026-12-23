@@ -8,10 +8,11 @@ exports run in the NSH session for copy and direct save, or in
 `shotori::commands::deliver` after the windows have been removed.
 
 `shotori tray` starts the launcher on all platforms. The tray's
-Screenshot entry spawns `capture`; on macOS the status item opens its menu on
+Screenshot entry spawns `capture`, Screenshot history spawns `history`, and
+Pin history spawns `pin --history`; on macOS the status item opens its menu on
 either click, while other backends also map a primary click to `capture`.
 On macOS, standalone panels run with NSH's accessory activation policy, so opening
-settings or pin history never adds a Dock tile; closing the panel exits
+settings or history never adds a Dock tile; closing the panel exits
 its process. Because settings and tray are separate processes, the tray
 watches `settings.toml` and rebuilds its menu when the language changes.
 With `--no-config`, the tray uses the system language and skips this watcher.
@@ -36,6 +37,19 @@ Test pending consent, partial writes, rollback and XDG quoting with
 
 All overlays share one session. [Recognition](recognition.md) requests the original pixels. Copy and save
 normally include the user's marks.
+
+When `[history].enabled` is turned on (off by default), successful interactive
+image copies persist the already-encoded final cropped PNG into a private
+local store (`crates/model/src/screenshot_history.rs`, under
+`$XDG_DATA_HOME/shotori/screenshot-history`) with atomic writes and automatic
+oldest-first eviction capped by `[history].max_entries`. Cache write failures
+are logged without breaking the copy or its notification, and eviction never
+touches explicitly saved files or pin history. Opening a cached capture for
+re-annotation (`shotori history --edit <ID>`) constructs an image-only session
+(`crates/model/src/session/image_layer.rs`) on a neutral backdrop with zero
+screen capture, omits live-screen-only exits (`scroll`, `record`), exports at
+the original full source resolution, and leaves the original history entry
+intact.
 
 The shared clipboard API ranks input formats. The native reader matches
 those preferences against advertised types. For file-backed offers,

@@ -141,6 +141,7 @@ struct Cell {
 #[derive(Clone, Default)]
 pub(super) struct State {
     pub(super) pin: bool,
+    pub(super) image_only: bool,
     // Settings are immutable during a capture. Avoid opening SVG files
     // on every pointer move and keep the cache scoped to this session.
     icons: std::cell::OnceCell<std::collections::HashMap<String, std::sync::Arc<str>>>,
@@ -199,6 +200,9 @@ impl Bar {
                 false,
                 Action::Command("cancel_pin".into()),
             ));
+            tools.as_slice()
+        } else if state.image_only {
+            tools = config.image_editor_row();
             tools.as_slice()
         } else {
             config.row()

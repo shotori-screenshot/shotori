@@ -445,13 +445,13 @@ pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
                     bounds,
                 )));
             }
-            _ => copy(width, height, &rgba)?,
+            _ => copy_interactive(width, height, &rgba)?,
         },
         ScrollEvent::Failed {
             reason,
             partial: Some((w, h, rgba)),
         } => {
-            copy(w, h, &rgba)?;
+            copy_interactive(w, h, &rgba)?;
             notification::send(
                 &i18n::t!("scroll.notify.stopped_early.title"),
                 &i18n::t!("scroll.notify.stopped_early.partial", reason = reason),

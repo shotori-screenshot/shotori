@@ -1,8 +1,9 @@
 //! Standalone NSH windows share the application's settings codecs and pin store.
 use anyhow::{Context, Result, ensure};
-use cli::SettingsPage;
+use cli::{HistoryTab, SettingsPage};
 use model::{
     pin_history::PinHistoryStore,
+    screenshot_history::ScreenshotHistoryStore,
     settings::{self, Settings},
 };
 use nsh_core::desktop::{TitleBarControls, TitleBarOptions, TitleBarStyle, WindowAttributes};
@@ -69,11 +70,13 @@ pub fn run_preferences(page: Option<SettingsPage>) -> i32 {
         (1120, 780),
     )
 }
-pub fn run_history() -> i32 {
+static INITIAL_HISTORY: OnceLock<HistoryTab> = OnceLock::new();
+pub fn run_history(tab: HistoryTab) -> i32 {
+    INITIAL_HISTORY.get_or_init(|| tab);
     launch(
         host::Root::of::<History>(),
-        i18n::t!("pin.history.title").into_owned(),
-        (940, 640),
+        i18n::t!("history.title").into_owned(),
+        (960, 660),
     )
 }
 
@@ -161,7 +164,7 @@ fn page(key: &str) -> usize {
         "language" | "sidebar_collapsed" | "launch_at_login" => PAGE_GENERAL,
         "capture" | "toolbar" | "scroll" | "smart_region" | "custom_actions" => PAGE_CAPTURE,
         "annotation" | "annotation_auto_select" => PAGE_ANNOTATION,
-        "export" => PAGE_EXPORT,
+        "export" | "history" => PAGE_EXPORT,
         "pin" => PAGE_PIN,
         "notify" => PAGE_NOTIFY,
         "keys" => PAGE_KEYS,
@@ -363,10 +366,11 @@ fn Preferences() -> impl IntoElement {
 #[component]
 fn History() -> impl IntoElement {
     install_menus(true);
+    let initial = INITIAL_HISTORY.get().copied().unwrap_or_default();
     panel_window()
-        .title(i18n::t!("pin.history.title").into_owned())
-        .default_size(nsh_core::Size::new(px(940.), px(640.)))
-        .content(history::body)
+        .title(i18n::t!("history.title").into_owned())
+        .default_size(nsh_core::Size::new(px(960.), px(660.)))
+        .content(move || history::body(initial))
 }
 mod history;
 pub const OCR_SETUP_ARG: &str = "--ocr-setup";

@@ -173,6 +173,10 @@ fn range(path: &str) -> (i32, i32) {
         "annotation.eraser_size" => (8, 96),
         "annotation.magnifier_zoom" => (1, 8),
         "export.jpeg_quality" => (1, 100),
+        "history.max_entries" => (
+            i32::from(model::settings::HISTORY_MAX_ENTRIES_MIN),
+            i32::from(model::settings::HISTORY_MAX_ENTRIES_MAX),
+        ),
         "notify.timeout_secs" => (2, 30),
         "pin.opacity" => (20, 100),
         "pin.zoom_step" => (5, 50),

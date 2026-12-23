@@ -253,6 +253,12 @@ pub fn save_pin(w: u32, h: u32, rgba: &[u8]) -> bool {
     image_path(w, h).is_some_and(|path| write_and_notify(&path, w, h, rgba, false))
 }
 
+/// Always open the native save picker so cached history captures can be saved
+/// to a user-chosen location without altering the clipboard.
+pub fn save_as(w: u32, h: u32, rgba: &[u8]) -> bool {
+    image_path(w, h).is_some_and(|path| write_and_notify(&path, w, h, rgba, false))
+}
+
 /// Direct save to `[export].save_dir` without opening a dialog (issue #42),
 /// plus optional `copy_on_save` clipboard copy and desktop notification.
 pub fn save_direct_and_notify(w: u32, h: u32, rgba: &[u8]) -> bool {

@@ -152,6 +152,7 @@ fn main() {
         Command::Ocr(a) => std::process::exit(shotori::commands::run_ocr(a)),
         Command::Qr(a) => std::process::exit(shotori::commands::run_qr(a)),
         Command::Pin(a) => std::process::exit(shotori::commands::run_pin(a)),
+        Command::History(a) => std::process::exit(shotori::commands::run_history(a)),
         Command::Record(a) => std::process::exit(shotori::commands::run_record(a)),
         Command::Capture(a) => a,
         Command::Tray => return,

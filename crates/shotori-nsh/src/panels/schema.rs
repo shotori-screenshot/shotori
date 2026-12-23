@@ -398,6 +398,22 @@ pub(super) const GROUPS: &[Group] = &[
     },
     Group {
         page: PAGE_EXPORT,
+        heading: "settings.history.group",
+        rows: &[
+            (
+                "history.enabled",
+                "settings.history.enabled.title",
+                "settings.history.enabled.body",
+            ),
+            (
+                "history.max_entries",
+                "settings.history.max_entries.title",
+                "settings.history.max_entries.body",
+            ),
+        ],
+    },
+    Group {
+        page: PAGE_EXPORT,
         heading: "settings.export.group.naming",
         rows: &[(
             "export.filename_template",

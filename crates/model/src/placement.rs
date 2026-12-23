@@ -153,6 +153,30 @@ pub fn pin_toolbar_size(has_options: bool, settings: &Settings) -> (f32, f32) {
     }
 }
 
+/// Single-row width basis for the standalone image editor toolbar (matches
+/// `row1_basis` but omits live-screen-only exits `scroll` and `record`).
+pub fn image_row1_basis(settings: &Settings) -> f32 {
+    let row = settings.image_editor_row();
+    let buttons = row
+        .iter()
+        .filter(|i| !matches!(i, crate::settings::ToolbarItem::Separator))
+        .count() as f32;
+    let separators = row
+        .iter()
+        .filter(|i| matches!(i, crate::settings::ToolbarItem::Separator))
+        .count() as f32;
+    (45. + BTN_PITCH * buttons + SEP_PITCH * separators).max(ROW1_W_MIN)
+}
+
+pub fn image_toolbar_size(annotating: bool, settings: &Settings) -> (f32, f32) {
+    let row1 = image_row1_basis(settings);
+    if annotating {
+        (TB_W.max(row1), TB_H)
+    } else {
+        (row1, ROW_H)
+    }
+}
+
 /// Snap a bounds to whole pixels for DISPLAY (dim strips, chrome,
 /// toolbar). Edges are rounded independently (round(origin)+round(size)
 /// can drift by 1px from round(origin+size)). Cropping keeps its own
