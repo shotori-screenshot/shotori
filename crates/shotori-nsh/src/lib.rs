@@ -13,6 +13,7 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 mod bar;
 mod canvas;
+mod capsule;
 mod editing;
 mod pins;
 mod record;

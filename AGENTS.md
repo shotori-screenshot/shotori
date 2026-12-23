@@ -28,6 +28,7 @@ Load **only** the docs relevant to your task:
 | Any task / orientation | `crates/shotori/src/lib.rs` header · [`docs/agents/README.md`](docs/agents/README.md) |
 | Module boundaries, CLI, actions, coordinates, adding settings/shortcuts | [`docs/agents/architecture.md`](docs/agents/architecture.md) |
 | Wayland screencopy, pixel formats, window snap IPC, exits & daemons | [`docs/agents/platform-and-exits.md`](docs/agents/platform-and-exits.md) |
+| UI design, component states, motion, visual review | [Capsule design language](docs/design/capsule.md) |
 | Overlays, pins, settings window, Wayland layer-shell, themes, i18n | [`docs/agents/ui-and-wayland.md`](docs/agents/ui-and-wayland.md) · [`docs/theme.example.toml`](docs/theme.example.toml) |
 | Canvas annotations, toolbar options, rasterizer, undo/selection/focus | [`docs/agents/annotations.md`](docs/agents/annotations.md) · [`docs/annotation-parity.md`](docs/annotation-parity.md) |
 | Unit tests, native session tests, headless pixel review, `SHOTORI_DEBUG_*`, perf | [`docs/agents/testing-and-verification.md`](docs/agents/testing-and-verification.md) · [`docs/headless-e2e.md`](docs/headless-e2e.md) |

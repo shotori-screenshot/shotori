@@ -1,17 +1,12 @@
-//! The original floating controls styled on the NSH base primitives.
+//! Capsule controls on NSH base primitives.
+use super::motion as feedback;
 use super::*;
+use crate::capsule;
+use feedback::is_tool;
 use nsh_base::{SliderValue, button, slider, toolbar, toolbar_separator};
 use ui::theme;
 
-pub(crate) fn shadow(y: f32, blur: f32, spread: f32, color: u32) -> BoxShadow {
-    BoxShadow {
-        offset_y: Points(y),
-        blur: Points(blur),
-        spread: Points(spread),
-        color: rgba(color).into(),
-        ..Default::default()
-    }
-}
+pub(crate) use capsule::shadow;
 
 pub(super) fn post(sender: &async_channel::Sender<Action>, a: Action) {
     if let Err(e) = sender.try_send(a) {
@@ -190,28 +185,45 @@ impl Mounted {
     }
 
     pub(crate) fn view(self) -> impl IntoElement {
+        // Content changes remount the row. Compare visible layouts here so
+        // slider updates and origin-only drags never replay the entrance.
+        let last = std::cell::Cell::new(feedback::Layout::default());
         dynamic(move || {
-            self.content
-                .get()
-                .map(|c| c.render(self.origins).into_element())
+            let content = self.content.get();
+            let layout = content
+                .as_ref()
+                .map(feedback::Layout::read)
+                .unwrap_or_default();
+            let previous = last.replace(layout);
+            content.map(|c| c.render(self.origins, previous, layout).into_element())
         })
     }
 }
 
 impl Content {
-    fn render(&self, origins: Signal<Vec<[f32; 2]>>) -> impl IntoElement {
+    fn render(
+        &self,
+        origins: Signal<Vec<[f32; 2]>>,
+        previous: feedback::Layout,
+        layout: feedback::Layout,
+    ) -> impl IntoElement {
+        let animate = capsule::enabled();
         let t = theme::c();
         let mut root = view().absolute().left_0().top_0().w_full().h_full();
         let Some(sender) = &self.sender else {
             return root;
         };
         for (index, &[w, h]) in self.sizes.iter().enumerate() {
+            let entering = animate && layout.enters(previous, index);
             let origin = move || origins.with(|rows| rows.get(index).copied().unwrap_or_default());
             if index + 1 == self.sizes.len()
                 && let Some((ix, color)) = self.picker
             {
                 root = root.child(
                     view()
+                        .when(entering, |v| {
+                            v.bind_motion(&motion().entering(capsule::enter()))
+                        })
                         .child(picker::view_picker(ix, color, sender.clone(), w, h))
                         .absolute()
                         .left(move || px(origin()[0]))
@@ -220,20 +232,20 @@ impl Content {
                 continue;
             }
             let panel = toolbar()
+                .when(entering, |v| {
+                    v.bind_motion(&motion().entering(capsule::enter()))
+                })
                 .cursor(Cursor::Default)
                 .absolute()
                 .left(move || px(origin()[0]))
                 .top(move || px(origin()[1]))
                 .w(px(w))
                 .h(px(h))
-                .rounded(px(14.))
+                .rounded(px(capsule::PANEL_RADIUS))
                 .bg(rgba(t.capsule_surface()))
                 .border_1()
                 .border_color(rgba(t.capsule_border()))
-                .shadow([
-                    shadow(1.5, 3., 0., 0x00000022),
-                    shadow(6., 10., -2., 0x00000036),
-                ]);
+                .shadow(capsule::floating_shadow());
             let mut panel = panel.when(cfg!(target_os = "macos"), |s| {
                 let native = theme::native_material();
                 s.when(native, |v| v.border_color(rgba(0)).shadow_none())
@@ -241,13 +253,49 @@ impl Content {
                     .backdrop_blur(px(14.))
                     .glass_effect(nsh_core::GlassEffect::Regular)
             });
+            // A translucent marker keeps every passing glyph readable.
+            if index == 0 {
+                for (cell, action) in self.cells.iter().zip(&self.actions) {
+                    if !is_tool(cell, action) {
+                        continue;
+                    }
+                    let marker = view()
+                        .absolute()
+                        .pointer_events(PointerEvents::None)
+                        .left(px(cell.x - 1.))
+                        .top(px(cell.y - 1.))
+                        .w(px(cell.w))
+                        .h(px(BTN_SIZE))
+                        .rounded(px(capsule::CONTROL_RADIUS))
+                        .bg(rgba(theme::alpha(
+                            t.accent,
+                            if t.is_dark() { 0x3D } else { 0x29 },
+                        )))
+                        .items_center()
+                        .justify_end()
+                        .pb(px(2.))
+                        .child(
+                            view()
+                                .w(px(12.))
+                                .h(px(2.))
+                                .rounded(px(1.))
+                                .bg(rgba(t.accent)),
+                        );
+                    let marker = if animate && let Some(dx) = layout.offset(previous) {
+                        marker.bind_motion(&motion().entering(capsule::slide(dx)))
+                    } else {
+                        marker
+                    };
+                    panel = panel.child(marker);
+                }
+            }
             for (cell, action) in self
                 .cells
                 .iter()
                 .zip(&self.actions)
                 .filter(|(c, _)| c.panel == index)
             {
-                let outer = view()
+                let mut outer = view()
                     .absolute()
                     .left(px(cell.x - 1.))
                     .top(px(cell.y - 1.))
@@ -258,7 +306,8 @@ impl Content {
                 let tx = sender.clone();
                 let event = action.clone();
                 let active = cell.active;
-                let tint = if active {
+                let marked = is_tool(cell, action);
+                let tint = if active && !marked {
                     t.capsule_on_accent()
                 } else {
                     t.toolbar_text
@@ -321,7 +370,7 @@ impl Content {
                             image(ImageSrc::svg_markup(
                                 &svg.replace("currentColor", &format!("#{:06x}", tint >> 8)),
                             ))
-                            .size(px(18.))
+                            .size(px(capsule::GLYPH))
                             .into_element()
                         };
                         let content = match paint {
@@ -334,7 +383,31 @@ impl Content {
                             _ => continue,
                         };
                         let options = cell.options.clone();
+                        let over = signal(false);
+                        let down = signal(false);
+                        let content = view()
+                            .pointer_events(PointerEvents::None)
+                            .when(animate, |v| {
+                                v.transition_transform()
+                                    .duration(capsule::RESPONSE_MS)
+                                    .ease_bezier(0.2, 0.8, 0.3, 1.35)
+                                    // Scaling a settled SVG on GTK softens its edges.
+                                    .translate_y(move || {
+                                        px(if over.get() && !down.get() { -1. } else { 0. })
+                                    })
+                                    .scale(
+                                        move || if down.get() { capsule::PRESS_SCALE } else { 1. },
+                                    )
+                            })
+                            .child(content);
                         let b = button()
+                            .when(animate, |v| {
+                                v.transition_colors()
+                                    .duration(capsule::HOVER_MS)
+                                    .ease_out()
+                                    .on_press_down(move || down.set(true))
+                                    .on_press_up(move || down.set(false))
+                            })
                             .accessibility_label(cell.hint.clone())
                             .selected(active)
                             .on_press(move || press(&tx, &event, &options))
@@ -342,12 +415,22 @@ impl Content {
                             .h_full()
                             .items_center()
                             .justify_center()
-                            .rounded(px(8.))
-                            .bg(rgba(if active { t.accent } else { 0 }))
+                            .rounded(px(capsule::CONTROL_RADIUS))
+                            .bg(rgba(if active && !marked { t.accent } else { 0 }))
                             .hover(move |s| {
-                                s.bg(rgba(if active { t.accent } else { t.capsule_hover() }))
+                                s.bg(rgba(if marked {
+                                    0
+                                } else if active {
+                                    t.accent
+                                } else {
+                                    t.capsule_hover()
+                                }))
                             })
                             .child(content);
+                        outer = outer.when(animate, |v| {
+                            v.on_mouse_enter(move |_: &MouseEvent| over.set(true))
+                                .on_mouse_leave(move |_: &MouseEvent| over.set(false))
+                        });
                         if cell.hint.is_empty() {
                             b.into_element()
                         } else {

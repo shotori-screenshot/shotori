@@ -26,6 +26,7 @@ pub fn kind(id: &str) -> Option<ShapeKind> {
     })
 }
 
+mod motion;
 mod options;
 mod picker;
 mod row;

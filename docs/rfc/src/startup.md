@@ -176,6 +176,17 @@ nodes on every move can outrun GTK's deferred SVG loads, leaving only
 the background and grips visible. The test
 `moving_rows_preserves_content_and_moves_hit_targets` checks both rows
 at fractional scale. Inspect frames during motion to catch blank icons.
+
+The shared capture and pin toolbar compares its last rendered layout with
+the incoming one. Only newly visible rows and the color picker enter.
+A non-interactive accent behind the primary tool slides between visible
+tools on a stable row. A hidden tool, an overflow command or a changed
+row width breaks that transition. Hover lifts the glyph one point and
+press compresses it inside a fixed cell. Release or cancellation restores
+the glyph. System or capture reduced motion shows the final state directly.
+The Capsule values live in `capsule.rs`. Tests in `bar/motion.rs` cover
+row replacement, first appearance and fractional tool offsets.
+
 NSH Base buttons and sliders send commands back to the session.
 Commands and discrete choices use `desktop::popup_menu`. Font entries
 are built when the menu opens. Menu checks and actions participate in

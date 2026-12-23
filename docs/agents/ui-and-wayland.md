@@ -118,6 +118,13 @@ process alive after the last window closes, so `panel_window()` sets
 than lingering invisibly and blocking a fresh tray launch through Launch
 Services. Embedded capture views must leave those menus to their host.
 
+## Floating controls
+
+Follow the [Capsule design language](../design/capsule.md) for surface roles,
+control states and motion. Keep hit rectangles in the existing model.
+Check hover, press, release, cancellation and reduced motion in a private
+compositor before changing the shared capture and pin toolbar.
+
 ## Recording
 
 Share `record::Controller` and `canvas::record_bar` between GTK and AppKit.

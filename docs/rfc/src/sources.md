@@ -126,11 +126,13 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/settings/src/toolbar.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/examples/pin_p1.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/shotori-nsh/src/bar.rs` | [From command to window](startup.md) |
+| `crates/shotori-nsh/src/bar/motion.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/bar/options.rs` | [Painting and editing marks](marks.md) |
 | `crates/shotori-nsh/src/bar/picker.rs` | [Painting and editing marks](marks.md) |
 | `crates/shotori-nsh/src/bar/render.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/bar/row.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/canvas.rs` | [From command to window](startup.md) |
+| `crates/shotori-nsh/src/capsule.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/canvas/hud.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/canvas/lens.rs` | [Painting and editing marks](marks.md) |
 | `crates/shotori-nsh/src/canvas/loupe.rs` | [From command to window](startup.md) |
