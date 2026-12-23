@@ -11,6 +11,7 @@
 //! - `ocr`: on-device text recognition from a screen capture or image file
 //! - `qr`: QR code scanning from a screen capture or image file
 //! - `pin`: float an image file or screen capture as an always-on-top pin
+//! - `history`: browse cached copied screenshots and pin history
 //! - `record`: hardware H.264 video recording (Linux Wayland, macOS and Windows)
 //! - `outputs`: inspect connected displays and their geometry
 //! - `tray`: resident tray launcher; activating it starts a screenshot
@@ -70,6 +71,9 @@ pub enum Command {
 
     /// Float an image file or screen capture as an always-on-top desktop pin
     Pin(PinArgs),
+
+    /// Browse cached copied screenshots and pin history
+    History(HistoryArgs),
 
     /// Record a screen or region to H.264 MP4 using zero-copy GPU encoding
     Record(RecordArgs),
@@ -633,6 +637,32 @@ pub struct SettingsArgs {
     /// Initial settings section to open
     #[arg(value_enum, value_name = "PAGE")]
     pub page: Option<SettingsPage>,
+}
+
+/// Which tab opens first in the unified History window (`shotori history [TAB]`).
+#[derive(ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HistoryTab {
+    #[default]
+    #[value(aliases = ["copied", "screenshot", "captures"])]
+    Screenshots,
+    #[value(alias = "pin")]
+    Pins,
+}
+
+/// History browser and quick actions (`shotori history [OPTIONS] [TAB]`).
+#[derive(Args, Debug, Default, Clone)]
+pub struct HistoryArgs {
+    /// Initial history tab to open (`screenshots` or `pins`)
+    #[arg(value_enum, value_name = "TAB", conflicts_with_all = ["edit", "pin"])]
+    pub tab: Option<HistoryTab>,
+
+    /// Open a cached copied screenshot in the annotation editor by history ID
+    #[arg(long, value_name = "ID", conflicts_with = "pin")]
+    pub edit: Option<String>,
+
+    /// Float a cached copied screenshot as a desktop pin by history ID
+    #[arg(long, value_name = "ID")]
+    pub pin: Option<String>,
 }
 
 /// Which desktop region a command targets.
@@ -1242,7 +1272,8 @@ mod tests {
             assert!(help.contains(term), "{help}");
         }
         for sub in [
-            "capture", "gui", "full", "ocr", "qr", "pin", "record", "outputs", "tray", "settings",
+            "capture", "gui", "full", "ocr", "qr", "pin", "history", "record", "outputs", "tray",
+            "settings",
         ] {
             assert!(
                 help.contains(sub),
@@ -1312,5 +1343,57 @@ mod tests {
         assert!(Cli::try_parse_from(["shotori", "record", "--stop", "--screen"]).is_err());
         assert!(Cli::try_parse_from(["shotori", "record", "--stop", "--toggle"]).is_err());
         assert!(Cli::try_parse_from(["shotori", "record", "--stop", "--clipboard"]).is_err());
+    }
+
+    #[test]
+    fn history_subcommand_parses_tabs_and_actions() {
+        let default_cmd = cli(&["history"]);
+        assert!(matches!(
+            default_cmd.command,
+            Some(Command::History(HistoryArgs {
+                tab: None,
+                edit: None,
+                pin: None
+            }))
+        ));
+
+        let pins_cmd = cli(&["history", "pins"]);
+        assert!(matches!(
+            pins_cmd.command,
+            Some(Command::History(HistoryArgs {
+                tab: Some(HistoryTab::Pins),
+                ..
+            }))
+        ));
+
+        let copied_alias = cli(&["history", "copied"]);
+        assert!(matches!(
+            copied_alias.command,
+            Some(Command::History(HistoryArgs {
+                tab: Some(HistoryTab::Screenshots),
+                ..
+            }))
+        ));
+
+        let edit_cmd = cli(&["history", "--edit", "123-45-0001"]);
+        assert!(matches!(
+            edit_cmd.command,
+            Some(Command::History(HistoryArgs {
+                edit: Some(ref id),
+                ..
+            })) if id == "123-45-0001"
+        ));
+
+        let pin_cmd = cli(&["history", "--pin", "123-45-0001"]);
+        assert!(matches!(
+            pin_cmd.command,
+            Some(Command::History(HistoryArgs {
+                pin: Some(ref id),
+                ..
+            })) if id == "123-45-0001"
+        ));
+
+        assert!(Cli::try_parse_from(["shotori", "history", "pins", "--edit", "1"]).is_err());
+        assert!(Cli::try_parse_from(["shotori", "history", "--edit", "1", "--pin", "1"]).is_err());
     }
 }

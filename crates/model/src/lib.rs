@@ -28,6 +28,7 @@ pub mod pin_history;
 pub mod placement;
 pub use region_detect as regiondetect;
 pub use stitch as scroll_sheet;
+pub mod screenshot_history;
 pub mod selection;
 pub mod session;
 pub use settings;

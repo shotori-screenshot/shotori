@@ -11,6 +11,7 @@ struct File {
     ocr: OcrFile,
     capture: capture::CaptureFile,
     export: export::ExportFile,
+    history: history::HistoryFile,
     annotation: annotation::AnnotationFile,
     notify: capture::NotifyFile,
     pin: capture::PinFile,
@@ -201,6 +202,7 @@ impl Settings {
         };
         let capture = file.capture.resolve(path, &mut errors);
         let export = file.export.resolve(path, &mut errors);
+        let history = file.history.resolve(path, &mut errors);
         let annotation = file.annotation.resolve(path, &mut errors);
         let notify = file.notify.resolve(path, &mut errors);
         let pin = file.pin.resolve(path, &mut errors);
@@ -238,6 +240,7 @@ impl Settings {
                 annotation_auto_select: file.annotation_auto_select.unwrap_or(true),
                 capture,
                 export,
+                history,
                 annotation,
                 notify,
                 pin,
@@ -317,6 +320,7 @@ impl Settings {
         );
         self.capture.write_toml(table, path)?;
         self.export.write_toml(table, path)?;
+        self.history.write_toml(table, path)?;
         super::annotation::write_toml(&self.annotation, table, path)?;
         self.notify.write_toml(table, path)?;
         self.pin.write_toml(table, path)?;

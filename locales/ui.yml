@@ -3814,6 +3814,64 @@ settings:
         de: "Standardvorlage"
         pt: "Modelo padrão"
         ru: "Стандартный шаблон"
+  history:
+    group:
+      en: Screenshot history
+      zh-CN: 截图历史
+      zh-TW: 截圖歷史
+      ja: "スクリーンショット履歴"
+      ko: "스크린샷 기록"
+      es: "Historial de capturas"
+      fr: "Historique des captures"
+      de: "Screenshot-Verlauf"
+      pt: "Histórico de capturas"
+      ru: "История снимков"
+    enabled:
+      title:
+        en: Keep local screenshot history
+        zh-CN: 启用本地截图历史
+        zh-TW: 啟用本機截圖歷史
+        ja: "ローカル履歴を保存"
+        ko: "로컬 스크린샷 기록 사용"
+        es: "Guardar historial local de capturas"
+        fr: "Conserver l’historique local des captures"
+        de: "Lokalen Screenshot-Verlauf aktivieren"
+        pt: "Manter histórico local de capturas"
+        ru: "Вести локальную историю снимков"
+      body:
+        en: Cache copied selections privately so you can save, re-copy or annotate them later
+        zh-CN: 将交互截图复制后的成图缓存在本地私有目录中，方便稍后保存、再次复制或重新标注
+        zh-TW: 將互動截圖複製後的成圖快取在本機私有目錄中，方便稍後儲存、再次複製或重新標註
+        ja: "コピーした選択範囲をローカルの非公開領域に保存し、後から保存・再コピー・注釈できます"
+        ko: "복사한 캡처를 로컬 비공개 폴더에 캐시해 나중에 저장·재복사·주석 편집할 수 있습니다"
+        es: "Guarda de forma privada las capturas copiadas para guardarlas, copiarlas o anotarlas después"
+        fr: "Met en cache localement les captures copiées pour les enregistrer, recopier ou annoter plus tard"
+        de: "Speichert kopierte Ausschnitte privat lokal, um sie später zu sichern, erneut zu kopieren oder zu kommentieren"
+        pt: "Armazena em cache privado as capturas copiadas para salvar, copiar novamente ou anotar depois"
+        ru: "Приватно кэширует скопированные снимки, чтобы сохранить, снова скопировать или отредактировать их позже"
+    max_entries:
+      title:
+        en: Screenshot history limit
+        zh-CN: 截图历史保留上限
+        zh-TW: 截圖歷史保留上限
+        ja: "スクリーンショット履歴の上限"
+        ko: "스크린샷 기록 한도"
+        es: "Límite del historial de capturas"
+        fr: "Limite de l’historique des captures"
+        de: "Verlaufslimit für Screenshots"
+        pt: "Limite do histórico de capturas"
+        ru: "Лимит истории снимков"
+      body:
+        en: Oldest cached copies are removed automatically without affecting explicitly saved files
+        zh-CN: 超出上限时自动清理最早的缓存，不会影响你手动保存的文件
+        zh-TW: 超出上限時自動清理最早的快取，不會影響你手動儲存的檔案
+        ja: "上限を超えると古いキャッシュを自動削除します（手動保存したファイルには影響しません）"
+        ko: "한도를 초과하면 가장 오래된 캐시부터 자동 삭제되며, 직접 저장한 파일은 유지됩니다"
+        es: "Elimina automáticamente las copias más antiguas sin tocar los archivos guardados manualmente"
+        fr: "Supprime automatiquement les plus anciennes copies sans toucher aux fichiers enregistrés manuellement"
+        de: "Entfernt automatisch die ältesten Einträge, ohne manuell gespeicherte Dateien anzutasten"
+        pt: "Remove automaticamente as cópias mais antigas sem afetar arquivos salvos manualmente"
+        ru: "Старые записи удаляются автоматически, не затрагивая сохранённые вручную файлы"
   custom_actions:
     input:
       file:
@@ -7264,6 +7322,17 @@ tray:
     de: "Letztes angeheftetes Bild wiederherstellen"
     pt: "Restaurar última captura fixada"
     ru: "Вернуть последний закреплённый снимок"
+  screenshot_history:
+    en: Screenshot history…
+    zh-CN: 截图历史…
+    zh-TW: 截圖歷史…
+    ja: "スクリーンショット履歴…"
+    ko: "스크린샷 기록…"
+    es: "Historial de capturas…"
+    fr: "Historique des captures…"
+    de: "Screenshot-Verlauf…"
+    pt: "Histórico de capturas…"
+    ru: "История снимков…"
   pin_history:
     en: Pin history…
     zh-CN: 历史贴图…
@@ -7958,3 +8027,128 @@ record:
         de: "Aufnahme konnte nicht gespeichert werden"
         pt: "Erro ao salvar a gravação"
         ru: "Не удалось сохранить запись"
+
+history:
+  title:
+    en: History
+    zh-CN: 历史记录
+    zh-TW: 歷史記錄
+    ja: "履歴"
+    ko: "기록"
+    es: "Historial"
+    fr: "Historique"
+    de: "Verlauf"
+    pt: "Histórico"
+    ru: "История"
+  tab:
+    screenshots:
+      en: Copied
+      zh-CN: 已复制
+      zh-TW: 已複製
+      ja: "コピー済み"
+      ko: "복사됨"
+      es: "Copiadas"
+      fr: "Copiées"
+      de: "Kopiert"
+      pt: "Copiadas"
+      ru: "Скопированные"
+    pins:
+      en: Pins
+      zh-CN: 贴图
+      zh-TW: 貼圖
+      ja: "固定"
+      ko: "고정"
+      es: "Fijadas"
+      fr: "Épingles"
+      de: "Angeheftet"
+      pt: "Fixadas"
+      ru: "Закрепления"
+  screenshots:
+    subtitle:
+      en: "%{count} copied capture(s)"
+      zh-CN: "共缓存 %{count} 张已复制截图"
+      zh-TW: "共快取 %{count} 張已複製截圖"
+      ja: "コピー済み %{count} 件"
+      ko: "복사된 항목 %{count}개"
+      es: "Capturas copiadas: %{count}"
+      fr: "Captures copiées : %{count}"
+      de: "Kopierte Aufnahmen: %{count}"
+      pt: "Capturas copiadas: %{count}"
+      ru: "Скопировано: %{count}"
+    annotate:
+      en: Annotate
+      zh-CN: 标注
+      zh-TW: 標註
+      ja: "注釈"
+      ko: "주석"
+      es: "Anotar"
+      fr: "Annoter"
+      de: "Kommentieren"
+      pt: "Anotar"
+      ru: "Аннотировать"
+    open_settings:
+      en: History settings
+      zh-CN: 历史设置
+      zh-TW: 歷史設定
+      ja: "履歴設定"
+      ko: "기록 설정"
+      es: "Ajustes de historial"
+      fr: "Réglages de l’historique"
+      de: "Verlaufseinstellungen"
+      pt: "Configurações do histórico"
+      ru: "Настройки истории"
+    confirm_clear:
+      en: Delete all cached copied screenshots
+      zh-CN: 确认删除全部已复制的截图缓存
+      zh-TW: 確認刪除全部已複製的截圖快取
+      ja: "コピー済みスクリーンショットのキャッシュをすべて削除"
+      ko: "캐시된 모든 복사 스크린샷 삭제"
+      es: "Eliminar todas las capturas copiadas en caché"
+      fr: "Supprimer toutes les captures copiées en cache"
+      de: "Alle zwischengespeicherten Kopien löschen"
+      pt: "Excluir todas as capturas copiadas em cache"
+      ru: "Удалить все кэшированные скопированные снимки"
+    empty_title:
+      en: No copied screenshots yet
+      zh-CN: 暂无已复制的截图记录
+      zh-TW: 暫無已複製的截圖記錄
+      ja: "コピー済みのスクリーンショットはありません"
+      ko: "복사된 스크린샷 기록이 없습니다"
+      es: "Aún no hay capturas copiadas"
+      fr: "Aucune capture copiée pour le moment"
+      de: "Noch keine kopierten Screenshots"
+      pt: "Nenhuma captura copiada ainda"
+      ru: "Пока нет скопированных снимков"
+    empty_body:
+      en: Interactive selections you copy in Shotori will appear here so you can save, re-copy or annotate them later.
+      zh-CN: 在 Shotori 中交互截图并复制后的成图会显示在此，方便稍后保存、再次复制或重新标注。
+      zh-TW: 在 Shotori 中互動截圖並複製後的成圖會顯示在此，方便稍後儲存、再次複製或重新標註。
+      ja: "Shotori でコピーした選択範囲がここに表示され、後から保存・再コピー・注釈できます。"
+      ko: "Shotori에서 복사한 캡처가 여기에 표시되어 나중에 저장·재복사·주석 편집할 수 있습니다."
+      es: "Las capturas que copies en Shotori aparecerán aquí para guardarlas, copiarlas o anotarlas más tarde."
+      fr: "Les captures copiées dans Shotori apparaîtront ici pour les enregistrer, recopier ou annoter plus tard."
+      de: "In Shotori kopierte Aufnahmen erscheinen hier, damit du sie später sichern, erneut kopieren oder kommentieren kannst."
+      pt: "As capturas copiadas no Shotori aparecerão aqui para salvar, copiar novamente ou anotar depois."
+      ru: "Скопированные в Shotori снимки появятся здесь, чтобы их можно было сохранить, скопировать или отредактировать позже."
+    disabled_title:
+      en: Screenshot history is off
+      zh-CN: 截图历史未开启
+      zh-TW: 截圖歷史未開啟
+      ja: "スクリーンショット履歴はオフです"
+      ko: "스크린샷 기록이 꺼져 있습니다"
+      es: "El historial de capturas está desactivado"
+      fr: "L’historique des captures est désactivé"
+      de: "Screenshot-Verlauf ist deaktiviert"
+      pt: "O histórico de capturas está desativado"
+      ru: "История снимков отключена"
+    disabled_body:
+      en: Enable local screenshot history in Settings to keep recent copied captures privately on this device.
+      zh-CN: 在设置中开启本地截图历史后，最近复制的截图将私有缓存在本机，方便随时找回或二次标注。
+      zh-TW: 在設定中開啟本機截圖歷史後，最近複製的截圖將私有快取在本機，方便隨時找回或二次標註。
+      ja: "設定でローカル履歴を有効にすると、最近コピーした画像をこの端末に非公開で保持できます。"
+      ko: "설정에서 로컬 스크린샷 기록을 켜면 최근 복사한 캡처가 이 기기에 비공개로 보관됩니다."
+      es: "Activa el historial local en Ajustes para conservar de forma privada las capturas copiadas recientemente."
+      fr: "Activez l’historique local dans les réglages pour conserver en privé vos captures copiées récemment."
+      de: "Aktiviere den lokalen Screenshot-Verlauf in den Einstellungen, um kürzlich kopierte Aufnahmen privat lokal zu behalten."
+      pt: "Ative o histórico local nas Configurações para manter capturas copiadas recentemente de forma privada neste dispositivo."
+      ru: "Включите локальную историю в настройках, чтобы приватно хранить недавно скопированные снимки на этом устройстве."

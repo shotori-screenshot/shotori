@@ -38,6 +38,7 @@ pub mod color;
 mod custom_action;
 mod export;
 mod file;
+mod history;
 mod ocr;
 mod toolbar;
 
@@ -61,6 +62,9 @@ pub use export::{
     DEFAULT_FILENAME_TEMPLATE, DEFAULT_SAVE_DIR_DISPLAY, ExportFormat, ExportSettings,
     PngCompression, clear_last_save_dir, expand_tilde_path, read_last_save_dir,
     validate_filename_template, write_last_save_dir,
+};
+pub use history::{
+    DEFAULT_HISTORY_MAX_ENTRIES, HISTORY_MAX_ENTRIES_MAX, HISTORY_MAX_ENTRIES_MIN, HistorySettings,
 };
 pub use ocr::{DEFAULT_OCR_MODEL, OcrModel};
 pub use toolbar::{DEFAULT_ROW, ToolbarButton, ToolbarCluster, ToolbarItem};
@@ -115,6 +119,7 @@ pub struct Settings {
     annotation_auto_select: bool,
     capture: CaptureSettings,
     export: ExportSettings,
+    history: HistorySettings,
     annotation: AnnotationSettings,
     notify: NotifySettings,
     pin: PinSettings,
@@ -147,6 +152,7 @@ impl Default for Settings {
             annotation_auto_select: true,
             capture: CaptureSettings::default(),
             export: ExportSettings::default(),
+            history: HistorySettings::default(),
             annotation: AnnotationSettings::default(),
             notify: NotifySettings::default(),
             pin: PinSettings::default(),
@@ -315,6 +321,14 @@ impl Settings {
 
     pub fn export_mut(&mut self) -> &mut ExportSettings {
         &mut self.export
+    }
+
+    pub fn history(&self) -> &HistorySettings {
+        &self.history
+    }
+
+    pub fn history_mut(&mut self) -> &mut HistorySettings {
+        &mut self.history
     }
 
     pub fn new_annotations(&self) -> ::annotation::Annotations {
@@ -566,6 +580,34 @@ impl Settings {
                 .filter(|b| b.cluster() == ToolbarCluster::Tools)
                 .map(ToolbarItem::Button)
                 .collect();
+        }
+        filtered
+    }
+
+    /// The toolbar row used when annotating a standalone cached image (no live
+    /// desktop): preserves the user's configured tools, exports and custom
+    /// actions while omitting live-screen-only exits (`scroll`, `record`).
+    pub fn image_editor_row(&self) -> Vec<ToolbarItem> {
+        let mut filtered: Vec<ToolbarItem> = Vec::with_capacity(self.row.len());
+        for item in &self.row {
+            match item {
+                ToolbarItem::Button(ToolbarButton::Scroll | ToolbarButton::Record) => {}
+                ToolbarItem::Separator => {
+                    if !filtered.is_empty()
+                        && !matches!(filtered.last(), Some(ToolbarItem::Separator))
+                    {
+                        filtered.push(ToolbarItem::Separator);
+                    }
+                }
+                ToolbarItem::Button(_) => filtered.push(item.clone()),
+                ToolbarItem::Custom(id) if self.custom_action(id).is_some() => {
+                    filtered.push(item.clone());
+                }
+                ToolbarItem::Custom(_) => {}
+            }
+        }
+        if matches!(filtered.last(), Some(ToolbarItem::Separator)) {
+            filtered.pop();
         }
         filtered
     }

@@ -61,11 +61,13 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/model/src/pin.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/model/src/pin_history.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/model/src/placement.rs` | [Selection across displays](selection.md) |
+| `crates/model/src/screenshot_history.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/model/src/selection.rs` | [Selection across displays](selection.md) |
 | `crates/model/src/session.rs` | [Selection across displays](selection.md) |
 | `crates/model/src/session/annotations.rs` | [From a press to an undo entry](gestures.md) |
 | `crates/model/src/session/editing.rs` | [From a press to an undo entry](gestures.md) |
 | `crates/model/src/session/export.rs` | [What happens when a preview finishes late?](preview.md) |
+| `crates/model/src/session/image_layer.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/model/src/session/pin_layer.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/model/src/session/preset.rs` | [Selection across displays](selection.md) |
 | `crates/model/src/session/smart.rs` | [Finding regions under the pointer](regions.md) |
@@ -117,6 +119,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/settings/src/custom_action.rs` | [Settings, themes and input](settings.md) |
 | `crates/settings/src/export.rs` | [Settings, themes and input](settings.md) |
 | `crates/settings/src/file.rs` | [Settings, themes and input](settings.md) |
+| `crates/settings/src/history.rs` | [Settings, themes and input](settings.md) |
 | `crates/settings/src/lib.rs` | [Settings, themes and input](settings.md) |
 | `crates/settings/src/ocr.rs` | [Settings, themes and input](settings.md) |
 | `crates/settings/src/toolbar.rs` | [Settings, themes and input](settings.md) |

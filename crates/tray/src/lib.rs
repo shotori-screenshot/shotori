@@ -102,6 +102,10 @@ fn install_tray() {
                 &["pin", "--restore"],
             ),
             launch(
+                i18n::t!("tray.screenshot_history").into_owned(),
+                &["history"],
+            ),
+            launch(
                 i18n::t!("tray.pin_history").into_owned(),
                 &["pin", "--history"],
             ),

@@ -142,6 +142,24 @@ pub fn edit(
     Ok(result.take())
 }
 
+/// Open a standalone cached image in the annotation editor without capturing
+/// the live desktop or running region detection.
+pub fn edit_image(frame: Arc<Capture>, editor: ScreenshotSession) -> Result<Option<Exit>> {
+    #[cfg(target_os = "macos")]
+    crate::macos::refresh_appearance();
+    let (mut session, screens) = Session::prepare(vec![frame], editor)?;
+    session.controls.image_only = true;
+    session.paint()?;
+    let result = session.exit.clone();
+    #[cfg(target_os = "linux")]
+    linux::run(session, screens)?;
+    #[cfg(windows)]
+    windows::run(session, screens)?;
+    #[cfg(target_os = "macos")]
+    macos::run(session, screens)?;
+    Ok(result.take())
+}
+
 struct Screen {
     frame: Arc<Capture>,
     root: nsh_core::element::Root,
@@ -796,6 +814,9 @@ impl Session {
             }
             _ if !editor.selection().is_selected() => return Ok(false),
             "scroll" => {
+                if self.controls.image_only {
+                    return Ok(false);
+                }
                 let Some(rect) = editor.scroll_region(&output) else {
                     return Ok(false);
                 };
@@ -813,6 +834,9 @@ impl Session {
                 return Ok(true);
             }
             "record" => {
+                if self.controls.image_only {
+                    return Ok(false);
+                }
                 let Some(rect) = editor.scroll_region(&output) else {
                     return Ok(false);
                 };
@@ -855,7 +879,9 @@ impl Session {
                 }
                 let raw = matches!(id, "ocr" | "qr")
                     || custom.is_some_and(|a| a.source == settings::CustomActionSource::Raw);
-                let crop = if raw {
+                let crop = if editor.is_image_editor() {
+                    editor.export_image_selection(!raw, true)
+                } else if raw {
                     editor.original_selection(&output)
                 } else {
                     editor.crop_for_pin(&output)
@@ -906,7 +932,8 @@ impl Session {
                     return Ok(false);
                 }
                 if id == "copy" {
-                    match copy(crop.width, crop.height, &crop.rgba) {
+                    let record = editor.should_record_copy_history();
+                    match copy_with_history(crop.width, crop.height, &crop.rgba, record) {
                         Ok(()) => return Ok(!settings::current().capture().keep_open_after_copy),
                         Err(e) => {
                             eprintln!("[shotori] copy: {e:#}");
@@ -946,8 +973,26 @@ impl Session {
 }
 
 pub fn copy(w: u32, h: u32, rgba: &[u8]) -> Result<()> {
+    copy_with_history(w, h, rgba, false)
+}
+
+pub fn copy_interactive(w: u32, h: u32, rgba: &[u8]) -> Result<()> {
+    copy_with_history(w, h, rgba, true)
+}
+
+fn copy_with_history(w: u32, h: u32, rgba: &[u8], record_history: bool) -> Result<()> {
     let png = model::export::encode_clipboard_png(w, h, rgba)?;
     clipboard::copy_image(w, h, rgba, &png)?;
+    if record_history {
+        let cfg = settings::current();
+        let history = cfg.history();
+        if history.enabled
+            && let Err(error) = model::screenshot_history::ScreenshotHistoryStore::default_store()
+                .and_then(|store| store.record_png(w, h, &png, history.max_entries))
+        {
+            eprintln!("[shotori] screenshot history: {error:#}");
+        }
+    }
     if settings::current().export().save_on_copy
         && let Err(error) = model::export::save_to_default_dir(w, h, rgba)
     {

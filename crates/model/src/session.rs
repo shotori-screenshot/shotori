@@ -235,6 +235,7 @@ pub struct ScreenshotSession {
     /// selection or a change of host window — moving/resizing the
     /// current selection keeps it (the user put it there deliberately).
     pin_anchor: Option<Bounds<Pixels>>,
+    image_source: Option<image_layer::ImageSource>,
     toolbar_pos: Option<Point<Pixels>>,
     /// Set while the toolbar is being dragged by an edge grip.
     toolbar_drag: Option<ToolbarDrag>,
@@ -310,6 +311,7 @@ impl ScreenshotSession {
             handle_drag: None,
             blocked: false,
             pin_anchor: None,
+            image_source: None,
             toolbar_pos: None,
             toolbar_drag: None,
             toolbar_grips_reported: None,
@@ -399,6 +401,19 @@ impl ScreenshotSession {
     /// spans everything, the third wraps back. Returns whether the
     /// selection changed.
     pub fn cycle_select_all(&mut self, name: &str) -> bool {
+        if let Some(anchor) = self.image_anchor() {
+            self.finish_nudge();
+            self.cancel_selection_gesture();
+            let current = self.selection.bounds();
+            self.toolbar_pos = None;
+            self.set_active_output(name);
+            self.selection = Selection::Selected { bounds: anchor };
+            if let Some(before) = current {
+                self.annotations.record_selection(before, anchor);
+            }
+            self.apply_pending_tool();
+            return current != Some(anchor);
+        }
         let Some(screen_bounds) = self
             .screens
             .iter()
@@ -792,6 +807,7 @@ impl ScreenshotSession {
 mod annotations;
 mod editing;
 mod export;
+mod image_layer;
 mod pin_layer;
 mod preset;
 mod smart;

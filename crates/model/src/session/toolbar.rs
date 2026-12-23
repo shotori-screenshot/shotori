@@ -39,6 +39,8 @@ impl ScreenshotSession {
             .map(crate::placement::round_px)?;
         let measure = if self.pin_anchor.is_some() {
             crate::placement::pin_toolbar_size
+        } else if self.image_source.is_some() {
+            crate::placement::image_toolbar_size
         } else {
             crate::placement::toolbar_size
         };

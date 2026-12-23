@@ -26,19 +26,23 @@ zoom, reduce opacity and restore it to 100%. Toggle click-through and
 unlock at the corner. Check the image stays visible and movable after
 unlocking. The Windows style tests cover the flag transitions only.
 
-History lists saved entries and
-uses 272-point cards, with a sequential worker decoding previews at up to
-320 pixels per side. Copy, save and restore read the original item. The
-clear action requires confirmation through NSH. A history card's context
-menu uses `reveal_path` on the original PNG. Failures go to the history
-status field. AppKit uses a floating window. The Wayland driver selects a display-specific
+The unified History window (`shotori history` for Copied, `shotori history pins`
+or `shotori pin --history` for Pins) lists saved entries in separate tabs backed
+by separate private stores so copied captures never crowd out pins. Both tabs
+use 272-point cards, with a sequential worker decoding previews at up to
+320 pixels per side. Copy, save, pin, annotate and restore read the original
+item; re-copying from history does not duplicate entries, and saving a copied
+screenshot always opens the native picker (`save_dialog::save_as`). The
+clear action requires confirmation through NSH and only clears the active tab.
+A history card's context menu uses `reveal_path` on the original PNG. Failures
+go to the history status field. AppKit uses a floating window. The Wayland driver selects a display-specific
 socket path for pins. The lock, listener and peer streams are shared with
 [recording](record.md) in `unix_system::ipc`. macOS enables that transport
 only for recording and keeps pin ownership process-local.
 
 The history window shares the [panel header](settings.md) with settings
-and OCR setup. Resize history across 560 points of usable header width
-after system controls and padding. Pin clipboard and refresh move together
+and OCR setup. Resize history across 620 points of usable header width
+after system controls and padding. Quick actions move together
 to the wrapping action row below that threshold. A store failure keeps a
 draggable header above the error.
 
