@@ -40,7 +40,7 @@ Each gets a component page when its behavior has been tested.
 | Role | Use | Guardrail |
 | --- | --- | --- |
 | `toolbar_text` | Glyphs and labels | Check against the composed surface over light, dark and textured captures. |
-| `capsule_hover()` | Temporary pointer location | Leave the current selection visible when another control is hovered. |
+| `capsule_hover()` | Temporary pointer location without movement or scaling | Leave the current selection visible when another control is hovered. |
 | `accent` | Current tool, value or primary action | Pair color with a mark, shape or text. Use `capsule_on_accent()` on solid accent fills. |
 | `swatch_border` | Edge of a color sample | Keep sample colors faithful even when the toolbar palette changes. |
 | Native focus indication | Keyboard destination | Keep focus distinct from the current tool. Preserve keyboard access when motion is disabled. |

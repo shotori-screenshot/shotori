@@ -296,7 +296,7 @@ impl Content {
                 .zip(&self.actions)
                 .filter(|(c, _)| c.panel == index)
             {
-                let mut outer = view()
+                let outer = view()
                     .absolute()
                     .left(px(cell.x - 1.))
                     .top(px(cell.y - 1.))
@@ -408,7 +408,6 @@ impl Content {
                             _ => continue,
                         };
                         let options = cell.options.clone();
-                        let over = signal(false);
                         let down = signal(false);
                         let content = view()
                             .pointer_events(PointerEvents::None)
@@ -416,10 +415,6 @@ impl Content {
                                 v.transition_transform()
                                     .duration(capsule::RESPONSE_MS)
                                     .ease_bezier(0.2, 0.8, 0.3, 1.35)
-                                    // Scaling a settled SVG on GTK softens its edges.
-                                    .translate_y(move || {
-                                        px(if over.get() && !down.get() { -1. } else { 0. })
-                                    })
                                     .scale(
                                         move || if down.get() { capsule::PRESS_SCALE } else { 1. },
                                     )
@@ -452,10 +447,6 @@ impl Content {
                                 }))
                             })
                             .child(content);
-                        outer = outer.when(animate, |v| {
-                            v.on_mouse_enter(move |_: &MouseEvent| over.set(true))
-                                .on_mouse_leave(move |_: &MouseEvent| over.set(false))
-                        });
                         if cell.hint.is_empty() {
                             b.into_element()
                         } else {

@@ -36,12 +36,12 @@ rim once when painting a cell.
 | Trigger | Visual response | Invariant |
 | --- | --- | --- |
 | First display, new row or picker | Rise 4 points and fade from 35% over 160 ms | Existing rows stay still. A picker replacing a popup counts as new. |
-| Pointer enters | Hover fill over 95 ms, glyph rises 1 point | Keep the settled SVG at its native size. The active marker remains visible. |
-| Press | Return the glyph to center and compress to 91% | The press target stays fixed. Release or cancellation restores the glyph. |
+| Pointer enters | Hover fill over 95 ms | Keep the glyph centered at its native size throughout hover. The active marker remains visible. |
+| Press | Compress the centered glyph to 91% | The press target stays fixed. Release or cancellation restores the glyph. |
 | Release over command | Invoke once. For a tool change, move the marker for 150 ms. | Apply the tool immediately. Keep passing glyphs readable. |
 | Keyboard tool change | Use the same marker transition | Skip travel when either endpoint is hidden or the row width changes. |
 | Adjust a value or drag a grip | Follow input directly | Never replay row entrance or remount icons just to move the row. |
-| Reduced motion | Show settled colors and underline immediately | Omit lift, scale, slide and fade. Maintain the same commands and target sizes. |
+| Reduced motion | Show settled colors and underline immediately | Omit scale, slide and fade. Maintain the same commands and target sizes. |
 
 Glyph transforms use a 120 ms cubic Bézier (0.2, 0.8, 0.3, 1.35) for a
 small rebound. Keep this curve away from continuous values and geometry.
