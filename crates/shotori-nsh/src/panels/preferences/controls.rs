@@ -1,6 +1,6 @@
 //! Controls with their own focus, file picker or download lifetime.
 use super::*;
-use nsh_core::{KeyCapture, KeyEvent};
+use nsh_core::{KeyCapture, KeyEvent, element::file_dialog};
 use std::sync::{Arc, atomic::Ordering};
 use ui::labels::OcrLabels;
 
@@ -176,33 +176,26 @@ pub(super) fn directory(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -
         )
         .child(text(path.to_owned()).text_color(p.muted).text_sm().flex_1())
         .child(button(tr("settings.export.save_dir.browse"), move || {
-            let selection = nsh_core::element::pick_paths(
-                nsh_core::file_dialog::OpenDialog::folders()
-                    .title(tr("settings.export.save_dir.pick_title")),
-            );
+            let selection = file_dialog()
+                .title(tr("settings.export.save_dir.pick_title"))
+                .open_folder();
             let ed = editor.clone();
             spawn(async move {
                 match selection.await {
-                    Ok(Some(paths)) => {
-                        if let Some(path) = paths.first() {
-                            ed.commit(
-                                |d| {
-                                    let mut t: toml::Table =
-                                        toml::from_str(&d.sections[PAGE_EXPORT])?;
-                                    let export = t
-                                        .get_mut("export")
-                                        .and_then(toml::Value::as_table_mut)
-                                        .context("missing export settings")?;
-                                    export.insert(
-                                        "save_dir".into(),
-                                        path.display().to_string().into(),
-                                    );
-                                    d.sections[PAGE_EXPORT] = toml::to_string_pretty(&t)?;
-                                    Ok(())
-                                },
-                                true,
-                            );
-                        }
+                    Ok(Some(path)) => {
+                        ed.commit(
+                            |d| {
+                                let mut t: toml::Table = toml::from_str(&d.sections[PAGE_EXPORT])?;
+                                let export = t
+                                    .get_mut("export")
+                                    .and_then(toml::Value::as_table_mut)
+                                    .context("missing export settings")?;
+                                export.insert("save_dir".into(), path.display().to_string().into());
+                                d.sections[PAGE_EXPORT] = toml::to_string_pretty(&t)?;
+                                Ok(())
+                            },
+                            true,
+                        );
                     }
                     Ok(None) => {}
                     Err(err) => ed.status.set(err),
@@ -415,19 +408,15 @@ pub(super) fn filename(
 }
 
 fn choose_config(e: Editor, new: bool) {
-    use nsh_core::{
-        element::{pick_paths, pick_save_path},
-        file_dialog::{OpenDialog, SaveDialog},
+    let selection = if new {
+        file_dialog()
+            .file_name("shotori-custom-ocr.toml")
+            .save_file()
+    } else {
+        file_dialog().open_file()
     };
     spawn(async move {
-        let path = if new {
-            pick_save_path(SaveDialog::new().file_name("shotori-custom-ocr.toml")).await
-        } else {
-            pick_paths(OpenDialog::files())
-                .await
-                .map(|v| v.and_then(|paths| paths.into_iter().next()))
-        };
-        match path {
+        match selection.await {
             Ok(Some(path)) => e.modify(|cfg| {
                 if new {
                     let template = ocr_service::template_config_toml(cfg.ocr_model())?;

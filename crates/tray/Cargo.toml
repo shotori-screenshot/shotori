@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 system.workspace = true
-nsh-core = { version = "=0.10.1", default-features = false }
+nsh-core.workspace = true
 launcher.workspace = true
 platform.workspace = true
 settings.workspace = true
@@ -17,10 +17,10 @@ rust-i18n.workspace = true
 image.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { version = "=0.10.1", default-features = false, features = ["svg"] }
+nsh-platform-linux.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-nsh-platform-windows = { version = "=0.10.1", default-features = false, features = ["svg"] }
+nsh-platform-windows.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { version = "=0.10.1", default-features = false, features = ["svg"] }
+nsh-platform-macos.workspace = true

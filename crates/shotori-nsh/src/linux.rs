@@ -57,7 +57,7 @@ pub(super) fn prepare_panel_text() {
 }
 
 fn configure_text() {
-    // NSH 0.10.1 measures unhinted but draws with slight hinting. GSK's
+    // NSH 0.11.0 measures unhinted but draws with slight hinting. GSK's
     // GPU renderers can drop the last row of ink (e.g. 通 at 14 px).
     // Match drawing to measurement without rounding fractional advances.
     const RENDERING: &str = "gtk-font-rendering";

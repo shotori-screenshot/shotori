@@ -49,6 +49,13 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+# NSH requires its core, controls and native hosts to share an exact version.
+nsh-core = { version = "=0.11.0", default-features = false }
+nsh-base = { version = "=0.11.0", default-features = false }
+nsh-platform-linux = { version = "=0.11.0", default-features = false, features = ["svg"] }
+nsh-platform-windows = { version = "=0.11.0", default-features = false, features = ["svg"] }
+nsh-platform-macos = { version = "=0.11.0", default-features = false, features = ["svg"] }
+
 geometry = { path = "crates/geometry" }
 actions = { path = "crates/actions" }
 annotation = { path = "crates/annotation" }

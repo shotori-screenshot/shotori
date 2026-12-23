@@ -140,8 +140,11 @@ The capture caches icons per editing session and falls back to a short
 label when a file disappears. Tests in `panels/preferences/custom.rs` cover conflicts, reserved
 keys, the icon set and a rename/delete round trip with an unknown table.
 The export template preview uses the real filename formatter at 1920 × 1080.
-The OCR page opens or creates a custom model configuration using NSH
-file dialogs. Cancelling a picker leaves the previous path alone.
+Preferences use NSH 0.11's single-path file dialogs. The export page
+opens a folder, SVG import and OCR configuration open one file, and
+creating an OCR template suggests `shotori-custom-ocr.toml` in the save
+dialog. Cancellation leaves the previous value untouched. Dialog errors
+appear in the editor status.
 
 The model picker uses the existing per-model download worker and its
 cancellation flag. Advanced links to the configuration files for fields

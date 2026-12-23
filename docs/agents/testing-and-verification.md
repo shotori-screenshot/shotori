@@ -74,7 +74,7 @@ SHOTORI_DEBUG_FPS=1 shotori capture
 ```
 
 - **NSH** shows GTK's drawn FPS, a frame-cost graph, mean and P95 frame
-  work in milliseconds, CPU and memory. NSH 0.10.1 reads the variable in
+  work in milliseconds, CPU and memory. NSH 0.11.0 reads the variable in
   `nsh-platform-linux/src/app.rs` when creating the embedded `AppView`.
 - **Shotori** shows the active tool, presented FPS and P95/P99 gaps between
   completed GDK presentation timestamps. It retains the last sample at

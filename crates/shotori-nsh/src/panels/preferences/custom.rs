@@ -194,18 +194,13 @@ fn form(
             .child(button(
                 tr("settings.custom_actions.form.import_svg"),
                 move || {
-                    let files =
-                        nsh_core::element::pick_paths(nsh_core::file_dialog::OpenDialog::files());
+                    let selection = nsh_core::element::file_dialog().open_file();
                     spawn(async move {
-                        match files.await {
-                            Ok(Some(paths)) => {
-                                if let Some(path) = paths.first() {
-                                    match import_svg(path) {
-                                        Ok(name) => draft.update(|a| a.icon = name),
-                                        Err(err) => status.set(err.to_string()),
-                                    }
-                                }
-                            }
+                        match selection.await {
+                            Ok(Some(path)) => match import_svg(&path) {
+                                Ok(name) => draft.update(|a| a.icon = name),
+                                Err(err) => status.set(err.to_string()),
+                            },
                             Ok(None) => {}
                             Err(err) => status.set(err),
                         }

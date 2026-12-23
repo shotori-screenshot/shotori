@@ -14,7 +14,7 @@ input through `editing.rs`. Forward presses, motion and releases together.
 
 ## Native surfaces and input
 
-NSH 0.10.1 supplies AppView and Canvas. The Linux host assigns the
+NSH 0.11.0 supplies AppView and Canvas. The Linux host assigns the
 Wayland surface role with gtk4-layer-shell before mapping the window.
 Use GTK layer-shell only for Linux capture and floating views. Match
 each monitor by connector, anchor capture to all four edges and include

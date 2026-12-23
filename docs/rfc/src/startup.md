@@ -82,7 +82,7 @@ Until the compositor supplies a position, the overlay has no hover target.
 See [candidate selection](regions.md) for the press and wheel rules. Failed copies keep the selection available for retry.
 The Wayland clipboard helper runs before capture to avoid recursive startup.
 
-On Linux, NSH 0.10.1 measures text without hinting but normally draws with
+On Linux, NSH 0.11.0 measures text without hinting but normally draws with
 slight hinting. On GTK 4.24.2 the GPU renderers dropped the bottom row of
 some 14 px CJK glyphs. With GTK 4.16 or newer, Shotori uses unhinted
 drawing and fractional advances in automatic mode. This affects only
