@@ -20,7 +20,7 @@ checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
 
 [[package]]
 name = "actions"
-version = "0.21.2"
+version = "0.22.0"
 
 [[package]]
 name = "adler2"
@@ -89,7 +89,7 @@ dependencies = [
 
 [[package]]
 name = "annotation"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -746,14 +746,14 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "cli"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "clap",
 ]
 
 [[package]]
 name = "clipboard"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "anyhow",
  "desktop",
@@ -940,7 +940,7 @@ dependencies = [
 
 [[package]]
 name = "custom_action"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "anyhow",
  "clipboard",
@@ -970,7 +970,7 @@ checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
 name = "desktop"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1357,7 +1357,7 @@ dependencies = [
 
 [[package]]
 name = "fs"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "anyhow",
  "image_codec",
@@ -1579,7 +1579,7 @@ dependencies = [
 
 [[package]]
 name = "geometry"
-version = "0.21.2"
+version = "0.22.0"
 
 [[package]]
 name = "gethostname"
@@ -2106,7 +2106,7 @@ dependencies = [
 
 [[package]]
 name = "i18n"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "rust-i18n",
  "sys-locale",
@@ -2292,7 +2292,7 @@ dependencies = [
 
 [[package]]
 name = "image_codec"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "anyhow",
  "image",
@@ -2459,7 +2459,7 @@ dependencies = [
 
 [[package]]
 name = "launcher"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "platform",
 ]
@@ -2632,7 +2632,7 @@ dependencies = [
 
 [[package]]
 name = "macos"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -2761,7 +2761,7 @@ dependencies = [
 
 [[package]]
 name = "model"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "annotation",
  "anyhow",
@@ -2930,7 +2930,7 @@ dependencies = [
 
 [[package]]
 name = "notification"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "anyhow",
  "desktop",
@@ -3468,7 +3468,7 @@ dependencies = [
 
 [[package]]
 name = "ocr"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "anyhow",
  "flate2",
@@ -3487,7 +3487,7 @@ dependencies = [
 
 [[package]]
 name = "ocr_service"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "anyhow",
  "clipboard",
@@ -3736,7 +3736,7 @@ dependencies = [
 
 [[package]]
 name = "pixels"
-version = "0.21.2"
+version = "0.22.0"
 
 [[package]]
 name = "pkg-config"
@@ -3746,7 +3746,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "platform"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "anyhow",
  "geometry",
@@ -3894,7 +3894,7 @@ dependencies = [
 
 [[package]]
 name = "qr"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "anyhow",
  "image",
@@ -4239,7 +4239,7 @@ dependencies = [
 
 [[package]]
 name = "record"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -4299,7 +4299,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "region_detect"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "image",
 ]
@@ -4583,7 +4583,7 @@ dependencies = [
 
 [[package]]
 name = "save_dialog"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4603,7 +4603,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "scroll_capture"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4744,7 +4744,7 @@ dependencies = [
 
 [[package]]
 name = "settings"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "actions",
  "annotation",
@@ -4790,7 +4790,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "shotori"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "annotation",
  "anyhow",
@@ -4823,7 +4823,7 @@ dependencies = [
 
 [[package]]
 name = "shotori-nsh"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "actions",
  "annotation",
@@ -5006,7 +5006,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "stitch"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "ab_glyph",
  "image",
@@ -5133,7 +5133,7 @@ dependencies = [
 
 [[package]]
 name = "system"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -5227,7 +5227,7 @@ dependencies = [
 
 [[package]]
 name = "theme"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "i18n",
  "rust-i18n",
@@ -5535,7 +5535,7 @@ checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 
 [[package]]
 name = "tray"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "i18n",
  "image",
@@ -5601,7 +5601,7 @@ dependencies = [
 
 [[package]]
 name = "ui"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "actions",
  "annotation",
@@ -5669,7 +5669,7 @@ checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "unix_system"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "anyhow",
  "platform",
@@ -5887,7 +5887,7 @@ dependencies = [
 
 [[package]]
 name = "wayland"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "anyhow",
  "async-channel",

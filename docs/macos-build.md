@@ -20,7 +20,7 @@ Open the verified DMG and drag Shotori into Applications.
 
 Launching Shotori starts its menu bar icon. Click it for Screenshot and
 Settings. Use `open -a Shotori --args capture` to open the capture overlay
-directly. The Launch at login switch lives in Settings → Appearance.
+directly. The Launch at login switch lives in Settings → General.
 
 These builds target macOS 14+ and use ad-hoc signatures without Apple
 notarization. If macOS blocks the first launch, verify the source and checksum

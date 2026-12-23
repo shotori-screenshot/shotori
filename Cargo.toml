@@ -42,7 +42,7 @@ default-members = ["crates/shotori"]
 [workspace.package]
 homepage = "https://shotori.mengh04.top"
 repository = "https://github.com/shotori-screenshot/shotori"
-version = "0.21.2"
+version = "0.22.0"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT"
