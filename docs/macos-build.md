@@ -16,7 +16,10 @@ public for seven days. It creates no tags or GitHub Releases.
 Extract the Actions download and run `shasum -a 256 -c *.sha256` in the
 extracted directory.
 
-Open the verified DMG and drag Shotori into Applications.
+Open the verified DMG, drag Shotori into Applications and optionally open
+`Install Guide.html` for first-launch troubleshooting in Simplified Chinese
+or English. The window uses the branded background artwork and places
+Shotori, Applications and the guide on their label plates.
 
 Launching Shotori starts its menu bar icon. Click it for Screenshot and
 Settings. Use `open -a Shotori --args capture` to open the capture overlay
@@ -28,6 +31,22 @@ before following [Apple's instructions](https://support.apple.com/102445).
 Grant Screen Recording access when prompted.
 No Rust installation is required on the test machine. OCR setup downloads
 the runtime and selected models with consent.
+
+The release DMG layout comes from `scripts/macos/background.tiff` and
+`scripts/macos/dmg-guide.html` (rendered with `{{APP_NAME}}` / `{{VOLUME}}`
+applied to the staged `Install Guide.html`). The script mounts a read-write
+image and first styles it through Finder AppleScript:
+window bounds from the artwork, 72 px icons, background picture and the three
+item positions. Where Finder automation is unavailable (headless or
+unauthorised sessions), it falls back to `scripts/macos/dmg_layout.py`,
+which writes the same `.DS_Store` window bounds, icon positions and
+background alias directly. If the artwork is missing or both layout steps
+fail it falls back to a plain app + Applications image. Position constants
+in the script and the label plates baked into the artwork share the same
+coordinates (app x=130, Applications x=525, guide x=636, icon centre
+y=362). The TIFF is a multi-page HiDPI image carrying both the 736×545
+@72 dpi and 1472×1090 @144 dpi representations, so Finder renders it
+sharply on Retina displays.
 
 The script verifies the signature, architecture, library references and
 CLI startup from the mounted DMG. Screen capture permissions, menu
