@@ -75,7 +75,7 @@ pub enum Command {
     /// Browse cached copied screenshots and pin history
     History(HistoryArgs),
 
-    /// Record a screen or region to H.264 MP4 using zero-copy GPU encoding
+    /// Record a screen or region using hardware encoding
     Record(RecordArgs),
 
     /// List connected displays and their geometry
@@ -221,7 +221,16 @@ impl FullArgs {
     }
 }
 
-/// Non-interactive video recording flags (`shotori record [OPTIONS] [PATH]`).
+#[cfg(target_os = "linux")]
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PortalCodec {
+    H264,
+    Hevc,
+    /// Experimental. Portal capture triggered AMD GPU context resets on Radeon 780M.
+    Av1,
+}
+
+/// Video recording flags (`shotori record [OPTIONS] [PATH]`).
 #[derive(Args, Debug, Clone, Default)]
 #[command(group(
     ArgGroup::new("target")
@@ -229,6 +238,31 @@ impl FullArgs {
         .multiple(false)
 ))]
 pub struct RecordArgs {
+    /// Experimental Linux ScreenCast portal with PipeWire DMA-BUF and GStreamer VA-API
+    #[cfg(target_os = "linux")]
+    #[arg(long, conflicts_with_all = ["target", "stop"])]
+    pub portal: bool,
+
+    /// Hardware encoder for portal recordings
+    #[cfg(target_os = "linux")]
+    #[arg(long, value_enum, requires = "portal")]
+    pub codec: Option<PortalCodec>,
+
+    /// Require a BT.2100 PQ source and 10-bit P010 HEVC or AV1 encoding
+    #[cfg(target_os = "linux")]
+    #[arg(long, requires_all = ["portal", "codec"])]
+    pub hdr: bool,
+
+    /// Include the default output monitor as an AAC track via PipeWire-Pulse
+    #[cfg(target_os = "linux")]
+    #[arg(long, requires = "portal")]
+    pub system_audio: bool,
+
+    /// Include the default microphone as an AAC track via PipeWire-Pulse
+    #[cfg(target_os = "linux")]
+    #[arg(long, requires = "portal")]
+    pub microphone: bool,
+
     /// Record the currently focused screen (default when no target flag is given)
     #[arg(short, long)]
     pub screen: bool,
@@ -273,7 +307,7 @@ pub struct RecordArgs {
     #[arg(short = 'n', long)]
     pub no_notify: bool,
 
-    /// Output `.mp4` file path, or directory for a timestamped filename
+    /// Output MP4, GIF (post-stop via ffmpeg), or directory for a timestamped MP4
     #[arg(value_name = "FILE|DIR")]
     pub path: Option<PathBuf>,
 }
@@ -1279,6 +1313,38 @@ mod tests {
                 help.contains(sub),
                 "missing subcommand {sub} in help:\n{help}"
             );
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn portal_owns_target_and_audio_requires_opt_in() {
+        let parsed = cli(&[
+            "record",
+            "--portal",
+            "--codec",
+            "hevc",
+            "--hdr",
+            "--system-audio",
+            "--microphone",
+        ]);
+        assert!(matches!(
+            parsed.command,
+            Some(Command::Record(RecordArgs {
+                portal: true,
+                hdr: true,
+                system_audio: true,
+                microphone: true,
+                ..
+            }))
+        ));
+        for args in [
+            vec!["--portal", "--screen"],
+            vec!["--portal", "--stop"],
+            vec!["--microphone"],
+            vec!["--codec", "hevc"],
+        ] {
+            assert!(Cli::try_parse_from(["shotori", "record"].into_iter().chain(args)).is_err());
         }
     }
 

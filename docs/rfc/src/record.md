@@ -8,10 +8,21 @@ graphics or Wayland dependencies to `platform` or portable crates.
 ## Architecture
 
 ```d2
-# Both entry points use the same native source factory.
+# Default paths share the native source factory. Linux portal sessions own a separate hardware pipeline.
 cli: CLI
 hud: Shared NSH controls
-cli -> desktop
+cli -> desktop: default
+cli -> portal: Linux --portal
+portal: ScreenCast portal
+portal -> va: PipeWire DMA-BUF
+va: GStreamer VA hardware encoder
+va -> gst: compressed video
+audio: Optional PipeWire-Pulse sources
+audio -> gst: separate AAC tracks
+gst: GStreamer fragmented MP4
+gst -> out: verify and rename
+out -> gif: optional CLI export
+gif: FFmpeg GIF
 hud -> desktop
 desktop: desktop.record.open
 mac: ScreenCaptureKit
@@ -51,10 +62,10 @@ mux -> part: ftyp, moov, moof + mdat
 part -> out: sync + rename on finish
 ```
 
-Both CLI and editor defer opening the source to the recording worker.
+By default both CLI and editor defer opening the source to the recording worker.
 `desktop::record::open` selects the native backend. `Host::Cli` has no
 windows. `Host::Editor` carries the bounded crop channel even with dragging
-disabled, because the encoder must always exclude the controls. See
+disabled. The GTK edge fallback can overlap captured pixels. See
 [RFC 0002](0002-native-recording.md) for planned hosts and alternatives.
 
 ## Shared controls and single-instance IPC
@@ -257,6 +268,55 @@ runs windowless with single-instance IPC (`--stop` / `--toggle`),
 `--region`/`--output`/`--screen`/`--window` targets, `--fps`, `--duration`,
 `--no-cursor`, and `--clipboard` (copying the finished file as `text/uri-list` +
 `x-special/gnome-copied-files`).
+
+## Experimental Linux portal recording
+
+**Known limitations.** On Radeon 780M with GStreamer 1.28.10, PipeWire
+1.6.12 and xdg-desktop-portal-wlr 0.8.4, AV1 portal capture triggered AMD
+GPU context resets. Avoid AV1 on this configuration. A synthetic VA encode
+alone did not reproduce it. H.264 and HEVC both produced decodable files
+with two virtual AAC inputs in private Sway sessions. Startup could still
+fail when the portal issued duplicate frame requests or delivered a corrupt
+first timestamp. Verify on GNOME and KDE before claiming general support.
+Live HDR and physical audio devices remain unverified.
+
+`shotori record --portal --codec hevc --system-audio --microphone demo.mp4`
+uses the desktop ScreenCast picker instead of the Wayland output probe.
+The portal chooses one monitor or window. Explicit geometry and target flags
+conflict with this mode. Version 4 or newer can return a replacement restore
+token. Store it atomically in the private application cache under
+`portal/restore-token`, and discard it when the portal stops returning one.
+The stop channel and signals can interrupt selection.
+
+This CLI-only alternative requires `gst-inspect-1.0`, `gst-launch-1.0`,
+PipeWire, video parsers, ISO MP4 and the GStreamer VA plugin. The restricted
+PipeWire descriptor is passed as stdin and MP4 output as stdout.
+Convert to VA surfaces before queueing and dropping excess frames so the queue
+cannot exhaust the DMA-BUF pool. Reject corrupt startup buffers. Require DMA-BUF input
+and VA memory through encoding. Select `h264` (default), `hevc` or `av1`.
+`--hdr` requires PQ input and P010 with HEVC or AV1. Missing plugins,
+unsupported modifiers and driver negotiation failures are errors.
+There is no software video fallback.
+
+`--system-audio` and `--microphone` independently add the default monitor
+and source through PipeWire-Pulse, the PulseAudio plugin and FDK AAC.
+Both encode to 48 kHz stereo on the pipeline clock. The muxer writes
+one-second fragments. Stop sends SIGINT to the separate process group’s
+launcher with EOS enabled. Detect stalled output in ten-second intervals and bound finalization to five
+seconds. Publish
+the sibling temporary file only after successful exit and a media fragment.
+The native H.264 worker and editor remain silent. Test option conflicts,
+token replacement, missing media and codec caps. Verify actual portal
+selection, restore, hardware negotiation and A/V sync on each desktop.
+
+## CLI GIF export
+
+A `.gif` destination records to a private MP4 first. After a successful
+stop, FFmpeg reads it twice to generate a palette and encode a looping
+15 fps GIF up to 1280 pixels wide. Publish by rename before deleting
+the MP4. A failed conversion reports the retained MP4 path and leaves any
+previous GIF intact. Reject explicit audio or HDR with GIF. Tests use
+a short synthetic clip and a corrupt input.
 
 ## GUI exit, floating HUD, and settings
 

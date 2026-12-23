@@ -37,6 +37,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/desktop/src/pin.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/desktop/src/pin/scene.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/desktop/src/record.rs` | [Recording a region to H.264](record.md) |
+| `crates/desktop/src/record/portal.rs` | [Recording a region to H.264](record.md) |
 | `crates/desktop/src/win32.rs` | [Freezing the desktop](capture.md) |
 | `crates/desktop/src/win32/capture.rs` | [Freezing the desktop](capture.md) |
 | `crates/desktop/src/win32/record.rs` | [Recording a region to H.264](record.md) |
@@ -172,6 +173,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/shotori/src/bench.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/shotori/src/bench/stitch.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/shotori/src/commands.rs` | [From command to window](startup.md) |
+| `crates/shotori/src/commands/gif.rs` | [Recording a region to H.264](record.md) |
 | `crates/shotori/src/lib.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/shotori/src/main.rs` | [From command to window](startup.md) |
 | `crates/shotori/src/perf.rs` | [Building and verifying Shotori](engineering.md) |

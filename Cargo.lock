@@ -247,6 +247,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ashpd"
+version = "0.14.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b60a01f4fbcba6a522ec4d285893bd0ce36f5987a8b3bf636e6aeb2d2acdf8ac"
+dependencies = [
+ "bitflags 2.13.2",
+ "futures-util",
+ "getrandom 0.4.4",
+ "serde",
+ "serde_repr",
+ "zbus 6.7.0",
+]
+
+[[package]]
 name = "async-broadcast"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -974,11 +988,15 @@ version = "0.22.0"
 dependencies = [
  "anyhow",
  "arboard",
+ "ashpd",
  "async-channel",
+ "async-io",
  "auto-launch",
  "dirs",
+ "futures-lite",
  "geometry",
  "macos",
+ "nix 0.31.4",
  "notify-rust",
  "pixels",
  "platform",

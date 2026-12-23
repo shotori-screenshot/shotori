@@ -347,3 +347,10 @@ and owns the D-Bus request, escaping, action wait and watchdog.
   same for Linux menus. The other entries have no shortcut because they
   launch fresh commands with no binding; do not add macOS-only menu code
   for this.
+
+## Optional Linux recording pipeline
+
+Keep portal selection ahead of the Wayland output probe. The CLI owns
+stop IPC, signals and file delivery. `desktop::record::portal` owns the
+restricted PipeWire remote, cached restore token and GStreamer VA session.
+See [recording](../rfc/src/record.md) for runtime plugins and acceptance.

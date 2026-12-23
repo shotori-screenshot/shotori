@@ -58,7 +58,7 @@ entry points rather than one monolithic background daemon:
 | Entry Point | Dispatch Path | Lifecycle & Why |
 | --- | --- | --- |
 | `shotori capture` / `shotori gui` / bare `shotori` on Linux and Windows | `clap` → `main.rs` | **Run-and-exit capture session.** Loads `settings.toml`, `theme.toml`, and locale once at startup (`init`), freezes screens and opens one native overlay per output, runs one exit, and terminates. No live config reload is needed or wanted. |
-| `shotori full \| ocr \| qr \| record \| outputs` | `clap` → `commands.rs` | Non-interactive CLI pipelines (capture/decode/record/stdout/file/clipboard) that exit on completion. |
+| `shotori full \| ocr \| qr \| record \| outputs` | `clap` → `commands.rs` | CLI pipelines that exit on completion. Linux `record --portal` delegates source selection to ScreenCast and encoding to `desktop::record::portal`. A GIF destination calls `commands::gif` after recording. |
 | `shotori pin` (or Pin exit) | `clap` / in-process transition | Uses `shotori-nsh/src/pins.rs` and the platform window host. |
 | `shotori settings` | CLI or detached launch | Preferences in `shotori-nsh/src/panels.rs` validate the draft on save. |
 | `shotori tray` / bare `shotori` on macOS | `clap` → `tray/src/lib.rs` | Resident NSH tray application. Spawns fresh `shotori capture` child sessions via `launch_detached` and reaps them on a helper thread to prevent zombies. |

@@ -979,7 +979,51 @@ fn send_record_stop(stream: &mut dyn platform::ipc::Stream) -> i32 {
     0
 }
 
-/// `shotori record`: zero-copy H.264 MP4 recording CLI (no overlay windows).
+mod gif;
+
+fn deliver_recording(args: &RecordArgs, source: std::path::PathBuf, destination: &Path) -> i32 {
+    let path = match gif::finish(source.clone(), destination) {
+        Ok(path) => path,
+        Err(e) => {
+            eprintln!(
+                "[shotori] GIF export failed: {e:#}. MP4 retained at {}",
+                source.display()
+            );
+            return 1;
+        }
+    };
+    let copy_only = args.clipboard && args.path.is_none();
+    if copy_only {
+        let staged = match save_dialog::copy_video(path.clone()) {
+            Ok(p) => p,
+            Err(err) => {
+                eprintln!("[shotori] copy recording failed: {err:#}");
+                return 1;
+            }
+        };
+        if !args.no_notify {
+            notification::video_copied(&staged);
+        }
+    } else {
+        if args.clipboard
+            && let Err(err) = clipboard::copy_file(&path)
+        {
+            eprintln!("[shotori] copy recording failed: {err:#}");
+            return 1;
+        }
+        if !args.no_notify {
+            if args.clipboard {
+                notification::video_copied(&path);
+            } else {
+                notification::video_saved(&path);
+            }
+        }
+    }
+
+    0
+}
+
+/// `shotori record`: hardware video recording CLI without overlay windows.
 pub fn run_record(args: &RecordArgs) -> i32 {
     {
         use platform::driver::Platform as _;
@@ -1018,6 +1062,89 @@ pub fn run_record(args: &RecordArgs) -> i32 {
             }
         };
 
+        let copy_only = args.clipboard && args.path.is_none();
+        let destination = if copy_only {
+            save_dialog::temp_video_path()
+        } else {
+            resolve_record_path(args.path.as_deref())
+        };
+        if !copy_only
+            && let Some(parent) = destination.parent()
+            && !parent.as_os_str().is_empty()
+            && !parent.is_dir()
+        {
+            eprintln!(
+                "[shotori] output directory does not exist: {}",
+                parent.display()
+            );
+            return 1;
+        }
+
+        let cfg = model::settings::current();
+        let rec_cfg = cfg.record();
+        let fps = args.fps.unwrap_or(rec_cfg.fps);
+        let show_cursor = if args.no_cursor {
+            false
+        } else {
+            rec_cfg.show_cursor
+        };
+        let max_duration = args.duration.map(Duration::from_secs_f32).or_else(|| {
+            (rec_cfg.max_duration_secs > 0)
+                .then(|| Duration::from_secs(u64::from(rec_cfg.max_duration_secs)))
+        });
+
+        record_signal::install();
+
+        let output_path = if gif::is_gif(&destination) {
+            save_dialog::temp_video_path()
+        } else {
+            destination.clone()
+        };
+        #[cfg(target_os = "linux")]
+        if args.portal {
+            use desktop::record::portal::{self, Codec};
+            let codec = match args.codec.unwrap_or(cli::PortalCodec::H264) {
+                cli::PortalCodec::H264 => Codec::H264,
+                cli::PortalCodec::Hevc => Codec::Hevc,
+                cli::PortalCodec::Av1 => Codec::Av1,
+            };
+            if gif::is_gif(&destination) && (args.system_audio || args.microphone || args.hdr) {
+                eprintln!("[shotori] GIF cannot preserve audio or HDR");
+                return 1;
+            }
+            let mut peers = Vec::new();
+            let result = portal::record(
+                &output_path,
+                portal::Options {
+                    fps,
+                    cursor: show_cursor,
+                    duration: max_duration,
+                    codec,
+                    hdr: args.hdr,
+                    microphone: args.microphone,
+                    system_audio: args.system_audio,
+                },
+                || {
+                    if let Some(listener) = &listener
+                        && let Ok(Some(mut stream)) = listener.try_accept()
+                    {
+                        let mut buf = [0; 64];
+                        if let Ok(n) = stream.read(&mut buf)
+                            && buf[..n].starts_with(b"stop")
+                        {
+                            peers.push(stream);
+                            return true;
+                        }
+                    }
+                    record_signal::requested()
+                },
+            );
+            if let Err(err) = result {
+                eprintln!("[shotori] portal recording failed: {err:#}");
+                return 1;
+            }
+            return deliver_recording(args, output_path, &destination);
+        }
         let explicit = args.explicit_target();
         let snapshot = match &explicit {
             None => windowsnap::query_snapshot().unwrap_or_default(),
@@ -1044,38 +1171,6 @@ pub fn run_record(args: &RecordArgs) -> i32 {
             }
         };
 
-        let copy_only = args.clipboard && args.path.is_none();
-        let output_path = if copy_only {
-            save_dialog::temp_video_path()
-        } else {
-            resolve_record_path(args.path.as_deref())
-        };
-        if !copy_only
-            && let Some(parent) = output_path.parent()
-            && !parent.as_os_str().is_empty()
-            && !parent.is_dir()
-        {
-            eprintln!(
-                "[shotori] output directory does not exist: {}",
-                parent.display()
-            );
-            return 1;
-        }
-
-        let cfg = model::settings::current();
-        let rec_cfg = cfg.record();
-        let fps = args.fps.unwrap_or(rec_cfg.fps);
-        let show_cursor = if args.no_cursor {
-            false
-        } else {
-            rec_cfg.show_cursor
-        };
-        let max_duration = args.duration.map(Duration::from_secs_f32).or_else(|| {
-            (rec_cfg.max_duration_secs > 0)
-                .then(|| Duration::from_secs(u64::from(rec_cfg.max_duration_secs)))
-        });
-
-        record_signal::install();
         let (controls, events, start) = record::prepare_with(
             record::RecordSpec {
                 output_path: output_path.clone(),
@@ -1140,33 +1235,7 @@ pub fn run_record(args: &RecordArgs) -> i32 {
                         bytes_written,
                         path.display()
                     );
-                    if copy_only {
-                        let staged = match save_dialog::copy_video(path.clone()) {
-                            Ok(p) => p,
-                            Err(err) => {
-                                eprintln!("[shotori] copy recording failed: {err:#}");
-                                break 1;
-                            }
-                        };
-                        if !args.no_notify {
-                            notification::video_copied(&staged);
-                        }
-                    } else {
-                        if args.clipboard
-                            && let Err(err) = clipboard::copy_file(&path)
-                        {
-                            eprintln!("[shotori] copy recording failed: {err:#}");
-                            break 1;
-                        }
-                        if !args.no_notify {
-                            if args.clipboard {
-                                notification::video_copied(&path);
-                            } else {
-                                notification::video_saved(&path);
-                            }
-                        }
-                    }
-                    break 0;
+                    break deliver_recording(args, path, &destination);
                 }
                 Ok(record::RecordEvent::Failed {
                     reason,
