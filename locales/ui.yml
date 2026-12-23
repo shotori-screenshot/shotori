@@ -7810,6 +7810,28 @@ record:
       pt: "MP4 Vídeo"
       ru: "MP4 Видео"
   hud:
+    laser:
+      en: Laser pointer
+      zh-CN: 激光笔
+      zh-TW: 雷射筆
+      ja: レーザーポインター
+      ko: 레이저 포인터
+      es: Puntero láser
+      fr: Pointeur laser
+      de: Laserpointer
+      pt: Ponteiro laser
+      ru: Лазерная указка
+    place_text:
+      en: Type, press Enter, then click to place
+      zh-CN: 输入文字，回车后点击放置
+      zh-TW: 輸入文字，按 Enter 後點擊放置
+      ja: 入力後、Enter を押してクリックで配置
+      ko: 입력 후 Enter를 누르고 클릭하여 배치
+      es: Escribe, pulsa Intro y haz clic para colocar
+      fr: Saisissez, appuyez sur Entrée puis cliquez pour placer
+      de: Text eingeben, Eingabetaste drücken und per Klick platzieren
+      pt: Digite, pressione Enter e clique para posicionar
+      ru: Введите текст, нажмите Enter и щёлкните для размещения
     pause:
       en: Pause recording
       zh-CN: 暂停录制

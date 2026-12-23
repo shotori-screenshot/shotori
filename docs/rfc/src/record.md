@@ -276,7 +276,18 @@ runs windowless with single-instance IPC (`--stop` / `--toggle`),
   After two seconds away, only the bottom two pixels accept input to reveal
   it again. Pause and finalization keep it visible. Fail before starting the
   worker if the controls cannot open or fit.
-- Only the external grip receives input. The border and interior stay
+- The Wayland pencil button opens a palette on the opposite edge of the
+  HUD display. Select a tool to capture only the crop, or select it again
+  to restore desktop input. The text entry alone requests on-demand focus.
+  Type, press Enter and click to place the text. The palette can appear in
+  the recording if it overlaps the crop. Use the HUD for access without
+  reserving global shortcuts or changing the stop IPC protocol.
+- `record_ink` caches transparent sprites for committed shapes, rebuilds the
+  cache after history changes, and clips screen-fixed marks as the frame
+  moves. The translucent highlighter needs no desktop sample. The laser
+  holds until release and queues draws only through its 850 ms fade.
+  Tests exercise all eight tools, clear/undo/redo and laser expiry.
+- In pointer mode only the external grip receives input. The border and interior stay
   click-through. Recording shares long capture's input helper but draws
   a dotted handle with the recording toolbar's background, border and text
   colors. It prefers the top edge, falls back below or

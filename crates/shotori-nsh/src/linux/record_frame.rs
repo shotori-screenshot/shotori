@@ -1,5 +1,4 @@
-//! Only the dotted grip accepts drags. Keep all chrome outside the
-//! captured rectangle so it never appears inside the encoded video.
+//! Route drags to either the external grip or the live annotation surface.
 use super::scroll_frame::{color, grip_input};
 use super::*;
 use crate::record::Controller;
@@ -7,13 +6,14 @@ use ::record::CropUpdate;
 use gtk::cairo::Context as Paint;
 use std::time::{Duration, Instant};
 
-fn paint(ctx: &Paint, controller: &Controller, width: i32, height: i32) -> Result<()> {
+fn paint(ctx: &Paint, controller: &mut Controller, width: i32, height: i32) -> Result<()> {
     ctx.set_operator(gtk::cairo::Operator::Clear);
     ctx.paint()?;
     if controller.finalizing {
         return Ok(());
     }
     ctx.set_operator(gtk::cairo::Operator::Over);
+    controller.ink.paint(ctx, controller.rect)?;
     color(ctx, controller.border_color());
     let screen = geometry::Bounds::new(
         geometry::point(geometry::px(0.), geometry::px(0.)),
@@ -29,7 +29,9 @@ fn paint(ctx: &Paint, controller: &Controller, width: i32, height: i32) -> Resul
         );
     }
     ctx.fill()?;
-    if let Some(b) = controller.grip() {
+    if !controller.ink.drawing()
+        && let Some(b) = controller.grip()
+    {
         paint_grip(ctx, b)?;
     }
     Ok(())
@@ -71,7 +73,13 @@ fn paint_grip(ctx: &Paint, b: geometry::Bounds<geometry::Pixels>) -> Result<()> 
 
 pub(super) fn refresh(win: &gtk::Window, hud: Option<&gtk::Window>, state: &Controller) {
     if let Some(surface) = win.surface() {
-        let input = grip_input(state.grip());
+        let drawing = state.ink.drawing() && !state.finalizing;
+        win.set_cursor_from_name(Some(if drawing { "crosshair" } else { "move" }));
+        let input = if drawing {
+            grip_input(Some(super::record_ink::bounds(state.rect)))
+        } else {
+            grip_input(state.grip())
+        };
         surface.set_input_region(Some(&input));
     }
     if let Some(area) = win.child() {
@@ -100,8 +108,8 @@ pub(super) fn open(state: Rc<RefCell<Controller>>) -> Result<gtk::Window> {
     let area = gtk::DrawingArea::new();
     let session = state.clone();
     area.set_draw_func(move |_, ctx, w, h| {
-        let controller = session.borrow();
-        if let Err(err) = paint(ctx, &controller, w, h) {
+        let mut controller = session.borrow_mut();
+        if let Err(err) = paint(ctx, &mut controller, w, h) {
             eprintln!("[shotori] record frame: {err}");
         }
     });
@@ -116,15 +124,37 @@ pub(super) fn attach_drag(
     hud: Option<&gtk::Window>,
     state: Rc<RefCell<Controller>>,
 ) {
-    if state.borrow().moves.is_none() {
-        return;
-    }
-    win.set_cursor_from_name(Some("move"));
     let drag = gtk::GestureDrag::new();
+    let session = state.clone();
+    let start = Rc::new(Cell::new((0., 0.)));
+    let origin = start.clone();
+    drag.connect_drag_begin(move |g, x, y| {
+        origin.set((x, y));
+        let mut s = session.borrow_mut();
+        let r = s.rect;
+        if s.ink.drawing() && !s.finalizing {
+            s.ink.press(r, x, y);
+            if let Some(widget) = g.widget() {
+                widget.queue_draw();
+            }
+        }
+    });
     let active = Rc::new(Cell::new(false));
     let window = win.downgrade();
     let deck = hud.filter(|_| state.borrow().local_hud).cloned();
-    let motion = move |x, y, released| {
+    let motion = move |g: &gtk::GestureDrag, x, y, released| {
+        if state.borrow().ink.drawing() {
+            let mut s = state.borrow_mut();
+            let r = s.rect;
+            if !s.finalizing {
+                let (sx, sy) = start.get();
+                s.ink.motion(r, sx + x, sy + y, released);
+                if let Some(widget) = g.widget() {
+                    widget.queue_draw();
+                }
+            }
+            return;
+        }
         if !state.borrow_mut().drag_motion((x, y), released) || active.replace(true) {
             return;
         }
@@ -133,10 +163,10 @@ pub(super) fn attach_drag(
         }
     };
     let update = motion.clone();
-    drag.connect_drag_update(move |_, x, y| update(x, y, false));
+    drag.connect_drag_update(move |g, x, y| update(g, x, y, false));
     let end = motion.clone();
-    drag.connect_drag_end(move |_, x, y| end(x, y, true));
-    drag.connect_cancel(move |_, _| motion(0., 0., true));
+    drag.connect_drag_end(move |g, x, y| end(g, x, y, true));
+    drag.connect_cancel(move |g, _| motion(g, 0., 0., true));
     win.add_controller(drag);
 }
 

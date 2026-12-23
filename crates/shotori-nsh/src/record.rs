@@ -59,6 +59,8 @@ pub(super) struct Controller {
     pub output: String,
     pub rect: ScrollRect,
     pub screen: (i32, i32),
+    #[cfg(target_os = "linux")]
+    pub ink: host::record_ink::Ink,
     pub local_hud: bool,
     pub moves: Option<async_channel::Sender<CropUpdate>>,
     drag: Option<Drag>,
@@ -345,6 +347,12 @@ impl Controller {
 
         while let Ok(cmd) = self.buttons.try_recv() {
             match cmd {
+                #[cfg(target_os = "linux")]
+                canvas::RecordHudCmd::Ink => {
+                    if !self.finalizing && self.drag.is_none() {
+                        self.ink.menu = !self.ink.menu;
+                    }
+                }
                 canvas::RecordHudCmd::TogglePause => {
                     if !self.finalizing && !self.phase_pending && self.drag.is_none() {
                         self.toggle_pause();
@@ -564,6 +572,8 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
         output: spec.output,
         rect,
         screen: screen_size,
+        #[cfg(target_os = "linux")]
+        ink: Default::default(),
         local_hud: panel.is_some(),
         moves: spec.draggable.then_some(moves),
         drag: None,

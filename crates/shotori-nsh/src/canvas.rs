@@ -792,6 +792,8 @@ fn progress_bar_geometry(track_w: f32, fraction: Option<f32>, pulse: u32) -> (f3
 
 #[derive(Clone, Copy, Debug)]
 pub enum RecordHudCmd {
+    #[cfg(target_os = "linux")]
+    Ink,
     TogglePause,
     Save,
     Copy,
@@ -972,11 +974,11 @@ impl Component for RecordBar {
                     );
 
                 let pause_tx = tx.clone();
-                row = row.child(
+                let mut buttons =
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(4.))
+                        .gap(px(3.))
                         .child(dynamic(move || {
                             let is_paused = paused.get();
                             let send = pause_tx.clone();
@@ -1007,87 +1009,40 @@ impl Component for RecordBar {
                                         eprintln!("[shotori] record command: {e}");
                                     }
                                 })
-                        }))
-                        .child({
-                            let send = tx.clone();
-                            let label = i18n::t!("record.hud.save").into_owned();
-                            nsh_base::button()
-                                .size(px(28.))
-                                .rounded(px(6.))
-                                .items_center()
-                                .justify_center()
-                                .hover(move |s| s.bg(rgba(c.toolbar_hover)))
-                                .accessibility_label(label)
-                                .child(
-                                    image(ImageSrc::svg_markup(
-                                        &ui::toolbar::glyph("save").replace(
-                                            "currentColor",
-                                            &format!("#{:06x}", c.toolbar_text >> 8),
-                                        ),
-                                    ))
-                                    .size(px(15.)),
-                                )
-                                .on_press(move || {
-                                    if let Some(send) = &send
-                                        && let Err(e) = send.try_send(RecordHudCmd::Save)
-                                    {
-                                        eprintln!("[shotori] record command: {e}");
-                                    }
-                                })
-                        })
-                        .child({
-                            let send = tx.clone();
-                            let label = i18n::t!("record.hud.copy").into_owned();
-                            nsh_base::button()
-                                .size(px(28.))
-                                .rounded(px(6.))
-                                .items_center()
-                                .justify_center()
-                                .hover(move |s| s.bg(rgba(c.toolbar_hover)))
-                                .accessibility_label(label)
-                                .child(
-                                    image(ImageSrc::svg_markup(
-                                        &ui::toolbar::glyph("copy").replace(
-                                            "currentColor",
-                                            &format!("#{:06x}", c.toolbar_text >> 8),
-                                        ),
-                                    ))
-                                    .size(px(15.)),
-                                )
-                                .on_press(move || {
-                                    if let Some(send) = &send
-                                        && let Err(e) = send.try_send(RecordHudCmd::Copy)
-                                    {
-                                        eprintln!("[shotori] record command: {e}");
-                                    }
-                                })
-                        })
-                        .child({
-                            let send = tx.clone();
-                            let label = i18n::t!("record.hud.cancel").into_owned();
-                            nsh_base::button()
-                                .size(px(28.))
-                                .rounded(px(6.))
-                                .items_center()
-                                .justify_center()
-                                .hover(move |s| s.bg(rgba(c.toolbar_hover)))
-                                .accessibility_label(label)
-                                .child(
-                                    image(ImageSrc::svg_markup(&ui::toolbar::glyph("x").replace(
-                                        "currentColor",
-                                        &format!("#{:06x}", c.toolbar_text >> 8),
-                                    )))
-                                    .size(px(15.)),
-                                )
-                                .on_press(move || {
-                                    if let Some(send) = &send
-                                        && let Err(e) = send.try_send(RecordHudCmd::Cancel)
-                                    {
-                                        eprintln!("[shotori] record command: {e}");
-                                    }
-                                })
-                        }),
-                );
+                        }));
+                for (icon, key, command) in [
+                    #[cfg(target_os = "linux")]
+                    ("pencil", "toolbar.pencil", RecordHudCmd::Ink),
+                    ("save", "record.hud.save", RecordHudCmd::Save),
+                    ("copy", "record.hud.copy", RecordHudCmd::Copy),
+                    ("x", "record.hud.cancel", RecordHudCmd::Cancel),
+                ] {
+                    let send = tx.clone();
+                    buttons = buttons.child(
+                        nsh_base::button()
+                            .size(px(28.))
+                            .rounded(px(6.))
+                            .items_center()
+                            .justify_center()
+                            .hover(move |s| s.bg(rgba(c.toolbar_hover)))
+                            .accessibility_label(i18n::t!(key).into_owned())
+                            .child(
+                                image(ImageSrc::svg_markup(&ui::toolbar::glyph(icon).replace(
+                                    "currentColor",
+                                    &format!("#{:06x}", c.toolbar_text >> 8),
+                                )))
+                                .size(px(15.)),
+                            )
+                            .on_press(move || {
+                                if let Some(send) = &send
+                                    && let Err(e) = send.try_send(command)
+                                {
+                                    eprintln!("[shotori] record command: {e}");
+                                }
+                            }),
+                    );
+                }
+                row = row.child(buttons);
                 row
             }))
     }

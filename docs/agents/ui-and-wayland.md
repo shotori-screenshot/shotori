@@ -125,8 +125,8 @@ Keep frame color, drag threshold, grip bounds and position in shared Rust.
 AppKit uses nonactivating panels. Prefer outside placement, then another display.
 On GTK, reveal overlapping controls at bottom center and auto-hide them
 after two seconds away. Visible controls appear in the video.
-The GTK recording frame takes input only on its external grip when
-`record.draggable` is enabled. Keep the border and interior click-through.
+In pointer mode the GTK recording frame takes input only on its external grip when
+`record.draggable` is enabled. Drawing replaces grip input with the crop. Only the palette text entry requests keyboard focus.
 Match the recording toolbar with `toolbar_bg`, `toolbar_border` and
 `toolbar_text` for the grip surface, outline and dots. Moving must preserve
 the recording phase.

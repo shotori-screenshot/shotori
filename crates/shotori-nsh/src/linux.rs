@@ -620,6 +620,7 @@ pub fn scroll(
 }
 
 mod record_frame;
+pub(super) mod record_ink;
 fn install_record_css() -> Result<()> {
     init_gtk()?;
     ensure!(
@@ -723,6 +724,8 @@ pub(super) fn record(
     }
     let mut last_hover = std::time::Instant::now();
     let mut hidden = false;
+    let palette = record_ink::palette(state.clone(), &frame, &hud_win);
+    let menu = palette.clone();
     record_frame::attach_drag(&frame, Some(&hud_win), state.clone());
     // Start the recording worker immediately and enter the GTK main loop so the
     // red border renders right away while Vulkan encoder init runs in parallel.
@@ -737,8 +740,15 @@ pub(super) fn record(
         if changed {
             record_frame::refresh(&border, Some(&deck), &state.borrow());
         }
+        let show = state.borrow().ink.menu && !state.borrow().finalizing;
+        if menu.is_visible() != show {
+            menu.set_visible(show);
+        }
+        if state.borrow_mut().ink.fade(std::time::Instant::now()) {
+            border.queue_draw();
+        }
         if edge {
-            if hover.get() || state.borrow().finalizing || state.borrow().paused {
+            if show || hover.get() || state.borrow().finalizing || state.borrow().paused {
                 last_hover = std::time::Instant::now();
             }
             let hide = last_hover.elapsed() >= std::time::Duration::from_secs(2);
@@ -761,6 +771,7 @@ pub(super) fn record(
         }
     });
     main.run();
+    palette.destroy();
     hud_win.destroy();
     hud_view.stop();
     let display = frame.surface().map(|s| s.display());

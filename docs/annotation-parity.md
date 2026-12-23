@@ -90,3 +90,7 @@ selection frames without individual handles, a magnifier
 drag with an unrelated arrow, and spotlight drawing with a held-button pause. The
 spotlight pause retains an identical frame until pointer movement resumes. These
 checks validate the generated scenes only; they do not establish whole-system parity.
+
+## Wayland recording annotations
+
+The recording palette uses pencil, arrow, rectangle, ellipse, line, translucent highlighter, number and text with shared history. Verify click-through after toggling the active tool, screen-fixed clipping after moving the frame, and laser expiry. Pixel-sampling effects are unavailable on the live overlay.
