@@ -122,8 +122,9 @@ Services. Embedded capture views must leave those menus to their host.
 
 Share `record::Controller` and `canvas::record_bar` between GTK and AppKit.
 Keep frame color, drag threshold, grip bounds and position in shared Rust.
-AppKit uses nonactivating panels. Only allow an overlapping full-screen
-deck when the recording process is excluded from the captured stream.
+AppKit uses nonactivating panels. Prefer outside placement, then another display.
+On GTK, reveal overlapping controls at bottom center and auto-hide them
+after two seconds away. Visible controls appear in the video.
 The GTK recording frame takes input only on its external grip when
 `record.draggable` is enabled. Keep the border and interior click-through.
 Match the recording toolbar with `toolbar_bg`, `toolbar_border` and

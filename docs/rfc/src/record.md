@@ -271,7 +271,11 @@ runs windowless with single-instance IPC (`--stop` / `--toggle`),
   `frame_strokes` on a `Layer::Overlay` window strictly
   outside the recorded rectangle, while `canvas::record_bar` floats outside the
   selection with `KeyboardMode::None` (below → above → right → left via
-  `model::placement::record_deck`).
+  `model::placement::record_deck`). If no other output can host the bar
+  either, GTK places it at bottom center. The visible bar is captured.
+  After two seconds away, only the bottom two pixels accept input to reveal
+  it again. Pause and finalization keep it visible. Fail before starting the
+  worker if the controls cannot open or fit.
 - Only the external grip receives input. The border and interior stay
   click-through. Recording shares long capture's input helper but draws
   a dotted handle with the recording toolbar's background, border and text

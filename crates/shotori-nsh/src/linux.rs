@@ -682,6 +682,26 @@ fn open_record_hud(hud: super::record::RecordHud) -> Result<(gtk::Window, Rc<App
     Ok((win, app))
 }
 
+fn record_edge_input(w: i32, h: i32, hidden: bool) -> Option<gtk::cairo::Region> {
+    hidden.then(|| {
+        gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(
+            0,
+            (h - 2).max(0),
+            w,
+            h.min(2),
+        ))
+    })
+}
+
+#[test]
+fn hidden_controls_only_receive_the_bottom_edge() {
+    let strip = record_edge_input(248, 38, true).unwrap();
+    assert!(strip.contains_point(123, 37));
+    assert!(!strip.contains_point(123, 35));
+    assert!(!strip.contains_point(248, 37));
+    assert!(record_edge_input(248, 38, false).is_none());
+}
+
 pub(super) fn record(
     state: Rc<RefCell<super::record::Controller>>,
     hud: Option<super::record::RecordHud>,
@@ -689,18 +709,21 @@ pub(super) fn record(
 ) -> Result<()> {
     install_record_css()?;
     let frame = record_frame::open(state.clone())?;
-    let (hud_win, hud_view) = match hud {
-        Some(hud) => match open_record_hud(hud) {
-            Ok((win, app)) => (Some(win), Some(app)),
-            Err(err) => {
-                eprintln!("[shotori] record HUD unavailable: {err:#}");
-                (None, None)
-            }
-        },
-        None => (None, None),
-    };
-
-    record_frame::attach_drag(&frame, hud_win.as_ref(), state.clone());
+    let hud = hud.context("missing recording controls")?;
+    let edge = !state.borrow().local_hud && state.borrow().output == hud.output;
+    let (hud_win, hud_view) = open_record_hud(hud).inspect_err(|_| frame.destroy())?;
+    let hover = Rc::new(Cell::new(false));
+    if edge {
+        let motion = gtk::EventControllerMotion::new();
+        let inside = hover.clone();
+        motion.connect_enter(move |_, _, _| inside.set(true));
+        let inside = hover.clone();
+        motion.connect_leave(move |_| inside.set(false));
+        hud_win.add_controller(motion);
+    }
+    let mut last_hover = std::time::Instant::now();
+    let mut hidden = false;
+    record_frame::attach_drag(&frame, Some(&hud_win), state.clone());
     // Start the recording worker immediately and enter the GTK main loop so the
     // red border renders right away while Vulkan encoder init runs in parallel.
     start();
@@ -712,7 +735,23 @@ pub(super) fn record(
     glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
         let (done, changed) = state.borrow_mut().tick();
         if changed {
-            record_frame::refresh(&border, deck.as_ref(), &state.borrow());
+            record_frame::refresh(&border, Some(&deck), &state.borrow());
+        }
+        if edge {
+            if hover.get() || state.borrow().finalizing || state.borrow().paused {
+                last_hover = std::time::Instant::now();
+            }
+            let hide = last_hover.elapsed() >= std::time::Duration::from_secs(2);
+            if hidden != hide
+                && let Some(surface) = deck.surface()
+            {
+                // Keep a two-pixel activation strip at bottom center. Never
+                // leave an invisible bar intercepting desktop clicks.
+                hidden = hide;
+                let region = record_edge_input(deck.width(), deck.height(), hide);
+                surface.set_input_region(region.as_ref());
+                deck.set_opacity(if hide { 0. } else { 1. });
+            }
         }
         if done {
             stop.quit();
@@ -722,12 +761,8 @@ pub(super) fn record(
         }
     });
     main.run();
-    if let Some(win) = hud_win {
-        win.destroy();
-    }
-    if let Some(app) = hud_view {
-        app.stop();
-    }
+    hud_win.destroy();
+    hud_view.stop();
     let display = frame.surface().map(|s| s.display());
     frame.destroy();
     if let Some(display) = display {

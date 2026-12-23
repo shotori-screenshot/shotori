@@ -432,8 +432,7 @@ pub fn record_deck(rect: ScrollRect, out_w: i32, out_h: i32) -> Option<ScrollRec
     None
 }
 
-/// Only hosts that explicitly exclude the controls from the captured
-/// stream may use this fallback when no external placement fits.
+/// Overlapping fallback. Hosts must exclude it from capture or auto-hide it.
 pub fn filtered_record_deck((w, h): (i32, i32)) -> Option<ScrollRect> {
     let width = RECORD_BAR_W as i32;
     let height = RECORD_BAR_H as i32;

@@ -522,12 +522,15 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
             ))
         });
 
-    // Windows and macOS exclude the HUD from capture, so a single full
-    // display can still offer stop controls over the captured area.
-    #[cfg(any(windows, target_os = "macos"))]
+    // GTK auto-hides overlapping controls. AppKit and Win32 exclude them.
     if hud_placement.is_none() {
         let deck = model::placement::filtered_record_deck(screen_size)
             .context("display too small for recording controls")?;
+        #[cfg(target_os = "linux")]
+        let deck = ScrollRect {
+            y: screen_size.1 - deck.height,
+            ..deck
+        };
         hud_placement = Some((
             spec.output.clone(),
             (deck.x, deck.y, deck.width, deck.height),
@@ -595,6 +598,11 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
         let mut state = controller.borrow_mut();
         state.join_export();
         if let Some(deck) = state.local_deck() {
+            #[cfg(target_os = "linux")]
+            let deck = ScrollRect {
+                y: screen_size.1 - deck.height,
+                ..deck
+            };
             hud_placement = Some((
                 state.output.clone(),
                 (deck.x, deck.y, deck.width, deck.height),
