@@ -608,11 +608,6 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
         let mut state = controller.borrow_mut();
         state.join_export();
         if let Some(deck) = state.local_deck() {
-            #[cfg(target_os = "linux")]
-            let deck = ScrollRect {
-                y: screen_size.1 - deck.height,
-                ..deck
-            };
             hud_placement = Some((
                 state.output.clone(),
                 (deck.x, deck.y, deck.width, deck.height),

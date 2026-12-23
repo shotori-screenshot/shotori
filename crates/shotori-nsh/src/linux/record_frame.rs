@@ -134,7 +134,7 @@ pub(super) fn attach_drag(
         let r = s.rect;
         if s.ink.drawing() && !s.finalizing {
             s.ink.press(r, x, y);
-            if let Some(widget) = g.widget() {
+            if let Some(widget) = g.widget().and_then(|w| w.first_child()) {
                 widget.queue_draw();
             }
         }
@@ -149,7 +149,7 @@ pub(super) fn attach_drag(
             if !s.finalizing {
                 let (sx, sy) = start.get();
                 s.ink.motion(r, sx + x, sy + y, released);
-                if let Some(widget) = g.widget() {
+                if let Some(widget) = g.widget().and_then(|w| w.first_child()) {
                     widget.queue_draw();
                 }
             }

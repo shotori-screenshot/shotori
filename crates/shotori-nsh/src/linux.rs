@@ -683,24 +683,36 @@ fn open_record_hud(hud: super::record::RecordHud) -> Result<(gtk::Window, Rc<App
     Ok((win, app))
 }
 
-fn record_edge_input(w: i32, h: i32, hidden: bool) -> Option<gtk::cairo::Region> {
-    hidden.then(|| {
-        gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(
-            0,
-            (h - 2).max(0),
-            w,
-            h.min(2),
-        ))
-    })
-}
-
-#[test]
-fn hidden_controls_only_receive_the_bottom_edge() {
-    let strip = record_edge_input(248, 38, true).unwrap();
-    assert!(strip.contains_point(123, 37));
-    assert!(!strip.contains_point(123, 35));
-    assert!(!strip.contains_point(248, 37));
-    assert!(record_edge_input(248, 38, false).is_none());
+// Mapping a transparent toplevel can leave its last NSH buffer visible.
+// Unmap it entirely and use a separate, transparent edge target.
+fn edge_target(hud: &gtk::Window, wake: Rc<Cell<bool>>) -> gtk::Window {
+    let win = gtk::Window::builder()
+        .decorated(false)
+        .default_width(model::placement::RECORD_BAR_W as i32)
+        .default_height(2)
+        .build();
+    win.init_layer_shell();
+    win.set_namespace(Some("shotori-record-edge"));
+    win.set_monitor(hud.monitor().as_ref());
+    win.set_layer(Layer::Overlay);
+    win.set_anchor(Edge::Bottom, true);
+    win.set_keyboard_mode(KeyboardMode::None);
+    win.set_exclusive_zone(-1);
+    win.add_css_class("shotori-record");
+    win.set_size_request(model::placement::RECORD_BAR_W as i32, 2);
+    // An empty GTK snapshot never attaches a buffer, so Sway cannot hit it.
+    let area = gtk::DrawingArea::new();
+    area.set_draw_func(|_, ctx, _, _| {
+        ctx.set_operator(gtk::cairo::Operator::Clear);
+        if let Err(err) = ctx.paint() {
+            eprintln!("[shotori] recording edge: {err}");
+        }
+    });
+    win.set_child(Some(&area));
+    let motion = gtk::EventControllerMotion::new();
+    motion.connect_enter(move |_, _, _| wake.set(true));
+    win.add_controller(motion);
+    win
 }
 
 pub(super) fn record(
@@ -723,7 +735,9 @@ pub(super) fn record(
         hud_win.add_controller(motion);
     }
     let mut last_hover = std::time::Instant::now();
-    let mut hidden = false;
+    let wake = Rc::new(Cell::new(false));
+    let strip = edge.then(|| edge_target(&hud_win, wake.clone()));
+    let target = strip.clone();
     let palette = record_ink::palette(state.clone(), &frame, &hud_win);
     let menu = palette.clone();
     record_frame::attach_drag(&frame, Some(&hud_win), state.clone());
@@ -744,23 +758,24 @@ pub(super) fn record(
         if menu.is_visible() != show {
             menu.set_visible(show);
         }
-        if state.borrow_mut().ink.fade(std::time::Instant::now()) {
-            border.queue_draw();
+        if state.borrow_mut().ink.fade(std::time::Instant::now())
+            && let Some(area) = border.child()
+        {
+            area.queue_draw();
         }
-        if edge {
-            if show || hover.get() || state.borrow().finalizing || state.borrow().paused {
+        if let Some(strip) = &target {
+            if wake.replace(false)
+                || show
+                || hover.get()
+                || state.borrow().finalizing
+                || state.borrow().paused
+            {
                 last_hover = std::time::Instant::now();
             }
             let hide = last_hover.elapsed() >= std::time::Duration::from_secs(2);
-            if hidden != hide
-                && let Some(surface) = deck.surface()
-            {
-                // Keep a two-pixel activation strip at bottom center. Never
-                // leave an invisible bar intercepting desktop clicks.
-                hidden = hide;
-                let region = record_edge_input(deck.width(), deck.height(), hide);
-                surface.set_input_region(region.as_ref());
-                deck.set_opacity(if hide { 0. } else { 1. });
+            if strip.is_visible() != hide {
+                deck.set_visible(!hide);
+                strip.set_visible(hide);
             }
         }
         if done {
@@ -771,6 +786,9 @@ pub(super) fn record(
         }
     });
     main.run();
+    if let Some(strip) = strip {
+        strip.destroy();
+    }
     palette.destroy();
     hud_win.destroy();
     hud_view.stop();
