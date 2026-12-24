@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shotori 安装指引 / Installation Guide</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 48px 24px 64px;
+    font: 15px/1.7 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+    color: #1d1d1f; background: #fbfbfd;
+    display: flex; justify-content: center;
+  }
+  main { width: 100%; max-width: 680px; }
+  .switch { display: flex; gap: 6px; margin: 0 0 32px; }
+  .switch button {
+    font: 13px/1 -apple-system, sans-serif; padding: 7px 14px; cursor: pointer;
+    border: 1px solid #d2d2d7; border-radius: 8px; background: #fff; color: #1d1d1f;
+  }
+  .switch button[aria-selected="true"] { background: #1d1d1f; border-color: #1d1d1f; color: #f5f5f7; }
+  section[hidden] { display: none; }
+  h1 { font-size: 26px; margin: 0 0 8px; letter-spacing: -0.02em; }
+  .sub { color: #6e6e73; margin: 0 0 32px; font-size: 14px; }
+  h2 { font-size: 16px; margin: 28px 0 10px; }
+  ol { padding-left: 22px; margin: 0; }
+  li { margin: 0 0 10px; }
+  code, pre { font-family: "SF Mono", Menlo, monospace; font-size: 13px; }
+  pre {
+    background: #1d1d1f; color: #f5f5f7; padding: 14px 16px;
+    border-radius: 10px; overflow-x: auto; margin: 0;
+    white-space: pre-wrap; word-break: break-all;
+  }
+  .cmd { position: relative; }
+  .copy {
+    position: absolute; top: 8px; right: 8px;
+    font: 12px/1 -apple-system, sans-serif; padding: 6px 10px;
+    border: 0; border-radius: 6px; cursor: pointer;
+    background: #ffffff22; color: #f5f5f7;
+  }
+  .copy:hover { background: #ffffff33; }
+  .copy.done { background: #30d158; color: #06210f; }
+  .note {
+    margin-top: 28px; padding: 14px 16px; border-radius: 10px;
+    background: #fff8e6; border: 1px solid #f0e2b8; color: #6b5620; font-size: 13px;
+  }
+  kbd {
+    font: 12px/1 -apple-system, sans-serif; padding: 2px 6px;
+    border: 1px solid #d2d2d7; border-bottom-width: 2px; border-radius: 4px; background: #fff;
+  }
+  @media (prefers-color-scheme: dark) {
+    body { color: #f5f5f7; background: #161617; }
+    .sub { color: #98989d; }
+    .switch button { background: #2c2c2e; border-color: #48484a; color: #f5f5f7; }
+    .switch button[aria-selected="true"] { background: #f5f5f7; border-color: #f5f5f7; color: #161617; }
+    pre { background: #2c2c2e; }
+    .note { background: #3a3222; border-color: #55482f; color: #e6d3a3; }
+    kbd { background: #2c2c2e; border-color: #48484a; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <div class="switch" role="tablist">
+    <button type="button" data-lang="zh" aria-selected="true">中文</button>
+    <button type="button" data-lang="en" aria-selected="false">English</button>
+  </div>
+
+  <section data-lang="zh" lang="zh-CN">
+    <h1>如何打开 Shotori</h1>
+    <p class="sub">这个安装包使用 ad-hoc 临时签名（未经过 Apple 公证），macOS 首次打开会提示「无法验证开发者」或「已损坏」。按下面步骤处理一次即可，之后正常双击打开。</p>
+
+    <h2>第一步：安装</h2>
+    <ol>
+      <li>把左侧的 <strong>Shotori</strong> 拖到右侧 <strong>Applications（应用程序）</strong> 文件夹。</li>
+    </ol>
+
+    <h2>第二步：移除隔离标记</h2>
+    <ol>
+      <li>打开「终端」：<kbd>⌘</kbd> + <kbd>空格</kbd>，输入 <strong>终端</strong>（或 Terminal）后回车。</li>
+      <li>点下面代码块右上角「复制」，粘贴到终端窗口，回车。</li>
+    </ol>
+    <div class="cmd">
+      <button class="copy" type="button" data-copy="cmd-zh-1">复制</button>
+      <pre id="cmd-zh-1">xattr -rd com.apple.quarantine "/Applications/Shotori.app"</pre>
+    </div>
+    <ol start="3">
+      <li>看到命令执行结束（没有任何报错输出即为成功），关闭终端。</li>
+      <li>回到「应用程序」双击 Shotori，可以正常打开了。</li>
+    </ol>
+
+    <h2>第三步：授予屏幕录制权限</h2>
+    <ol>
+      <li>首次截图时，macOS 会提示需要「屏幕录制」权限。打开「系统设置 → 隐私与安全性 → 屏幕录制」，勾选 <strong>Shotori</strong>。</li>
+      <li>授权后重新打开 Shotori 即可正常截图与 OCR。</li>
+    </ol>
+
+    <h2>如果还是打不开</h2>
+    <ol>
+      <li>打开「系统设置 → 隐私与安全性」，在页面下方找到被拦截的提示，点「仍要打开」。</li>
+      <li>或先不拖入应用程序，直接在本窗口执行下面这条命令后再拖入：</li>
+    </ol>
+    <div class="cmd">
+      <button class="copy" type="button" data-copy="cmd-zh-2">复制</button>
+      <pre id="cmd-zh-2">xattr -rd com.apple.quarantine "/Volumes/Shotori/Shotori.app"</pre>
+    </div>
+
+    <div class="note">
+      这是未签名的构建包，没有 Developer ID 证书，所以需要手动绕过一次。正式版本完成签名与公证后不需要这些步骤。
+    </div>
+  </section>
+
+  <section data-lang="en" lang="en" hidden>
+    <h1>How to open Shotori</h1>
+    <p class="sub">This build is signed with a local ad-hoc identity and is not notarized by Apple, so macOS reports “can’t be opened” or “cannot verify developer” on first launch. Follow the steps once; after that the app opens normally.</p>
+
+    <h2>Step 1: Install</h2>
+    <ol>
+      <li>Drag <strong>Shotori</strong> on the left into the <strong>Applications</strong> folder on the right.</li>
+    </ol>
+
+    <h2>Step 2: Remove the quarantine flag</h2>
+    <ol>
+      <li>Open Terminal: press <kbd>⌘</kbd> + <kbd>Space</kbd>, type <strong>Terminal</strong>, then press Return.</li>
+      <li>Click Copy on the code block below, paste it into the Terminal window, and press Return.</li>
+    </ol>
+    <div class="cmd">
+      <button class="copy" type="button" data-copy="cmd-en-1">Copy</button>
+      <pre id="cmd-en-1">xattr -rd com.apple.quarantine "/Applications/Shotori.app"</pre>
+    </div>
+    <ol start="3">
+      <li>The command succeeds when it prints no error; close Terminal.</li>
+      <li>Go back to Applications and double-click Shotori — it opens now.</li>
+    </ol>
+
+    <h2>Step 3: Grant Screen Recording access</h2>
+    <ol>
+      <li>The first capture asks for Screen Recording permission. Open System Settings → Privacy &amp; Security → Screen Recording and enable <strong>Shotori</strong>.</li>
+      <li>Relaunch Shotori after granting access; capture and OCR are ready to use.</li>
+    </ol>
+
+    <h2>If it still won’t open</h2>
+    <ol>
+      <li>Open System Settings → Privacy &amp; Security, find the blocked-app notice at the bottom of the page, and click Open Anyway.</li>
+      <li>Or run the command below from this window before dragging the app into Applications:</li>
+    </ol>
+    <div class="cmd">
+      <button class="copy" type="button" data-copy="cmd-en-2">Copy</button>
+      <pre id="cmd-en-2">xattr -rd com.apple.quarantine "/Volumes/Shotori/Shotori.app"</pre>
+    </div>
+
+    <div class="note">
+      This is an unsigned build without a Developer ID certificate, so the extra step is required. Signed and notarized release builds will not need it.
+    </div>
+  </section>
+</main>
+<script>
+  var sections = document.querySelectorAll('section[data-lang]');
+  var tabs = document.querySelectorAll('.switch button');
+
+  function setLang(lang) {
+    sections.forEach(function (s) { s.hidden = s.dataset.lang !== lang; });
+    tabs.forEach(function (b) { b.setAttribute('aria-selected', String(b.dataset.lang === lang)); });
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  }
+
+  tabs.forEach(function (b) {
+    b.addEventListener('click', function () { setLang(b.dataset.lang); });
+  });
+
+  document.querySelectorAll('.copy').forEach(function (btn) {
+    btn.dataset.idle = btn.textContent;
+    var zh = btn.closest('section').dataset.lang === 'zh';
+    btn.addEventListener('click', function () {
+      var text = document.getElementById(btn.dataset.copy).textContent;
+      function ok() {
+        btn.textContent = zh ? '已复制' : 'Copied';
+        btn.classList.add('done');
+        setTimeout(function () {
+          btn.textContent = btn.dataset.idle;
+          btn.classList.remove('done');
+        }, 1600);
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(ok, fallback);
+      } else { fallback(); }
+      function fallback() {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); ok(); } catch (e) { btn.textContent = zh ? '请手动选中复制' : 'Select and copy manually'; }
+        document.body.removeChild(ta);
+      }
+    });
+  });
+
+  if (!/^zh/i.test(navigator.language)) setLang('en');
+</script>
+</body>
+</html>
