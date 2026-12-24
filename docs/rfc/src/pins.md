@@ -328,7 +328,7 @@ rectangle through a one-slot channel and updates the input region to
 the union of the image rectangles. The remaining images are stationary.
 This fixture has no history, focus switching, editing or feedback panels.
 
-Use `scripts/pin-p1/run.py` from the source tree. It compares the example
+Use `cargo xtask pin-run` from the source tree. It compares the example
 with a supplied pre-migration `shotori pin` executable. Moving a layer by its margins can reuse
 the same buffer. Count changed image bounds on presented compositor
 frames and, for the fullscreen case, require a changed buffer too.

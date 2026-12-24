@@ -14,9 +14,9 @@ export MACOSX_DEPLOYMENT_TARGET=14.0 CARGO_INCREMENTAL=0
 export CARGO_TARGET_DIR="$PWD/target"
 cargo build --locked -p shotori --release
 binary="$CARGO_TARGET_DIR/release/shotori"
-version=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c '
-import json, sys
-print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "shotori"))')
+package=$(cargo pkgid --locked -p shotori)
+version=${package##*#}
+version=${version##*@}
 name="Shotori-$version-arm64-release"
 out="$CARGO_TARGET_DIR/macos/release"
 mkdir -p "$out"
@@ -64,16 +64,13 @@ if [[ -f "$guide" ]]; then
     install -m 644 "$guide" "$stage/$GUIDE_NAME"
     # Finder only supports one icon size per window, so the guide gets a
     # custom icon whose document glyph is ~48x58 inside the 128 px cell.
-    if [[ -f scripts/macos/guide.icns ]] && command -v Rez >/dev/null && command -v SetFile >/dev/null; then
+    if [[ -f scripts/macos/guide.icns ]] && command -v Rez >/dev/null && command -v SetFile >/dev/null && command -v xxd >/dev/null; then
         guide_icon="$work/guide-icon.r"
-        python3 - scripts/macos/guide.icns "$guide_icon" <<'PY'
-import sys
-
-data = open(sys.argv[1], "rb").read().hex().upper()
-rows = "\n".join(f'  $"{data[i:i + 64]}"' for i in range(0, len(data), 64))
-with open(sys.argv[2], "w", encoding="ascii") as out:
-    out.write("data 'icns' (-16455) {\n" + rows + "\n};\n")
-PY
+        {
+            echo "data 'icns' (-16455) {"
+            xxd -p -u -c 32 scripts/macos/guide.icns | sed 's/.*/  $"&"/'
+            echo "};"
+        } > "$guide_icon"
         if ! Rez -append "$guide_icon" -o "$stage/$GUIDE_NAME" >/dev/null 2>&1 ||
             ! SetFile -a C "$stage/$GUIDE_NAME"; then
             echo "WARNING: failed to attach custom Install Guide icon" >&2
@@ -169,7 +166,7 @@ build_layout_dmg() {
     if [[ -f "$stage/$GUIDE_NAME" ]]; then
         layout_args+=(--guide "$GUIDE_NAME" --guide-x "$GUIDE_X" --guide-y "$GUIDE_Y")
     fi
-    if ! python3 scripts/macos/dmg_layout.py "${layout_args[@]}"; then
+    if ! cargo xtask dmg-layout "${layout_args[@]}"; then
         hdiutil detach "$mount" -force >/dev/null 2>&1 || true
         rm -f "$rw"
         return 1

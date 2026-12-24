@@ -126,12 +126,31 @@ The publisher updates `shotori` and `shotori-bin` for new releases. For
 published `pkgver` and `pkgrel`. A new tag alone skips the push because
 `pkgver()` derives the version at build time. A changed recipe uses the
 new version or increments `pkgrel` for a same-version update.
-Regenerate icon variants with `scripts/generate-icons.py` when the master
+Regenerate icon variants with `cargo xtask generate-icons` when the master
 asset changes.
+
+## Repository tools
+
+`cargo xtask` runs the locked maintenance crate from the repository root.
+It is independent of the application. `generate-icons` renders the SVG with
+`rsvg-convert` and packs native PNG frames into the ICO. On macOS,
+`dmg-layout` stores a Carbon alias and binary property lists in a single
+Finder leaf. Oversized records fail before writing and packaging can fall
+back to a plain image.
+
+Linux canvas and pin runs start private headless Sway directly with an
+empty inherited environment and isolated runtime paths. The runner checks
+the output mode before injecting input. Canvas comparisons reject incomplete
+gestures and changed workloads. Pin reports correlate presented layers with
+client counters, check image pixels and require a complete comparison matrix.
+The runner waits for the foreground pin to reach its final presented bounds
+before checking pixels. Timing out here fails the run without extending the
+measurement window.
+Run `cargo test -p xtask` for offline fixtures.
 
 ## Maintaining the book
 
-Run `mdbook build docs/rfc` and `python3 scripts/check-rfc.py --rendered`
+Run `mdbook build docs/rfc` and `cargo xtask check-rfc --rendered`
 from the root. The check compares each chapter’s diagram and equation counts
 with its rendered HTML. A moved or new Rust file needs a row in the [source index](sources.md).
 Assign one primary chapter and explain the actual change there. When an
@@ -149,7 +168,7 @@ following from the repository root.
 
 ```sh
 cargo test --workspace -- --list > target/rfc-tests.txt
-python3 scripts/check-rfc.py --test-list target/rfc-tests.txt
+cargo xtask check-rfc --test-list target/rfc-tests.txt
 ```
 
 The check follows substring matching for plain filters, including module

@@ -190,7 +190,7 @@ jobs:
           cp target/release/shotori LICENSE dist/
           cp -r assets/app dist/assets/
           cp assets/shotori.desktop dist/assets/
-          cp scripts/install-desktop.sh scripts/generate-icons.py dist/scripts/
+          cp scripts/install-desktop.sh dist/scripts/
           tar -C dist --sort=name --mtime="@$SOURCE_DATE_EPOCH" \
             --owner=0 --group=0 --numeric-owner -cf - shotori LICENSE assets scripts |
             gzip -n > "out/shotori-${TAG}-${ARCH}.tar.gz"

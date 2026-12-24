@@ -73,7 +73,7 @@ the same commit/branch:
 
 | When You Change... | You Must Also Update... |
 | --- | --- |
-| Rust paths, subsystem boundaries, algorithms or behavior | [RFC source index](../rfc/src/sources.md) and affected current chapters in the same PR. Run `mdbook build docs/rfc` and `python3 scripts/check-rfc.py --rendered`. See [tool setup](../rfc/src/index.md#build-and-read-offline). Check examples against tests. |
+| Rust paths, subsystem boundaries, algorithms or behavior | [RFC source index](../rfc/src/sources.md) and affected current chapters in the same PR. Run `mdbook build docs/rfc` and `cargo xtask check-rfc --rendered`. See [tool setup](../rfc/src/index.md#build-and-read-offline). Check examples against tests. |
 | Any user-visible UI text, tooltip, or notification | `locales/ui.yml` (all explicit `Language::ALL` columns; quote YAML boolean-like keys such as `"off"`) |
 | `Settings` schema, defaults, or `[keys]` / `[toolbar]` ids (`crates/settings/src/`) | [`docs/settings.example.toml`](../settings.example.toml) |
 | `Theme` fields or `ColorKey` / `ThemeFile` (`crates/theme/src/`) | [`docs/theme.example.toml`](../theme.example.toml) |
@@ -82,7 +82,7 @@ the same commit/branch:
 | Annotation tool parity or interaction rules | [`docs/annotation-parity.md`](../annotation-parity.md) and [`docs/agents/annotations.md`](annotations.md) |
 | Long-capture resolved open questions (`crates/stitch/src/`) | Delete resolved items from [`docs/long-capture.md`](../long-capture.md) and move durable war stories into inline code comments |
 | Top-level modules in `crates/shotori/src/` | Application entry points in [`crates/shotori/src/lib.rs`](../../crates/shotori/src/lib.rs) and [`docs/agents/architecture.md`](architecture.md) |
-| App icon SVG (`assets/app/`) | Regenerate PNG/ICO set via `python3 scripts/generate-icons.py` |
+| App icon SVG (`assets/app/`) | Regenerate PNG/ICO set via `cargo xtask generate-icons` |
 | User-facing features or CLI behavior | Describe clearly in commit/PR message — **never edit `README.md` or `README.zh-CN.md`** |
 
 ## 5. Commit & Documentation Style

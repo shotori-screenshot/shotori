@@ -92,8 +92,8 @@ that difference in mind, especially when interpreting CPU and RSS.
 
 ## Reproduce
 
-Use a niri session with Sway linked against wlroots 0.20, its development
-headers, GTK 4, a C compiler, pkg-config, grim, Python with Pillow and a
+Use Sway linked against wlroots 0.20, its development
+headers, GTK 4, a C compiler, pkg-config, grim and a
 Vulkan renderer at `/dev/dri/renderD128`. The DRM counters below are for
 amdgpu. A missing driver field gives zero in the CSV. Treat that as
 unavailable on other drivers.
@@ -101,12 +101,12 @@ unavailable on other drivers.
 ```sh
 cargo build --release --locked -p vptr
 cargo build --release --locked -p shotori-nsh --example pin_p1
-python3 scripts/pin-p1/run.py /path/to/independent/shotori 3
+cargo xtask pin-run /path/to/independent/shotori 3
 ```
 
-The script prints the run directory under `target/headless/`, waits for
+The command prints the run directory under `target/headless/`, waits for
 the private sessions and writes `measurements.csv`. Use
-`python3 scripts/pin-p1/report.py RUN_DIRECTORY` to repeat the analysis.
+`cargo xtask pin-report RUN_DIRECTORY` to repeat the analysis.
 Both screens have the same logical dimensions. Each private Sway process
 gets one headless output, an isolated home, runtime directory and pin
 socket. The keeper starts before the test clients. The harness uses an
@@ -125,6 +125,8 @@ probe counts GDK memory texture construction in the measured client.
 - The drag moves 1,240 points horizontally at 700 requested steps, 3 ms
   apart. Compare the interior of every image against its source before
   the drag and after release, skipping two logical points at each edge.
+  After the measured interval the runner waits up to five seconds for a
+  presented frame at the drag endpoint before capturing the settled image.
 - `output.c` records each target surface's first input rectangle in output
   coordinates when Sway builds a frame. The fixture keeps the moving pin
   above the other rows. Join the output commit sequence with successful

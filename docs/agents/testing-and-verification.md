@@ -16,7 +16,7 @@ Match the verification tier to what your change touches.
 | --- | --- | --- | --- |
 | **1. Pure Unit Tests** | `cargo test --workspace` (`mod tests` in `stitch`, `platform`, `pixels`, `model`, `annotation`, `cli`, `i18n`, `ocr`) | No | State machines, placement sweep, smart-region detection, `scroll_sheet` pixel-prefix invariants, rasterizer math, config round-trips, CLI parsing |
 | **2. Native session** | `cargo test -p shotori-nsh` | No | Shared gestures, history, settings and crop behavior |
-| **3. Private Headless Wayland E2E** | Headless `sway` (`WLR_RENDERER=vulkan`) + `grim` via `niri msg action spawn` + `vptr keep` or `SHOTORI_DEBUG_*` ([`docs/headless-e2e.md`](../headless-e2e.md)) | Private in-memory `sway` (`WLR_BACKENDS=headless`) | NSH rendering, RGBA order, `wlr-layer-shell` geometry, `wlr-screencopy`, real pointer drag/click/wheel & keyboard focus, fractional HiDPI (`1.25×`) |
+| **3. Private Headless Wayland E2E** | Headless `sway` (`WLR_RENDERER=vulkan`) + `grim` + `vptr keep` or `SHOTORI_DEBUG_*` ([`docs/headless-e2e.md`](../headless-e2e.md)) | Private in-memory `sway` (`WLR_BACKENDS=headless`) | NSH rendering, RGBA order, `wlr-layer-shell` geometry, `wlr-screencopy`, real pointer drag/click/wheel & keyboard focus, fractional HiDPI (`1.25×`) |
 | **4. Perf & Live Protocol Probes** | `--bench`, `--perf` (`--features perf`), `SHOTORI_BOOT=1`, `crates/scrollprobe`, `crates/vptr` | `--bench`: No · `--perf` / `scrollprobe` / `vptr`: Yes | Pixel/PNG throughput, long-capture matching and preview (`--bench stitch`), cold-start phase latency & RSS, screencopy/pointer protocol diagnostics |
 
 > **Important notes on `cargo test`:**

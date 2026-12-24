@@ -1,0 +1,23 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+regex = "1"
+[target.'cfg(target_os = "macos")'.dependencies]
+plist = { version = "1", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+image = { workspace = true, features = ["png"] }
+serde_json.workspace = true
+tempfile.workspace = true
+rustix = { workspace = true, features = ["time", "param", "process"] }
+
+[dev-dependencies]
+plist = { version = "1", default-features = false }

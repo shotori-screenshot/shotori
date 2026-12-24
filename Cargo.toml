@@ -36,6 +36,7 @@ members = [
     "crates/unix_system",
     "crates/vptr",
     "crates/wayland",
+    "crates/xtask",
 ]
 default-members = ["crates/shotori"]
 

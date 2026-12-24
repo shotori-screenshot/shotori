@@ -12,6 +12,7 @@ suite with `cargo test --workspace`.
 
 | Packages | Responsibilities |
 | --- | --- |
+| `xtask` | Repository-only RFC validation, icon rendering, DMG layout and Linux performance fixtures |
 | `shotori-nsh` | Native Shell editor, pins, history, preferences, scroll preview and recording HUD |
 | `shotori`, `cli` | Process dispatch, command execution, benchmarks and argument vocabulary |
 | `platform`, `desktop`, `wayland`, `macos` | Portable contracts, desktop recording source selection, Win32, Wayland and macOS drivers |

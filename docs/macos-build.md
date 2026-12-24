@@ -48,7 +48,7 @@ gets a custom `scripts/macos/guide.icns` whose document glyph is ~48×58
 inside the 128 px icon cell: Finder only offers one icon size per window,
 so the transparent padding is what makes the guide appear smaller than the
 app and Applications icons. Where Finder automation is unavailable (headless
-or unauthorised sessions), it falls back to `scripts/macos/dmg_layout.py`,
+or unauthorised sessions), it falls back to `cargo xtask dmg-layout`,
 which writes the same `.DS_Store` window bounds, icon positions and
 background alias directly. If the artwork is missing or both layout steps
 fail it falls back to a plain app + Applications image.

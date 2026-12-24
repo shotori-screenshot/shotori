@@ -36,15 +36,15 @@ For an independent check, repeat the gesture with both panels off and
 
 ## The whole thing
 
-Run it from the compositor's session (see "Why the `niri msg action spawn`
-wrapper"), with `$APP` pointing at `target/release/shotori` (and `$VPTR` at
-`target/release/vptr` after `cargo build --release -p vptr`):
+Run from the repository root with render node access. Set `APP` and `VPTR`
+to absolute paths after `cargo build --release -p shotori -p vptr`.
 
 ```sh
-niri msg action spawn -- sh -c '
+sh -c '
 APP=/abs/path/to/target/release/shotori
 VPTR=/abs/path/to/target/release/vptr
 OUT=/abs/path/to/target/headless/interactive.png
+mkdir -p "$(dirname "$OUT")" || exit 1
 RT=$(mktemp -d "$(dirname "$OUT")/shotori-headless.XXXXXX") || exit 1
 unset DISPLAY WAYLAND_DISPLAY SWAYSOCK NIRI_SOCKET DBUS_SESSION_BUS_ADDRESS
 export HOME="$RT" XDG_CONFIG_HOME="$RT/config" XDG_CACHE_HOME="$RT/cache" XDG_DATA_HOME="$RT/data" XDG_STATE_HOME="$RT/state"
@@ -129,19 +129,14 @@ collapse the sidebar. The same rows should stay visible. Switch to
 Appearance, scroll down and select another visible palette. Verify the
 colors change without jumping to the page title.
 
-## Why the `niri msg action spawn` wrapper
+## Render node access
 
-The agent's sandbox masks `/dev/dri`, so a Vulkan client started from inside it
-dies in `vkCreateInstance` (`Found no drivers!`) — blade has no software
-fallback, and no lavapipe is installed. `niri msg action spawn` hands the command
-to the compositor's own session, which sees the render node. It maps nothing:
-it is a process launcher, not a window request.
-
-- `systemd-run --user` would be the portable equivalent, but the sandbox has no
-  session bus (`Failed to connect to user scope bus`).
-- On a non-niri session, run the same block from a terminal inside the session.
-- If you forget the wrapper, the app's log says `vkCreateInstance: Found no
-  drivers!` and grim still writes a PNG — all magenta.
+Run private Sway directly when the shell has access to the Vulkan render node.
+On niri, `niri msg action spawn -- sh -c` can also launch the manual block
+from the compositor session. Neither benchmark requires this wrapper.
+If a sandbox masks `/dev/dri`, use an authorized shell with GPU access.
+A magenta screenshot alone does not prove the client started. Check the
+client log for Vulkan initialization errors before inspecting pixels.
 
 ## Interactive input in headless sway: `vptr keep` vs `SHOTORI_DEBUG_*`
 
@@ -195,8 +190,7 @@ Use private Sway for window stacking, grabs, pixel output and keyboard focus.
   `window snap: no visible windows` in the app log.
 - Sway names its socket `wayland-1` inside a fresh `XDG_RUNTIME_DIR`. If a
   future sway changes that, `$(ls $RT | grep wayland)` is the robust lookup.
-- If a session ever looks stuck, list processes from the compositor session:
-  `niri msg action spawn -- sh -c 'pgrep -a sway > /abs/path/in/repo/procs.txt'`.
+- If a session looks stuck, use `pgrep -a sway` and match the private config path.
 
 ## Related
 

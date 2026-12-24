@@ -1,5 +1,5 @@
 //! Private, single-output P1 fixture. Only the foreground pin is movable.
-//! Run through scripts/pin-p1/run.py, never as the normal pin host.
+//! Run through cargo xtask pin-run, never as the normal pin host.
 #[cfg(not(target_os = "linux"))]
 fn main() {}
 

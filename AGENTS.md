@@ -138,7 +138,7 @@ libxkbcommon-dev libwayland-dev`, GTK 4.14+ and gtk4-layer-shell 1.x.
 
 - **Never open windows on the maintainer's live desktop** — it steals
   focus and switches workspaces. For pixel inspection, always run a
-  private headless sway session via `niri msg action spawn` writing to
+  private headless Sway session writing to
   `target/headless/` with isolated `HOME`/`XDG_*` dirs
   ([`docs/headless-e2e.md`](docs/headless-e2e.md)).
 - Use pure `#[test]` for model/geometry/config logic,
@@ -157,7 +157,7 @@ Keep the current chapters and diagrams in sync with code in the same PR.
 Cover changed boundaries, behavior, algorithms, failure modes and tests.
 Keep proposals separate until implemented. If the explanation still holds,
 say why in the PR. Run `mdbook build docs/rfc` and
-`python3 scripts/check-rfc.py --rendered` before handoff. Follow the
+`cargo xtask check-rfc --rendered` before handoff. Follow the
 [book setup](docs/rfc/src/index.md#build-and-read-offline) for the pinned
 D2 and KaTeX tools. Keep diagram and formula sources in the chapter.
 

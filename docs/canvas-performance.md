@@ -147,9 +147,17 @@ for key in b h m g b; do
 done
 ```
 
-Run `python3 scripts/canvas-fps.py /path/to/app.log`. It rejects traces
+Run `cargo xtask canvas-fps /path/to/app.log`. It rejects traces
 with multiple presentation surfaces or incomplete gestures. For each drag
 it counts the first three seconds after press, or the whole drag if shorter.
 It estimates the clock offset from the shortest feedback delay. Gaps use
 presentation timestamps directly. The mid-drag screenshot can add jitter.
 Verify both live and settled images. Inspect exported RGBA separately.
+
+For the automated ten-drag workload, run `cargo xtask canvas-run --repeat 3`.
+It starts private headless Sway directly and saves screenshots, traces and
+`report.json` in the printed directory. Use `--baseline FILE` to check a
+new capture or `cargo xtask canvas-compare BASELINE CANDIDATE` for two saved
+reports. A changed environment or motion count drift above 5% invalidates
+the comparison. A median FPS drop above 10% or a P95 gap increase exceeding
+both 2 ms and 25% fails the run.

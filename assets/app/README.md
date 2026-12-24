@@ -12,15 +12,15 @@ separate UI vocabulary.
 | `shotori-{512,1024}.png` | Large previews and high-resolution artwork |
 | `shotori.ico` | Portable multi-resolution ICO: 16, 24, 32, 48, 64, 128, 256px |
 
-Regenerate from the repository root with Python 3 and librsvg's `rsvg-convert`:
+Regenerate from the repository root with Cargo and librsvg's `rsvg-convert`:
 
 ```sh
-python3 scripts/generate-icons.py
+cargo xtask generate-icons
 ```
 
 Every PNG is rendered directly from the SVG. The ICO embeds the corresponding
-PNG frames without resizing. Assets are checked in; ordinary Rust builds need
-neither Python nor librsvg. The canvas fits the dark background exactly;
+PNG frames without resizing. Assets are checked in; ordinary Rust builds do not
+need librsvg. The canvas fits the dark background exactly;
 rounded corners have transparent pixels outside the background, with no white border.
 
 Install desktop metadata and all hicolor sizes from the source/release root:
