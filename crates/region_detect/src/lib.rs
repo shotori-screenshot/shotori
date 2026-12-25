@@ -1,44 +1,15 @@
-//! # Smart region detection: pixel-based selection candidates
+//! Smart regions for hover, click and wheel selection.
 //!
-//! Hover-highlight + click-to-select for UI regions (panels, controls,
-//! text blocks) straight from the frozen pixels — no compositor IPC
-//! involved. Ported from mark-shot's `region_detection` module; the
-//! algorithm is identical, the comments preserve its hard-won rationale.
+//! Analyze the frozen RGBA capture once on a worker. Native outlines give
+//! controls and panes their visible boundaries. Aligned foreground runs
+//! supply borderless groups and wheel-only parts. Both are resolved before
+//! publication, so pointer events never touch the screenshot.
 //!
-//! Why this exists next to `platform::windowsnap`: the IPC
-//! backends cannot report individual controls, and naive pixel detection was prototyped and
-//! rejected once before — content edges inside windows scored as
-//! strongly as real boundaries, so snapping silently grabbed wrong
-//! regions. This pipeline fixes exactly that with:
-//!
-//! - a **directional color-difference edge field** (not just Canny):
-//!   per-axis gradients with non-maximum suppression, a self-calibrating
-//!   threshold (35th percentile of the gradient histogram, clamped), and
-//!   long-run "weak line" promotion so faint 1px panel borders survive
-//!   while short text strokes do not;
-//! - **six proposal sources** (closed contours, connected components,
-//!   edge-bounded background, paired long lines, orthogonal rounded-box
-//!   completion, and divider/boundary split-pane cells) so hollow rounded
-//!   cards, small controls, screen-flush bars/sidebars, and T-junction
-//!   tiled panes all get nominated;
-//! - **corner-aware border-support scoring** — a candidate must have
-//!   edges along all four sides — plus texture penalties that reject
-//!   unbordered text blocks and icon grids while preserving labeled
-//!   bordered controls;
-//! - **sub-pixel-free refinement** on the ORIGINAL resolution: each side
-//!   searches ±radius px for the crispest high-contrast boundary,
-//!   undoing downscale blur without snapping onto soft drop shadows.
-//!
-//! Analysis runs at most 1280 px on the long edge, once per capture, on
-//! a background thread (see `main.rs`); the result is a candidate list
-//! cheap to query per pointer move. Compositor window rects are injected
-//! afterwards as high-quality candidates (see
-//! [`RegionDetector::add_window_rects`]) so hover prefers UI controls
-//! and the wheel hierarchy can step out to whole windows.
-//!
-//! Debug builds run the pixel loops without optimization (~10× slower);
-//! the feature simply lights up a moment later. Release analysis of a
-//! 2560×1440 frame is on the order of a hundred milliseconds.
+//! Oversized frames and pathological contour counts fall back to the
+//! resolution-limited directional detector ported from mark-shot. Its
+//! independent proposal sources preserve faint lines and split panes while
+//! limiting the size of the intermediate edge fields. Both paths share
+//! the same ranking, window stacking and semantic candidate injection.
 
 // ── Geometry ─────────────────────────────────────────────────────────
 
@@ -90,7 +61,7 @@ impl IntRect {
 /// by both contours and lines is more trustworthy); `WINDOW` marks
 /// compositor-rect injection and changes hover priority.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Sources(u8);
+pub struct Sources(u16);
 
 impl Sources {
     pub const CONTOUR: Self = Self(1 << 0);
@@ -100,6 +71,11 @@ impl Sources {
     pub const WINDOW: Self = Self(1 << 4);
     const SPLIT: Self = Self(1 << 5);
     pub(crate) const A11Y: Self = Self(1 << 6);
+
+    // GROUP is inferred from several runs. PART also marks contours
+    // that are useful only when stepping into their visual parent.
+    const GROUP: Self = Self(1 << 7);
+    const PART: Self = Self(1 << 8);
 
     fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -124,9 +100,7 @@ pub struct RegionCandidate {
 }
 
 impl RegionCandidate {
-    /// Hand-built candidate for integration tests in other modules.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn synthetic(rect: IntRect, quality: f32, sources: Sources) -> Self {
+    fn new(rect: IntRect, quality: f32, sources: Sources) -> Self {
         Self {
             rect,
             quality,
@@ -134,19 +108,34 @@ impl RegionCandidate {
             z_rank: (false, 0),
         }
     }
+
+    // A real control or window merged into a visual part remains eligible
+    // for default hover, subject to the normal occlusion check.
+    fn wheel_only(&self) -> bool {
+        self.sources.has(Sources::PART) && !self.sources.has(Sources::A11Y.union(Sources::WINDOW))
+    }
+
+    /// Hand-built candidate for integration tests in other modules.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn synthetic(rect: IntRect, quality: f32, sources: Sources) -> Self {
+        Self::new(rect, quality, sources)
+    }
 }
 
+mod contours;
 mod edges;
 #[cfg(test)]
 mod evaluation;
 mod image;
+mod layout;
 mod proposals;
 
 use edges::build_edge_field;
 use image::{GrayImage, RgbaView, close_linf1, dilate_linf1, downscale};
 use proposals::{
     border_sides, component_proposals, contour_proposals, inset_support, interior_density,
-    line_proposals, merge_candidate, quad_proposals, refine_rect, scale_rect, split_pane_proposals,
+    is_valid_compact_control, line_proposals, merge_candidate, quad_proposals, refine_rect,
+    scale_rect, split_pane_proposals,
 };
 // ── Pipeline ─────────────────────────────────────────────────────────
 
@@ -170,9 +159,12 @@ const MAX_PROPOSALS: usize = 4096;
 const MAX_REFINED: usize = 512;
 const MAX_CANDIDATES: usize = 512;
 
-/// One-shot region detection over a capture. Returns scored candidates
-/// in original-image pixels (refined), sorted by area ascending.
+/// Both paths return half-open rectangles in original capture pixels.
 fn detect_regions(view: RgbaView<'_>) -> Vec<RegionCandidate> {
+    contours::detect(view).unwrap_or_else(|| directional_regions(view))
+}
+
+fn directional_regions(view: RgbaView<'_>) -> Vec<RegionCandidate> {
     let (width, height) = (view.width, view.height);
     if width < 3 || height < 3 {
         return Vec::new();
@@ -239,6 +231,7 @@ fn detect_regions(view: RgbaView<'_>) -> Vec<RegionCandidate> {
 
     let mut candidates: Vec<RegionCandidate> = Vec::new();
     let merge_tolerance = (scale.ceil() as i32) + 1;
+    let radius = ((scale.ceil() as i32) * 3).clamp(6, 16);
     for proposal in proposals {
         let rect = proposal.rect;
         let sides = border_sides(&field, rect);
@@ -300,12 +293,27 @@ fn detect_regions(view: RgbaView<'_>) -> Vec<RegionCandidate> {
             && max_dim_px >= 180.0
             && max_dim_px >= min_dim_px * 5.0;
         let compact = min_dim_px < 32.0 && !structural_bar;
+        let scaled_rect = scale_rect(rect, analysis_w, analysis_h, width, height);
         // Distinguish an unbordered text/icon blob from a crisp 4-sided UI
         // control (e.g. a 24..30 px `[ Save ]` button or text input whose
         // label glyphs raise interior edge density without hugging all four
-        // outer walls like a tight-cropped word).
-        let crisp_control =
-            min_dim_px >= 20.0 && support >= 0.80 && sorted[0] >= 0.65 && inset < 0.55;
+        // outer walls like a tight-cropped word). When downscaling shrinks a
+        // 20..30 px control below 12 analysis px, `inset_support` short-circuits
+        // to `0.0`; snap and verify on original 1:1 pixels before granting
+        // `crisp_control` so downscaled CJK text phrases cannot flood the
+        // refinement budget while 4K compact buttons off by 2..3 physical px
+        // before refinement are not dropped.
+        let inset_measured = rect.width() >= 12 && rect.height() >= 12;
+        let crisp_control = min_dim_px >= 20.0
+            && support >= 0.80
+            && sorted[0] >= 0.65
+            && inset < 0.55
+            && (inset_measured
+                || is_valid_compact_control(
+                    &view,
+                    refine_rect(&view, scaled_rect, radius, field.threshold),
+                    field.threshold,
+                ));
         if compact {
             let text_blob = if crisp_control {
                 density > 0.55
@@ -333,7 +341,7 @@ fn detect_regions(view: RgbaView<'_>) -> Vec<RegionCandidate> {
         merge_candidate(
             &mut candidates,
             RegionCandidate {
-                rect: scale_rect(rect, analysis_w, analysis_h, width, height),
+                rect: scaled_rect,
                 quality: (support * 0.65 + sorted[0] * 0.25 + 0.10 - texture_penalty).clamp(0., 1.),
                 sources: proposal.source,
                 z_rank: (false, 0),
@@ -349,12 +357,23 @@ fn detect_regions(view: RgbaView<'_>) -> Vec<RegionCandidate> {
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     candidates.truncate(MAX_REFINED);
-    let radius = ((scale.ceil() as i32) * 3).clamp(6, 16);
-    for candidate in candidates.iter_mut() {
-        candidate.rect = refine_rect(&view, candidate.rect, radius, field.threshold);
-    }
     let mut refined: Vec<RegionCandidate> = Vec::new();
-    for candidate in candidates {
+    for mut candidate in candidates {
+        candidate.rect = refine_rect(&view, candidate.rect, radius, field.threshold);
+        let rw = candidate.rect.width() as f32;
+        let rh = candidate.rect.height() as f32;
+        let rmin = rw.min(rh);
+        let rmax = rw.max(rh);
+        let refined_bar = candidate.sources.has(Sources::SPLIT)
+            && rmin >= 18.0
+            && rmax >= 180.0
+            && rmax >= rmin * 5.0;
+        if rmin < 36.0
+            && !refined_bar
+            && !is_valid_compact_control(&view, candidate.rect, field.threshold)
+        {
+            continue;
+        }
         merge_candidate(&mut refined, candidate, 2);
     }
     refined
@@ -399,6 +418,7 @@ impl RegionDetector {
                 .then_with(|| a.rect.area().cmp(&b.rect.area()))
         });
         candidates.truncate(MAX_CANDIDATES);
+        layout::resolve_groups(&mut candidates);
         candidates.sort_by_key(|c| c.rect.area());
         Self {
             image_width: w,
@@ -523,41 +543,72 @@ impl RegionDetector {
             && topmost_window.is_some_and(|top| candidate.z_rank < top.z_rank)
     }
 
+    fn is_reliable_ui(candidate: &RegionCandidate) -> bool {
+        !candidate.sources.has(Sources::WINDOW)
+            && (candidate.sources.has(Sources::A11Y) || candidate.quality >= 0.72)
+    }
+
+    fn has_reliable_at(&self, x: i32, y: i32, top: Option<&RegionCandidate>) -> bool {
+        top.is_some()
+            || self.candidates.iter().any(|c| {
+                c.rect.contains_point(x, y)
+                    && Self::is_reliable_ui(c)
+                    && !Self::is_buried_a11y(c, top)
+            })
+    }
+
     /// Best candidate covering a point (image px).
     ///
     /// Priority:
-    /// 1. High-confidence UI (`A11Y` owned by a non-buried window, or pixel
-    ///    candidates with `quality >= 0.72`),
-    /// 2. Compositor `WINDOW` candidates ranked by Z-order `(focused, recency)`,
-    /// 3. Hypothesis-grade pixel fallback (`quality < 0.72`),
-    /// 4. Full image bounds.
+    /// 1. Innermost reliable component (skip wheel-only visual parts).
+    ///    Eligible regions include `A11Y` owned by a non-buried window,
+    ///    pixel candidates with `quality >= 0.72`, or the topmost compositor
+    ///    `WINDOW`. Drop any ancestor containing a smaller non-twin
+    ///    eligible region at `(x, y)`.
+    /// 2. Hypothesis-grade pixel fallback (`quality < 0.72`, likewise leaf-first)
+    ///    when neither reliable UI nor a compositor window covers `(x, y)`,
+    /// 3. Full image bounds.
     fn region_at(&self, x: i32, y: i32) -> IntRect {
         let best_window = self.topmost_window_at(x, y);
-        let mut best_tier1: Option<&RegionCandidate> = None;
-        let mut best_tier2: Option<&RegionCandidate> = None;
-        for candidate in &self.candidates {
-            if !candidate.rect.contains_point(x, y) || candidate.sources.has(Sources::WINDOW) {
+        let allow_weak = !self.has_reliable_at(x, y, best_window);
+        let active: Vec<&RegionCandidate> = self
+            .candidates
+            .iter()
+            .filter(|c| {
+                c.rect.contains_point(x, y)
+                    && !c.wheel_only()
+                    && Self::visible_in_hierarchy(c, best_window, allow_weak)
+            })
+            .collect();
+        if active.is_empty() {
+            return self.bounds();
+        }
+        let is_leaf = |candidate: &RegionCandidate| {
+            !active.iter().any(|other| {
+                other.rect != candidate.rect
+                    && candidate.rect.contains_rect(other.rect)
+                    && !is_border_twin(candidate.rect, other.rect)
+            })
+        };
+        let mut best_ui: Option<&RegionCandidate> = None;
+        let mut leaf_window: Option<&RegionCandidate> = None;
+        for &candidate in &active {
+            if !is_leaf(candidate) {
                 continue;
             }
-            if Self::is_buried_a11y(candidate, best_window) {
-                continue;
-            }
-            if candidate.sources.has(Sources::A11Y) || candidate.quality >= 0.72 {
-                if best_tier1.is_none_or(|current| rank(candidate) < rank(current)) {
-                    best_tier1 = Some(candidate);
-                }
-            } else if best_tier2.is_none_or(|current| rank(candidate) < rank(current)) {
-                best_tier2 = Some(candidate);
+            if candidate.sources.has(Sources::WINDOW) {
+                leaf_window = Some(candidate);
+            } else if best_ui.is_none_or(|current| rank(candidate) < rank(current)) {
+                best_ui = Some(candidate);
             }
         }
-        if let Some(inner) = best_tier1
-            && let Some(button) = self.icon_button(inner.rect, best_window)
+        if let Some(inner) = best_ui
+            && let Some(button) = self.icon_button(inner, best_window)
         {
             return button;
         }
-        best_tier1
-            .or(best_window)
-            .or(best_tier2)
+        best_ui
+            .or(leaf_window)
             .map(|c| c.rect)
             .unwrap_or_else(|| self.bounds())
     }
@@ -565,34 +616,59 @@ impl RegionDetector {
     /// A centered square glyph can score just as well as the enclosing
     /// button (Firefox fixture: 0.98 vs 1.00). Promote only a tight, wide
     /// control on default hover. The wheel can still reach the glyph.
-    fn icon_button(&self, icon: IntRect, top: Option<&RegionCandidate>) -> Option<IntRect> {
+    fn icon_button(
+        &self,
+        inner: &RegionCandidate,
+        top: Option<&RegionCandidate>,
+    ) -> Option<IntRect> {
+        let icon = inner.rect;
         let side = icon.height();
         if side > 64 || icon.width().abs_diff(side) > (side / 5) as u32 {
             return None;
         }
-        self.candidates.iter().find_map(|candidate| {
-            let outer = candidate.rect;
-            let h = outer.height();
-            let w = outer.width();
-            (candidate.quality >= 0.9
-                && !candidate.sources.has(Sources::WINDOW)
-                && !Self::is_buried_a11y(candidate, top)
-                && outer.contains_rect(icon)
-                && (2 * h..=6 * h).contains(&w)
-                && (h / 3..=h * 4 / 5).contains(&side)
-                && (icon.left - outer.left).abs_diff(outer.right - icon.right) <= (h / 5) as u32
-                && (icon.top - outer.top).abs_diff(outer.bottom - icon.bottom) <= (h / 5) as u32)
-                .then_some(outer)
-        })
+        self.candidates
+            .iter()
+            .filter(|candidate| {
+                let outer = candidate.rect;
+                let h = outer.height();
+                let w = outer.width();
+                // A pure AT-SPI2 container (0.95) or document (0.93) without a
+                // visual pixel border must not swallow a centered icon or button,
+                // while a flat AT-SPI2 control (0.97) may still promote a
+                // higher-scoring centered pixel glyph. A merged glyph can
+                // carry a perfect contour score even with a 0.97 image role.
+                let valid_a11y_outer = !candidate.sources.has(Sources::A11Y)
+                    || candidate.sources.has_pixel()
+                    || candidate.quality >= 0.97;
+                !candidate.wheel_only()
+                    && candidate.quality >= 0.9
+                    && valid_a11y_outer
+                    && !candidate.sources.has(Sources::WINDOW)
+                    && !Self::is_buried_a11y(candidate, top)
+                    && outer.contains_rect(icon)
+                    && (2 * h..=6 * h).contains(&w)
+                    && (h / 3..=h * 4 / 5).contains(&side)
+                    && (icon.left - outer.left).abs_diff(outer.right - icon.right) <= (h / 5) as u32
+                    && (icon.top - outer.top).abs_diff(outer.bottom - icon.bottom) <= (h / 5) as u32
+            })
+            .min_by_key(|c| c.rect.area())
+            .map(|c| c.rect)
     }
 
-    fn visible_in_hierarchy(candidate: &RegionCandidate, top: Option<&RegionCandidate>) -> bool {
+    fn visible_in_hierarchy(
+        candidate: &RegionCandidate,
+        top: Option<&RegionCandidate>,
+        allow_weak: bool,
+    ) -> bool {
         // A buried window may geometrically contain a foreground control.
         // Use the same winner as hover, including its equal-rank tie break.
         if candidate.sources.has(Sources::WINDOW) {
             return top.is_some_and(|window| candidate.rect == window.rect);
         }
-        !Self::is_buried_a11y(candidate, top)
+        if Self::is_buried_a11y(candidate, top) {
+            return false;
+        }
+        allow_weak || Self::is_reliable_ui(candidate)
     }
 
     /// Smallest parent of `current` containing `point` that is not a mere
@@ -601,12 +677,13 @@ impl RegionDetector {
     fn parent_of(&self, current: IntRect, x: i32, y: i32) -> IntRect {
         let bounds = self.bounds();
         let topmost = self.topmost_window_at(x, y);
+        let allow_weak = !self.has_reliable_at(x, y, topmost);
         let find_parent = |skip_twins: bool| {
             self.candidates
                 .iter()
                 .filter(|c| {
                     c.rect.contains_point(x, y)
-                        && Self::visible_in_hierarchy(c, topmost)
+                        && Self::visible_in_hierarchy(c, topmost, allow_weak)
                         && c.rect != current
                         && c.rect.contains_rect(current)
                         && (!skip_twins || !is_border_twin(current, c.rect))
@@ -624,15 +701,17 @@ impl RegionDetector {
     }
 
     /// Largest child of `current` containing `point`, skipping concentric
-    /// border twins whenever a genuinely distinct descendant exists.
+    /// border twins so wheeling down never shrinks into duplicate borders
+    /// once at a leaf control.
     fn child_of(&self, current: IntRect, x: i32, y: i32) -> IntRect {
         let topmost = self.topmost_window_at(x, y);
+        let allow_weak = !self.has_reliable_at(x, y, topmost);
         let find_child = |skip_twins: bool| {
             self.candidates
                 .iter()
                 .filter(|c| {
                     c.rect.contains_point(x, y)
-                        && Self::visible_in_hierarchy(c, topmost)
+                        && Self::visible_in_hierarchy(c, topmost, allow_weak)
                         && c.rect != current
                         && current.contains_rect(c.rect)
                         && (!skip_twins || !is_border_twin(current, c.rect))
@@ -640,9 +719,13 @@ impl RegionDetector {
                 .max_by_key(|c| c.rect.area())
                 .map(|c| c.rect)
         };
-        find_child(true)
-            .or_else(|| find_child(false))
-            .unwrap_or(current)
+        if let Some(child) = find_child(true) {
+            return child;
+        }
+        if current == self.bounds() {
+            return find_child(false).unwrap_or(current);
+        }
+        current
     }
 }
 
@@ -702,20 +785,32 @@ impl SelectionCursor {
     /// Update the hovered candidate for a pointer position (image px).
     /// Returns the current rect.
     pub fn hover(&mut self, detector: &RegionDetector, x: i32, y: i32) -> IntRect {
-        // Wheel-stepped parent selections get 12 image px (~6 logical px on
-        // 2× HiDPI) of jitter slack so click tremors do not snap back to an
-        // inner child while the pointer stays inside `current`.
-        let tolerance = if self.manual_level { 12. } else { 3. };
-        if let Some(current) = self.current
+        if self.manual_level
+            && let Some(current) = self.current
             && current.contains_point(x, y)
         {
+            // Wheel-stepped parent selections get 12 image px (~6 logical px on
+            // 2× HiDPI) of jitter slack so click tremors do not snap back to an
+            // inner child while the pointer stays inside `current`.
             let distance =
                 ((x as f32 - self.anchor.0).powi(2) + (y as f32 - self.anchor.1).powi(2)).sqrt();
-            if distance <= tolerance {
+            if distance <= 12. {
                 return current;
             }
         }
         let rect = detector.region_at(x, y);
+        if !self.manual_level
+            && let Some(current) = self.current
+            && current.contains_point(x, y)
+        {
+            let enters_child =
+                rect != current && current.contains_rect(rect) && !is_border_twin(current, rect);
+            let distance =
+                ((x as f32 - self.anchor.0).powi(2) + (y as f32 - self.anchor.1).powi(2)).sqrt();
+            if !enters_child && distance <= 3. {
+                return current;
+            }
+        }
         self.current = Some(rect);
         self.anchor = (x as f32, y as f32);
         self.manual_level = false;
@@ -1763,5 +1858,366 @@ mod tests {
         let button = IntRect::new(120, 120, 220, 160);
         detector.add_a11y_candidates(&[(button, 0.97, (true, 50))]);
         assert_eq!(detector.region_at(150, 140), button);
+    }
+
+    #[test]
+    fn hover_starts_at_innermost_reliable_region_so_wheel_down_cannot_shrink_further() {
+        // High-quality outer container (e.g. AT-SPI2 terminal/list-item at 0.95..0.97
+        // or crisp split-pane at 0.99) enclosing a lower-quality reliable child
+        // (0.73..0.75 pixel card/control, where `(0.97 / 0.73)^8 > 9.6` previously
+        // let the 6x-larger parent win `rank()`).
+        let outer_panel = IntRect::new(40, 40, 640, 440); // 600x400 = 240,000
+        let inner_card = IntRect::new(120, 120, 360, 280); // 240x160 = 38,400 (~6.25x smaller)
+        let inner_twin = IntRect::new(123, 123, 357, 277); // 3px inset concentric border twin
+        let weak_glyph = IntRect::new(180, 170, 196, 188); // < 0.72 sub-threshold glyph noise
+
+        let mut detector = RegionDetector::from_candidates(
+            800,
+            600,
+            vec![
+                candidate(inner_card, 0.74, Sources::CONTOUR),
+                candidate(inner_twin, 0.72, Sources::COMPONENT),
+                candidate(weak_glyph, 0.58, Sources::COMPONENT),
+            ],
+        );
+        detector.add_window_rects_with_z(&[(IntRect::new(0, 0, 760, 560), true, 10)]);
+        detector.add_a11y_candidates(&[(outer_panel, 0.97, (true, 10))]);
+
+        let mut cursor = SelectionCursor::default();
+        // Default hover picks the crisper border of the innermost reliable child,
+        // even directly over the `< 0.72` weak glyph fragment.
+        assert_eq!(cursor.hover(&detector, 188, 179), inner_card);
+        // Scrolling wheel down from default hover is a no-op: neither concentric
+        // border twins (`inner_twin`) nor sub-threshold `< 0.72` fragments
+        // (`weak_glyph`) may shrink the selection further.
+        assert_eq!(cursor.step(&detector, 188, 179, -1), inner_card);
+        // Scrolling wheel up walks `inner_card -> outer_panel -> window -> full`.
+        assert_eq!(cursor.step(&detector, 188, 179, 1), outer_panel);
+        assert_eq!(
+            cursor.step(&detector, 188, 179, 1),
+            IntRect::new(0, 0, 760, 560)
+        );
+        assert_eq!(cursor.step(&detector, 188, 179, 1), detector.bounds());
+    }
+
+    #[test]
+    fn foreground_floating_window_beats_enclosing_background_split_pane_on_hover() {
+        let split_pane = IntRect::new(0, 32, 1300, 1000);
+        let mut detector = RegionDetector::from_candidates(
+            1600,
+            1000,
+            vec![candidate(split_pane, 0.92, Sources::SPLIT)],
+        );
+        let floating = IntRect::new(420, 220, 1180, 760);
+        detector.add_window_rects_with_z(&[
+            (IntRect::new(0, 32, 1600, 1000), false, 10),
+            (floating, true, 50),
+        ]);
+
+        let mut cursor = SelectionCursor::default();
+        assert_eq!(cursor.hover(&detector, 800, 500), floating);
+        assert_eq!(cursor.step(&detector, 800, 500, -1), floating);
+        assert_eq!(cursor.step(&detector, 800, 500, 1), split_pane);
+        assert_eq!(cursor.step(&detector, 800, 500, 1), detector.bounds());
+    }
+
+    #[test]
+    fn cursor_immediately_descends_into_child_within_hover_debounce_and_blocks_toolbar_icon_promotion()
+     {
+        let toolbar = IntRect::new(100, 100, 300, 150); // 200x50 (4:1 Container)
+        let center_btn = IntRect::new(182, 107, 218, 143); // 36x36 centered Control
+        let mut detector = RegionDetector::empty(600, 400);
+        let z = (true, 1);
+        detector.add_a11y_candidates(&[(toolbar, 0.95, z), (center_btn, 0.97, z)]);
+
+        let mut cursor = SelectionCursor::default();
+        // 1 px outside `center_btn`: hovers the enclosing `toolbar`.
+        assert_eq!(cursor.hover(&detector, 181, 125), toolbar);
+        // Moving just 2 px across the border into `center_btn` (within the 3 px
+        // lateral jitter radius) must immediately select `center_btn`, and the
+        // 0.95 `Container` toolbar must not promote the 0.97 `Control` button.
+        assert_eq!(cursor.hover(&detector, 183, 125), center_btn);
+        assert_eq!(cursor.step(&detector, 183, 125, -1), center_btn);
+    }
+
+    #[test]
+    fn downscaled_2k_cjk_quote_header_neither_collapses_nor_steals_hover_from_chat_bubble() {
+        // 2560×1440 (2× downscaled to 1280×720): a chat bubble `[300, 200, 1300, 380]`
+        // contains a 6 px left quote bar, a 76×22 px 4-glyph CJK header (`~38×11`
+        // analysis px, < 12 analysis-px `inset_support` floor) with aligned internal
+        // horizontal strokes at `y + 7` and `y + 16`, plus a genuine 124×22 px
+        // bordered compact button (`~62×11` analysis px).
+        let (w, h) = (2560, 1440);
+        let bubble = IntRect::new(300, 200, 1300, 380);
+        let cjk_word = IntRect::new(344, 220, 420, 242);
+        let compact_btn = IntRect::new(1120, 220, 1244, 242);
+
+        let mut image = solid_rgba(w, h, [212, 215, 224]);
+        fill_rect(&mut image, bubble, [238, 241, 247]);
+        stroke_rounded_rect(&mut image, bubble, 12.0, [176, 184, 198]);
+        // Left vertical blue quote bar.
+        fill_rect(&mut image, IntRect::new(322, 218, 328, 286), [38, 86, 200]);
+
+        // Four 16×22 CJK-like glyphs ("回 复 干 极"): outer vertical stems on the
+        // first/last glyph, partial top/bottom strokes with inter-character gaps,
+        // and aligned internal horizontal strokes at `y = 227` and `y = 236` that
+        // previously lured `refine_rect` into collapsing `220..242` -> `227..237`.
+        let ink = [52, 58, 70];
+        for (idx, gx) in [344, 363, 385, 404].into_iter().enumerate() {
+            if idx == 0 {
+                fill_rect(&mut image, IntRect::new(gx, 221, gx + 2, 241), ink);
+                fill_rect(&mut image, IntRect::new(gx + 14, 221, gx + 16, 241), ink);
+                fill_rect(&mut image, IntRect::new(gx, 221, gx + 16, 223), ink);
+                fill_rect(&mut image, IntRect::new(gx, 239, gx + 16, 241), ink);
+            } else {
+                fill_rect(&mut image, IntRect::new(gx + 7, 220, gx + 9, 242), ink);
+                if idx == 3 {
+                    fill_rect(&mut image, IntRect::new(gx + 14, 222, gx + 16, 240), ink);
+                }
+                fill_rect(&mut image, IntRect::new(gx + 2, 221, gx + 13, 222), ink);
+            }
+            // Aligned internal horizontal bars across all 4 glyphs (10 px apart).
+            fill_rect(&mut image, IntRect::new(gx + 1, 227, gx + 15, 229), ink);
+            fill_rect(&mut image, IntRect::new(gx + 1, 235, gx + 15, 237), ink);
+        }
+
+        // Genuine 124×22 (`11` analysis px tall!) 1px-bordered button with inner label.
+        fill_rect(&mut image, compact_btn, [224, 232, 248]);
+        stroke_rounded_rect(&mut image, compact_btn, 4.0, [92, 118, 172]);
+        for gx in (1146..1216).step_by(12) {
+            fill_rect(&mut image, IntRect::new(gx, 227, gx + 7, 229), ink);
+            fill_rect(&mut image, IntRect::new(gx, 233, gx + 7, 235), ink);
+            fill_rect(&mut image, IntRect::new(gx + 3, 226, gx + 5, 236), ink);
+        }
+
+        // 1. `refine_rect` itself must not collapse the 22 px glyph box onto its
+        //    10 px internal horizontal stroke band (`227..237`).
+        let refined_word = refine_rect(&image.view(), cjk_word, 6, 12);
+        assert!(
+            refined_word.height() >= 16,
+            "expected refine_rect to resist inward glyph collapse, got {refined_word:?}"
+        );
+
+        // 2. Full pipeline must reject the unbordered CJK phrase (hovering it
+        //    selects `bubble`) while still detecting the real 124×22 compact button.
+        let detector = RegionDetector::analyze(&image.data, w as u32, h as u32);
+        assert_rect_near(detector.region_at(382, 231), bubble, 2);
+        assert_rect_near(detector.region_at(1182, 231), compact_btn, 2);
+    }
+
+    #[test]
+    fn downscaled_4k_labeled_compact_button_survives_pre_refinement_and_rejects_cjk_phrase() {
+        // 3840×2160 (3× downscaled to 1280×720): 30 px tall 2 px-bordered
+        // compact buttons (`10` analysis px < 12 `inset_support` floor) with
+        // non-3-aligned edges and dense labels (`interior_density > 0.30`)
+        // rely on `crisp_control` after snapping `scaled_rect` onto the true
+        // border, while an unbordered CJK phrase in the same bubble is still
+        // rejected.
+        let (w, h) = (3840, 2160);
+        let bubble = IntRect::new(400, 180, 1900, 480);
+
+        let mut image = solid_rgba(w, h, [212, 215, 224]);
+        fill_rect(&mut image, bubble, [238, 241, 247]);
+        stroke_rounded_rect(&mut image, bubble, 12.0, [176, 184, 198]);
+
+        let ink = [52, 58, 70];
+        let buttons = [
+            IntRect::new(1501, 281, 1663, 311),
+            IntRect::new(1502, 341, 1664, 371),
+        ];
+        for &btn in &buttons {
+            fill_rect(&mut image, btn, [224, 232, 248]);
+            stroke_rounded_rect(&mut image, btn, 4.0, [92, 118, 172]);
+            stroke_rounded_rect(
+                &mut image,
+                IntRect::new(btn.left + 1, btn.top + 1, btn.right - 1, btn.bottom - 1),
+                3.0,
+                [92, 118, 172],
+            );
+            for gx in (btn.left + 12..btn.right - 14).step_by(7) {
+                fill_rect(
+                    &mut image,
+                    IntRect::new(gx, btn.top + 8, gx + 5, btn.top + 11),
+                    ink,
+                );
+                fill_rect(
+                    &mut image,
+                    IntRect::new(gx, btn.bottom - 11, gx + 5, btn.bottom - 8),
+                    ink,
+                );
+                fill_rect(
+                    &mut image,
+                    IntRect::new(gx + 2, btn.top + 8, gx + 4, btn.bottom - 8),
+                    ink,
+                );
+            }
+        }
+
+        // Unbordered 4-glyph 26 px CJK phrase inside the same bubble.
+        for (idx, gx) in [521, 544, 569, 592].into_iter().enumerate() {
+            if idx == 0 {
+                fill_rect(&mut image, IntRect::new(gx, 222, gx + 2, 246), ink);
+                fill_rect(&mut image, IntRect::new(gx + 16, 222, gx + 18, 246), ink);
+                fill_rect(&mut image, IntRect::new(gx, 222, gx + 18, 224), ink);
+                fill_rect(&mut image, IntRect::new(gx, 244, gx + 18, 246), ink);
+            } else {
+                fill_rect(&mut image, IntRect::new(gx + 8, 221, gx + 10, 247), ink);
+                if idx == 3 {
+                    fill_rect(&mut image, IntRect::new(gx + 16, 223, gx + 18, 245), ink);
+                }
+                fill_rect(&mut image, IntRect::new(gx + 2, 222, gx + 15, 224), ink);
+            }
+            fill_rect(&mut image, IntRect::new(gx + 1, 229, gx + 17, 231), ink);
+            fill_rect(&mut image, IntRect::new(gx + 1, 238, gx + 17, 240), ink);
+        }
+
+        let detector = RegionDetector::analyze(&image.data, w as u32, h as u32);
+        assert_rect_near(detector.region_at(560, 234), bubble, 2);
+        for &btn in &buttons {
+            assert_rect_near(
+                detector.region_at((btn.left + btn.right) / 2, (btn.top + btn.bottom) / 2),
+                btn,
+                2,
+            );
+        }
+    }
+
+    #[test]
+    fn flat_a11y_control_button_promotes_centered_pixel_glyph_while_container_toolbar_does_not() {
+        let icon = IntRect::new(182, 112, 218, 148); // 36×36 centered pixel glyph (0.99)
+        let flat_button = IntRect::new(110, 100, 290, 160); // 180×60 flat A11Y Control (0.97)
+        let toolbar = IntRect::new(110, 100, 290, 160); // 180×60 A11Y Container (0.95)
+        let z = (true, 1);
+
+        // Flat A11Y Control (0.97) wrapping a higher-scoring pixel glyph (0.99) should promote.
+        let mut with_button = RegionDetector::from_candidates(
+            600,
+            400,
+            vec![candidate(icon, 0.99, Sources::CONTOUR)],
+        );
+        with_button.add_a11y_candidates(&[(flat_button, 0.97, z)]);
+        assert_eq!(with_button.region_at(200, 130), flat_button);
+        assert_eq!(with_button.child_of(flat_button, 200, 130), icon);
+
+        // Pure A11Y Container toolbar (0.95) must NOT promote a centered pixel glyph (0.99).
+        let mut with_toolbar = RegionDetector::from_candidates(
+            600,
+            400,
+            vec![candidate(icon, 0.99, Sources::CONTOUR)],
+        );
+        with_toolbar.add_a11y_candidates(&[(toolbar, 0.95, z)]);
+        assert_eq!(with_toolbar.region_at(200, 130), icon);
+    }
+
+    #[test]
+    fn hover_uses_a_shared_frame_only_when_it_contains_one_group() {
+        // Keep the shell and icon geometry fixed. Only the number of
+        // independent groups changes, even at fractional display scale.
+        for scale in [1., 1.25, 2.] {
+            let px = |v: i32| (v as f32 * scale).round() as i32;
+            let rect = |l, t, r, b| IntRect::new(px(l), px(t), px(r), px(b));
+            let (w, h) = (px(360), px(160));
+            let frame = rect(20, 40, 340, 82);
+            let mut im = solid_rgba(w, h, [31, 35, 39]);
+            fill_rect(&mut im, frame, [51, 55, 59]);
+            let add = |im: &mut RgbaBuf, dx| {
+                fill_rect(im, rect(38 + dx, 51, 58 + dx, 71), [235; 3]);
+                for i in 0..5 {
+                    let x = 72 + dx + i * 9;
+                    fill_rect(im, rect(x, 54, x + 6, 68), [235; 3]);
+                }
+            };
+            add(&mut im, 0);
+            let single = RegionDetector::analyze(&im.data, w as u32, h as u32);
+            let (x, y) = (px(45), px(60));
+            let mut cursor = SelectionCursor::default();
+            assert_eq!(cursor.hover(&single, x, y), frame);
+            let group = cursor.step(&single, x, y, -1);
+            assert_rect_near(group, rect(38, 51, 114, 71), 5);
+            let icon = cursor.step(&single, x, y, -1);
+            assert_rect_near(icon, rect(38, 51, 58, 71), 2);
+            assert_eq!(cursor.step(&single, x, y, 1), group);
+            assert_eq!(cursor.step(&single, x, y, 1), frame);
+
+            add(&mut im, 154);
+            let shared = RegionDetector::analyze(&im.data, w as u32, h as u32);
+            assert_eq!(shared.region_at(x, y), group);
+            assert_eq!(shared.region_at(px(85), y), group);
+            assert_eq!(shared.region_at(px(158), y), frame);
+            assert_eq!(shared.parent_of(group, x, y), frame);
+            assert_eq!(shared.child_of(group, x, y), icon);
+            let text = shared.child_of(group, px(85), y);
+            assert_rect_near(text, rect(72, 54, 114, 68), 2);
+        }
+    }
+
+    #[test]
+    fn grid_captions_and_repeated_rows_keep_their_parts() {
+        let mut image = solid_rgba(520, 330, [247; 3]);
+        let ink = [50; 3];
+        let tile = IntRect::new(80, 40, 144, 104);
+        let caption = IntRect::new(70, 116, 154, 130);
+        fill_rect(&mut image, tile, ink);
+        fill_rect(&mut image, caption, ink);
+        for y in [70, 146, 222] {
+            fill_rect(&mut image, IntRect::new(252, y, 292, y + 40), ink);
+            fill_rect(&mut image, IntRect::new(304, y, 400, y + 14), ink);
+            fill_rect(&mut image, IntRect::new(304, y + 25, 430, y + 39), ink);
+            fill_rect(&mut image, IntRect::new(450, y, 484, y + 12), ink);
+        }
+        let detector = RegionDetector::analyze(&image.data, 520, 330);
+        let group = detector.region_at(104, 68);
+        assert_eq!(group, detector.region_at(104, 123));
+        assert_rect_near(group, IntRect::new(70, 40, 154, 130), 5);
+        assert_rect_near(detector.child_of(group, 104, 123), caption, 2);
+        let row = detector.region_at(272, 168);
+        assert_rect_near(row, IntRect::new(252, 146, 484, 186), 6);
+        assert_eq!(row, detector.region_at(362, 181));
+        assert_ne!(row, detector.region_at(272, 230));
+    }
+
+    #[test]
+    fn high_resolution_short_buttons_keep_native_bounds() {
+        let mut image = solid_rgba(3840, 2160, [212, 215, 224]);
+        let panel = IntRect::new(30, 30, 3810, 2130);
+        fill_rect(&mut image, panel, [238, 241, 247]);
+        let buttons = [
+            IntRect::new(513, 285, 613, 305),
+            IntRect::new(90, 220, 190, 238),
+        ];
+        for r in buttons {
+            fill_rect(&mut image, r, [224, 232, 248]);
+            stroke_rounded_rect(&mut image, r, 4., [92, 118, 172]);
+        }
+        for x in (536..591).step_by(11) {
+            fill_rect(&mut image, IntRect::new(x, 291, x + 7, 293), [52, 58, 70]);
+            fill_rect(&mut image, IntRect::new(x, 297, x + 7, 299), [52, 58, 70]);
+            fill_rect(
+                &mut image,
+                IntRect::new(x + 3, 290, x + 5, 300),
+                [52, 58, 70],
+            );
+        }
+        let detector = RegionDetector::analyze(&image.data, 3840, 2160);
+        for r in buttons {
+            let (x, y) = (r.left + 50, r.top + 9);
+            assert_eq!(detector.region_at(x, y), r);
+            assert_eq!(detector.child_of(r, x, y), r);
+            assert_eq!(detector.parent_of(r, x, y), panel);
+        }
+    }
+
+    #[test]
+    fn equal_luma_control_and_merged_semantic_icon_use_the_same_wheel_chain() {
+        // Both fills round to luma 76. A grayscale edge pass loses the icon.
+        let mut image = solid_rgba(400, 250, [0, 130, 0]);
+        let icon = IntRect::new(182, 112, 218, 148);
+        let button = IntRect::new(110, 100, 290, 160);
+        fill_rect(&mut image, icon, [255, 0, 0]);
+        let mut d = RegionDetector::analyze(&image.data, 400, 250);
+        assert_eq!(d.region_at(200, 130), icon);
+        d.add_a11y_candidates(&[(button, 0.97, (true, 1)), (icon, 0.97, (true, 1))]);
+        assert_eq!(d.region_at(200, 130), button);
+        assert_eq!(d.child_of(button, 200, 130), icon);
     }
 }

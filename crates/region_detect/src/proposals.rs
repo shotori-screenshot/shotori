@@ -878,20 +878,22 @@ pub(super) fn border_sides(field: &EdgeField, rect: IntRect) -> [f32; 4] {
     ]
 }
 
-/// Edge density inside the rect (3 px inset, ≤32×32 sample grid) — the
-/// texture signal: text blocks and icon grids light up.
+/// Edge density inside the rect (2..3 px inset, ≤32×32 sample grid) — the
+/// texture signal: text blocks and icon grids light up even when a 20 px
+/// CJK line downscales to 7..11 analysis px on 2K/4K captures.
 pub(super) fn interior_density(edges: &GrayImage, rect: IntRect) -> f32 {
-    const INSET: i32 = 3;
-    if rect.width() <= INSET * 2 || rect.height() <= INSET * 2 {
+    if rect.width() <= 6 || rect.height() <= 6 {
         return 0.;
     }
+    let inset_x = (rect.width() / 4).clamp(2, 3);
+    let inset_y = (rect.height() / 4).clamp(2, 3);
     let (mut count, mut samples) = (0i32, 0i32);
     let y_step = (rect.height() / 32).max(1);
     let x_step = (rect.width() / 32).max(1);
-    let mut y = rect.top + INSET;
-    while y < rect.bottom - INSET {
-        let mut x = rect.left + INSET;
-        while x < rect.right - INSET {
+    let mut y = rect.top + inset_y;
+    while y < rect.bottom - inset_y {
+        let mut x = rect.left + inset_x;
+        while x < rect.right - inset_x {
             count += i32::from(edges.at(x, y) != 0);
             samples += 1;
             x += x_step;
@@ -936,10 +938,11 @@ pub(super) fn scale_rect(
 fn refine_side_span(
     view: &RgbaView<'_>,
     original: i32,
+    min_pos: i32,
+    max_pos: i32,
     start: i32,
     end: i32,
     vertical: bool,
-    radius: i32,
     threshold: u8,
     min_coverage: f32,
 ) -> Option<(i32, f32)> {
@@ -961,7 +964,7 @@ fn refine_side_span(
     let min_diff = threshold.min(8);
     let mut best = None;
     let mut best_score = 0f32;
-    for position in (original - radius).max(1)..=(original + radius).min(limit - 1) {
+    for position in min_pos.max(1)..=max_pos.min(limit - 1) {
         let (mut count, mut strength, mut samples) = (0i32, 0f32, 0i32);
         let mut along = start;
         while along < end {
@@ -1011,18 +1014,20 @@ fn refine_side_span(
     best
 }
 
-/// Refine ONE side on the original image: search ±radius px around the
-/// downscaled estimate for the position with the best coverage of
+/// Refine ONE side on the original image: search `[min_pos, max_pos]` around
+/// the downscaled estimate for the position with the best coverage of
 /// color-difference boundaries, contrast headroom, and normal sharpness,
 /// comparing a corner-trimmed span (`min(24, len/4)`) so rounded-corner
 /// borders do not lose to a straighter outer shadow blur.
+#[allow(clippy::too_many_arguments)]
 fn refine_side(
     view: &RgbaView<'_>,
     original: i32,
+    min_pos: i32,
+    max_pos: i32,
     start: i32,
     end: i32,
     vertical: bool,
-    radius: i32,
     threshold: u8,
 ) -> i32 {
     let limit = if vertical { view.width } else { view.height };
@@ -1034,10 +1039,11 @@ fn refine_side(
     let standard = refine_side_span(
         view,
         original,
+        min_pos,
+        max_pos,
         start + margin,
         end - margin,
         vertical,
-        radius,
         threshold,
         0.55,
     );
@@ -1047,10 +1053,11 @@ fn refine_side(
             && let Some((central_pos, central_score)) = refine_side_span(
                 view,
                 original,
+                min_pos,
+                max_pos,
                 start + corner_margin,
                 end - corner_margin,
                 vertical,
-                radius,
                 threshold,
                 0.80,
             )
@@ -1065,33 +1072,70 @@ fn refine_side(
 /// Refine all four sides. Left/right refine first (over the full
 /// height), then top/bottom over the REFINED width — a vertical side
 /// needs the widest possible evidence span.
+///
+/// Inward travel on each side is capped to `dim / 5` (at least 2 px) and
+/// compact dimensions (`< 48 px`) refuse >25% shrinkage so an unbordered
+/// CJK text line cannot slide its top and bottom edges onto internal
+/// horizontal strokes and collapse a 22 px line into a 10 px waist band.
 pub(super) fn refine_rect(
     view: &RgbaView<'_>,
     rect: IntRect,
     radius: i32,
     threshold: u8,
 ) -> IntRect {
+    let inward_x = radius.min((rect.width() / 5).max(2));
+    let inward_y = radius.min((rect.height() / 5).max(2));
     let left = refine_side(
         view,
         rect.left,
+        rect.left - radius,
+        rect.left + inward_x,
         rect.top,
         rect.bottom,
         true,
-        radius,
         threshold,
     );
     let right = refine_side(
         view,
         rect.right,
+        rect.right - inward_x,
+        rect.right + radius,
         rect.top,
         rect.bottom,
         true,
-        radius,
         threshold,
     );
-    let top = refine_side(view, rect.top, left, right, false, radius, threshold);
-    let bottom = refine_side(view, rect.bottom, left, right, false, radius, threshold);
-    if right - left < 8 || bottom - top < 8 {
+    let top = refine_side(
+        view,
+        rect.top,
+        rect.top - radius,
+        rect.top + inward_y,
+        left,
+        right,
+        false,
+        threshold,
+    );
+    let bottom = refine_side(
+        view,
+        rect.bottom,
+        rect.bottom - inward_y,
+        rect.bottom + radius,
+        left,
+        right,
+        false,
+        threshold,
+    );
+    let min_w = if rect.width() < 48 {
+        (rect.width() * 3 / 4).max(8)
+    } else {
+        8
+    };
+    let min_h = if rect.height() < 48 {
+        (rect.height() * 3 / 4).max(8)
+    } else {
+        8
+    };
+    if right - left < min_w || bottom - top < min_h {
         return rect; // refinement collapsed: keep the estimate
     }
     IntRect::new(
@@ -1100,6 +1144,160 @@ pub(super) fn refine_rect(
         right.min(view.width),
         bottom.min(view.height),
     )
+}
+
+fn fullres_side_support(
+    view: &RgbaView<'_>,
+    fixed: i32,
+    start: i32,
+    end: i32,
+    vertical: bool,
+    min_diff: u8,
+    trim_ratio_num: i32,
+) -> f32 {
+    let limit = if vertical { view.width } else { view.height };
+    let along_limit = if vertical { view.height } else { view.width };
+    if fixed <= 1 || fixed >= limit - 1 {
+        return 0.85;
+    }
+    let len = end - start;
+    if len <= 2 {
+        return 0.;
+    }
+    let margin = (len * trim_ratio_num / 10).clamp(1, 24);
+    let s0 = (start + margin).max(0);
+    let s1 = (end - margin).min(along_limit);
+    if s1 <= s0 {
+        return 0.;
+    }
+    let step = ((s1 - s0) / 96).max(1);
+    let sample_px = |normal: i32, along: i32| {
+        if vertical {
+            view.px(normal, along)
+        } else {
+            view.px(along, normal)
+        }
+    };
+    let mut best = 0f32;
+    for pos in (fixed - 1).max(1)..=(fixed + 1).min(limit - 1) {
+        let (mut hits, mut samples) = (0i32, 0i32);
+        let mut along = s0;
+        while along < s1 {
+            let step_in = color_difference(sample_px(pos - 1, along), sample_px(pos, along));
+            let step_out = if pos + 1 < limit {
+                color_difference(sample_px(pos, along), sample_px(pos + 1, along))
+            } else {
+                0
+            };
+            hits += i32::from(step_in.max(step_out) >= min_diff);
+            samples += 1;
+            along += step;
+        }
+        best = best.max(hits as f32 / samples.max(1) as f32);
+    }
+    best
+}
+
+/// Re-check a compact non-bar candidate (`min(w, h) < 36` physical px) on
+/// original 1:1 pixels.
+///
+/// Downscaling a 2K/4K capture to 1280 px compresses a 20..24 px CJK phrase
+/// (e.g. `"回复 干极"`) to 7..11 analysis px: `close_linf1` fuses adjacent
+/// characters, `span_support`'s ±2 analysis-px band (±4..6 physical px)
+/// reaches internal horizontal strokes, and `inset_support` short-circuits
+/// to `0.0` below 12 analysis px. At native resolution the word is >= 12 px
+/// tall, its outer perimeter breaks across inter-glyph gaps within ±1 px,
+/// and its 5-px inset ring + interior remain packed with high-contrast ink.
+pub(super) fn is_valid_compact_control(view: &RgbaView<'_>, rect: IntRect, threshold: u8) -> bool {
+    let (w, h) = (rect.width(), rect.height());
+    let min_dim = w.min(h);
+    if min_dim < 12 {
+        return false;
+    }
+    let min_diff = threshold.min(8);
+    // Trim 30% (up to 24 px) from each corner so capsule pills (`r <= h/2`)
+    // evaluate their straight central roof/floor and mid-wall arcs.
+    let sides = [
+        fullres_side_support(view, rect.left, rect.top, rect.bottom, true, min_diff, 3),
+        fullres_side_support(view, rect.top, rect.left, rect.right, false, min_diff, 3),
+        fullres_side_support(view, rect.right, rect.top, rect.bottom, true, min_diff, 3),
+        fullres_side_support(view, rect.bottom, rect.left, rect.right, false, min_diff, 3),
+    ];
+    let mut sorted = sides;
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let support = (sides[0] + sides[1] + sides[2] + sides[3]) / 4.;
+    if sorted[0] < 0.45 || sorted[1] < 0.65 || support < 0.70 {
+        return false;
+    }
+
+    let edge_cut = threshold.max(12);
+    let pad_x = (w / 4).clamp(3, 4);
+    let pad_y = (h / 4).clamp(3, 4);
+    let density = if w > pad_x * 2 && h > pad_y * 2 {
+        let x_step = (w / 48).max(1);
+        let y_step = (h / 32).max(1);
+        let (mut count, mut samples) = (0i32, 0i32);
+        let mut y = rect.top + pad_y;
+        while y + 1 < rect.bottom - pad_y {
+            let mut x = rect.left + pad_x;
+            while x + 1 < rect.right - pad_x {
+                let gx = color_difference(view.px(x, y), view.px(x + 1, y));
+                let gy = color_difference(view.px(x, y), view.px(x, y + 1));
+                count += i32::from(gx.max(gy) >= edge_cut);
+                samples += 1;
+                x += x_step;
+            }
+            y += y_step;
+        }
+        if samples > 0 {
+            count as f32 / samples as f32
+        } else {
+            0.
+        }
+    } else {
+        0.
+    };
+
+    // Inset 5 physical px so even a 3-physical-px HiDPI border clears the
+    // ±1 px probe window of `fullres_side_support`.
+    let inset = if w >= 16 && h >= 16 {
+        let inner = IntRect::new(rect.left + 5, rect.top + 5, rect.right - 5, rect.bottom - 5);
+        let inner_sides = [
+            fullres_side_support(view, inner.left, inner.top, inner.bottom, true, edge_cut, 1),
+            fullres_side_support(view, inner.top, inner.left, inner.right, false, edge_cut, 1),
+            fullres_side_support(
+                view,
+                inner.right,
+                inner.top,
+                inner.bottom,
+                true,
+                edge_cut,
+                1,
+            ),
+            fullres_side_support(
+                view,
+                inner.bottom,
+                inner.left,
+                inner.right,
+                false,
+                edge_cut,
+                1,
+            ),
+        ];
+        (inner_sides[0] + inner_sides[1] + inner_sides[2] + inner_sides[3]) / 4.
+    } else {
+        0.
+    };
+
+    let crisp_control = min_dim >= 20
+        && ((support >= 0.80 && sorted[0] >= 0.65 && inset < 0.55)
+            || (support >= 0.92 && sorted[0] >= 0.85));
+    let text_blob = if crisp_control {
+        density > 0.55
+    } else {
+        density > 0.30 || (density > 0.12 && inset > 0.55)
+    };
+    !text_blob
 }
 
 /// Two rects are the same candidate when all four edges sit within

@@ -6,11 +6,55 @@ separator. Keep the provenance of each rectangle until the final choice.
 
 ## From pixels to rectangles
 
-1. `crates/region_detect/src/lib.rs::detect_regions` limits analysis to a
-   1280-pixel long edge. A 2560 by 1440 image therefore begins at 1280
-   by 720. Rectangles use half-open edges so adjacent cells share a
-   boundary without sharing a pixel.
-2. `regiondetect/edges.rs` measures directional color differences and
+Consider a toolbar with two icon-and-label pairs. Hovering either the first
+icon or its label selects that pair. Rolling down reaches the individual
+part under the pointer. Rolling up reaches the enclosing toolbar. If the
+same frame encloses just one group, hovering it selects the frame.
+
+`crates/region_detect/src/lib.rs::detect_regions` runs once per frozen
+output. Both detection paths use half-open physical pixel rectangles so
+adjacent cells share a boundary without sharing a pixel.
+
+### Native outlines and layout
+
+1. `contours.rs` computes the largest RGB channel range over a 3 by 3
+   neighborhood. A range of 10 exceeds the faint threshold of 4. A range
+   of 30 also exceeds the strong threshold of 22. Separate masks preserve
+   the outline of a button even when a faint shadow touches it. The screen
+   perimeter closes panes flush with the output edge.
+2. Walk each boundary with foreground on the right. A left turn at a
+   diagonal keeps touching foreground pixels connected. The signed area
+   distinguishes holes from outer outlines. Compare absolute area with
+   the area between the extreme pixel centers. A rectangular outline
+   fills at least 89% of that box, or 93% for sides under 20 pixels.
+   Coalesce nearby borders using buckets of 16 by 16 pixels and refine
+   wide shadows on the original capture. For sides under 36 pixels, verify
+   continuity on all four sides to reject dense glyphs.
+3. A third mask takes ranges above 38. Dilation by three pixels horizontally
+   and one vertically joins nearby strokes into runs. Undo this padding
+   on the resulting boxes. `layout.rs` uses icon size, separation, alignment
+   and repeated columns to associate a neighboring label, a centered
+   caption below an image, or the contents of a repeated row. A lone
+   run supplies no group. Unframed paragraphs and tables can therefore
+   resolve to the surrounding pane.
+4. Keep up to 16,384 outlines and 4,096 foreground runs. After capping
+   candidates at 512, find the smallest frame containing each group.
+   A single group inside its own frame stays available to the wheel.
+   Independent groups sharing a frame remain hover targets. The runs
+   inside a group and their outlines stay available as smaller wheel
+   steps. No image buffer or per-pointer image analysis is needed after
+   publication.
+
+### Bounded fallback
+
+If the image exceeds 4,096 × 4,096 pixels in area or a contour pass
+exhausts its budget of two steps per padded mask pixel, discard the partial
+result. `directional_regions` uses the following resolution-limited path
+without inferring foreground groups.
+
+1. Limit the long edge to 1280 pixels. A 7680 by 4320 image begins at
+   1280 by 720.
+2. `edges.rs` measures directional color differences and
    suppresses non-maxima. Take the 35th percentile of the gradient histogram,
    divide by two with integer arithmetic and clamp to [5,18]. A value
    of 24 gives a threshold of 12. Promote long weak runs so a faint hairline can survive
@@ -21,7 +65,10 @@ separator. Keep the provenance of each rectangle until the final choice.
    icon grid. Texture penalties suppress unbordered content.
 4. Bound the work with limits of 4096 proposals, 512 refinements and 512
    final candidates. Refine sides against the original pixels so a
-   one-pixel border need not land on the downscaled grid.
+   one-pixel border need not land on the downscaled grid, while capping
+   inward travel on compact boxes and re-checking their four-side perimeter
+   and 5-pixel inset ring at native resolution so downscaled CJK phrases
+   cannot collapse onto internal horizontal strokes.
 
 ### How connected components become boxes
 
@@ -37,12 +84,16 @@ component with eight neighbors and two with four.
 ```d2
 # Each output contributes pixel candidates. Window IPC contributes a separate fallback at pointer lookup.
 frame: Frozen output
-edges: Directional edges
-boxes: Propose and refine
+edges: Native outlines and runs
+groups: Group and resolve frames
+fallback: Directional proposals
+boxes: Pixel candidates
 ipc: Compositor IPC
 windows: Window rectangles
 pick: Point containment\nand ranking
-frame -> edges -> boxes
+frame -> edges -> groups -> boxes
+frame -> fallback: over budget
+fallback -> boxes
 ipc -> windows
 access: AT-SPI2 controls
 anchor: Match and clip
@@ -94,10 +145,18 @@ uses that snapshot, even when it was a miss. A real drag still wins.
 The session tests in `crates/model/src/session.rs` cover delivery before
 and during press, a miss, and wheel selection across output updates.
 
-`RegionDetector::region_at` considers rectangles containing the point.
-Let A be a candidate's area in image pixels and q its dimensionless
-quality. Minimize this score within each UI tier.
-The first term adds 10,000 only when quality falls below 0.72.
+`RegionDetector::region_at` and wheel traversal share the active hierarchy
+covering the point. When a non-buried semantic candidate, a pixel candidate
+with quality at least 0.72, or a topmost compositor window covers the point,
+weak pixel hypotheses stay out of both default hover and wheel steps. Otherwise
+weak pixel hypotheses form the fallback hierarchy before the full output.
+Default hover skips visual parts unless merged with a semantic or window
+candidate. It then drops any candidate enclosing a smaller non-twin hover
+target at the point, so a high-quality outer container or background split
+pane cannot shadow an inner control or foreground floating window. Among
+remaining leaf candidates, non-window UI candidates precede the topmost window
+and minimize this score. The first term adds 10,000 only when quality falls
+below 0.72.
 
 ```math
 S(A,q)=10\,000\,\mathbf{1}_{q<0.72}+
@@ -105,16 +164,22 @@ S(A,q)=10\,000\,\mathbf{1}_{q<0.72}+
 ```
 
 For a 100 by 100 panel at quality 1 the score is 10. A 16 by 16 control
-at 0.8 scores 6.25. At 0.7 its tier penalty lets the panel win. A semantic or high-confidence pixel
-candidate wins first. The top window by focus and recency comes next,
-with smaller area breaking ties. Weak pixel candidates precede the final
-full-output fallback. For centered square icons up to 64 physical pixels,
-a tight wide button can win while the wheel still reaches the icon. Wheel traversal skips near-identical border twins.
-`SelectionCursor::hover` retains a containing rectangle within 3 image
-pixels of its anchor, or 12 after manual traversal. At 2×, that larger
+at 0.8 scores 6.25. At 0.7 its tier penalty keeps it in the weak fallback tier.
+For centered square icons up to 64 physical pixels, a tight wide pixel-backed or
+control-tier semantic button can win while the wheel still reaches the icon.
+An image merged with a matching pixel outline may acquire quality 1.0.
+The semantic control threshold remains 0.97 even then.
+Wheel traversal skips near-identical border twins and stops at leaf
+controls instead of stepping into inner duplicate borders.
+`SelectionCursor::hover` descends immediately when entering a smaller non-twin
+child, while retaining the current rectangle within 3 image pixels of its anchor
+for lateral jitter, or 12 after manual wheel traversal. At 2×, that larger
 allowance means six logical pixels of hand movement.
 
-Run `cargo test -p region_detect`. In particular, isolated floating
+Run `cargo test -p region_detect`. The shared-frame test holds the outer
+geometry fixed while varying the group count at 1×, 1.25× and 2×. Other
+fixtures cover high-resolution buttons, equal-luma colors, wheel steps
+into captions and repeated rows, and the contour budget. Isolated floating
 dividers must not synthesize full-screen panels. The GTK and Firefox
 replays check default hover against labeled bounds at IoU ≥ 0.9. Run
 `cargo test -p wayland live_control_probe -- --ignored --nocapture` only
