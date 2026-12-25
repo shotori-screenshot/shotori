@@ -223,7 +223,10 @@ grip accepts input. GTK uses a transparent layer with an input region,
 Win32 uses separate layered strips and AppKit uses a transparent drawing
 window plus a grip window. The NSH preview accepts clicks and wheel
 events independently. GTK and Win32 retain a transparent keyboard target
-when there is no room for controls.
+when there is no room for controls. If Windows denies foreground activation,
+the preview still provides clickable finish and cancel controls. Without a
+preview, the host requires foreground focus before starting the worker so
+the user always has a way to exit.
 
 The model tries a full side panel (right then left), then a compact
 one down to 160 logical pixels, with a 12-pixel gap. Side panels follow

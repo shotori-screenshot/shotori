@@ -132,6 +132,7 @@ pub struct Settings {
     /// defaults with the file's `[keys]` overrides applied (see
     /// `actions::CONFIGURABLE_KEYS` for the id list).
     keys: std::collections::BTreeMap<String, String>,
+    tray_keys: std::collections::BTreeMap<String, String>,
     /// User-defined custom toolbar actions (inline `[[custom_actions]]` in
     /// `settings.toml` followed by drop-in manifests in `<config_dir>/actions/`).
     custom_actions: Vec<CustomAction>,
@@ -160,6 +161,7 @@ impl Default for Settings {
             record: RecordSettings::default(),
             annotation_colors: DEFAULT_ANNOTATION_COLORS,
             keys: actions::default_keys(),
+            tray_keys: actions::default_tray_keys(),
             custom_actions: Vec::new(),
         }
     }
@@ -421,6 +423,10 @@ impl Settings {
         &self.keys
     }
 
+    pub fn tray_keys(&self) -> &std::collections::BTreeMap<String, String> {
+        &self.tray_keys
+    }
+
     /// Rebind one configurable command (the shortcut recorder; the id
     /// and keystroke were validated against the registry before this).
     pub fn set_key(&mut self, id: &str, keystroke: String) {
@@ -437,6 +443,7 @@ impl Settings {
     /// Restore every shortcut to its factory keystroke.
     pub fn reset_keys(&mut self) {
         self.keys = actions::default_keys();
+        self.tray_keys = actions::default_tray_keys();
     }
 
     /// All loaded custom toolbar actions (inline `settings.toml` actions
@@ -882,6 +889,7 @@ mod tests {
             "ocr",
             "toolbar",
             "keys",
+            "tray_keys",
         ] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(FILE_NAME);
@@ -893,6 +901,30 @@ mod tests {
             );
             assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
         }
+    }
+
+    #[test]
+    fn tray_keys_are_independent_and_preserve_future_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        assert!(
+            Settings::default()
+                .tray_keys()
+                .values()
+                .all(String::is_empty)
+        );
+        std::fs::write(&path, "[tray_keys]\ncapture = ''\npin_clipboard = 'Alt-Control-P'\nsettings = 'ctrl-alt-p'\nquit = 'a'\nfuture = 'f3'").unwrap();
+        let (mut cfg, errors) = Settings::load(Some(&path));
+        assert_eq!(errors.len(), 2);
+        assert_eq!(cfg.tray_keys()["pin_clipboard"], "ctrl-alt-p");
+        for id in ["capture", "settings", "quit"] {
+            assert_eq!(cfg.tray_keys()[id], "");
+        }
+        cfg.save(&path).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("future"));
+        assert_eq!(Settings::load(Some(&path)).0.tray_keys(), cfg.tray_keys());
+        cfg.reset_keys();
+        assert_eq!(cfg.tray_keys(), &actions::default_tray_keys());
     }
 
     #[test]

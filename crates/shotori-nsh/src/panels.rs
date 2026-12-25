@@ -169,7 +169,7 @@ fn page(key: &str) -> usize {
         "export" | "history" => PAGE_EXPORT,
         "pin" => PAGE_PIN,
         "notify" => PAGE_NOTIFY,
-        "keys" => PAGE_KEYS,
+        "keys" | "tray_keys" => PAGE_KEYS,
         "ocr" => PAGE_OCR,
         "record" => PAGE_VIDEO,
         _ => PAGE_ADVANCED,
@@ -576,6 +576,29 @@ mod tests {
         }
         assert_eq!(page("sidebar_collapsed"), PAGE_GENERAL);
         assert_eq!(page("capture"), PAGE_CAPTURE);
+    }
+
+    #[test]
+    #[cfg(any(windows, target_os = "macos"))]
+    fn tray_commands_are_opt_in_and_editable_on_the_keys_page() -> Result<()> {
+        let commands: Vec<_> = schema::GROUPS
+            .iter()
+            .filter(|g| g.page == PAGE_KEYS)
+            .flat_map(|g| g.rows)
+            .filter_map(|(path, _, _)| path.strip_prefix("tray_keys."))
+            .collect();
+        assert_eq!(commands, actions::TRAY_KEYS);
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.toml");
+        let mut doc = Document::open(path.clone(), dir.path().join("theme.toml"))?;
+        for chord in ["ctrl-alt-s", ""] {
+            doc.set_value(PAGE_KEYS, "tray_keys.capture", chord.into())?;
+            doc.save()?;
+            let (settings, errors) = Settings::load(Some(&path));
+            assert!(errors.is_empty());
+            assert_eq!(settings.tray_keys()["capture"], chord);
+        }
+        Ok(())
     }
 
     #[test]

@@ -1,6 +1,38 @@
 //! Shortcut vocabulary shared by configuration and native keyboard hosts.
 use std::collections::BTreeMap;
 use std::path::Path;
+
+/// All system-wide bindings are opt-in.
+pub const TRAY_KEYS: &[&str] = &[
+    "capture",
+    "pin_clipboard",
+    "restore_pin",
+    "screenshot_history",
+    "pin_history",
+    "unlock_pins",
+    "settings",
+    "quit",
+];
+
+pub fn default_tray_keys() -> BTreeMap<String, String> {
+    TRAY_KEYS
+        .iter()
+        .map(|&id| (id.into(), String::new()))
+        .collect()
+}
+
+/// A global binding consumes input even while another app has focus.
+pub fn tray_chord(source: &str) -> Option<String> {
+    let chord = normalized_chord(source)?;
+    let parsed = parse_keystroke(&chord).ok()?;
+    let m = parsed.modifiers;
+    let key = parsed.key.as_str();
+    let function = key.starts_with('f') && key.len() > 1;
+    let modified = m.control || m.alt;
+    let simple = key.len() == 1 && key.as_bytes()[0].is_ascii_alphanumeric();
+    (!m.function && !m.platform && (function || (modified && simple))).then_some(chord)
+}
+
 /// Capture & exit shortcuts: `(settings id, factory keystroke)`, in display order.
 pub const CAPTURE_KEYS: &[(&str, &str)] = &[
     ("copy", "ctrl-c"),

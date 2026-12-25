@@ -1305,6 +1305,72 @@ settings:
         pt: "Confirmar redefinição"
         ru: "Подтвердить сброс"
   keys_page:
+    tray:
+      en: Global shortcuts while Shotori is in the tray
+      zh-CN: 全局快捷键（托盘运行时生效）
+      zh-TW: "全域快速鍵（Shotori 在系統匣執行時生效）"
+      ja: "Shotori がトレイに常駐している間のグローバルショートカット"
+      ko: "Shotori가 트레이에서 실행 중일 때 사용할 전역 단축키"
+      es: "Atajos globales mientras Shotori esté en la bandeja del sistema"
+      fr: "Raccourcis globaux lorsque Shotori est dans la zone de notification"
+      de: "Globale Tastenkürzel, solange Shotori im Infobereich läuft"
+      pt: "Atalhos globais enquanto o Shotori estiver na bandeja do sistema"
+      ru: "Глобальные сочетания клавиш, пока Shotori находится в трее"
+    tray_hint:
+      en: Choose a command, then click Record shortcut.
+      zh-CN: 选择命令后，点击「录入快捷键」。
+      zh-TW: "選擇指令後，按一下「錄製快速鍵」。"
+      ja: "コマンドを選択し、「ショートカットを記録」をクリックします。"
+      ko: "명령을 선택한 다음 ‘단축키 기록’을 클릭하세요."
+      es: "Elige un comando y haz clic en «Grabar atajo»."
+      fr: "Choisissez une commande, puis cliquez sur « Enregistrer le raccourci »."
+      de: "Wähle einen Befehl und klicke auf „Tastenkürzel aufzeichnen“."
+      pt: "Escolha um comando e clique em “Gravar atalho”."
+      ru: "Выберите команду и нажмите «Записать сочетание клавиш»."
+    add_global:
+      en: Add global shortcut
+      zh-CN: 添加全局快捷键
+      zh-TW: "新增全域快速鍵"
+      ja: "グローバルショートカットを追加"
+      ko: "전역 단축키 추가"
+      es: "Añadir atajo global"
+      fr: "Ajouter un raccourci global"
+      de: "Globales Tastenkürzel hinzufügen"
+      pt: "Adicionar atalho global"
+      ru: "Добавить глобальное сочетание клавиш"
+    remove_global:
+      en: Remove global shortcut
+      zh-CN: 移除全局快捷键
+      zh-TW: "移除全域快速鍵"
+      ja: "グローバルショートカットを削除"
+      ko: "전역 단축키 삭제"
+      es: "Eliminar atajo global"
+      fr: "Supprimer le raccourci global"
+      de: "Globales Tastenkürzel entfernen"
+      pt: "Remover atalho global"
+      ru: "Удалить глобальное сочетание клавиш"
+    disabled:
+      en: Record shortcut
+      zh-CN: 录入快捷键
+      zh-TW: "錄製快速鍵"
+      ja: "ショートカットを記録"
+      ko: "단축키 기록"
+      es: "Grabar atajo"
+      fr: "Enregistrer le raccourci"
+      de: "Tastenkürzel aufzeichnen"
+      pt: "Gravar atalho"
+      ru: "Записать сочетание клавиш"
+    tray_invalid:
+      en: Use Ctrl (⌘ on Mac) or Alt with a letter or digit, or use a function key.
+      zh-CN: 请用 Ctrl（Mac 上为 ⌘）或 Alt 搭配字母或数字，也可以使用功能键。
+      zh-TW: "請使用 Ctrl（Mac 上為 ⌘）或 Alt 搭配英文字母或數字，也可以使用功能鍵。"
+      ja: "Ctrl（Mac では ⌘）または Alt と英数字を組み合わせるか、ファンクションキーを使用してください。"
+      ko: "Ctrl(Mac에서는 ⌘) 또는 Alt와 영문자나 숫자를 함께 누르거나 기능 키를 사용하세요."
+      es: "Usa Ctrl (⌘ en Mac) o Alt con una letra o un dígito, o usa una tecla de función."
+      fr: "Utilisez Ctrl (⌘ sur Mac) ou Alt avec une lettre ou un chiffre, ou une touche de fonction."
+      de: "Verwende Strg (⌘ auf dem Mac) oder Alt mit einem Buchstaben oder einer Ziffer oder eine Funktionstaste."
+      pt: "Use Ctrl (⌘ no Mac) ou Alt com uma letra ou um dígito, ou use uma tecla de função."
+      ru: "Нажмите Ctrl (⌘ на Mac) или Alt вместе с буквой или цифрой либо используйте функциональную клавишу."
     canvas_override:
       en: "Press %{keys} again to override the canvas shortcut"
       zh-CN: "再次按下 %{keys} 以覆盖画布快捷键"
@@ -7278,6 +7344,17 @@ ocr:
       pt: "%{idx}/%{count} · %{name} · %{mb} MB"
       ru: "%{idx}/%{count} · %{name} · %{mb} MB"
 tray:
+  unavailable:
+    en: "%{action} (%{keys} unavailable)"
+    zh-CN: "%{action}（%{keys} 不可用）"
+    zh-TW: "%{action}（%{keys} 無法使用）"
+    ja: "%{action}（%{keys} は使用できません）"
+    ko: "%{action}(%{keys} 사용 불가)"
+    es: "%{action} (%{keys} no disponible)"
+    fr: "%{action} (%{keys} indisponible)"
+    de: "%{action} (%{keys} nicht verfügbar)"
+    pt: "%{action} (%{keys} indisponível)"
+    ru: "%{action} (%{keys} недоступно)"
   tooltip:
     en: Shotori — click to take a screenshot
     zh-CN: Shotori — 点击截图

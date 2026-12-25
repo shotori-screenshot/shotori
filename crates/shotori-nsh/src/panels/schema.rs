@@ -524,6 +524,25 @@ pub(super) const GROUPS: &[Group] = &[
             ),
         ],
     },
+    #[cfg(any(windows, target_os = "macos"))]
+    Group {
+        page: PAGE_KEYS,
+        heading: "settings.keys_page.tray",
+        rows: &[
+            ("tray_keys.capture", "tray.screenshot", ""),
+            ("tray_keys.pin_clipboard", "tray.pin_clipboard", ""),
+            ("tray_keys.restore_pin", "tray.restore_pin", ""),
+            (
+                "tray_keys.screenshot_history",
+                "tray.screenshot_history",
+                "",
+            ),
+            ("tray_keys.pin_history", "tray.pin_history", ""),
+            ("tray_keys.unlock_pins", "tray.unlock_pins", ""),
+            ("tray_keys.settings", "tray.settings", ""),
+            ("tray_keys.quit", "tray.quit", ""),
+        ],
+    },
     Group {
         page: PAGE_KEYS,
         heading: "settings.keys_page.group.custom",

@@ -63,30 +63,40 @@ Rust 1.97 as their minimum version. Linux CI checks the locked workspace
 with Rust 1.97.0 before running the stable checks. Linux CI also compiles
 `shotori` with `system-onnxruntime` enabled. This checks the optional
 pkg-config probe without requiring an installed runtime or running OCR.
-The Linux Release workflow and separate Release macOS workflow build
+The Linux, macOS and Windows release workflows build
 their respective packages from the tagged revision. The reusable
 `macos-build.yml` workflow mounts the DMG and checks the app before upload.
-Linux and macOS publish independently to the same tag. Linux publishes
-`SHA256SUMS` for its tarballs and Debian packages; macOS publishes the DMG
-and its verified standalone `.sha256`. Publisher jobs serialize same-tag
-release creation and uploads without coupling the builds. Only the two
+All platforms publish independently to the same tag. Linux publishes
+`SHA256SUMS` for its tarballs and Debian packages. The macOS DMG and
+Windows x64 MSI and ZIP each have a verified standalone `.sha256`.
+Publisher jobs serialize same-tag
+release creation and uploads without coupling the builds. Only the
 GitHub publisher jobs can write contents, mint OIDC tokens or publish
 per-platform provenance attestations. Release actions
 are pinned to full commit SHAs and checkouts do not persist credentials.
 
 Linux Release runs share one queue because different tags can update
-the same AUR repositories. macOS runs have a separate per-tag queue.
+the same AUR repositories. macOS and Windows each use a separate per-tag queue.
 Up to 100 runs can wait. Timeouts are 10 minutes for tag resolution,
-90 per Linux build, 60 for macOS, 20 for GitHub publication and 30 for AUR.
+90 per Linux build, 60 for macOS or Windows, 20 for GitHub publication and 30 for AUR.
 Each workflow supports a dry run (leave its Tag input empty). Linux-only
 historical tags cannot be backfilled by Release macOS.
-Either platform can publish if the other fails or waits for a runner.
+Each platform can publish while others fail or wait for a runner.
 Retry the failed platform and its dependent jobs on the original run.
 For a tag created before the split, use fresh manual dispatches of the
 updated workflows from main with that existing tag. Rerunning an older
 workflow retains its original job dependencies.
 Actions retains intermediate build artifacts for seven days.
 This limit does not apply to files published on GitHub Releases.
+
+On Windows, `scripts/windows/package.ps1` checks the tag against Cargo,
+embeds the icon and version, and stages the console binary, a windowless
+launcher, app-local VC runtime files and licenses. The launcher starts
+the sibling CLI with `CREATE_NO_WINDOW` so a console cannot cover the
+capture. The script rejects a WiX archive with the wrong digest and
+checks the extracted ZIP executable's version. The hosted runner installs
+the per-user MSI, checks the CLI and three shortcuts, then uninstalls it
+before upload. The stable upgrade code identifies successive versions.
 
 On a rerun, the publisher compares each same-name asset, including
 its checksum, byte for byte before uploading any missing files. Legacy
