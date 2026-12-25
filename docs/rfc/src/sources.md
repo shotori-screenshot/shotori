@@ -104,9 +104,11 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/record/src/lib.rs` | [Recording a region to H.264](record.md) |
 | `crates/record/src/mux.rs` | [Recording a region to H.264](record.md) |
 | `crates/record/src/session.rs` | [Recording a region to H.264](record.md) |
+| `crates/region_detect/src/contours.rs` | [Finding regions under the pointer](regions.md) |
 | `crates/region_detect/src/edges.rs` | [Finding regions under the pointer](regions.md) |
 | `crates/region_detect/src/evaluation.rs` | [Finding regions under the pointer](regions.md) |
 | `crates/region_detect/src/image.rs` | [Finding regions under the pointer](regions.md) |
+| `crates/region_detect/src/layout.rs` | [Finding regions under the pointer](regions.md) |
 | `crates/region_detect/src/lib.rs` | [Finding regions under the pointer](regions.md) |
 | `crates/region_detect/src/proposals.rs` | [Finding regions under the pointer](regions.md) |
 | `crates/save_dialog/src/lib.rs` | [Clipboard, files and helpers](exits.md) |

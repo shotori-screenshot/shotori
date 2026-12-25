@@ -1,44 +1,15 @@
-//! # Smart region detection: pixel-based selection candidates
+//! Smart regions for hover, click and wheel selection.
 //!
-//! Hover-highlight + click-to-select for UI regions (panels, controls,
-//! text blocks) straight from the frozen pixels — no compositor IPC
-//! involved. Ported from mark-shot's `region_detection` module; the
-//! algorithm is identical, the comments preserve its hard-won rationale.
+//! Analyze the frozen RGBA capture once on a worker. Native outlines give
+//! controls and panes their visible boundaries. Aligned foreground runs
+//! supply borderless groups and wheel-only parts. Both are resolved before
+//! publication, so pointer events never touch the screenshot.
 //!
-//! Why this exists next to `platform::windowsnap`: the IPC
-//! backends cannot report individual controls, and naive pixel detection was prototyped and
-//! rejected once before — content edges inside windows scored as
-//! strongly as real boundaries, so snapping silently grabbed wrong
-//! regions. This pipeline fixes exactly that with:
-//!
-//! - a **directional color-difference edge field** (not just Canny):
-//!   per-axis gradients with non-maximum suppression, a self-calibrating
-//!   threshold (35th percentile of the gradient histogram, clamped), and
-//!   long-run "weak line" promotion so faint 1px panel borders survive
-//!   while short text strokes do not;
-//! - **six proposal sources** (closed contours, connected components,
-//!   edge-bounded background, paired long lines, orthogonal rounded-box
-//!   completion, and divider/boundary split-pane cells) so hollow rounded
-//!   cards, small controls, screen-flush bars/sidebars, and T-junction
-//!   tiled panes all get nominated;
-//! - **corner-aware border-support scoring** — a candidate must have
-//!   edges along all four sides — plus texture penalties that reject
-//!   unbordered text blocks and icon grids while preserving labeled
-//!   bordered controls;
-//! - **sub-pixel-free refinement** on the ORIGINAL resolution: each side
-//!   searches ±radius px for the crispest high-contrast boundary,
-//!   undoing downscale blur without snapping onto soft drop shadows.
-//!
-//! Analysis runs at most 1280 px on the long edge, once per capture, on
-//! a background thread (see `main.rs`); the result is a candidate list
-//! cheap to query per pointer move. Compositor window rects are injected
-//! afterwards as high-quality candidates (see
-//! [`RegionDetector::add_window_rects`]) so hover prefers UI controls
-//! and the wheel hierarchy can step out to whole windows.
-//!
-//! Debug builds run the pixel loops without optimization (~10× slower);
-//! the feature simply lights up a moment later. Release analysis of a
-//! 2560×1440 frame is on the order of a hundred milliseconds.
+//! Oversized frames and pathological contour counts fall back to the
+//! resolution-limited directional detector ported from mark-shot. Its
+//! independent proposal sources preserve faint lines and split panes while
+//! limiting the size of the intermediate edge fields. Both paths share
+//! the same ranking, window stacking and semantic candidate injection.
 
 // ── Geometry ─────────────────────────────────────────────────────────
 
@@ -90,7 +61,7 @@ impl IntRect {
 /// by both contours and lines is more trustworthy); `WINDOW` marks
 /// compositor-rect injection and changes hover priority.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Sources(u8);
+pub struct Sources(u16);
 
 impl Sources {
     pub const CONTOUR: Self = Self(1 << 0);
@@ -100,6 +71,11 @@ impl Sources {
     pub const WINDOW: Self = Self(1 << 4);
     const SPLIT: Self = Self(1 << 5);
     pub(crate) const A11Y: Self = Self(1 << 6);
+
+    // GROUP is inferred from several runs. PART also marks contours
+    // that are useful only when stepping into their visual parent.
+    const GROUP: Self = Self(1 << 7);
+    const PART: Self = Self(1 << 8);
 
     fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -124,9 +100,7 @@ pub struct RegionCandidate {
 }
 
 impl RegionCandidate {
-    /// Hand-built candidate for integration tests in other modules.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn synthetic(rect: IntRect, quality: f32, sources: Sources) -> Self {
+    fn new(rect: IntRect, quality: f32, sources: Sources) -> Self {
         Self {
             rect,
             quality,
@@ -134,12 +108,26 @@ impl RegionCandidate {
             z_rank: (false, 0),
         }
     }
+
+    // A real control or window merged into a visual part remains eligible
+    // for default hover, subject to the normal occlusion check.
+    fn wheel_only(&self) -> bool {
+        self.sources.has(Sources::PART) && !self.sources.has(Sources::A11Y.union(Sources::WINDOW))
+    }
+
+    /// Hand-built candidate for integration tests in other modules.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn synthetic(rect: IntRect, quality: f32, sources: Sources) -> Self {
+        Self::new(rect, quality, sources)
+    }
 }
 
+mod contours;
 mod edges;
 #[cfg(test)]
 mod evaluation;
 mod image;
+mod layout;
 mod proposals;
 
 use edges::build_edge_field;
@@ -171,9 +159,12 @@ const MAX_PROPOSALS: usize = 4096;
 const MAX_REFINED: usize = 512;
 const MAX_CANDIDATES: usize = 512;
 
-/// One-shot region detection over a capture. Returns scored candidates
-/// in original-image pixels (refined), sorted by area ascending.
+/// Both paths return half-open rectangles in original capture pixels.
 fn detect_regions(view: RgbaView<'_>) -> Vec<RegionCandidate> {
+    contours::detect(view).unwrap_or_else(|| directional_regions(view))
+}
+
+fn directional_regions(view: RgbaView<'_>) -> Vec<RegionCandidate> {
     let (width, height) = (view.width, view.height);
     if width < 3 || height < 3 {
         return Vec::new();
@@ -427,6 +418,7 @@ impl RegionDetector {
                 .then_with(|| a.rect.area().cmp(&b.rect.area()))
         });
         candidates.truncate(MAX_CANDIDATES);
+        layout::resolve_groups(&mut candidates);
         candidates.sort_by_key(|c| c.rect.area());
         Self {
             image_width: w,
@@ -568,11 +560,11 @@ impl RegionDetector {
     /// Best candidate covering a point (image px).
     ///
     /// Priority:
-    /// 1. Innermost reliable region (`A11Y` owned by a non-buried window,
+    /// 1. Innermost reliable component (skip wheel-only visual parts).
+    ///    Eligible regions include `A11Y` owned by a non-buried window,
     ///    pixel candidates with `quality >= 0.72`, or the topmost compositor
-    ///    `WINDOW`), dropping any ancestor that non-twin-contains a smaller
-    ///    reliable region at `(x, y)` so default hover starts at the smallest
-    ///    selectable level in the wheel hierarchy,
+    ///    `WINDOW`. Drop any ancestor containing a smaller non-twin
+    ///    eligible region at `(x, y)`.
     /// 2. Hypothesis-grade pixel fallback (`quality < 0.72`, likewise leaf-first)
     ///    when neither reliable UI nor a compositor window covers `(x, y)`,
     /// 3. Full image bounds.
@@ -584,6 +576,7 @@ impl RegionDetector {
             .iter()
             .filter(|c| {
                 c.rect.contains_point(x, y)
+                    && !c.wheel_only()
                     && Self::visible_in_hierarchy(c, best_window, allow_weak)
             })
             .collect();
@@ -642,13 +635,13 @@ impl RegionDetector {
                 // A pure AT-SPI2 container (0.95) or document (0.93) without a
                 // visual pixel border must not swallow a centered icon or button,
                 // while a flat AT-SPI2 control (0.97) may still promote a
-                // higher-scoring centered pixel glyph (e.g. 0.99).
+                // higher-scoring centered pixel glyph. A merged glyph can
+                // carry a perfect contour score even with a 0.97 image role.
                 let valid_a11y_outer = !candidate.sources.has(Sources::A11Y)
                     || candidate.sources.has_pixel()
-                    || (candidate.quality >= 0.97
-                        && (!inner.sources.has(Sources::A11Y)
-                            || candidate.quality >= inner.quality));
-                candidate.quality >= 0.9
+                    || candidate.quality >= 0.97;
+                !candidate.wheel_only()
+                    && candidate.quality >= 0.9
                     && valid_a11y_outer
                     && !candidate.sources.has(Sources::WINDOW)
                     && !Self::is_buried_a11y(candidate, top)
@@ -2114,5 +2107,117 @@ mod tests {
         );
         with_toolbar.add_a11y_candidates(&[(toolbar, 0.95, z)]);
         assert_eq!(with_toolbar.region_at(200, 130), icon);
+    }
+
+    #[test]
+    fn hover_uses_a_shared_frame_only_when_it_contains_one_group() {
+        // Keep the shell and icon geometry fixed. Only the number of
+        // independent groups changes, even at fractional display scale.
+        for scale in [1., 1.25, 2.] {
+            let px = |v: i32| (v as f32 * scale).round() as i32;
+            let rect = |l, t, r, b| IntRect::new(px(l), px(t), px(r), px(b));
+            let (w, h) = (px(360), px(160));
+            let frame = rect(20, 40, 340, 82);
+            let mut im = solid_rgba(w, h, [31, 35, 39]);
+            fill_rect(&mut im, frame, [51, 55, 59]);
+            let add = |im: &mut RgbaBuf, dx| {
+                fill_rect(im, rect(38 + dx, 51, 58 + dx, 71), [235; 3]);
+                for i in 0..5 {
+                    let x = 72 + dx + i * 9;
+                    fill_rect(im, rect(x, 54, x + 6, 68), [235; 3]);
+                }
+            };
+            add(&mut im, 0);
+            let single = RegionDetector::analyze(&im.data, w as u32, h as u32);
+            let (x, y) = (px(45), px(60));
+            let mut cursor = SelectionCursor::default();
+            assert_eq!(cursor.hover(&single, x, y), frame);
+            let group = cursor.step(&single, x, y, -1);
+            assert_rect_near(group, rect(38, 51, 114, 71), 5);
+            let icon = cursor.step(&single, x, y, -1);
+            assert_rect_near(icon, rect(38, 51, 58, 71), 2);
+            assert_eq!(cursor.step(&single, x, y, 1), group);
+            assert_eq!(cursor.step(&single, x, y, 1), frame);
+
+            add(&mut im, 154);
+            let shared = RegionDetector::analyze(&im.data, w as u32, h as u32);
+            assert_eq!(shared.region_at(x, y), group);
+            assert_eq!(shared.region_at(px(85), y), group);
+            assert_eq!(shared.region_at(px(158), y), frame);
+            assert_eq!(shared.parent_of(group, x, y), frame);
+            assert_eq!(shared.child_of(group, x, y), icon);
+            let text = shared.child_of(group, px(85), y);
+            assert_rect_near(text, rect(72, 54, 114, 68), 2);
+        }
+    }
+
+    #[test]
+    fn grid_captions_and_repeated_rows_keep_their_parts() {
+        let mut image = solid_rgba(520, 330, [247; 3]);
+        let ink = [50; 3];
+        let tile = IntRect::new(80, 40, 144, 104);
+        let caption = IntRect::new(70, 116, 154, 130);
+        fill_rect(&mut image, tile, ink);
+        fill_rect(&mut image, caption, ink);
+        for y in [70, 146, 222] {
+            fill_rect(&mut image, IntRect::new(252, y, 292, y + 40), ink);
+            fill_rect(&mut image, IntRect::new(304, y, 400, y + 14), ink);
+            fill_rect(&mut image, IntRect::new(304, y + 25, 430, y + 39), ink);
+            fill_rect(&mut image, IntRect::new(450, y, 484, y + 12), ink);
+        }
+        let detector = RegionDetector::analyze(&image.data, 520, 330);
+        let group = detector.region_at(104, 68);
+        assert_eq!(group, detector.region_at(104, 123));
+        assert_rect_near(group, IntRect::new(70, 40, 154, 130), 5);
+        assert_rect_near(detector.child_of(group, 104, 123), caption, 2);
+        let row = detector.region_at(272, 168);
+        assert_rect_near(row, IntRect::new(252, 146, 484, 186), 6);
+        assert_eq!(row, detector.region_at(362, 181));
+        assert_ne!(row, detector.region_at(272, 230));
+    }
+
+    #[test]
+    fn high_resolution_short_buttons_keep_native_bounds() {
+        let mut image = solid_rgba(3840, 2160, [212, 215, 224]);
+        let panel = IntRect::new(30, 30, 3810, 2130);
+        fill_rect(&mut image, panel, [238, 241, 247]);
+        let buttons = [
+            IntRect::new(513, 285, 613, 305),
+            IntRect::new(90, 220, 190, 238),
+        ];
+        for r in buttons {
+            fill_rect(&mut image, r, [224, 232, 248]);
+            stroke_rounded_rect(&mut image, r, 4., [92, 118, 172]);
+        }
+        for x in (536..591).step_by(11) {
+            fill_rect(&mut image, IntRect::new(x, 291, x + 7, 293), [52, 58, 70]);
+            fill_rect(&mut image, IntRect::new(x, 297, x + 7, 299), [52, 58, 70]);
+            fill_rect(
+                &mut image,
+                IntRect::new(x + 3, 290, x + 5, 300),
+                [52, 58, 70],
+            );
+        }
+        let detector = RegionDetector::analyze(&image.data, 3840, 2160);
+        for r in buttons {
+            let (x, y) = (r.left + 50, r.top + 9);
+            assert_eq!(detector.region_at(x, y), r);
+            assert_eq!(detector.child_of(r, x, y), r);
+            assert_eq!(detector.parent_of(r, x, y), panel);
+        }
+    }
+
+    #[test]
+    fn equal_luma_control_and_merged_semantic_icon_use_the_same_wheel_chain() {
+        // Both fills round to luma 76. A grayscale edge pass loses the icon.
+        let mut image = solid_rgba(400, 250, [0, 130, 0]);
+        let icon = IntRect::new(182, 112, 218, 148);
+        let button = IntRect::new(110, 100, 290, 160);
+        fill_rect(&mut image, icon, [255, 0, 0]);
+        let mut d = RegionDetector::analyze(&image.data, 400, 250);
+        assert_eq!(d.region_at(200, 130), icon);
+        d.add_a11y_candidates(&[(button, 0.97, (true, 1)), (icon, 0.97, (true, 1))]);
+        assert_eq!(d.region_at(200, 130), button);
+        assert_eq!(d.child_of(button, 200, 130), icon);
     }
 }
