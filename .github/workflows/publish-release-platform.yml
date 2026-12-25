@@ -20,7 +20,7 @@ jobs:
   publish:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # Both platforms may become ready at once. Serialize the short publisher
+    # Multiple platforms may become ready at once. Serialize the short publisher
     # section for a tag, including release creation, but not their builds.
     concurrency:
       group: shotori-publish-${{ inputs.tag }}
@@ -37,7 +37,7 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: ${{ inputs.platform == 'linux' && 'release-linux-*' || 'release-macos-arm64' }}
+          pattern: ${{ inputs.platform == 'linux' && 'release-linux-*' || inputs.platform == 'windows' && 'release-windows-x64' || 'release-macos-arm64' }}
           path: artifacts
           merge-multiple: true
 
@@ -69,6 +69,14 @@ jobs:
               (cd artifacts; sha256sum "$dmg" | cmp - "$dmg.sha256")
               files=("artifacts/$dmg" "artifacts/$dmg.sha256")
               ;;
+            windows)
+              files=()
+              for ext in zip msi; do
+                name="Shotori-${TAG#v}-windows-x64.$ext"
+                (cd artifacts; sha256sum "$name" | cmp - "$name.sha256")
+                files+=("artifacts/$name" "artifacts/$name.sha256")
+              done
+              ;;
             *)
               echo "::error::Unknown platform: $PLATFORM"
               exit 1
@@ -90,7 +98,7 @@ jobs:
               gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
                 -f "tag_name=$TAG" --jq '.body' > "$release_notes"
             fi
-            printf '\n\nPlatform assets are published independently and may appear at different times. Verify Linux packages with `SHA256SUMS` and the macOS DMG with its matching `.dmg.sha256` (this supersedes older combined-checksum instructions).\n' >> "$release_notes"
+            printf '\n\nPlatform assets are published independently and may appear at different times. Verify Linux packages with `SHA256SUMS` and macOS and Windows packages with their matching `.sha256` files.\n' >> "$release_notes"
             notes=(--notes-file "$release_notes")
             gh release create "$TAG" "${files[@]}" --verify-tag --title "shotori $TAG" "${notes[@]}"
             exit 0
@@ -102,7 +110,7 @@ jobs:
           # Preserve older combined checksums byte-for-byte. A Linux-only
           # SHA256SUMS on a new release never changes when macOS arrives.
           manifest_id=$(jq -r '.assets[] | select(.name == "SHA256SUMS") | .id' "$release")
-          if [[ -n "$manifest_id" ]]; then
+          if [[ -n "$manifest_id" && "$PLATFORM" != windows ]]; then
             gh api -H 'Accept: application/octet-stream' \
               "repos/$GITHUB_REPOSITORY/releases/assets/$manifest_id" > "$RUNNER_TEMP/manifest"
             if [[ "$PLATFORM" == linux ]]; then
@@ -164,3 +172,11 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: artifacts/Shotori-*-arm64-release.dmg
+
+      - name: Attest Windows build provenance
+        if: inputs.platform == 'windows'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            artifacts/Shotori-*-windows-x64.zip
+            artifacts/Shotori-*-windows-x64.msi

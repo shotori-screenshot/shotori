@@ -4,7 +4,7 @@ use nsh_core::{KeyCapture, KeyEvent, element::file_dialog};
 use std::sync::{Arc, atomic::Ordering};
 use ui::labels::OcrLabels;
 
-fn chord(event: &KeyEvent) -> Option<String> {
+fn chord(event: &KeyEvent, global: bool) -> Option<String> {
     let m = event.modifiers;
     let key = match event.key.as_ref() {
         "Control" | "Shift" | "Alt" | "Meta" | "AltGraph" => return None,
@@ -14,6 +14,16 @@ fn chord(event: &KeyEvent) -> Option<String> {
         "ArrowLeft" => "left",
         "ArrowRight" => "right",
         other => other,
+    };
+    // Option and Shift can turn the physical shortcut into a symbol.
+    let key = if global {
+        event
+            .code
+            .strip_prefix("Key")
+            .or_else(|| event.code.strip_prefix("Digit"))
+            .unwrap_or(key)
+    } else {
+        key
     };
     let value = actions::canonical_chord(&actions::Keystroke {
         key: key.to_lowercase(),
@@ -27,6 +37,14 @@ fn chord(event: &KeyEvent) -> Option<String> {
     actions::normalized_chord(&value)
 }
 
+fn shortcut_label(value: &str) -> String {
+    if value.is_empty() {
+        tr("settings.keys_page.disabled")
+    } else {
+        actions::pretty_keystroke(value)
+    }
+}
+
 pub(super) fn shortcut(
     e: Editor,
     path: &'static str,
@@ -35,12 +53,14 @@ pub(super) fn shortcut(
 ) -> impl IntoElement {
     let record = signal(false);
     let pending = signal(None::<String>);
-    let label = signal(actions::pretty_keystroke(initial));
+    let label = signal(shortcut_label(initial));
     let focus = element_ref();
     let primary = p.primary;
     let bg = p.pill_bg;
     let reset = e.clone();
-    let key = path.trim_start_matches("keys.");
+    let global = path.starts_with("tray_keys.");
+    let initial_empty = initial.is_empty();
+    let key = path.split_once('.').map_or(path, |(_, id)| id);
     view()
         .flex_row()
         .items_center()
@@ -68,9 +88,38 @@ pub(super) fn shortcut(
                     if event.key.as_ref() == "Escape" {
                         record.set(false);
                         e.status.set(String::new());
+                        if global {
+                            e.tray_draft.set(None);
+                        }
                         return;
                     }
-                    let Some(value) = chord(event) else { return };
+                    let m = event.modifiers;
+                    if global
+                        && (m.alt_graph
+                            || (if cfg!(target_os = "macos") {
+                                m.ctrl
+                            } else {
+                                m.cmd
+                            }))
+                    {
+                        e.status.set(tr("settings.keys_page.tray_invalid"));
+                        return;
+                    }
+                    let Some(value) = chord(event, global) else {
+                        return;
+                    };
+                    if global && value == "backspace" {
+                        if initial_empty {
+                            e.tray_draft.set(None);
+                        } else {
+                            e.set(path, "");
+                        }
+                        return;
+                    }
+                    if global && actions::tray_chord(&value).is_none() {
+                        e.status.set(tr("settings.keys_page.tray_invalid"));
+                        return;
+                    }
                     if actions::RESERVED_KEYS.contains(&value.as_str()) {
                         e.status.set(tr("settings.keys_page.reserved"));
                         return;
@@ -101,7 +150,9 @@ pub(super) fn shortcut(
                         );
                         return;
                     }
-                    if actions::shadows_canvas_key(&value) && pending.get().as_ref() != Some(&value)
+                    if !global
+                        && actions::shadows_canvas_key(&value)
+                        && pending.get().as_ref() != Some(&value)
                     {
                         e.status.set(
                             i18n::t!(
@@ -143,14 +194,24 @@ pub(super) fn shortcut(
         )
         .child(
             nsh_base::button()
-                .child(icon("rotate-ccw", 16.))
-                .accessibility_label(tr("settings.keys_page.reset_single"))
+                .child(icon(if global { "trash" } else { "rotate-ccw" }, 16.))
+                .accessibility_label(tr(if global {
+                    "settings.keys_page.remove_global"
+                } else {
+                    "settings.keys_page.reset_single"
+                }))
                 .on_press(move || {
-                    if let Some(value) = actions::default_keys().get(key) {
+                    if global {
+                        if initial_empty {
+                            reset.tray_draft.set(None);
+                        } else {
+                            reset.set(path, "");
+                        }
+                    } else if let Some(value) = actions::default_keys().get(key) {
                         reset.set(path, value.clone());
                         if reset.status.get().is_empty() {
                             record.set(false);
-                            label.set(actions::pretty_keystroke(value));
+                            label.set(shortcut_label(value));
                         }
                     }
                 }),

@@ -104,13 +104,25 @@ fn with_ole(f: impl FnOnce() -> Result<()>) -> Result<()> {
     let status = unsafe { OleInitialize(null_mut()) };
     ensure!(status >= 0, "OLE initialization failed: {status:#x}");
     let result = f();
-    unsafe {
-        // The last NSH top-level posts WM_QUIT on destruction. A follow-up
-        // pin or scroll loop on this thread must not inherit that message.
-        PeekMessageW(&mut MSG::default(), null_mut(), WM_QUIT, WM_QUIT, PM_REMOVE);
-        OleUninitialize();
-    }
+    finish_message_loop();
+    unsafe { OleUninitialize() };
     result
+}
+
+fn finish_message_loop() {
+    // NSH calls PostQuitMessage when its last top-level is destroyed.
+    // Windows synthesizes WM_QUIT only after earlier posted work drains.
+    // A filtered peek can miss it and terminate the next pin or scroll loop.
+    // Never block here: startup failures may have created no window at all.
+    unsafe {
+        let mut msg = MSG::default();
+        while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+            if msg.message == WM_QUIT {
+                break;
+            }
+            DispatchMessageW(&msg);
+        }
+    }
 }
 
 // GetMessageW sleeps even when the Rust action queue has new work. Create
@@ -381,8 +393,10 @@ fn scroll_input(
             );
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
+            // The preview still offers Finish and Cancel if Windows
+            // declines foreground activation after the overlay closes.
             ensure!(
-                GetForegroundWindow() == hwnd,
+                preview.is_some() || GetForegroundWindow() == hwnd,
                 "keyboard focus unavailable for scrolling"
             );
             state.borrow_mut().frame_changed();
@@ -775,6 +789,24 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn follow_up_loop_does_not_inherit_quit_behind_posted_work() {
+        // Use a private thread queue without opening any desktop windows.
+        std::thread::spawn(|| unsafe {
+            let mut msg = MSG::default();
+            PeekMessageW(&mut msg, null_mut(), 0, 0, PM_NOREMOVE);
+            let id = windows_sys::Win32::System::Threading::GetCurrentThreadId();
+            assert_ne!(PostThreadMessageW(id, WM_NULL, 0, 0), 0);
+            PostQuitMessage(0);
+            finish_message_loop();
+            assert_eq!(PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE), 0);
+            // Early failure before any view was created posts no quit.
+            finish_message_loop();
+        })
+        .join()
+        .unwrap();
+    }
 
     #[test]
     fn placement_preserves_visible_and_hidden_popups() {

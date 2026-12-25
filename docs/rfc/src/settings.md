@@ -211,6 +211,14 @@ their order. The NSH session gives active text input first refusal, then
 resolves configured shortcuts and custom actions before canvas fallbacks.
 Toolbar and keyboard commands share `Session::act`.
 
+The Windows and macOS shortcut page also edits [resident tray commands](exits.md)
+in `[tray_keys]`. No chord is registered by default. Choosing an unbound
+command creates a draft row until the user records a chord. Removing it
+or pressing Backspace clears the binding. The recorder accepts
+function keys or letters and digits with Ctrl or Alt, optionally with Shift.
+Invalid and duplicate entries are disabled individually with a warning.
+Round-trip tests cover defaults, clearing, aliases, duplicates and future IDs.
+
 ## From theme to pixels
 
 `crates/theme/src/load.rs` selects a complete base palette and applies field

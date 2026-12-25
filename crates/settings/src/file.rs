@@ -20,6 +20,7 @@ struct File {
     /// Per-command keystroke overrides (`[keys]`, id → keystroke —
     /// see `actions::CONFIGURABLE_KEYS`). Absent = all factory.
     keys: Option<std::collections::BTreeMap<String, String>>,
+    tray_keys: toml::Table,
     /// Inline user-defined custom toolbar actions (`[[custom_actions]]`).
     custom_actions: Vec<custom_action::CustomActionFile>,
     /// Top-level UI language, using the stable IDs from `Language`.
@@ -213,6 +214,23 @@ impl Settings {
         // a warning (same contract as the other fields).
         let empty = std::collections::BTreeMap::new();
         let keys = actions::resolve_keys(path, file.keys.as_ref().unwrap_or(&empty), &mut errors);
+        let mut tray_keys = actions::default_tray_keys();
+        let mut claimed = std::collections::BTreeSet::new();
+        for &id in actions::TRAY_KEYS {
+            let raw = file.tray_keys.get(id).map_or(Some(""), toml::Value::as_str);
+            let chord = match raw.and_then(actions::tray_chord) {
+                None if raw == Some("") => String::new(),
+                Some(key) if claimed.insert(key.clone()) => key,
+                _ => {
+                    errors.push(format!(
+                        "{}: invalid or duplicate tray_keys.{id} (disabled)",
+                        path.display()
+                    ));
+                    String::new()
+                }
+            };
+            tray_keys.insert(id.into(), chord);
+        }
         let mut custom_actions =
             custom_action::resolve_inline(file.custom_actions, path, &mut errors);
         if let Some(dir) = path.parent() {
@@ -248,6 +266,7 @@ impl Settings {
                 record,
                 annotation_colors,
                 keys,
+                tray_keys,
                 custom_actions,
             },
             errors,
@@ -356,17 +375,17 @@ impl Settings {
         }
         // [keys]: overwrite the known ids, keep unknown ones (the same
         // forward-compat contract as every other section)
-        {
+        for (section, bindings) in [("keys", &self.keys), ("tray_keys", &self.tray_keys)] {
             let keys = table
-                .entry("keys")
+                .entry(section)
                 .or_insert_with(|| toml::Value::Table(toml::map::Map::new()));
             let Some(keys) = keys.as_table_mut() else {
                 return Err(format!(
-                    "{}: [keys] is not a table — refusing to overwrite",
+                    "{}: [{section}] is not a table — refusing to overwrite",
                     path.display()
                 ));
             };
-            for (id, keystroke) in &self.keys {
+            for (id, keystroke) in bindings {
                 keys.insert(id.clone(), toml::Value::from(keystroke.as_str()));
             }
         }

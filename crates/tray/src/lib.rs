@@ -1,5 +1,7 @@
 //! The resident NSH background application launches short-lived commands.
 use i18n::_rust_i18n_try_translate;
+#[cfg(any(windows, target_os = "macos"))]
+mod hotkeys;
 use nsh_core::{
     element::{
         ImageSrc,
@@ -30,6 +32,8 @@ pub fn run(no_config: bool) {
             ..Default::default()
         },
     );
+    #[cfg(any(windows, target_os = "macos"))]
+    hotkeys::shutdown();
     if std::process::Termination::report(code) != std::process::ExitCode::SUCCESS {
         eprintln!("[shotori] tray host failed");
     }
@@ -44,14 +48,17 @@ struct ResidentProps {
 fn Resident(props: ResidentProps) -> impl IntoElement {
     desktop::set_quit_mode(nsh_core::desktop::QuitMode::Explicit);
     if props.no_config {
-        install_tray();
+        install_tray(&Default::default());
         return view();
     }
+    let initial = settings::Settings::load(settings::config_path().as_deref()).0;
+    #[cfg(any(windows, target_os = "macos"))]
+    let (bindings, failed) = hotkeys::start(initial.tray_keys().clone());
     // The tray outlives the settings window, so a language change there is
     // invisible here until the settings file is re-read. Polling metadata
     // (a stat every half second, parsing only after a change) refreshes the
     // menu and tooltip in place without restarting the resident process.
-    let language = signal(settings::load_language(false));
+    let language = signal(initial.language());
     let stamp = std::cell::Cell::new(settings_stamp());
     nsh_core::element::set_interval(std::time::Duration::from_millis(500), move || {
         let current = settings_stamp();
@@ -59,14 +66,23 @@ fn Resident(props: ResidentProps) -> impl IntoElement {
             return;
         }
         stamp.set(current);
-        let next = settings::load_language(false);
+        let config = settings::Settings::load(settings::config_path().as_deref()).0;
+        #[cfg(any(windows, target_os = "macos"))]
+        if bindings.get_untracked() != *config.tray_keys() {
+            bindings.set(config.tray_keys().clone());
+        }
+        let next = config.language();
         if next != language.get_untracked() {
             language.set(next);
         }
     });
     nsh_core::element::effect(move || {
         i18n::set(language.get());
-        install_tray();
+        #[cfg(any(windows, target_os = "macos"))]
+        let unavailable = failed.get();
+        #[cfg(target_os = "linux")]
+        let unavailable = Default::default();
+        install_tray(&unavailable);
     });
     view()
 }
@@ -80,45 +96,55 @@ fn settings_stamp() -> Option<(std::time::SystemTime, u64)> {
     Some((meta.modified().ok()?, meta.len()))
 }
 
-fn install_tray() {
-    let launch = |label: String, args: &'static [&'static str]| {
-        MenuItem::new(label).on_select(move || launcher::launch_detached_args(args))
+fn invoke(id: &str) {
+    let args: &[&str] = match id {
+        "capture" => &["capture"],
+        "pin_clipboard" => &["pin", "--clipboard"],
+        "restore_pin" => &["pin", "--restore"],
+        "screenshot_history" => &["history"],
+        "pin_history" => &["pin", "--history"],
+        "unlock_pins" => &["pin", "--unlock"],
+        "settings" => &["settings"],
+        "quit" => return desktop::quit(),
+        _ => return eprintln!("[shotori] unknown tray action {id}"),
+    };
+    launcher::launch_detached_args(args);
+}
+
+fn install_tray(unavailable: &std::collections::BTreeMap<String, String>) {
+    let launch = |label: String, id: &'static str| {
+        let label = if let Some(chord) = unavailable.get(id) {
+            i18n::t!(
+                "tray.unavailable",
+                action = label,
+                keys = actions::pretty_keystroke(chord)
+            )
+            .into_owned()
+        } else {
+            label
+        };
+        MenuItem::new(label).on_select(move || invoke(id))
     };
     // NSH menu shortcuts reach every backend (macOS NSMenuItem key
     // equivalents, GTK accelerators on Linux) and each platform lays them
     // out on the trailing edge of the row; they are menu accelerators,
-    // not global hotkeys. Only Settings and Quit have established
-    // shortcuts — the other commands are new launches without a binding.
+    // independent of the resident application's global hotkeys.
     let tray = desktop::tray()
         .tooltip(i18n::t!("tray.tooltip").into_owned())
         .menu([
-            launch(i18n::t!("tray.screenshot").into_owned(), &["capture"]),
-            launch(
-                i18n::t!("tray.pin_clipboard").into_owned(),
-                &["pin", "--clipboard"],
-            ),
-            launch(
-                i18n::t!("tray.restore_pin").into_owned(),
-                &["pin", "--restore"],
-            ),
+            launch(i18n::t!("tray.screenshot").into_owned(), "capture"),
+            launch(i18n::t!("tray.pin_clipboard").into_owned(), "pin_clipboard"),
+            launch(i18n::t!("tray.restore_pin").into_owned(), "restore_pin"),
             launch(
                 i18n::t!("tray.screenshot_history").into_owned(),
-                &["history"],
+                "screenshot_history",
             ),
-            launch(
-                i18n::t!("tray.pin_history").into_owned(),
-                &["pin", "--history"],
-            ),
-            launch(
-                i18n::t!("tray.unlock_pins").into_owned(),
-                &["pin", "--unlock"],
-            ),
+            launch(i18n::t!("tray.pin_history").into_owned(), "pin_history"),
+            launch(i18n::t!("tray.unlock_pins").into_owned(), "unlock_pins"),
             MenuItem::separator(),
-            launch(i18n::t!("tray.settings").into_owned(), &["settings"]).shortcut("mod+,"),
+            launch(i18n::t!("tray.settings").into_owned(), "settings").shortcut("mod+,"),
             MenuItem::separator(),
-            MenuItem::new(i18n::t!("tray.quit").into_owned())
-                .shortcut("mod+q")
-                .on_select(desktop::quit),
+            launch(i18n::t!("tray.quit").into_owned(), "quit").shortcut("mod+q"),
         ]);
     // On macOS a status item with an `onClick` leaves the menu to secondary
     // clicks; without one AppKit opens the menu on either mouse button, the

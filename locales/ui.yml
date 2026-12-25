@@ -1305,6 +1305,24 @@ settings:
         pt: "Confirmar redefinição"
         ru: "Подтвердить сброс"
   keys_page:
+    tray:
+      en: Global shortcuts while Shotori is in the tray
+      zh-CN: 全局快捷键（托盘运行时生效）
+    tray_hint:
+      en: Choose a command, then click Record shortcut.
+      zh-CN: 选择命令后，点击「录入快捷键」。
+    add_global:
+      en: Add global shortcut
+      zh-CN: 添加全局快捷键
+    remove_global:
+      en: Remove global shortcut
+      zh-CN: 移除全局快捷键
+    disabled:
+      en: Record shortcut
+      zh-CN: 录入快捷键
+    tray_invalid:
+      en: Use Ctrl (⌘ on Mac) or Alt with a letter or digit, or use a function key.
+      zh-CN: 请用 Ctrl（Mac 上为 ⌘）或 Alt 搭配字母或数字，也可以使用功能键。
     canvas_override:
       en: "Press %{keys} again to override the canvas shortcut"
       zh-CN: "再次按下 %{keys} 以覆盖画布快捷键"
@@ -7278,6 +7296,9 @@ ocr:
       pt: "%{idx}/%{count} · %{name} · %{mb} MB"
       ru: "%{idx}/%{count} · %{name} · %{mb} MB"
 tray:
+  unavailable:
+    en: "%{action} (%{keys} unavailable)"
+    zh-CN: "%{action}（%{keys} 不可用）"
   tooltip:
     en: Shotori — click to take a screenshot
     zh-CN: Shotori — 点击截图

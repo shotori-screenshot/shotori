@@ -234,8 +234,13 @@ have their own signal so editing a mark does not rebuild them.
 and clip drawing to each output. Export rasterizes the model independently. Press Enter to copy or
 Escape to unwind the current tool or selection. The editor returns a
 deferred action after GTK destroys and synchronizes the windows or Win32
-destroys its popups. The last Win32 window posts a quit message that the
-host consumes before a follow-up window starts.
+destroys its popups. NSH calls `PostQuitMessage` on the last Win32 window.
+Windows can defer `WM_QUIT` behind posted work, so a filtered peek can
+leave it for the next pin or scroll loop. `finish_message_loop` pumps
+pending messages without blocking until quit or an empty queue. The
+empty case also covers startup failure before the first window.
+`follow_up_loop_does_not_inherit_quit_behind_posted_work` exercises
+both cases on a private thread without creating windows.
 
 ## Native handoffs from capture to exit
 

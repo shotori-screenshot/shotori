@@ -249,6 +249,21 @@ join_lines = false
 # own ONNX models — it overrides `model` entirely.
 # custom_config = "~/models/my-ocr.toml"
 
+# Global shortcuts while the tray runs on Windows and macOS.
+# Use ctrl (Command on macOS) or alt plus A-Z or 0-9, or F1-F24.
+# Shift is optional. Set "" to disable. The OS may reserve some chords.
+# On Wayland bind commands such as "shotori capture" in the compositor.
+[tray_keys]
+# All commands start unbound. Example: capture = "ctrl-alt-a"
+# capture = ""
+# pin_clipboard = ""
+# restore_pin = ""
+# screenshot_history = ""
+# pin_history = ""
+# unlock_pins = ""
+# settings = ""
+# quit = ""
+
 [keys]
 # Configurable overlay shortcuts (`escape` and `enter` stay reserved).
 # On macOS the primary modifier is Command (⌘); `cmd` and `ctrl` are aliases.

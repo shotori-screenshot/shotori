@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Shotori" Language="1033" Version="$(var.Version)"
+           Manufacturer="Shotori" UpgradeCode="3206A539-0C88-48F4-ACDB-67B1D797738D">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited"/>
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed."/>
+    <MediaTemplate EmbedCab="yes"/>
+    <Icon Id="Shotori.ico" SourceFile="assets\app\shotori.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="Shotori.ico"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="Programs" Name="Programs">
+          <Directory Id="INSTALLDIR" Name="Shotori">
+            <Component Id="Application" Guid="7B20BF74-C231-488E-A8DC-2A9BD9723B5C" Win64="yes">
+              <RegistryValue Root="HKCU" Key="Software\Shotori\Installer" Name="Version"
+                             Type="string" Value="[ProductVersion]" KeyPath="yes"/>
+              <File Id="Cli" Source="$(var.Payload)\shotori.exe"/>
+              <File Id="Launcher" Source="$(var.Payload)\ShotoriLauncher.exe"/>
+              <File Source="$(var.Payload)\vcruntime140.dll"/>
+              <File Source="$(var.Payload)\vcruntime140_1.dll"/>
+              <File Source="$(var.Payload)\LICENSE.txt"/>
+              <File Source="$(var.Payload)\DejaVuSans-LICENSE.txt"/>
+              <File Source="$(var.Payload)\Rubik-OFL.txt"/>
+              <File Source="$(var.Payload)\Lucide-LICENSE.txt"/>
+              <RemoveFolder Id="RemoveApp" On="uninstall"/>
+              <RemoveFolder Id="RemoveEmptyPrograms" Directory="Programs" On="uninstall"/>
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="Menu" Name="Shotori">
+          <Component Id="Shortcuts" Guid="092EE330-27D7-404E-9A98-27F226D220BB" Win64="yes">
+            <RegistryValue Root="HKCU" Key="Software\Shotori\Installer" Name="Menu"
+                           Type="integer" Value="1" KeyPath="yes"/>
+            <Shortcut Id="Capture" Name="Shotori" Target="[INSTALLDIR]ShotoriLauncher.exe" WorkingDirectory="INSTALLDIR" Icon="Shotori.ico"/>
+            <Shortcut Id="Tray" Name="Shotori Tray" Target="[INSTALLDIR]ShotoriLauncher.exe" Arguments="tray" WorkingDirectory="INSTALLDIR" Icon="Shotori.ico"/>
+            <Shortcut Id="Settings" Name="Shotori Settings" Target="[INSTALLDIR]ShotoriLauncher.exe" Arguments="settings" WorkingDirectory="INSTALLDIR" Icon="Shotori.ico"/>
+            <RemoveFolder Id="RemoveMenu" On="uninstall"/>
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="Shotori" Level="1">
+      <ComponentRef Id="Application"/>
+      <ComponentRef Id="Shortcuts"/>
+    </Feature>
+  </Product>
+</Wix>

@@ -17,6 +17,23 @@ its process. Because settings and tray are separate processes, the tray
 watches `settings.toml` and rebuilds its menu when the language changes.
 With `--no-config`, the tray uses the system language and skips this watcher.
 
+On Windows and macOS the resident process registers `[tray_keys]` with
+`global-hotkey` on the native event-loop thread. Only press events cross
+to the NSH engine. Menu clicks and shortcuts share the command dispatcher,
+including explicit quit. Settings changes retain unchanged registrations
+and release removed chords. A failed registration marks the affected chord in the menu
+and leaves the menu and other bindings available. The manager is dropped
+when the host returns. Native mapping tests require no desktop.
+
+On Wayland, bind the CLI directly. For example, in niri's `binds` block
+these commands work even when the tray is closed.
+
+```kdl
+Mod+S { spawn "shotori" "capture"; }
+Mod+V { spawn "shotori" "pin" "--clipboard"; }
+Mod+H { spawn "shotori" "history"; }
+```
+
 ## Launch at login
 
 `desktop::login` registers only the current user's tray. Linux writes

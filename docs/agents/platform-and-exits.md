@@ -11,6 +11,8 @@ the C++ Build Tools and a Windows SDK with `fxc.exe`. Use
 `cargo build --locked -p shotori`. The workspace also contains Wayland
 development tools. The pinned ONNX Runtime download targets MSVC.
 Check runtime behavior on Windows after cross-compilation.
+For the x64 ZIP and per-user MSI, follow the [Windows packaging guide](../windows-build.md).
+Keep the ZIP payload and WiX file list in sync, including app-local runtime DLLs.
 
 Keep GDI capture and DWM discovery on the same logical layout. Match the captured device name directly. Native popup placement uses the
 monitor handle, while the editor uses the logical coordinates in the
@@ -344,9 +346,11 @@ and owns the D-Bus request, escaping, action wait and watchdog.
   zombie processes. Settings and Quit carry NSH `MenuItem::shortcut`
   accelerators (`mod+,`, `mod+q`): macOS maps them to NSMenuItem key
   equivalents and AppKit aligns them on the trailing edge, GTK does the
-  same for Linux menus. The other entries have no shortcut because they
-  launch fresh commands with no binding; do not add macOS-only menu code
-  for this.
+  same for Linux menus.
+- On Windows and macOS, `tray/src/hotkeys.rs` registers `[tray_keys]` on
+  the native event-loop thread via NSH. Dispatch on the engine thread
+  through the same `invoke` as the menu. Keep overlay `[keys]` separate.
+  On Wayland, configure command bindings in the compositor.
 
 ## Optional Linux recording pipeline
 

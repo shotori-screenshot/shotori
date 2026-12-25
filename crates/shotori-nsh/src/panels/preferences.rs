@@ -28,6 +28,7 @@ struct Editor {
     login: Signal<desktop::login::State>,
     notice: Signal<Option<String>>,
     revision: Signal<u32>,
+    tray_draft: Signal<Option<String>>,
     #[cfg(target_os = "linux")]
     bus: Signal<Option<desktop::a11y::A11yBusStatus>>,
     palette_hover: Signal<bool>,
@@ -72,7 +73,10 @@ impl Editor {
             if let Some(l) = lang {
                 i18n::set(l)
             }
-            if lang.is_some() {
+            if path.starts_with("tray_keys.") {
+                self.tray_draft.set(None);
+            }
+            if lang.is_some() || path.starts_with("tray_keys.") {
                 self.revision.update(|n| *n += 1);
             }
         }
@@ -676,6 +680,9 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
             if index == PAGE_CAPTURE && editor.status.get().is_empty() {
                 editor.theme(|t| t.dim_opacity = None);
             }
+            if index == PAGE_KEYS {
+                editor.tray_draft.set(None);
+            }
         })));
     }
     let doc = e.doc.borrow();
@@ -721,7 +728,41 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
             .px(px(18.))
             .border_1()
             .border_color(p.hairline);
+        let tray = group.heading == "settings.keys_page.tray";
+        let unassigned = |path: &str| field(&all, path).and_then(toml::Value::as_str) == Some("");
+        if tray {
+            let available: Vec<_> = group
+                .rows
+                .iter()
+                .filter(|(path, _, _)| unassigned(path))
+                .map(|&(path, key, _)| SelectItem::new(path, tr(key)))
+                .collect();
+            if !available.is_empty() {
+                let draft = e.tray_draft;
+                let add = tr("settings.keys_page.add_global");
+                card = card.child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .py_2()
+                        .child(
+                            text(tr("settings.keys_page.tray_hint"))
+                                .text_sm()
+                                .text_color(p.muted)
+                                .flex_1(),
+                        )
+                        .child(selection(p, add.clone(), available, add, move |path| {
+                            draft.set(Some(path));
+                            false
+                        })),
+                );
+            }
+        }
         for (i, &(path, key, hint)) in group.rows.iter().enumerate() {
+            if tray && unassigned(path) && e.tray_draft.get().as_deref() != Some(path) {
+                continue;
+            }
             #[cfg(target_os = "macos")]
             let key = if path == "follow_system" {
                 "settings.appearance.separate_palettes"
@@ -735,7 +776,7 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
                 .items_center()
                 .gap_2()
                 .flex_shrink_0();
-            if i != 0 {
+            if i != 0 || tray {
                 row = row.border_t_1().border_color(p.divider);
             }
             row = row.child(text(label.clone()).text_sm().text_color(p.sidebar_text));
@@ -966,6 +1007,7 @@ pub(super) fn body() -> impl IntoElement {
         notice,
         revision,
         palette_hover: signal(false),
+        tray_draft: signal(None),
     };
     #[cfg(target_os = "macos")]
     effect(move || {
