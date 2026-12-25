@@ -33,7 +33,10 @@ Each gets a component page when its behavior has been tested.
 3. **Temporary detail** uses `capsule_sheet_surface()` for tooltips. Anchor
    choices near their trigger, clamp to the display, and keep only the
    current branch open. Use platform menus for discrete choices. Keep
-   continuous editing controls on the same input surface.
+   continuous editing controls on the same input surface. GTK menus use
+   opaque `toolbar_bg` over underlying labels, with `toolbar_text`,
+   `capsule_border()` and `capsule_hover()`. The NSH menu token named
+   `accent` means hover here. Keep the checkmark for the current value.
 
 ### Color and meaning
 

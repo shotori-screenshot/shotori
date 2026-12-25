@@ -15,6 +15,38 @@ mod effects;
 pub(super) use effects::Effects;
 mod fps;
 
+// GTK picks a token variant from the host window. Embedded editors can
+// inherit the desktop appearance even when Shotori uses a fixed palette.
+pub(super) fn menu_tokens(theme: ui::theme::Theme) -> nsh_core::element::Tokens {
+    use nsh_core::element::AdaptiveColor;
+    let mut tokens = nsh_base::Theme::default().into_tokens();
+    for (role, color) in [
+        // Native menus overlap labels and switches without backdrop blur.
+        ("popover", theme.toolbar_bg),
+        ("popover-foreground", theme.toolbar_text),
+        ("accent", theme.capsule_hover()),
+        ("accent-foreground", theme.toolbar_text),
+        ("muted-foreground", theme.hint_text),
+        ("border", theme.capsule_border()),
+    ] {
+        let ink = nsh_core::prelude::rgba(color);
+        tokens.set_color(role, AdaptiveColor::new(ink, ink));
+    }
+    tokens
+}
+
+fn editor_root(root: nsh_core::element::Root) -> nsh_core::element::Root {
+    use nsh_core::platform::Appearance;
+    let theme = ui::theme::c();
+    // GTK still draws checks and submenu arrows using the host appearance.
+    root.appearance(if theme.is_dark() {
+        Appearance::Dark
+    } else {
+        Appearance::Light
+    })
+    .tokens(menu_tokens(theme))
+}
+
 fn init_gtk() -> Result<()> {
     gtk::init()?;
     configure_text();
@@ -226,7 +258,7 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
         } else {
             win.set_child(Some(&content));
         }
-        app.load(App::Rust(screen.root));
+        app.load(App::Rust(editor_root(screen.root)));
         let quit = main.clone();
         win.connect_close_request(move |_| {
             quit.quit();
@@ -825,6 +857,24 @@ pub use pin_surface::Board;
 #[cfg(test)]
 mod tests {
     use super::{gdk, gtk, wheel_lines};
+
+    #[test]
+    fn menu_colors_follow_the_palette_even_on_an_opposite_appearance_host() {
+        use ui::theme::Theme;
+        for theme in [Theme::dark(), Theme::light(), Theme::gruvbox_dark()] {
+            let tokens = super::menu_tokens(theme);
+            for (role, expected) in [
+                ("popover", theme.toolbar_bg),
+                ("popover-foreground", theme.toolbar_text),
+                ("accent", theme.capsule_hover()),
+                ("border", theme.capsule_border()),
+            ] {
+                let pair = tokens.color(role).unwrap();
+                assert_eq!(pair.light, pair.dark);
+                assert_eq!(pair.light, nsh_core::prelude::rgba(expected).into());
+            }
+        }
+    }
 
     #[test]
     #[ignore = "requires private headless GTK 4.16+ with automatic font rendering"]

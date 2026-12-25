@@ -101,6 +101,10 @@ palette insertion, edge scrolling and cancellation bounds.
 NSH handles switches,
 sliders, color pickers, shortcut focus and folder selection.
 Discrete choices use NSH Base `menu_button` with stable setting IDs.
+On Linux, `linux::menu_tokens` maps the active palette to both NSH
+appearance variants. Native menus use an opaque toolbar background so
+controls below the popup cannot show through. The settings revision
+effect refreshes the tokens even for changes between two dark palettes.
 The desktop popup checks the persisted choice. A failed write leaves the
 previous selection visible. The theme picker adds `color_eye_dropper`
 only where the system can sample screen colors. On macOS the sidebar

@@ -196,7 +196,9 @@ NSH Base buttons and sliders send commands back to the session.
 Commands and discrete choices use `desktop::popup_menu`. Font entries
 are built when the menu opens. Menu checks and actions participate in
 toolbar equality so changing the edited mark refreshes the next popup.
-The host forwards pointer events, Enter and Escape while the menu is
+On Linux, capture and pin editing set the GTK host appearance for
+native checkmarks and arrows. Both use the same menu tokens as the
+[settings window](settings.md). The host forwards pointer events, Enter and Escape while the menu is
 open. Selection and cancellation both release that guard. Overflow with
 continuous controls or swatches stays in a panel with the same hit grid.
 On macOS the capture and pin annotation bars request NSH glass with a

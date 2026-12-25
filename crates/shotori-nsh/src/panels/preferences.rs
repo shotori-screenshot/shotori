@@ -978,6 +978,8 @@ pub(super) fn body() -> impl IntoElement {
     effect(move || {
         revision.get();
         set_color_scheme(panel_appearance());
+        #[cfg(target_os = "linux")]
+        nsh_core::element::set_tokens(crate::linux::menu_tokens(theme::c()));
     });
     let previous = std::cell::Cell::new(current.get_untracked());
     let page_editor = e.clone();

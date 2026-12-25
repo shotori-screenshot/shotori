@@ -97,6 +97,9 @@ toolbars use `desktop::popup_menu` for commands and discrete choices.
 Keep overflow containing a slider or color palette in the editor so the
 native pointer grab can span the gesture. Forward keys to an open system
 menu, including Escape and Enter. Check both dismissal and selection.
+On Linux keep panel and editor menus on `linux::menu_tokens`. Match the
+editor root appearance to the palette too, or GTK checks can disappear
+against a fixed dark palette on a light desktop.
 
 Keep `panels/schema.rs` tabs in CLI `SettingsPage` order. General is the
 default for language, reduced motion and login. Appearance holds the theme

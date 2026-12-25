@@ -171,7 +171,7 @@ pub(super) fn open(
             });
         }
     });
-    layer.app.load(App::Rust(root));
+    layer.app.load(App::Rust(editor_root(root)));
     slot.replace(Some(layer));
     win.present();
     Ok(())

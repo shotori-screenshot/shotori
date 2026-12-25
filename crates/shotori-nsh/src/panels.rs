@@ -43,6 +43,8 @@ fn launch(root: host::Root, title: String, size: (i32, i32)) -> i32 {
     crate::macos::refresh_appearance();
     #[cfg(target_os = "linux")]
     crate::linux::prepare_panel_text();
+    #[cfg(target_os = "linux")]
+    let root = root.tokens(crate::linux::menu_tokens(theme::c()));
     let code = host::run_app(
         host::AppSource::Rust(root.appearance(panel_appearance())),
         host::AppOptions {
