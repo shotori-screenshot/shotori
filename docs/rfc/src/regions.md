@@ -116,9 +116,9 @@ S(A,q)=10\,000\,\mathbf{1}_{q<0.72}+
 
 For a 100 by 100 panel at quality 1 the score is 10. A 16 by 16 control
 at 0.8 scores 6.25. At 0.7 its tier penalty keeps it in the weak fallback tier.
-For centered square icons up to 64 physical pixels, a tight wide button of
-comparable or pixel-backed quality can win while the wheel still reaches the
-icon. Wheel traversal skips near-identical border twins and stops at leaf
+For centered square icons up to 64 physical pixels, a tight wide pixel-backed or
+control-tier semantic button can win while the wheel still reaches the icon.
+Wheel traversal skips near-identical border twins and stops at leaf
 controls instead of stepping into inner duplicate borders.
 `SelectionCursor::hover` descends immediately when entering a smaller non-twin
 child, while retaining the current rectangle within 3 image pixels of its anchor

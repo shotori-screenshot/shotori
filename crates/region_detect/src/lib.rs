@@ -240,6 +240,7 @@ fn detect_regions(view: RgbaView<'_>) -> Vec<RegionCandidate> {
 
     let mut candidates: Vec<RegionCandidate> = Vec::new();
     let merge_tolerance = (scale.ceil() as i32) + 1;
+    let radius = ((scale.ceil() as i32) * 3).clamp(6, 16);
     for proposal in proposals {
         let rect = proposal.rect;
         let sides = border_sides(&field, rect);
@@ -307,14 +308,21 @@ fn detect_regions(view: RgbaView<'_>) -> Vec<RegionCandidate> {
         // label glyphs raise interior edge density without hugging all four
         // outer walls like a tight-cropped word). When downscaling shrinks a
         // 20..30 px control below 12 analysis px, `inset_support` short-circuits
-        // to `0.0`; verify on original 1:1 pixels before granting `crisp_control`
-        // so downscaled CJK text phrases cannot flood the refinement budget.
+        // to `0.0`; snap and verify on original 1:1 pixels before granting
+        // `crisp_control` so downscaled CJK text phrases cannot flood the
+        // refinement budget while 4K compact buttons off by 2..3 physical px
+        // before refinement are not dropped.
         let inset_measured = rect.width() >= 12 && rect.height() >= 12;
         let crisp_control = min_dim_px >= 20.0
             && support >= 0.80
             && sorted[0] >= 0.65
             && inset < 0.55
-            && (inset_measured || is_valid_compact_control(&view, scaled_rect, field.threshold));
+            && (inset_measured
+                || is_valid_compact_control(
+                    &view,
+                    refine_rect(&view, scaled_rect, radius, field.threshold),
+                    field.threshold,
+                ));
         if compact {
             let text_blob = if crisp_control {
                 density > 0.55
@@ -358,7 +366,6 @@ fn detect_regions(view: RgbaView<'_>) -> Vec<RegionCandidate> {
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     candidates.truncate(MAX_REFINED);
-    let radius = ((scale.ceil() as i32) * 3).clamp(6, 16);
     let mut refined: Vec<RegionCandidate> = Vec::new();
     for mut candidate in candidates {
         candidate.rect = refine_rect(&view, candidate.rect, radius, field.threshold);
@@ -632,9 +639,15 @@ impl RegionDetector {
                 let outer = candidate.rect;
                 let h = outer.height();
                 let w = outer.width();
+                // A pure AT-SPI2 container (0.95) or document (0.93) without a
+                // visual pixel border must not swallow a centered icon or button,
+                // while a flat AT-SPI2 control (0.97) may still promote a
+                // higher-scoring centered pixel glyph (e.g. 0.99).
                 let valid_a11y_outer = !candidate.sources.has(Sources::A11Y)
                     || candidate.sources.has_pixel()
-                    || candidate.quality >= inner.quality;
+                    || (candidate.quality >= 0.97
+                        && (!inner.sources.has(Sources::A11Y)
+                            || candidate.quality >= inner.quality));
                 candidate.quality >= 0.9
                     && valid_a11y_outer
                     && !candidate.sources.has(Sources::WINDOW)
@@ -1997,5 +2010,109 @@ mod tests {
         let detector = RegionDetector::analyze(&image.data, w as u32, h as u32);
         assert_rect_near(detector.region_at(382, 231), bubble, 2);
         assert_rect_near(detector.region_at(1182, 231), compact_btn, 2);
+    }
+
+    #[test]
+    fn downscaled_4k_labeled_compact_button_survives_pre_refinement_and_rejects_cjk_phrase() {
+        // 3840×2160 (3× downscaled to 1280×720): 30 px tall 2 px-bordered
+        // compact buttons (`10` analysis px < 12 `inset_support` floor) with
+        // non-3-aligned edges and dense labels (`interior_density > 0.30`)
+        // rely on `crisp_control` after snapping `scaled_rect` onto the true
+        // border, while an unbordered CJK phrase in the same bubble is still
+        // rejected.
+        let (w, h) = (3840, 2160);
+        let bubble = IntRect::new(400, 180, 1900, 480);
+
+        let mut image = solid_rgba(w, h, [212, 215, 224]);
+        fill_rect(&mut image, bubble, [238, 241, 247]);
+        stroke_rounded_rect(&mut image, bubble, 12.0, [176, 184, 198]);
+
+        let ink = [52, 58, 70];
+        let buttons = [
+            IntRect::new(1501, 281, 1663, 311),
+            IntRect::new(1502, 341, 1664, 371),
+        ];
+        for &btn in &buttons {
+            fill_rect(&mut image, btn, [224, 232, 248]);
+            stroke_rounded_rect(&mut image, btn, 4.0, [92, 118, 172]);
+            stroke_rounded_rect(
+                &mut image,
+                IntRect::new(btn.left + 1, btn.top + 1, btn.right - 1, btn.bottom - 1),
+                3.0,
+                [92, 118, 172],
+            );
+            for gx in (btn.left + 12..btn.right - 14).step_by(7) {
+                fill_rect(
+                    &mut image,
+                    IntRect::new(gx, btn.top + 8, gx + 5, btn.top + 11),
+                    ink,
+                );
+                fill_rect(
+                    &mut image,
+                    IntRect::new(gx, btn.bottom - 11, gx + 5, btn.bottom - 8),
+                    ink,
+                );
+                fill_rect(
+                    &mut image,
+                    IntRect::new(gx + 2, btn.top + 8, gx + 4, btn.bottom - 8),
+                    ink,
+                );
+            }
+        }
+
+        // Unbordered 4-glyph 26 px CJK phrase inside the same bubble.
+        for (idx, gx) in [521, 544, 569, 592].into_iter().enumerate() {
+            if idx == 0 {
+                fill_rect(&mut image, IntRect::new(gx, 222, gx + 2, 246), ink);
+                fill_rect(&mut image, IntRect::new(gx + 16, 222, gx + 18, 246), ink);
+                fill_rect(&mut image, IntRect::new(gx, 222, gx + 18, 224), ink);
+                fill_rect(&mut image, IntRect::new(gx, 244, gx + 18, 246), ink);
+            } else {
+                fill_rect(&mut image, IntRect::new(gx + 8, 221, gx + 10, 247), ink);
+                if idx == 3 {
+                    fill_rect(&mut image, IntRect::new(gx + 16, 223, gx + 18, 245), ink);
+                }
+                fill_rect(&mut image, IntRect::new(gx + 2, 222, gx + 15, 224), ink);
+            }
+            fill_rect(&mut image, IntRect::new(gx + 1, 229, gx + 17, 231), ink);
+            fill_rect(&mut image, IntRect::new(gx + 1, 238, gx + 17, 240), ink);
+        }
+
+        let detector = RegionDetector::analyze(&image.data, w as u32, h as u32);
+        assert_rect_near(detector.region_at(560, 234), bubble, 2);
+        for &btn in &buttons {
+            assert_rect_near(
+                detector.region_at((btn.left + btn.right) / 2, (btn.top + btn.bottom) / 2),
+                btn,
+                2,
+            );
+        }
+    }
+
+    #[test]
+    fn flat_a11y_control_button_promotes_centered_pixel_glyph_while_container_toolbar_does_not() {
+        let icon = IntRect::new(182, 112, 218, 148); // 36×36 centered pixel glyph (0.99)
+        let flat_button = IntRect::new(110, 100, 290, 160); // 180×60 flat A11Y Control (0.97)
+        let toolbar = IntRect::new(110, 100, 290, 160); // 180×60 A11Y Container (0.95)
+        let z = (true, 1);
+
+        // Flat A11Y Control (0.97) wrapping a higher-scoring pixel glyph (0.99) should promote.
+        let mut with_button = RegionDetector::from_candidates(
+            600,
+            400,
+            vec![candidate(icon, 0.99, Sources::CONTOUR)],
+        );
+        with_button.add_a11y_candidates(&[(flat_button, 0.97, z)]);
+        assert_eq!(with_button.region_at(200, 130), flat_button);
+        assert_eq!(with_button.child_of(flat_button, 200, 130), icon);
+
+        // Pure A11Y Container toolbar (0.95) must NOT promote a centered pixel glyph (0.99).
+        let mut with_toolbar = RegionDetector::from_candidates(
+            600,
+            400,
+            vec![candidate(icon, 0.99, Sources::CONTOUR)],
+        );
+        with_toolbar.add_a11y_candidates(&[(toolbar, 0.95, z)]);
+        assert_eq!(with_toolbar.region_at(200, 130), icon);
     }
 }
