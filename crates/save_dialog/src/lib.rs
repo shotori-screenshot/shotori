@@ -180,30 +180,25 @@ pub fn copy_video_with_progress(
     format: RecordingFormat,
     on_progress: impl FnMut(u64, u64),
 ) -> anyhow::Result<PathBuf> {
-    use anyhow::Context as _;
     use system::clipboard_files;
 
     let dir = clipboard_video_dir()?;
     let name = format.suggested_name();
-    let offer = |path: &std::path::Path| {
-        clipboard::copy_file(path)
-            .with_context(|| format!("recording retained at {}", path.display()))
-    };
     let staged = match format {
-        RecordingFormat::Mp4 => {
-            let path = clipboard_files::move_file_unique_with_progress(
-                &dir,
-                &temp_path,
-                &name,
-                '-',
-                on_progress,
-            )?;
-            offer(&path)?;
-            path
-        }
-        RecordingFormat::Gif => {
-            gif::export_with(&temp_path, &dir.join(name), gif::Publish::Unique, offer)?
-        }
+        RecordingFormat::Mp4 => clipboard_files::deliver_file_unique_with_progress(
+            &dir,
+            &temp_path,
+            &name,
+            '-',
+            on_progress,
+            clipboard::copy_file,
+        )?,
+        RecordingFormat::Gif => gif::export_with(
+            &temp_path,
+            &dir.join(name),
+            gif::Publish::Unique,
+            clipboard::copy_file,
+        )?,
     };
     // Until the new offer succeeds a previous file may still be in use.
     clipboard_files::prune_old_recordings(&staged);

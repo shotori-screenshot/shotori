@@ -114,7 +114,20 @@ pub fn move_file_unique_with_progress(
     src: &Path,
     filename: &str,
     sep: char,
+    on_progress: impl FnMut(u64, u64),
+) -> anyhow::Result<PathBuf> {
+    deliver_file_unique_with_progress(dir, src, filename, sep, on_progress, |_| Ok(()))
+}
+
+/// Keep the source at its original path until the recipient acknowledges
+/// the new name. On rejection only the newly allocated name is disposable.
+pub fn deliver_file_unique_with_progress(
+    dir: &Path,
+    src: &Path,
+    filename: &str,
+    sep: char,
     mut on_progress: impl FnMut(u64, u64),
+    deliver: impl FnOnce(&Path) -> anyhow::Result<()>,
 ) -> anyhow::Result<PathBuf> {
     anyhow::ensure!(
         dir.is_absolute(),
@@ -158,44 +171,35 @@ pub fn move_file_unique_with_progress(
         // hard_link fails atomically with AlreadyExists without following
         // symlinks or overwriting an existing file on the same filesystem.
         match std::fs::hard_link(src, &candidate) {
-            Ok(()) => {
-                if let Err(rm_err) = std::fs::remove_file(src)
-                    && rm_err.kind() != std::io::ErrorKind::NotFound
-                {
-                    eprintln!(
-                        "[shotori] failed removing temp recording {}: {rm_err}",
-                        src.display()
-                    );
-                }
-                on_progress(total, total);
-                return Ok(candidate);
-            }
+            Ok(()) => on_progress(total, total),
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
-                match copy_file_noclobber_with_progress(src, &candidate, &mut on_progress) {
-                    Ok(()) => {
-                        if let Err(rm_err) = std::fs::remove_file(src)
-                            && rm_err.kind() != std::io::ErrorKind::NotFound
-                        {
-                            eprintln!(
-                                "[shotori] failed removing temp recording {}: {rm_err}",
-                                src.display()
-                            );
-                        }
-                        return Ok(candidate);
-                    }
-                    Err(copy_err)
-                        if copy_err
-                            .downcast_ref::<std::io::Error>()
-                            .is_some_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists) =>
+                if let Err(error) =
+                    copy_file_noclobber_with_progress(src, &candidate, &mut on_progress)
+                {
+                    if error
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists)
                     {
                         continue;
                     }
-                    Err(copy_err) => return Err(copy_err),
+                    return Err(error);
                 }
             }
             Err(err) => return Err(err.into()),
         }
+        let result = deliver(&candidate);
+        let discard = if result.is_ok() { src } else { &candidate };
+        if let Err(error) = std::fs::remove_file(discard)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!(
+                "[shotori] failed removing temporary recording {}: {error}",
+                discard.display()
+            );
+        }
+        result?;
+        return Ok(candidate);
     }
     anyhow::bail!("could not allocate unique video filename")
 }
@@ -412,6 +416,41 @@ mod tests {
             assert!(path.exists(), "newest file {stamp} must be kept");
         }
         assert!(unrelated.exists(), "unrelated file must never be deleted");
+    }
+
+    #[test]
+    fn rejected_recording_offer_keeps_original_and_previous_clipboard() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let name = "shotori_2026-12-21_10-00-00.mp4";
+        let prior = dir.path().join(name);
+        let src = dir.path().join(".shotori_rec_source.mp4");
+        std::fs::write(&prior, b"previous")?;
+        std::fs::write(&src, b"recoverable")?;
+        let stage = |accept: bool| {
+            deliver_file_unique_with_progress(
+                dir.path(),
+                &src,
+                name,
+                '-',
+                |_, _| {},
+                |path| {
+                    assert_ne!(path, prior);
+                    assert_eq!(std::fs::read(path)?, b"recoverable");
+                    assert!(src.is_file());
+                    anyhow::ensure!(accept, "clipboard rejected the file");
+                    Ok(())
+                },
+            )
+        };
+        assert!(stage(false).is_err());
+        assert_eq!(std::fs::read_dir(dir.path())?.count(), 2);
+        assert_eq!(std::fs::read(&src)?, b"recoverable");
+        assert_eq!(std::fs::read(&prior)?, b"previous");
+        let offered = stage(true)?;
+        assert_eq!(std::fs::read(offered)?, b"recoverable");
+        assert!(!src.exists());
+        assert_eq!(std::fs::read(prior)?, b"previous");
+        Ok(())
     }
 
     #[test]

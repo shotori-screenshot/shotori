@@ -179,10 +179,14 @@ pixels from four simultaneous writers. Check failed publication with
 
 [Recording Copy](record.md#gif-export-from-the-editor-and-cli) offers
 a file in the selected format. Keep the current file and the nine most
-recent earlier MP4 or GIF recordings together. Prune only after the new
+recent earlier MP4 or GIF recordings together. A pending MP4 offer uses
+a new hard link or a completed cross-device copy. Keep the hidden source
+until the native clipboard accepts the offer. A rejection discards only
+the newly staged file, including for GIF. Prune only after the new
 offer succeeds. Compare modification times because the two formats use
 different suffixes for same-second collisions. Skip unrelated names,
 active capture files and non-regular files. Check
+`rejected_recording_offer_keeps_original_and_previous_clipboard` and
 `recording_cache_shares_one_limit_and_protects_the_current_offer`.
 
 `crates/model/src/export.rs` owns filename construction and hands pixels to `image_codec` for encoding. A direct save

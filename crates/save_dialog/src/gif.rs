@@ -68,7 +68,20 @@ pub(super) fn export_with(
     } else {
         publish_new(output, target, mode == Publish::Unique)?
     };
-    deliver(&path)?;
+    if let Err(error) = deliver(&path) {
+        // A rejected clipboard offer owns only the newly allocated name.
+        // Keep the source available for retry and avoid leaking a second
+        // full-size file on every failed attempt.
+        if mode == Publish::Unique
+            && let Err(cleanup) = std::fs::remove_file(&path)
+        {
+            eprintln!(
+                "[shotori] removing unclaimed GIF {}: {cleanup}",
+                path.display()
+            );
+        }
+        return Err(error);
+    }
     if let Err(e) = std::fs::remove_file(source) {
         eprintln!(
             "[shotori] could not remove intermediate {}: {e}",
@@ -286,6 +299,7 @@ mod tests {
         });
         assert_eq!(rejected.unwrap_err().to_string(), "clipboard unavailable");
         assert_eq!(fs::read(&input)?, original);
+        assert_eq!(fs::read_dir(dir.path())?.count(), 2);
         let accepted = export_with(&input, &prior, Publish::Unique, |path| {
             assert!(fs::read(path)?.starts_with(b"GIF89a"));
             assert!(input.is_file());
