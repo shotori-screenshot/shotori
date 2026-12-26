@@ -24,6 +24,28 @@ diagnostics:
     pt: "%{tool}   %{fps} FPS   P95 %{p95} ms   P99 %{p99} ms"
     ru: "%{tool}   %{fps} FPS   P95 %{p95} ms   P99 %{p99} ms"
 save:
+  recovery:
+    en: "Temporary copy in cache: %{path}"
+    zh-CN: "临时副本已保存在缓存中，请及时另存。%{path}"
+    zh-TW: "暫存副本已存入快取，請盡快另存。%{path}"
+    ja: "キャッシュ内の一時コピー：%{path}"
+    ko: "캐시의 임시 사본: %{path}"
+    es: "Copia temporal en caché: %{path}"
+    fr: "Copie temporaire dans le cache : %{path}"
+    de: "Temporäre Kopie im Cache: %{path}"
+    pt: "Cópia temporária no cache: %{path}"
+    ru: "Временная копия в кеше: %{path}"
+  retry_title:
+    en: "Save failed. Choose another location"
+    zh-CN: "保存失败，请选择其他位置"
+    zh-TW: "儲存失敗，請選擇其他位置"
+    ja: "保存に失敗しました。別の保存先を選んでください"
+    ko: "저장하지 못했습니다. 다른 위치를 선택해 주세요"
+    es: "No se pudo guardar. Elige otra ubicación"
+    fr: "Échec de l’enregistrement. Choisissez un autre emplacement"
+    de: "Speichern fehlgeschlagen. Anderen Speicherort wählen"
+    pt: "Não foi possível salvar. Escolha outro local"
+    ru: "Не удалось сохранить. Выберите другое место"
   picker_title:
     en: File dialog
     zh-CN: 文件选择窗口

@@ -72,7 +72,7 @@ pub fn copied(png: &[u8]) {
     if !cfg.enabled || !cfg.on_copy {
         return;
     }
-    let path = cache_dir().and_then(|dir| match write_clipboard_image(&dir, png) {
+    let path = cache_dir().and_then(|dir| match cache_png(&dir, "clipboard-", png) {
         Ok(path) => Some(path),
         Err(error) => {
             eprintln!("[shotori] could not cache copied screenshot: {error}");
@@ -92,16 +92,34 @@ pub fn copied(png: &[u8]) {
     );
 }
 
-fn write_clipboard_image(dir: &std::path::Path, png: &[u8]) -> std::io::Result<PathBuf> {
+fn cache_png(dir: &std::path::Path, prefix: &str, png: &[u8]) -> std::io::Result<PathBuf> {
     use std::io::Write;
     cleanup_old_previews(dir);
     // Exclusive creation also handles simultaneous screenshot sessions.
     let mut file = tempfile::Builder::new()
-        .prefix("clipboard-")
+        .prefix(prefix)
         .suffix(".png")
         .tempfile_in(dir)?;
     file.write_all(png)?;
+    if prefix == "recovery-" {
+        file.as_file().sync_all()?;
+    }
     let (_, path) = file.keep().map_err(|error| error.error)?;
+    Ok(path)
+}
+
+/// A failed picker after teardown can leave no live editor to retry from.
+/// Keep this separate from opt-in history and never publish it as a save.
+pub fn recover_image(png: &[u8]) -> anyhow::Result<PathBuf> {
+    let path = cache_png(&open_cache_dir()?, "recovery-", png)?;
+    if settings::current().notify().enabled {
+        spawn_child(
+            &i18n::t!("save.failed.title"),
+            &i18n::t!("save.recovery", path = path.to_string_lossy()),
+            None,
+            Some(&path),
+        );
+    }
     Ok(path)
 }
 
@@ -525,6 +543,7 @@ fn is_transient_cache_entry(name: &str) -> bool {
     name.starts_with("action-")
         || name.starts_with("preview-")
         || name.starts_with("clipboard-")
+        || (name.starts_with("recovery-") && name.ends_with(".png"))
         || name.starts_with("ocr-")
         || name.starts_with("qr-")
 }
@@ -653,6 +672,7 @@ mod tests {
             std::time::SystemTime::now() - super::PREVIEW_TTL - std::time::Duration::from_secs(60);
         for name in [
             "clipboard-old.png",
+            "recovery-old.png",
             "preview-old.png",
             "ocr-old.txt",
             "qr-old.txt",
@@ -663,7 +683,10 @@ mod tests {
             file.set_times(std::fs::FileTimes::new().set_modified(old))
                 .unwrap();
         }
-        let fresh = super::write_clipboard_image(dir.path(), b"new").unwrap();
+        let fresh = super::cache_png(dir.path(), "clipboard-", b"new").unwrap();
+        let recovery = super::cache_png(dir.path(), "recovery-", b"pixels").unwrap();
+        assert_eq!(std::fs::read(recovery).unwrap(), b"pixels");
+        assert!(!dir.path().join("recovery-old.png").exists());
         assert!(fresh.exists());
         assert!(!dir.path().join("action-old.txt").exists());
         assert!(dir.path().join("saved.png").exists());
@@ -678,8 +701,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let rgba = [30, 90, 180, 255].repeat(640 * 360);
         let png = image_codec::encode_png(640, 360, &rgba).unwrap();
-        let first = super::write_clipboard_image(dir.path(), &png).unwrap();
-        let second = super::write_clipboard_image(dir.path(), &png).unwrap();
+        let first = super::cache_png(dir.path(), "clipboard-", &png).unwrap();
+        let second = super::cache_png(dir.path(), "clipboard-", &png).unwrap();
         assert_ne!(first, second);
         let image = image::open(&first).unwrap().into_rgba8();
         assert_eq!(image.dimensions(), (640, 360));

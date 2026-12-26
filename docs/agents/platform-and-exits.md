@@ -252,7 +252,14 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
   `SHOTORI_DEBUG_SAVE_PATH`: writes directly without opening the portal
   and supports `keep_open_after_save`.
   A remembered picker directory must never redirect an automatic save.
-  Use `save_interactive` after teardown for both scroll sheets and collages.
+  After teardown use `complete_pending` for one-shot screenshots and scroll
+  sheets. A failed picker can recover the sole copy in private cache.
+  Use `save_interactive` for collages so the strip retains its own draft.
+  A failed write allows another picker choice. Explicit cancellation ends
+  the attempt. Remember a picker directory only after publication.
+  Stage image bytes beside the destination. Use no-clobber publication for
+  generated names and implicit extensions. Replace only explicitly named
+  writable regular files.
   Resolve the preferred image encoder with `ExportFormat::for_dimensions`
   before generating a name, filter or implicit extension.
 

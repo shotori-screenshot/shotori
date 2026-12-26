@@ -91,27 +91,45 @@ pub fn complete_pending() -> anyhow::Result<()> {
     let Some(pending) = take_pending() else {
         return Ok(());
     };
-    match pending {
-        PendingSave::Image { w, h, rgba } => {
-            save_interactive(w, h, &rgba)?;
+    let PendingSave::Image { w, h, rgba } = pending;
+    // The editor is already gone. A failed automatic sheet export cannot
+    // return to a live draft like an ordinary capture or a collage can.
+    let automatic = auto_save();
+    if automatic && save_direct_and_notify(w, h, &rgba) {
+        return Ok(());
+    }
+    if let Err(error) = save_with_picker(w, h, &rgba, true, automatic) {
+        if FIXED_PATH.get().is_some() {
+            return Err(error);
         }
+        // Explicit cancellation returns Ok(false). Only a broken or timed
+        // out picker can strand the sole copy of a requested save here.
+        let recovery =
+            export::encode_png_fast(w, h, &rgba).and_then(|png| notification::recover_image(&png));
+        return Err(match recovery {
+            Ok(path) => error.context(format!("temporary screenshot at {}", path.display())),
+            Err(failure) => {
+                picker::report_error(&error);
+                error.context(format!("screenshot recovery also failed: {failure:#}"))
+            }
+        });
     }
     Ok(())
 }
 
-/// Apply the same save policy to the editor, scroll sheets and collages
-/// after teardown. Only cancellation returns false, so a multi-round
-/// caller can surface a real failure while keeping its draft.
+/// A multi-round caller can keep its draft on cancellation or failure.
 pub fn save_interactive(w: u32, h: u32, rgba: &[u8]) -> anyhow::Result<bool> {
     if auto_save() {
         anyhow::ensure!(save_direct_and_notify(w, h, rgba), "direct save failed");
         return Ok(true);
     }
-    let Some(path) = image_path(w, h)? else {
-        return Ok(false);
-    };
-    anyhow::ensure!(write_and_notify(&path, w, h, rgba, true), "save failed");
-    Ok(true)
+    save_with_picker(w, h, rgba, true, false).inspect_err(report_picker_error)
+}
+
+fn report_picker_error(error: &anyhow::Error) {
+    if FIXED_PATH.get().is_none() {
+        picker::report_error(error);
+    }
 }
 
 fn clipboard_video_dir() -> anyhow::Result<PathBuf> {
@@ -241,10 +259,7 @@ pub fn finish_video_save_to(
     Ok(dest)
 }
 
-fn image_path(w: u32, h: u32) -> anyhow::Result<Option<PathBuf>> {
-    if let Some(path) = FIXED_PATH.get() {
-        return Ok(Some(path.clone()));
-    }
+fn image_path(w: u32, h: u32, retry: bool) -> anyhow::Result<Option<PathBuf>> {
     let settings = model::settings::current();
     let export_cfg = settings.export();
     let picker = Picker::Image {
@@ -252,23 +267,59 @@ fn image_path(w: u32, h: u32) -> anyhow::Result<Option<PathBuf>> {
         width: w,
         height: h,
     };
-    let Some(mut path) = picker
-        .choose(Some(&picker_dir()), &suggested_name_for(w, h))
-        .inspect_err(picker::report_error)?
-    else {
-        return Ok(None);
-    };
-    // A renamed, extensionless file must match the original suggestion.
-    if path.extension().is_none() {
-        path.set_extension(export_cfg.format.for_dimensions(w, h).extension());
+    let dir = picker_dir();
+    picker.choose_image(
+        dir.is_dir().then_some(&dir),
+        &suggested_name_for(w, h),
+        retry,
+    )
+}
+
+/// Only a fresh, confirmed destination permits another attempt. A canceled
+/// dialog, timeout or backend error must never launch another picker.
+fn choose_and_write(
+    mut retry: bool,
+    mut choose: impl FnMut(bool) -> anyhow::Result<Option<PathBuf>>,
+    mut write: impl FnMut(&std::path::Path) -> anyhow::Result<()>,
+) -> anyhow::Result<Option<PathBuf>> {
+    while let Some(path) = choose(retry)? {
+        match write(&path) {
+            Ok(()) => return Ok(Some(path)),
+            Err(error) => eprintln!("[shotori] save failed: {error:#}"),
+        }
+        retry = true;
     }
-    if export_cfg.remember_last_dir
-        && let Some(parent) = path.parent()
+    Ok(None)
+}
+
+fn save_with_picker(w: u32, h: u32, rgba: &[u8], copy: bool, retry: bool) -> anyhow::Result<bool> {
+    if let Some(path) = FIXED_PATH.get() {
+        write_and_notify(path, w, h, rgba, copy, export::save_image)?;
+        return Ok(true);
+    }
+    let write = |path: &std::path::Path| {
+        if path.extension().is_some() {
+            return write_and_notify(path, w, h, rgba, copy, export::save_image);
+        }
+        // The picker only confirmed the exact name it returned. A different
+        // file may already exist under the suggested extension.
+        let format = model::settings::current()
+            .export()
+            .format
+            .for_dimensions(w, h);
+        let completed = path.with_extension(format.extension());
+        write_and_notify(&completed, w, h, rgba, copy, export::save_new_image)
+    };
+    let Some(saved) = choose_and_write(retry, |retry| image_path(w, h, retry), write)? else {
+        return Ok(false);
+    };
+    if model::settings::current().export().remember_last_dir
+        && let Some(parent) = saved.parent()
         && !parent.as_os_str().is_empty()
     {
         model::settings::write_last_save_dir(parent);
     }
-    Ok(Some(path))
+    Ok(true)
 }
 
 /// Pins share the save picker but keep the clipboard intact on manual save.
@@ -282,11 +333,11 @@ pub fn save_pin(w: u32, h: u32, rgba: &[u8]) -> bool {
 /// Always open the native save picker so cached history captures can be saved
 /// to a user-chosen location without altering the clipboard.
 pub fn save_as(w: u32, h: u32, rgba: &[u8]) -> bool {
-    match image_path(w, h) {
-        Ok(Some(path)) => write_and_notify(&path, w, h, rgba, false),
-        Ok(None) => false,
+    match save_with_picker(w, h, rgba, false, false) {
+        Ok(saved) => saved,
         Err(error) => {
-            eprintln!("[shotori] file picker failed: {error:#}");
+            report_picker_error(&error);
+            eprintln!("[shotori] save as failed: {error:#}");
             false
         }
     }
@@ -324,14 +375,20 @@ fn maybe_copy_on_save(w: u32, h: u32, rgba: &[u8]) {
     }
 }
 
-fn write_and_notify(path: &std::path::Path, w: u32, h: u32, rgba: &[u8], copy: bool) -> bool {
-    if let Err(e) = export::save_image(path, w, h, rgba) {
-        eprintln!("[shotori] save failed: {e:#}");
+fn write_and_notify(
+    path: &std::path::Path,
+    w: u32,
+    h: u32,
+    rgba: &[u8],
+    copy: bool,
+    write: impl FnOnce(&std::path::Path, u32, u32, &[u8]) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    if let Err(e) = write(path, w, h, rgba) {
         notification::send(
             i18n::t!("save.failed.title").as_ref(),
             i18n::t!("save.failed.body").as_ref(),
         );
-        return false;
+        return Err(e);
     }
     println!("[shotori] saved {w}x{h} → {}", path.display());
     if copy {
@@ -341,15 +398,70 @@ fn write_and_notify(path: &std::path::Path, w: u32, h: u32, rgba: &[u8], copy: b
     // launched from a keybinding, so the notification is the feedback.
     // The thumbnail renders inside the notify child from this very file
     notification::saved(path);
-    true
+    Ok(())
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
     use std::fs;
 
     #[test]
+    fn failed_write_reuses_pixels_and_only_commits_the_successful_path() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let invalid = root.path().join("missing").join("sheet.png");
+        let valid = root.path().join("other.png");
+        let mut choices = [invalid.clone(), valid.clone()].into_iter();
+        let mut retries = Vec::new();
+        let pixels = [23, 50, 168, 255];
+        let saved = choose_and_write(
+            false,
+            |retry| {
+                retries.push(retry);
+                Ok(choices.next())
+            },
+            |path| export::save_image_with(path, 1, 1, &pixels, &Default::default()),
+        )?;
+        assert_eq!(retries, [false, true]);
+        assert_eq!(saved.as_ref(), Some(&valid));
+        assert!(!invalid.exists());
+        assert_eq!(std::fs::read(valid)?, export::encode_png(1, 1, &pixels)?);
+        Ok(())
+    }
+
+    #[test]
+    fn cancellation_and_picker_errors_end_the_attempt_even_after_a_failed_write() {
+        for failed_write in [false, true] {
+            for canceled in [false, true] {
+                let mut attempts = 0;
+                let mut writes = 0;
+                let result = choose_and_write(
+                    false,
+                    |retry| {
+                        attempts += 1;
+                        assert_eq!(retry, attempts > 1);
+                        if failed_write && !retry {
+                            return Ok(Some("unwritable.png".into()));
+                        }
+                        anyhow::ensure!(canceled, "picker unavailable");
+                        Ok(None)
+                    },
+                    |_| {
+                        writes += 1;
+                        anyhow::bail!("disk full")
+                    },
+                );
+                assert_eq!(writes, usize::from(failed_write));
+                assert_eq!(attempts, writes + 1);
+                assert_eq!(result.is_ok(), canceled);
+                assert!(result.ok().flatten().is_none());
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
     fn automatic_saves_ignore_picker_history_and_honor_fixed_paths() -> anyhow::Result<()> {
         // Both the active settings and the fixed path are process-global.
         const CHILD: &str = "SHOTORI_TEST_SAVE_CHILD";
@@ -413,6 +525,12 @@ enabled = false
         complete_pending()?;
         assert!(fixed.is_file());
         assert_eq!(choose_video_destination()?, Some(fixed));
+        assert_eq!(picker_dir(), remembered);
+        fs::remove_file(FIXED_PATH.get().unwrap())?;
+        fs::create_dir(FIXED_PATH.get().unwrap())?;
+        stash(1, 2, vec![140; 8]);
+        assert!(complete_pending().is_err());
+        assert!(take_pending().is_none());
         assert_eq!(picker_dir(), remembered);
         Ok(())
     }

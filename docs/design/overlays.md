@@ -323,6 +323,11 @@ does not currently mount a separate OCR spinner or a results editor.
   consistent. Cancel is a separate outcome from a failed write. Preserve
   any still-live draft and avoid a false success notice. On a successful
   save, a failed optional copy remains a separate delivery issue.
+- For a failed image write, reuse the original pixels and reopen the
+  picker with a localized request for a different destination. Remember
+  only a successful choice. If the picker itself fails after a one-shot
+  editor closes, report the temporary PNG path when recovery succeeds.
+  Explicit cancellation never creates that file or reopens the picker.
 - Automatic saves of images and recordings use the configured directory.
   The remembered directory affects only the next picker. For a sheet or
   collage too large for the preferred encoder, use PNG for the suggested

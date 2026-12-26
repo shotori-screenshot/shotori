@@ -92,6 +92,20 @@ impl Picker {
     pub fn choose(&self, dir: Option<&Path>, name: &str) -> anyhow::Result<Option<PathBuf>> {
         System::pick(self.request(dir, name), TIMEOUT)
     }
+
+    pub(super) fn choose_image(
+        &self,
+        dir: Option<&Path>,
+        name: &str,
+        retry: bool,
+    ) -> anyhow::Result<Option<PathBuf>> {
+        let mut request = self.request(dir, name);
+        if retry {
+            // Notifications may be disabled or hidden behind the picker.
+            request.title = i18n::t!("save.retry_title").into_owned();
+        }
+        System::pick(request, TIMEOUT)
+    }
 }
 
 pub(super) fn report_error(error: &anyhow::Error) {

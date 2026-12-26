@@ -71,11 +71,14 @@ reduce_motion = false
 auto_save = false
 
 # When the file dialog is used, start in the folder chosen on the
-# previous dialog save instead of resetting to `save_dir`.
+# previous successful dialog save instead of resetting to `save_dir`.
+# If the picker itself fails after the editor closes, Shotori attempts
+# to retain a recovery PNG in private cache. Canceling leaves no such file.
 remember_last_dir = false
 
 # Filename stem (without extension): chrono strftime tokens plus `{w}`
-# and `{h}` for physical width and height.
+# and `{h}` for physical width and height. Generated image names use
+# _1, _2, ... when the requested name already exists.
 filename_template = "Shotori_%Y-%m-%d_%H-%M-%S_%3f"
 
 # Default file format for saved screenshots: "png" | "jpeg" | "webp".

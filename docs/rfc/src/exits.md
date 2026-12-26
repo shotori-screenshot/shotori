@@ -193,6 +193,29 @@ in this child. Treat an ambiguous exit as failure, including with older
 fallbacks that ignore the override. This protects [temporary recordings](record.md)
 and lets a collage display its retry message.
 
+The editor keeps its pixels in memory across successive image picker
+choices. When [publication](export.md#publishing-a-complete-image) fails,
+reopen the native picker with a localized retry title. Update the remembered
+directory, send the success notification and perform any optional copy
+only after publication. Cancellation on any attempt ends the picker loop.
+A fixed test path has no fallback. A failed direct save leaves the editor
+or collage available. A sheet whose controls have closed can instead
+choose a different location.
+
+If the picker itself fails or times out after the only editor closed,
+report the failure and try to retain a full-resolution PNG in the private
+notification cache. The error includes the recovery path even with
+notifications disabled. A supported notification action opens that
+file. If storage also fails, report both failures. Recovery files use
+the existing cache cleanup policy. They are eligible for removal after
+24 hours on subsequent cache activity or on explicit cache clearing.
+Cancellation never creates a recovery file. This flow changes neither
+history store nor the clipboard.
+
+Check `failed_write_reuses_pixels_and_only_commits_the_successful_path`,
+`cancellation_and_picker_errors_end_the_attempt_even_after_a_failed_write`
+and `cache_cleanup_removes_only_expired_notification_images`.
+
 Check `portal_cancel_never_launches_a_second_picker`,
 `fallback_distinguishes_cancel_from_startup_failure`,
 `portal_save_requires_an_absolute_local_file` and

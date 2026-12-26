@@ -277,6 +277,22 @@ unset. Seed the private clipboard with a sentinel before each run.
    A fixed-rate output can round two distinct ticks to the same timestamp.
    Check the recovery action separately on a test notification service.
    Never connect the private session to the live desktop bus.
+4. Set `[export].filename_template` to `"Shotori_%Y-%m-%d"`. Run
+   `shotori full --path DIR` twice against the same test directory with
+   different backgrounds. The second file should have a `_1` suffix.
+   Compare both decoded files with the respective sources.
+5. With automatic saving off, have the private picker return an image
+   path under a missing parent, then a valid path. Repeat with a name
+   without an extension whose completed PNG already exists. Check the
+   original bytes, the final pixels and the remembered directory. Cancel
+   on the second prompt in a separate run. The sentinel and remembered
+   directory must survive. No recovery PNG should appear.
+6. Make the picker itself fail after one-shot capture teardown. Require
+   failure status and a readable `recovery-*.png` path on stderr. Check
+   mode 0600, exact pixels and unchanged history and clipboard. Repeat
+   with notifications disabled. For automatic saving to an invalid
+   directory, retry a live selection and choose another destination
+   for a scroll sheet after teardown.
 
 ```sh
 ffmpeg -nostdin -v error -xerror -i "$file" -fps_mode passthrough -enc_time_base demux -f null -
