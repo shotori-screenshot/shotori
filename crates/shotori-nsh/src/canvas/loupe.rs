@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+use crate::capsule;
 use geometry::{Pixels, Point};
 use nsh_core::{element::ImageSrc, geometry::DevicePixels, geometry::Size, prelude::*};
 use platform::capture::Capture;
@@ -398,7 +399,7 @@ impl Mounted {
                     .top(move || px(m.pos.get()[1]))
                     .w(px(base.box_w))
                     .h(px(base.box_h))
-                    .rounded(px(8.))
+                    .rounded(px(capsule::CONTROL_RADIUS))
                     .overflow_hidden()
                     .bg(rgba(c.chip_bg));
 
@@ -492,10 +493,10 @@ impl Mounted {
                         .px(px(5.))
                         .py(px(1.))
                         .rounded(px(4.))
-                        .bg(rgba(ui::theme::alpha(c.toolbar_bg, 0xcc)))
+                        .bg(rgba(c.capsule_sheet_surface()))
                         .child(
                             text(move || format!("{}×", layout.get().zoom_px))
-                                .text_xs()
+                                .text_size(px(capsule::HINT))
                                 .text_color(rgba(c.toolbar_text)),
                         ),
                 )
@@ -508,7 +509,7 @@ impl Mounted {
                         .top_0()
                         .w_full()
                         .h_full()
-                        .rounded(px(8.))
+                        .rounded(px(capsule::CONTROL_RADIUS))
                         .border_1()
                         .border_color(rgba(c.accent)),
                 )

@@ -8,7 +8,6 @@ pub(super) fn is_tool(cell: &super::Cell, action: &Action) -> bool {
 #[derive(Default, Clone, Copy, PartialEq)]
 pub(super) struct Layout {
     rows: usize,
-    picker: bool,
     tool: Option<f32>,
     width: f32,
     swatch: Option<Swatch>,
@@ -24,7 +23,6 @@ struct Swatch {
 
 impl Layout {
     pub fn read(content: &Content) -> Self {
-        let picker = content.picker.is_some();
         let tool = content
             .cells
             .iter()
@@ -42,8 +40,7 @@ impl Layout {
             });
         Self {
             swatch,
-            rows: content.sizes.len() - usize::from(picker),
-            picker,
+            rows: content.sizes.len(),
             tool,
             width: content.sizes.first().map_or(0., |s| s[0]),
         }
@@ -68,11 +65,7 @@ impl Layout {
     }
 
     pub fn enters(self, previous: Self, index: usize) -> bool {
-        if index == self.rows {
-            !previous.picker
-        } else {
-            index >= previous.rows
-        }
+        index < self.rows && index >= previous.rows
     }
 }
 
@@ -117,24 +110,20 @@ mod tests {
     }
 
     #[test]
-    fn only_new_rows_enter_even_when_a_picker_replaces_a_popup() {
+    fn only_new_rows_enter_on_overflow_and_dismissal() {
         let main = Layout {
             rows: 1,
             ..Default::default()
         };
         let options = Layout { rows: 2, ..main };
         let popup = Layout { rows: 3, ..main };
-        let picker = Layout {
-            picker: true,
-            ..options
-        };
         assert!(main.enters(Layout::default(), 0));
         assert!(!options.enters(main, 0));
         assert!(options.enters(main, 1));
         assert!(!options.enters(options, 1));
-        assert!(picker.enters(popup, 2));
-        assert!(!picker.enters(picker, 2));
-        assert!(popup.enters(picker, 2));
+        assert!(popup.enters(options, 2));
+        assert!(!popup.enters(popup, 2));
+        assert!(!options.enters(popup, 1));
     }
 
     #[test]

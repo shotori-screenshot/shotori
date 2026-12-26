@@ -95,39 +95,50 @@ pub(crate) fn button(
     content: impl IntoElement,
 ) -> nsh_base::ButtonElement {
     let t = theme::c();
-    let animate = enabled();
-    let down = signal(false);
     let (selected, fill, hover) = match style {
         ButtonStyle::Plain => (false, 0, t.capsule_hover()),
         ButtonStyle::Marked => (true, 0, 0),
         ButtonStyle::Solid { selected } => (selected, t.accent, t.accent),
     };
+    pressable(enabled(), content)
+        .accessibility_label(label)
+        .selected(selected)
+        .rounded(px(CONTROL_RADIUS))
+        .bg(rgba(fill))
+        .hover(move |s| s.bg(rgba(hover)))
+        .when(matches!(style, ButtonStyle::Solid { .. }), |b| {
+            b.hover(|s| s.opacity(0.9))
+        })
+}
+
+/// Native groups (picker tabs, swatches) already own press handling.
+pub(crate) fn press_child<T: Styled>(v: T) -> T {
+    press_transition(v).group_active(|s| s.scale(PRESS_SCALE))
+}
+
+fn press_transition<T: Styled>(v: T) -> T {
+    v.transition_transform()
+        .duration(RESPONSE_MS)
+        .ease_bezier(0.2, 0.8, 0.3, 1.35)
+}
+
+pub(crate) fn pressable(animate: bool, content: impl IntoElement) -> nsh_base::ButtonElement {
+    let down = signal(false);
     let content = view()
         .pointer_events(PointerEvents::None)
         .when(animate, |v| {
-            v.transition_transform()
-                .duration(RESPONSE_MS)
-                .ease_bezier(0.2, 0.8, 0.3, 1.35)
-                .scale(move || if down.get() { PRESS_SCALE } else { 1. })
+            press_transition(v).scale(move || if down.get() { PRESS_SCALE } else { 1. })
         })
         .child(content);
     nsh_base::button()
-        .accessibility_label(label)
-        .selected(selected)
         .items_center()
         .justify_center()
-        .rounded(px(CONTROL_RADIUS))
-        .bg(rgba(fill))
         .when(animate, |v| {
             v.transition_colors()
                 .duration(HOVER_MS)
                 .ease_out()
                 .on_press_down(move || down.set(true))
                 .on_press_up(move || down.set(false))
-        })
-        .hover(move |s| s.bg(rgba(hover)))
-        .when(matches!(style, ButtonStyle::Solid { .. }), |b| {
-            b.hover(|s| s.opacity(0.9))
         })
         .active(|s| s.opacity(0.72))
         .disabled_style(|s| s.opacity(0.35))

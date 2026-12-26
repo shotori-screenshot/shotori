@@ -1,5 +1,6 @@
 //! Translate Shotori's overlay quads into NSH views. Keep global selection
 //! edges separate from the intersection used by each monitor's dim strips.
+use crate::capsule;
 use geometry::{Bounds as Rect, Pixels, Point as Pt};
 use nsh_core::prelude::*;
 use ui::theme;
@@ -231,10 +232,10 @@ pub(super) fn selection_label(
             .bg(rgba(t.capsule_surface()))
             .border_1()
             .border_color(rgba(t.capsule_border()))
-            .shadow([super::super::bar::render::shadow(2., 8., 0., 0x00000038)])
+            .shadow([capsule::shadow(2., 8., 0., 0x00000038)])
             .child(
                 text(value)
-                    .text_size(px(11.5))
+                    .text_size(px(capsule::HINT))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgba(t.toolbar_text)),
             ),

@@ -48,6 +48,29 @@ small rebound. Keep this curve away from continuous values and geometry.
 A short stroke under the primary tool distinguishes it from a hovered
 command. A checked option or a pin confirmation keeps its solid fill.
 
+## Color picker
+
+The capture and pin editors share a picker up to 268 × 280 points.
+Center it on the active swatch with an 8-point gap below the row or
+above the stack. Clamp to a 4-point screen inset. Use the toolbar rim,
+radius and two shadows with an opaque sheet fill so the underlying image
+cannot change perceived colors. A clamped sheet owns input over any
+covered grip. Keep the original row mounted during open and dismissal.
+
+| Part | Interaction and feedback |
+| --- | --- |
+| Toolbar swatch | The 28-point target owns hover and pressure. Compress only the 18-point sample. The selected ring remains independent and stays fixed during press. |
+| Grid | Eleven cells across, up to 22 points per target, with the color inset 2 points. Use an accent outline on the chosen value and toolbar ink on hover. Release on a preset to commit. Drag outside before release to cancel. |
+| Mode tabs | Divide the inside width equally across three 32-point high tabs with 3-point gaps. Use the tool backing and underline. Retarget its 150 ms slide on click or arrow navigation. Repeating the active mode leaves the draft and indicator still. |
+| Spectrum and HSL | Track area and channel changes directly. Place the 26-point draft preview beside the hex field. Put an optional system eyedropper on the next line. Use 12-point text and 8-point corners for fields. |
+| Save | Use the solid primary action with contrast ink. Apply the color once on release. Escape drops the draft and closes the sheet immediately. |
+
+Opening the picker starts its own entrance. A mode change affects only
+the indicator and the editing area. The tab labels, samples, eyedropper
+and Save share press feedback. With either reduced-motion setting,
+apply the marker and hover state immediately, keep the pressure opacity
+and omit all transforms.
+
 ## Overflow and verification
 
 Use the system menu for discrete choices. For overflow with continuous
@@ -66,7 +89,10 @@ Run `cargo test -p shotori-nsh bar::` and follow the
    check that one ring moves while the discs stay fixed. Open the active
    swatch, dismiss the picker,
    and drag the grip. Watch for repeated entrances, stale hover and clipping.
-4. Repeat at 125% output scale, at a width that forces overflow, and with
+4. Press a preset and drag away. Switch to Spectrum, then alternate HSL
+   and Spectrum rapidly. Inspect a frame with the marker between two
+   labels and verify the settled draft. Try Escape, reopen and commit.
+5. Repeat at 125% output scale, at a width that forces overflow, and with
    a reordered toolbar. Check the first and last targets and menu focus.
-5. Repeat in both palettes and with reduced motion. Inspect busy content
+6. Repeat in both palettes and with reduced motion. Inspect busy content
    behind the panel. Copy a crop and verify that only the marks appear.

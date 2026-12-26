@@ -3,7 +3,7 @@ use super::motion as feedback;
 use super::*;
 use crate::capsule;
 use feedback::is_tool;
-use nsh_base::{SliderValue, button, slider, toolbar, toolbar_separator};
+use nsh_base::{SliderValue, slider, toolbar, toolbar_separator};
 use ui::theme;
 
 pub(crate) use capsule::shadow;
@@ -160,12 +160,61 @@ fn size_control(
         )
 }
 
+/// The pointer-transparent backing belongs below both command and tab labels.
+pub(super) fn marker() -> nsh_core::element::View {
+    let t = theme::c();
+    view()
+        .absolute()
+        .pointer_events(PointerEvents::None)
+        .h(px(BTN_SIZE))
+        .rounded(px(capsule::CONTROL_RADIUS))
+        .bg(rgba(theme::alpha(
+            t.accent,
+            if t.is_dark() { 0x3D } else { 0x29 },
+        )))
+        .items_center()
+        .justify_end()
+        .pb(px(2.))
+        .child(
+            view()
+                .w(px(12.))
+                .h(px(2.))
+                .rounded(px(1.))
+                .bg(rgba(t.accent)),
+        )
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Picker {
+    slot: usize,
+    color: u32,
+    panel: usize,
+    size: [f32; 2],
+}
+
+impl Content {
+    // The picker is always the last panel and owns no toolbar cells. Split
+    // before comparing row content so opening it keeps pressure, focus and
+    // in-flight marker travel in the toolbar underneath.
+    fn take_picker(&mut self) -> Option<Picker> {
+        let (slot, color) = self.picker.take()?;
+        let size = self.sizes.pop()?;
+        Some(Picker {
+            slot,
+            color,
+            panel: self.sizes.len(),
+            size,
+        })
+    }
+}
+
 // Remounting image nodes on every motion can outrun GTK's deferred SVG
 // loads. Each row clamps independently, so bind its own origin to layout.
 #[derive(Clone, Copy)]
 pub(crate) struct Mounted {
     origins: Signal<Vec<[f32; 2]>>,
     content: Signal<Option<Content>>,
+    picker: Signal<Option<Picker>>,
 }
 
 impl Mounted {
@@ -173,37 +222,66 @@ impl Mounted {
         Self {
             origins: signal(Vec::new()),
             content: signal(None),
+            picker: signal(None),
         }
     }
 
     pub(crate) fn update(self, bar: Option<Bar>) {
-        let content = bar.map(|bar| {
+        let mut content = bar.map(|bar| {
             self.origins.set(bar.origins);
             bar.content
         });
+        let picker = content.as_mut().and_then(Content::take_picker);
         self.content.set(content);
+        self.picker.set(picker);
     }
 
     pub(crate) fn view(self) -> impl IntoElement {
         // Content changes remount the row. Compare visible layouts here so
         // slider updates and origin-only drags never replay the entrance.
         let last = std::cell::Cell::new(feedback::Layout::default());
-        dynamic(move || {
+        let rows = dynamic(move || {
             let content = self.content.get();
             let layout = content
                 .as_ref()
                 .map(feedback::Layout::read)
                 .unwrap_or_default();
             let previous = last.replace(layout);
-            content.map(|c| c.render(self.origins, previous, layout).into_element())
-        })
+            content.map(|c| c.render(self, previous, layout).into_element())
+        });
+        let picker = dynamic(move || {
+            let Picker {
+                slot,
+                color,
+                panel,
+                size: [w, h],
+            } = self.picker.get()?;
+            let sender = self
+                .content
+                .with_untracked(|c| c.as_ref()?.sender.clone())?;
+            let origin = move || {
+                self.origins
+                    .with(|rows| rows.get(panel).copied().unwrap_or_default())
+            };
+            Some(
+                view()
+                    .absolute()
+                    .left(move || px(origin()[0]))
+                    .top(move || px(origin()[1]))
+                    .when(capsule::enabled(), |v| {
+                        v.bind_motion(&motion().entering(capsule::enter()))
+                    })
+                    .child(picker::view_picker(slot, color, sender, w, h)),
+            )
+        });
+        view().absolute().inset_0().child(rows).child(picker)
     }
 }
 
 impl Content {
     fn render(
         &self,
-        origins: Signal<Vec<[f32; 2]>>,
+        mounted: Mounted,
         previous: feedback::Layout,
         layout: feedback::Layout,
     ) -> impl IntoElement {
@@ -215,22 +293,11 @@ impl Content {
         };
         for (index, &[w, h]) in self.sizes.iter().enumerate() {
             let entering = animate && layout.enters(previous, index);
-            let origin = move || origins.with(|rows| rows.get(index).copied().unwrap_or_default());
-            if index + 1 == self.sizes.len()
-                && let Some((ix, color)) = self.picker
-            {
-                root = root.child(
-                    view()
-                        .when(entering, |v| {
-                            v.bind_motion(&motion().entering(capsule::enter()))
-                        })
-                        .child(picker::view_picker(ix, color, sender.clone(), w, h))
-                        .absolute()
-                        .left(move || px(origin()[0]))
-                        .top(move || px(origin()[1])),
-                );
-                continue;
-            }
+            let origin = move || {
+                mounted
+                    .origins
+                    .with(|rows| rows.get(index).copied().unwrap_or_default())
+            };
             let panel = capsule::surface(toolbar())
                 .when(entering, |v| {
                     v.bind_motion(&motion().entering(capsule::enter()))
@@ -254,28 +321,10 @@ impl Content {
                     if !is_tool(cell, action) {
                         continue;
                     }
-                    let marker = view()
-                        .absolute()
-                        .pointer_events(PointerEvents::None)
+                    let marker = marker()
                         .left(px(cell.x - 1.))
                         .top(px(cell.y - 1.))
-                        .w(px(cell.w))
-                        .h(px(BTN_SIZE))
-                        .rounded(px(capsule::CONTROL_RADIUS))
-                        .bg(rgba(theme::alpha(
-                            t.accent,
-                            if t.is_dark() { 0x3D } else { 0x29 },
-                        )))
-                        .items_center()
-                        .justify_end()
-                        .pb(px(2.))
-                        .child(
-                            view()
-                                .w(px(12.))
-                                .h(px(2.))
-                                .rounded(px(1.))
-                                .bg(rgba(t.accent)),
-                        );
+                        .w(px(cell.w));
                     let marker = if animate && let Some(dx) = layout.offset(previous) {
                         marker.bind_motion(&motion().entering(capsule::slide(dx)))
                     } else {
@@ -306,7 +355,9 @@ impl Content {
                 let style = if marked {
                     capsule::ButtonStyle::Marked
                 } else if active {
-                    capsule::ButtonStyle::Solid { selected: true }
+                    capsule::ButtonStyle::Solid {
+                        selected: !matches!(action, Action::Command(id) if id == "finish_pin"),
+                    }
                 } else {
                     capsule::ButtonStyle::Plain
                 };
@@ -331,8 +382,12 @@ impl Content {
                         };
                         size_control(p, *v, min, max, cell.hint.clone(), tx).into_element()
                     }
-                    // ColorSwatch alone has no hit slop. Keep the full button
-                    // target and let its non-interactive preview show the color.
+                    Paint::Label(label) if matches!(action, Action::None) => text(label.clone())
+                        .text_size(px(capsule::LABEL))
+                        .text_color(rgba(t.toolbar_text))
+                        .max_w_full()
+                        .truncate()
+                        .into_element(),
                     Paint::Color(color) => {
                         if active {
                             // Paint last so the moving ring stays above every sample.
@@ -353,39 +408,32 @@ impl Content {
                                 },
                             );
                         }
-                        nsh_base::color_picker()
-                            .default_value(Hsla::from(rgba(*color)))
-                            .child(
-                                button()
-                                    .accessibility_label(cell.hint.clone())
-                                    .selected(active)
-                                    .on_press(move || post(&tx, event.clone()))
-                                    .size(px(SWATCH_SIZE))
-                                    .rounded(px(SWATCH_SIZE / 2.))
-                                    .when(animate, |v| {
-                                        v.transition_colors().duration(capsule::HOVER_MS).ease_out()
-                                    })
-                                    .items_center()
-                                    .justify_center()
-                                    .border_2()
-                                    .border_color(rgba(0))
-                                    .hover(move |s| {
-                                        s.border_color(rgba(if active {
-                                            0
-                                        } else {
-                                            theme::alpha(t.toolbar_text, 0x66)
-                                        }))
-                                    })
-                                    .child(
-                                        view().pointer_events(PointerEvents::None).child(
-                                            nsh_base::color_swatch()
-                                                .size(px(18.))
-                                                .rounded(px(9.))
-                                                .border_1()
-                                                .border_color(rgba(t.swatch_border)),
-                                        ),
-                                    ),
-                            )
+                        let sample = view()
+                            .size(px(18.))
+                            .rounded(px(9.))
+                            .bg(rgba(*color))
+                            .border_1()
+                            .border_color(rgba(t.swatch_border));
+                        capsule::pressable(animate, sample)
+                            .accessibility_label(cell.hint.clone())
+                            .selected(active)
+                            .when(active, |v| {
+                                v.has_popup(true)
+                                    .expanded(move || Some(mounted.picker.get().is_some()))
+                            })
+                            .on_press(move || post(&tx, event.clone()))
+                            .size(px(SWATCH_SIZE))
+                            .rounded(px(SWATCH_SIZE / 2.))
+                            .border_2()
+                            .border_color(rgba(0))
+                            .hover(move |s| {
+                                s.border_color(rgba(if active {
+                                    0
+                                } else {
+                                    theme::alpha(t.toolbar_text, 0x66)
+                                }))
+                            })
+                            .tooltip(capsule::hint(cell.hint.clone()))
                             .into_element()
                     }
                     paint => {
@@ -407,6 +455,7 @@ impl Content {
                         };
                         let options = cell.options.clone();
                         let b = capsule::button(cell.hint.clone(), style, content)
+                            .has_popup(matches!(event, Action::Menu(_) | Action::Fonts(_)))
                             .on_press(move || press(&tx, &event, &options))
                             .w_full()
                             .h_full();
@@ -425,5 +474,35 @@ impl Content {
             root = root.child(panel);
         }
         root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picker_is_independent_of_the_rendered_rows_and_their_markers() {
+        let mut bar = Bar::default();
+        bar.panel(10., 20., 300., ROW_H);
+        bar.panel(20., 72., 280., ROW_H);
+        let mut sample = Item::new(
+            SWATCH_SIZE,
+            Paint::Color(0x123456ff),
+            Action::Edit(Edit::Swatch(2)),
+        );
+        sample.active = true;
+        bar.push(sample, 20., 6.);
+        let rows = bar.content.clone();
+        bar.add_picker(2, 0x123456ff, [600., 500.]);
+        let mut open = bar.content.clone();
+        let picker = open.take_picker().unwrap();
+        assert_eq!(picker.panel, 2);
+        assert_eq!(picker.size, [268., 280.]);
+        assert!(open == rows);
+        assert!(open.take_picker().is_none());
+        assert!(open == rows);
+        // Splitting the rendered layers never removes the hit region.
+        assert!(bar.contains(bar.origins[2][0], bar.origins[2][1]));
     }
 }

@@ -46,7 +46,13 @@ impl Field {
             .caret_color(rgba(c.accent))
             .selection_color(rgba(ui::theme::alpha(c.accent, 80)))
             .text_color(rgba(if self.badge { c.toolbar_text } else { 0 }))
-            .bg(rgba(if self.badge { c.toolbar_bg } else { 0 }))
+            .when(self.badge, |v| {
+                // An outline keeps the number's input geometry unchanged.
+                v.rounded(px(crate::capsule::CONTROL_RADIUS))
+                    .bg(rgba(c.capsule_sheet_surface()))
+                    .outline(px(1.))
+                    .outline_color(rgba(c.accent))
+            })
             .on_change(move |value: &str| {
                 if let Err(err) = sender.try_send(bar::Action::Text(id, value.to_owned())) {
                     eprintln!("[shotori] editor closed: {err}")

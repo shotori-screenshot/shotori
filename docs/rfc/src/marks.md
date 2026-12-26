@@ -11,14 +11,19 @@ In both editors, click an inactive swatch to select it. Click the active
 one to open the palette on the same surface. The panel participates in
 toolbar hit testing and retains its own keyboard input. Escape or an
 outside press dismisses it before the editor handles that gesture.
-One NSH `ColorPicker` holds the draft across `Tabs`. A preset
-`ColorSwatch` commits immediately. The spectrum uses `ColorArea` and a hue
-slider. HSL uses paired `ColorSlider` and numeric `ColorField` controls.
+One NSH `ColorPicker` holds the draft across `Tabs`. The tab list retains
+native arrow navigation. Its Capsule marker uses one animated horizontal
+position and retargets from the current frame. Reduced motion sets that
+position directly. A preset commits on valid button release. The spectrum
+uses `ColorArea` and a hue slider. HSL uses paired `ColorSlider`
+and numeric `ColorField` controls.
 Both pages share the hex editor and commit with Save. The system
-eyedropper appears only where the host reports support. Keep the toolbar button around its `ColorSwatch` preview to preserve the
-larger hit target, and use `ColorSwatch` for the 26 px draft preview as
-well. Inspect the white dot and active ring at 1× and 1.25×. The grid
-presets keep their rounded square shape.
+eyedropper appears only where the host reports support. The toolbar
+and preset grid use `capsule::pressable` with inert color samples to
+keep the hit target stable during pressure. The 26-point draft preview
+uses `ColorSwatch` to read the current picker value. Inspect the white
+dot and active ring at 1× and 1.25×. The grid presets keep their rounded
+square shape.
 Commit opaque RGBA through the active palette and apply the slot to the
 current tool or selected mark. A new pin editor reads the configured board.
 Test `swatch_picker_opens_only_for_the_current_color_and_dismisses_first`.

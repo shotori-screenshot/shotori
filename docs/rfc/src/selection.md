@@ -49,6 +49,10 @@ gap below. With a selection ending at y=760 on an 800-high screen and a
 y=706. Clamp to an 8-unit margin. `toolbar_bounds` also accounts for a
 narrow window. Rendering, cursor changes and drag tests consume the same
 geometry, so empty space underneath a one-row bar stays clickable.
+Within the bar, `panel_at` walks the painted panels front to back.
+A picker or overflow panel clamped over a grip consumes that press,
+including its padding. Only a grip on the topmost panel can initiate
+a toolbar drag.
 
 Run `cargo test --workspace cross_output_drag_normalizes_negative_origins_and_mixed_dpi`
 and `cargo test -p model cross_output_reselection_cancellation_restores_the_original_toolbar_host`. Continue with

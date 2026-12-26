@@ -187,10 +187,14 @@ row width breaks that transition.
 A separate pointer-transparent ring follows the active swatch for 150 ms
 on the same palette line. A tool change, overflow wrap or panel resize
 skips ring travel. The button retains the full hit area and the picker
-opens on a second press.
-Hover changes only the fill or swatch outline. A
-press compresses it inside a fixed cell. Release or cancellation restores
-the glyph. System or capture reduced motion shows the final state directly.
+opens on a second press. Before comparing row content, `Mounted` splits
+off the final picker panel. An independent signal owns its entrance and
+draft. Opening and dismissing leave the underlying rows mounted, so an
+in-flight marker can settle without replacing the trigger. The session
+still holds the complete panel list for input routing.
+Hover changes only the fill or swatch outline. Press compresses the
+glyph or color sample inside a fixed cell. Release or cancellation restores
+the content. System or capture reduced motion shows the final state directly.
 The Capsule values and shared surface, button and hint builders live in
 `capsule.rs`. The toolbar and collage use the same Base button. Its inert
 child compresses on press and recovers on release or cancellation. The

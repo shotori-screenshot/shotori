@@ -73,7 +73,7 @@ other output must produce the same composition.
 | Size chip | Height 24, radius 12, horizontal padding 10, 11.5 medium text in `toolbar_text`, Capsule surface and rim. Shadow offset down 2, blur 8. | Use one chip for the whole crop on the active output. Center over its visible portion, 6 above the top. If the top is less than 34 from the screen edge, move it 8 inside. Never animate its numbers. |
 | Alignment guides | Two full-output accent rules, each 1 thick, through the pointer. Off by default. | Show only on the pointer's output while eligible. Hide for blocked input and a finalized selection. |
 | Precision loupe | Square side 120, 160 or 220. Radius 8, `chip_bg`, 1-point accent rim. Place 16 away from the focus along each outward axis. Flip each axis independently, then clamp. | Enabled by default for crop corner and shape handle drags. Edge-only crop resizes and body moves have no loupe. Aiming and fresh drags require `loupe_on_select`. |
-| Loupe readout | Four accent arms at 128/255 alpha stop at the center pixel cell. A small zoom badge sits 5 from right and bottom, radius 4, padding 5 × 1. | Start at 3× by default. Ctrl+wheel over the active loupe's output changes session zoom from 2× to 16× in unit steps. |
+| Loupe readout | Four accent arms at 128/255 alpha stop at the center pixel cell. The zoom badge uses 11.5-point hint text on the denser Capsule sheet, 5 from right and bottom, radius 4, padding 5 × 1. | Start at 3× by default. Ctrl+wheel over the active loupe's output changes session zoom from 2× to 16× in unit steps. |
 
 Use [HUD formatting and placement](../../crates/ui/src/hud.rs),
 [the chip anchor](../../crates/model/src/placement.rs),
@@ -145,7 +145,10 @@ capability list. The following are acceptance criteria for each family.
   through composition. Use a 1.35 line-height multiplier, an accent caret
   and selection fill at 80/255 alpha. Text accepts Shift+Enter for a line
   break. Number fields select on focus, use at least 68 points of width
-  and display text at 55% of badge width. Clicking away from text commits
+  and display text at 55% of badge width. A number field uses an 8-point
+  corner, sheet fill and 1-point accent outline outside the layout. Show
+  focus immediately and keep the insertion point stationary through
+  composition. Clicking away from text commits
   once and consumes that press.
 - Escape dismisses an open control, cancels inline input, cancels the
   current canvas gesture, leaves a tool or mark selection, then exits the

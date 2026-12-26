@@ -355,7 +355,7 @@ impl Bar {
             for it in items {
                 if dx + it.width > budget {
                     if dx > 0. {
-                        dy += 35.;
+                        dy += BTN_SIZE + BTN_GAP;
                     }
                     dx = 0.;
                 }
@@ -364,17 +364,18 @@ impl Bar {
                 dx += w + BTN_GAP;
                 width = width.max(dx);
             }
-            let height = dy + 44.;
-            width += 9.;
-            let left = (x + 32. - width).clamp(4., (screen[0] - width - 4.).max(4.));
-            let top = if y + height + 44. <= screen[1] {
-                y + 44.
+            let height = dy + ROW_H;
+            width += ROW_H - BTN_SIZE - BTN_GAP;
+            let left = (x + BTN_SIZE - width).clamp(4., (screen[0] - width - 4.).max(4.));
+            let top = if y + ROW_H + ROW_GAP + height <= screen[1] {
+                y + ROW_H + ROW_GAP
             } else {
-                (y - height).max(0.)
+                (y - height - ROW_GAP).max(0.)
             };
             bar.panel(left, top, width, height);
+            let inset = (ROW_H - BTN_SIZE) / 2.;
             for (it, dx, dy) in positions {
-                bar.push(it, 6. + dx, 6. + dy);
+                bar.push(it, inset + dx, inset + dy);
             }
         }
         if let Some(ix) = state.picker
@@ -406,8 +407,20 @@ impl Bar {
         });
         self.content.actions.push(it.action);
     }
+    fn panel_at(&self, x: f32, y: f32) -> Option<usize> {
+        self.origins
+            .iter()
+            .zip(&self.content.sizes)
+            .rposition(|(&[l, t], &[w, h])| x >= l && x < l + w && y >= t && y < t + h)
+    }
     fn hit(&self, x: f32, y: f32) -> Option<usize> {
+        // A clamped picker or overflow panel can cover the underlying
+        // toolbar. Its empty space must never start a hidden grip drag.
+        let panel = self.panel_at(x, y)?;
         self.content.cells.iter().rposition(|c| {
+            if c.panel != panel {
+                return false;
+            }
             let [left, top] = self.origins[c.panel];
             let (dx, dy) = (x - left - c.x, y - top - c.y);
             (0.0..c.w).contains(&dx) && (0.0..BTN_SIZE).contains(&dy)
@@ -418,10 +431,7 @@ impl Bar {
             .is_some_and(|i| matches!(self.content.actions[i], Action::Grip))
     }
     fn contains(&self, x: f32, y: f32) -> bool {
-        self.origins
-            .iter()
-            .zip(&self.content.sizes)
-            .any(|(&[l, t], &[w, h])| x >= l && x < l + w && y >= t && y < t + h)
+        self.panel_at(x, y).is_some()
     }
 }
 impl super::Session {
@@ -576,6 +586,18 @@ pub(crate) mod render;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clamped_picker_captures_input_even_above_a_toolbar_grip() {
+        let mut bar = Bar::default();
+        bar.panel(20., 20., 320., ROW_H);
+        bar.push(Item::new(GRIP_W, Paint::Grip, Action::Grip), 8., 6.);
+        assert!(bar.grip(32., 29.));
+        bar.panel(4., 4., 268., 280.);
+        assert!(bar.contains(32., 29.));
+        assert!(!bar.grip(32., 29.));
+        assert_eq!(bar.hit(32., 29.), None);
+    }
 
     #[test]
     fn swatch_picker_opens_only_for_the_current_color_and_dismisses_first() -> anyhow::Result<()> {
