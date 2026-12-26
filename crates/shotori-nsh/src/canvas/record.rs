@@ -1,17 +1,21 @@
 //! A fixed clock column keeps the transport in place during stats updates.
 use super::{Native, live};
-use crate::capsule;
-use model::placement::BTN_GAP;
+use crate::{capsule, record::FinishAction};
+use model::placement::{BTN_GAP, BTN_SIZE, RECORD_FORMAT_W};
 use nsh_core::{
     element::{NoEvent, Root},
     prelude::*,
 };
+use save_dialog::RecordingFormat;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum RecordHudUpdate {
     Recording {
         elapsed: String,
         paused: bool,
+        format: RecordingFormat,
+        #[cfg(target_os = "linux")]
+        menu_open: bool,
         #[cfg(target_os = "linux")]
         laser: bool,
         #[cfg(target_os = "linux")]
@@ -28,8 +32,11 @@ pub enum RecordHudCmd {
     #[cfg(target_os = "linux")]
     ToggleLaser,
     TogglePause,
-    Save,
-    Copy,
+    #[cfg(target_os = "linux")]
+    OpenFormatMenu,
+    #[cfg(not(target_os = "linux"))]
+    SelectFormat(RecordingFormat),
+    Finish(FinishAction),
     Cancel,
 }
 
@@ -39,6 +46,7 @@ struct RecordSub(
     Option<async_channel::Sender<RecordHudCmd>>,
     i32,
     i32,
+    RecordingFormat,
 );
 impl PartialEq for RecordSub {
     fn eq(&self, other: &Self) -> bool {
@@ -55,12 +63,110 @@ pub fn record_bar(
     tx: async_channel::Sender<RecordHudCmd>,
     w: i32,
     h: i32,
+    initial: RecordingFormat,
 ) -> Root {
-    Root::new::<RecordBar>(move || Native(RecordSub(Some(rx.clone()), Some(tx.clone()), w, h)))
+    Root::new::<RecordBar>(move || {
+        Native(RecordSub(Some(rx.clone()), Some(tx.clone()), w, h, initial))
+    })
 }
 
 pub fn record_progress_bar(rx: async_channel::Receiver<RecordHudUpdate>, w: i32, h: i32) -> Root {
-    Root::new::<RecordBar>(move || Native(RecordSub(Some(rx.clone()), None, w, h)))
+    Root::new::<RecordBar>(move || {
+        Native(RecordSub(
+            Some(rx.clone()),
+            None,
+            w,
+            h,
+            RecordingFormat::default(),
+        ))
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_menu(
+    selected: RecordingFormat,
+    open: Signal<bool>,
+    tx: &async_channel::Sender<RecordHudCmd>,
+) {
+    use model::placement::{RECORD_BAR_H, RECORD_FORMAT_X};
+    use nsh_core::element::desktop::{MenuItem, popup_menu_at};
+    let items = [RecordingFormat::Mp4, RecordingFormat::Gif]
+        .into_iter()
+        .map(|format| {
+            let tx = tx.clone();
+            MenuItem::new(crate::record::format_label(format))
+                .checked(format == selected)
+                .on_select(move || {
+                    if let Err(error) = tx.try_send(RecordHudCmd::SelectFormat(format)) {
+                        eprintln!("[shotori] record format: {error}");
+                    }
+                })
+        })
+        .collect();
+    open.set(true);
+    let closed = popup_menu_at(items, Point::new(px(RECORD_FORMAT_X), px(RECORD_BAR_H)));
+    spawn(async move {
+        closed.await;
+        open.set(false);
+    });
+}
+
+fn format_picker(
+    selected: Signal<RecordingFormat>,
+    open: Signal<bool>,
+    tx: async_channel::Sender<RecordHudCmd>,
+) -> impl IntoElement {
+    use crate::record::format_label;
+    use nsh_core::element::ImageSrc;
+    let c = ui::theme::c();
+    let animate = capsule::enabled();
+    let chevron = ui::toolbar::glyph("chevron-down")
+        .replace("currentColor", &format!("#{:06x}", c.toolbar_text >> 8));
+    let content = view()
+        .flex_row()
+        .items_center()
+        .gap(px(3.))
+        .child(
+            text(move || format_label(selected.get()))
+                .text_size(px(capsule::LABEL))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgba(c.toolbar_text)),
+        )
+        .child(
+            image(ImageSrc::svg_markup(&chevron))
+                .size(px(14.))
+                .when(animate, |v| {
+                    v.transition_transform()
+                        .duration(capsule::ENTER_MS)
+                        .ease_out()
+                })
+                .rotate(move || Radians(if open.get() { std::f32::consts::PI } else { 0. })),
+        );
+    capsule::pressable(animate, content)
+        .accessibility_label(move || {
+            Some(
+                i18n::t!("record.hud.format", format = format_label(selected.get()))
+                    .into_owned()
+                    .into(),
+            )
+        })
+        .expanded(move || Some(open.get()))
+        .w(px(RECORD_FORMAT_W))
+        .h(px(BTN_SIZE))
+        .rounded(px(capsule::CONTROL_RADIUS))
+        .bg(move || rgba(if open.get() { c.capsule_hover() } else { 0 }))
+        .hover(move |s| s.bg(rgba(c.capsule_hover())))
+        .on_press(move || {
+            if open.get_untracked() {
+                return;
+            }
+            #[cfg(target_os = "linux")]
+            if let Err(error) = tx.try_send(RecordHudCmd::OpenFormatMenu) {
+                eprintln!("[shotori] record menu: {error}");
+            }
+            #[cfg(not(target_os = "linux"))]
+            open_menu(selected.get_untracked(), open, &tx);
+        })
 }
 
 struct RecordBar;
@@ -68,11 +174,16 @@ impl Component for RecordBar {
     type Props = Native<RecordSub>;
     type Event = NoEvent;
 
-    fn view(Native(RecordSub(rx, tx, w, h)): Self::Props, _: Scope<NoEvent>) -> impl IntoElement {
+    fn view(
+        Native(RecordSub(rx, tx, w, h, initial)): Self::Props,
+        _: Scope<NoEvent>,
+    ) -> impl IntoElement {
         let c = ui::theme::c();
         let in_progress = signal(tx.is_none());
         let elapsed = signal("00:00".to_owned());
         let paused = signal(false);
+        let format = signal(initial);
+        let menu = signal(false);
         #[cfg(target_os = "linux")]
         let laser = signal(false);
         let prog_label = signal(i18n::t!("record.hud.finalizing").into_owned());
@@ -90,6 +201,9 @@ impl Component for RecordBar {
                         RecordHudUpdate::Recording {
                             elapsed: e,
                             paused: p,
+                            format: value,
+                            #[cfg(target_os = "linux")]
+                            menu_open,
                             #[cfg(target_os = "linux")]
                                 laser: enabled,
                             #[cfg(target_os = "linux")]
@@ -98,8 +212,10 @@ impl Component for RecordBar {
                             in_progress.set(false);
                             elapsed.set(e);
                             paused.set(p);
+                            format.set(value);
                             #[cfg(target_os = "linux")]
                             {
+                                menu.set(menu_open);
                                 laser.set(enabled);
                                 if animate && reveal != last_reveal {
                                     last_reveal = reveal;
@@ -128,7 +244,6 @@ impl Component for RecordBar {
                     });
                 };
                 use live::Icon;
-                use model::placement::BTN_SIZE;
                 let mut row = nsh_base::toolbar()
                     .flex_row()
                     .items_center()
@@ -142,7 +257,7 @@ impl Component for RecordBar {
                     Icon("pause", "record.hud.pause"),
                     Icon("play", "record.hud.resume"),
                 );
-                let actions = [
+                let actions: [_; model::placement::RECORD_ACTIONS] = [
                     (pause, RecordHudCmd::TogglePause),
                     #[cfg(target_os = "linux")]
                     {
@@ -154,11 +269,11 @@ impl Component for RecordBar {
                     },
                     (
                         controls.command(Icon("save", "record.hud.save")),
-                        RecordHudCmd::Save,
+                        RecordHudCmd::Finish(FinishAction::Save),
                     ),
                     (
                         controls.command(Icon("copy", "record.hud.copy")),
-                        RecordHudCmd::Copy,
+                        RecordHudCmd::Finish(FinishAction::Copy),
                     ),
                     (
                         controls.command(Icon("x", "record.hud.cancel")),
@@ -166,6 +281,9 @@ impl Component for RecordBar {
                     ),
                 ];
                 for (button, command) in actions {
+                    if matches!(command, RecordHudCmd::Finish(FinishAction::Save)) {
+                        row = row.child(format_picker(format, menu, tx.clone()));
+                    }
                     let send = tx.clone();
                     row = row.child(button.on_press(move || {
                         if let Err(e) = send.try_send(command) {
@@ -294,8 +412,15 @@ mod tests {
 
     #[test]
     fn transfer_progress_is_bounded_and_never_simulates_a_nonzero_start() {
-        for (fraction, width) in [(-1., 0.), (0., 0.), (0.001, 6.), (0.5, 113.), (1.5, 226.)] {
-            assert_eq!(fill_width(226., fraction), width);
+        let track = model::placement::RECORD_BAR_W - 22.;
+        for (fraction, width) in [
+            (-1., 0.),
+            (0., 0.),
+            (0.001, 6.),
+            (0.5, track / 2.),
+            (1.5, track),
+        ] {
+            assert_eq!(fill_width(track, fraction), width);
         }
         assert_eq!(fill_width(1., 0.001), 1.);
         assert_eq!(fill_width(0., 1.), 0.);

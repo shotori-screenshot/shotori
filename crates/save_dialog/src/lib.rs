@@ -5,7 +5,11 @@
 use i18n::_rust_i18n_try_translate;
 pub mod gif;
 mod picker;
+mod video;
 pub use picker::Picker;
+pub use video::{
+    RecordingFormat, VideoDestination, choose_video_destination, save_video_direct_with_progress,
+};
 
 use std::path::PathBuf;
 
@@ -26,13 +30,6 @@ pub fn stash(w: u32, h: u32, rgba: Vec<u8>) {
     let slot = PENDING.get_or_init(|| std::sync::Mutex::new(None));
     *slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
         Some(PendingSave::Image { w, h, rgba });
-}
-
-/// Suggested MP4 file name using the current local timestamp.
-pub fn suggested_video_name() -> String {
-    chrono::Local::now()
-        .format("shotori_%Y-%m-%d_%H-%M-%S.mp4")
-        .to_string()
 }
 
 fn take_pending() -> Option<PendingSave> {
@@ -144,7 +141,7 @@ fn clipboard_video_dir() -> anyhow::Result<PathBuf> {
 
 /// Allocate a hidden temporary recording path in a private `0o700` directory
 /// (preferring disk-backed cache storage so active captures avoid RAM-backed
-/// `/tmp` and cannot be pruned by `stage_video`).
+/// `/tmp` and cannot be pruned alongside finished clipboard recordings).
 pub fn temp_video_path() -> PathBuf {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = clipboard_video_dir().unwrap_or_else(|_| {
@@ -173,91 +170,44 @@ pub fn temp_video_path() -> PathBuf {
 /// Move a finished recording into the private clipboard cache and offer it on
 /// the clipboard as a file URI.
 pub fn copy_video(temp_path: PathBuf) -> anyhow::Result<PathBuf> {
-    copy_video_with_progress(temp_path, |_, _| {})
+    copy_video_with_progress(temp_path, RecordingFormat::Mp4, |_, _| {})
 }
 
-/// Same as [`copy_video`], reporting byte transfer progress `(copied, total)`.
+/// Report byte progress for MP4 transfers. GIF conversion has no known
+/// output size, so its caller keeps showing indeterminate progress.
 pub fn copy_video_with_progress(
     temp_path: PathBuf,
+    format: RecordingFormat,
     on_progress: impl FnMut(u64, u64),
 ) -> anyhow::Result<PathBuf> {
+    use anyhow::Context as _;
+    use system::clipboard_files;
+
     let dir = clipboard_video_dir()?;
-    let staged = system::clipboard_files::stage_video_with_progress(
-        &dir,
-        &temp_path,
-        &suggested_video_name(),
-        on_progress,
-    )?;
-    clipboard::copy_file(&staged)?;
-    Ok(staged)
-}
-
-/// Move a finished recording directly into the default save directory without
-/// opening a dialog, reporting byte transfer progress `(copied, total)`,
-/// honoring `copy_on_save`, and sending a video notification.
-pub fn save_video_direct_with_progress(
-    temp_path: PathBuf,
-    on_progress: impl FnMut(u64, u64),
-) -> anyhow::Result<PathBuf> {
-    // Remembering the last picker location must never redirect automatic saves.
-    let dir = std::path::absolute(model::settings::current().export().resolved_save_dir()?)?;
-    std::fs::create_dir_all(&dir)?;
-    let dest = system::clipboard_files::move_file_unique_with_progress(
-        &dir,
-        &temp_path,
-        &suggested_video_name(),
-        '_',
-        on_progress,
-    )?;
-    video_saved(&dest);
-    Ok(dest)
-}
-
-/// Publish a successful move exactly once, whether it used rename or a copy.
-pub fn video_saved(dest: &std::path::Path) {
-    println!("[shotori] saved recording → {}", dest.display());
-    if model::settings::current().export().copy_on_save
-        && let Err(err) = clipboard::copy_file(dest)
-    {
-        eprintln!("[shotori] video copy_on_save failed: {err:#}");
-    }
-    notification::video_saved(dest);
-}
-
-/// Open the native save picker (or return `FIXED_PATH` in headless tests),
-/// appending `.mp4` when omitted and remembering the last chosen directory.
-pub fn choose_video_destination() -> anyhow::Result<Option<PathBuf>> {
-    if let Some(path) = FIXED_PATH.get() {
-        return Ok(Some(path.clone()));
-    }
-    let settings = model::settings::current();
-    let export_cfg = settings.export();
-    let Some(mut chosen) = Picker::Video.choose(Some(&picker_dir()), &suggested_video_name())?
-    else {
-        return Ok(None);
+    let name = format.suggested_name();
+    let offer = |path: &std::path::Path| {
+        clipboard::copy_file(path)
+            .with_context(|| format!("recording retained at {}", path.display()))
     };
-    if chosen.extension().is_none() {
-        chosen.set_extension("mp4");
-    }
-    if export_cfg.remember_last_dir
-        && let Some(parent) = chosen.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        model::settings::write_last_save_dir(parent);
-    }
-    Ok(Some(chosen))
-}
-
-/// Move a finished temporary recording to `dest` with progress reporting,
-/// honor `copy_on_save`, and send a saved-video notification.
-pub fn finish_video_save_to(
-    temp_path: PathBuf,
-    dest: PathBuf,
-    on_progress: impl FnMut(u64, u64),
-) -> anyhow::Result<PathBuf> {
-    system::clipboard_files::move_file_with_progress(&temp_path, &dest, on_progress)?;
-    video_saved(&dest);
-    Ok(dest)
+    let staged = match format {
+        RecordingFormat::Mp4 => {
+            let path = clipboard_files::move_file_unique_with_progress(
+                &dir,
+                &temp_path,
+                &name,
+                '-',
+                on_progress,
+            )?;
+            offer(&path)?;
+            path
+        }
+        RecordingFormat::Gif => {
+            gif::export_with(&temp_path, &dir.join(name), gif::Publish::Unique, offer)?
+        }
+    };
+    // Until the new offer succeeds a previous file may still be in use.
+    clipboard_files::prune_old_recordings(&staged);
+    Ok(staged)
 }
 
 fn image_path(w: u32, h: u32, retry: bool) -> anyhow::Result<Option<PathBuf>> {
@@ -514,7 +464,7 @@ enabled = false
         assert_eq!(fs::read_dir(&chosen)?.count(), 1);
         let recording = temp_video_path();
         fs::write(&recording, b"finished")?;
-        let video = save_video_direct_with_progress(recording, |_, _| {})?;
+        let video = save_video_direct_with_progress(recording, RecordingFormat::Mp4, |_, _| {})?;
         assert_eq!(video.parent(), Some(chosen.as_path()));
         assert_eq!(fs::read(video)?, b"finished");
         assert_eq!(fs::read_dir(&remembered)?.count(), 0);
@@ -525,7 +475,12 @@ enabled = false
         stash(1, 2, vec![140; 8]);
         complete_pending()?;
         assert!(fixed.is_file());
-        assert_eq!(choose_video_destination()?, Some(fixed));
+        assert_eq!(
+            choose_video_destination(RecordingFormat::Mp4)?
+                .unwrap()
+                .path(),
+            fixed
+        );
         assert_eq!(picker_dir(), remembered);
         fs::remove_file(FIXED_PATH.get().unwrap())?;
         fs::create_dir(FIXED_PATH.get().unwrap())?;

@@ -64,7 +64,9 @@ See [controller](../../crates/shotori-nsh/src/record.rs),
 ### Fit and appearance
 
 - Require both axes to meet the [16-point minimum](../../crates/platform/src/record.rs).
-  Try a 248 × 38 bar, gap 10, below, above, right, then left. Center
+  Try a 305 × 38 bar on Linux and 270 × 38 on other hosts. Leave a
+  10-point gap. Try below, above, right, then left. Prefer positions
+  with 96 points clear for the menu before trying tighter fits. Center
   along the shared edge and clamp to the display. Next try another output
   with 10-point margins. The last choice is bottom center on the source
   display. Reject a launch if controls cannot fit or open.
@@ -76,10 +78,20 @@ See [controller](../../crates/shotori-nsh/src/record.rs),
   colon with at least two digits per field. Use an 8-point status dot,
   4 points to the 12-point clock, 5 horizontal padding inside the rim
   and a group of 32-square controls with 3-point gaps and 18-point
-  glyphs. The time column takes the remaining width. At 38 high the row
-  leaves 2 clear vertical points inside the rim and retains the original
-  placement threshold. Order the actions
-  Pause or Resume, Laser where available, Save, Copy, Cancel.
+  glyphs. Reserve 61 points for the clock. At 38 high the row
+  leaves 2 clear vertical points inside the rim. In order, show Pause
+  or Resume, Laser where available, Format, Save, Copy, Cancel.
+- Format is one 54 × 32 dropdown. Center the current 12-point semibold
+  label and 14-point chevron with a 3-point gap. Restore the last choice
+  on the first frame. Start with MP4 when there is no saved choice.
+  Keep the accessible name, visible label and native checkmark in sync.
+  The chevron rotates 180 degrees over 160 ms ease-out on open and
+  reverses on dismissal. Under reduced motion it changes immediately.
+  Native menu motion follows the host.
+- On GTK align the menu with the trigger and open away from the crop.
+  If only the bar fits, offer the other format in a single menu row
+  over the finish controls. Dismissal restores those controls. Opening
+  the menu never changes the choice or finishes capture.
 - Recording uses red `#E5484D`, paused uses amber `#F5A623`. The dot is
   opaque and the frame uses 242/255 alpha. Pair this color change with
   the visible Pause or Play glyph and localized accessible action.
@@ -91,9 +103,11 @@ See [controller](../../crates/shotori-nsh/src/record.rs),
 | --- | --- |
 | Start, pause, resume | Draw the outline promptly. A second pause toggle must wait for the worker to acknowledge the first. Change the phase color and icon together. Keep the clock stable during pause. Ordinary elapsed-time reports are throttled to at most one per 200 ms. |
 | Move the frame | Begin when either axis reaches 2 points of motion. A grip click has no recording effect. Preserve the recording phase, output and track dimensions. Follow the latest pointer on the frame clock. On GTK hide a moving local bar and restore it after 65 ms of stillness. A bar on another display stays visible. |
-| Expose overlapping controls | The [GTK host](../../crates/shotori-nsh/src/linux.rs) hides the fallback bar after 2 seconds away. Leave a centered 248 × 2 target along the bottom edge to reveal it. Hover, pause or finalization keeps it visible. AppKit and Win32 use capture exclusion. |
+| Expose overlapping controls | The [GTK host](../../crates/shotori-nsh/src/linux.rs) hides the fallback bar after 2 seconds away. Leave a centered 305 × 2 target along the bottom edge to reveal it. Hover, pause, an open menu or finalization keeps it visible. AppKit and Win32 use capture exclusion. |
 | Point with the Wayland laser | Exchange grip input for input inside the crop. Clip the 22-radius red glow with a white center to the crop. Hold steady during press and track drag directly. Fade linearly for 850 ms after release. Stop redrawing on expiry. Switching off clears the dot immediately and restores pass-through. |
-| Save or Copy | Remove border, grip and laser. Replace commands with an action label and progress. Keep one finish in flight. Save directly or remove the overlay before a native video picker. Copy hands off the video file. |
+| Choose MP4 or GIF | Release over the trigger to open the menu, including while paused. A drag away cancels the press. Selecting a format changes only the label and preference. Keep the choice even if this recording is discarded. Dismissing the menu or choosing the current format leaves it unchanged. |
+| Save or Copy | Freeze the chosen format at activation. Remove border, grip and laser. Replace commands with an action label and progress. Keep one finish in flight. Save directly or close the overlay before the picker. An explicit extension overrides only this save. Copy offers a file in the selected format without a picker. |
+| GIF conversion | Keep the localized saving or copying label and pending segment through both passes. A missing FFmpeg notice explains the dependency and identifies the retained MP4. Preserve the previous clipboard on conversion failure. |
 | Cancel | Cancel before finalization abandons the recording. Canceling the destination picker removes the disposable recording. |
 | Fail to save | If the picker times out, reports an error or the file transfer fails, keep the temporary recording. Include its path in the failure notice and offer View video for an MP4 on hosts with notification actions. Leave focus with the desktop. |
 | Stop early | After delivery, report the reason alongside the partial recording. Without usable footage, report the failure alone. |
@@ -103,7 +117,8 @@ track is inset 11 on each side, radius 2. Its moving segment occupies
 25% of the track with a 24-point minimum, bounded to the track. For a
 known transfer show the actual rounded percentage. At zero the fill is
 empty. A positive fill gets at least 6 points and never exceeds the track.
-A 248-point bar has a 226-point track and at 50% fills 113 points.
+The Linux track is 304 points long. Other hosts use 269 points. At 50%
+fill half the measured track.
 
 Replace the row once when finalization starts. Show the action text,
 then a [pending segment](motion.md) until the transfer size is known.

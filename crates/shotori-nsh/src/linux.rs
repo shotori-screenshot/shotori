@@ -696,7 +696,7 @@ fn open_record_hud(hud: super::record::RecordHud) -> Result<(gtk::Window, Rc<App
         .default_height(hud.rect.3)
         .build();
     // Request the final HUD size before mapping so the layer surface avoids a
-    // 200x200 -> 248x38 double-configure roundtrip on startup.
+    // second configure roundtrip from the host's default 200x200 size.
     win.set_size_request(hud.rect.2, hud.rect.3);
     win.init_layer_shell();
     win.set_namespace(Some("shotori-record-hud"));
@@ -712,7 +712,7 @@ fn open_record_hud(hud: super::record::RecordHud) -> Result<(gtk::Window, Rc<App
     win.add_css_class("shotori-record");
     let app = AppView::new(Default::default());
     win.set_child(Some(&app.widget()));
-    app.load(App::Rust(hud.root));
+    app.load(App::Rust(editor_root(hud.root)));
     win.present();
     Ok((win, app))
 }
@@ -749,6 +749,66 @@ fn edge_target(hud: &gtk::Window, wake: Rc<Cell<bool>>) -> gtk::Window {
     win
 }
 
+// NSH's pointer menu always requests Bottom. GTK resets an anchor outside
+// the window to (0, 0), which covered the clock and leaked into a crop
+// below the bar. Use an in-bounds anchor and choose the side explicitly.
+fn record_format_menu(
+    parent: &gtk::Widget,
+    state: &Rc<RefCell<super::record::Controller>>,
+) -> gtk::PopoverMenu {
+    use gtk::gio;
+    use model::placement::{
+        RECORD_BAR_H, RECORD_FORMAT_W, RECORD_FORMAT_X, RecordMenuSide, record_menu_side,
+    };
+    use save_dialog::RecordingFormat::{Gif, Mp4};
+    let items = gio::Menu::new();
+    let actions = gio::SimpleActionGroup::new();
+    let session = state.borrow();
+    let current = session.format();
+    let side = session.local_deck().map_or(RecordMenuSide::Below, |deck| {
+        record_menu_side(session.rect, deck, session.screen.1)
+    });
+    drop(session);
+    for (name, format) in [("mp4", Mp4), ("gif", Gif)] {
+        // When only the bar fits, a one-row menu over the finish commands
+        // offers the alternative. The trigger still shows the current value.
+        let action = if side == RecordMenuSide::WithinBar {
+            if format == current {
+                continue;
+            }
+            gio::SimpleAction::new(name, None)
+        } else {
+            gio::SimpleAction::new_stateful(name, None, &(current == format).to_variant())
+        };
+        let state = state.clone();
+        action.connect_activate(move |_, _| state.borrow_mut().select_format(format));
+        actions.add_action(&action);
+        items.append(
+            Some(&super::record::format_label(format)),
+            Some(&format!("record.{name}")),
+        );
+    }
+    let menu = gtk::PopoverMenu::from_model(Some(&items));
+    menu.insert_action_group("record", Some(&actions));
+    menu.set_parent(parent);
+    menu.set_has_arrow(false);
+    menu.set_halign(gtk::Align::Start);
+    menu.set_position(match side {
+        RecordMenuSide::Above => gtk::PositionType::Top,
+        RecordMenuSide::Below => gtk::PositionType::Bottom,
+        RecordMenuSide::WithinBar => gtk::PositionType::Right,
+    });
+    menu.set_pointing_to(Some(&gdk::Rectangle::new(
+        RECORD_FORMAT_X as i32,
+        0,
+        RECORD_FORMAT_W as i32,
+        RECORD_BAR_H as i32,
+    )));
+    let state = state.clone();
+    menu.connect_closed(move |_| state.borrow_mut().set_format_menu(false));
+    menu
+}
+
 pub(super) fn record(
     state: Rc<RefCell<super::record::Controller>>,
     hud: Option<super::record::RecordHud>,
@@ -781,8 +841,18 @@ pub(super) fn record(
     let stop = main.clone();
     let border = frame.clone();
     let deck = hud_win.clone();
+    let parent = hud_view.widget();
+    let mut menu: Option<gtk::PopoverMenu> = None;
     glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
         let (done, changed) = state.borrow_mut().tick();
+        let show_menu = !done && state.borrow().format_menu_open && !state.borrow().finalizing;
+        if show_menu && menu.is_none() {
+            let popup = record_format_menu(&parent, &state);
+            popup.popup();
+            menu = Some(popup);
+        } else if !show_menu && let Some(popup) = menu.take() {
+            popup.unparent();
+        }
         if changed {
             record_frame::refresh(&border, Some(&deck), &state.borrow());
         }
@@ -796,6 +866,7 @@ pub(super) fn record(
                 || hover.get()
                 || state.borrow().finalizing
                 || state.borrow().paused
+                || state.borrow().format_menu_open
             {
                 last_hover = std::time::Instant::now();
             }

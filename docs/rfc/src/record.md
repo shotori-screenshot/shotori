@@ -21,7 +21,7 @@ audio: Optional PipeWire-Pulse sources
 audio -> gst: separate AAC tracks
 gst: GStreamer fragmented MP4
 gst -> out: verify and rename
-out -> gif: optional CLI export
+out -> gif: optional HUD or CLI export
 gif: FFmpeg GIF
 hud -> desktop
 desktop: desktop.record.open
@@ -77,7 +77,9 @@ It computes the same border color, grip bounds, drag threshold and position.
 changing the encoded dimensions. Only the host handles native input,
 placement and presentation timing.
 
-The 248 × 38 bar in `canvas/record.rs` uses the same surface and
+The bar in `canvas/record.rs` uses 305 × 38 points on Linux and 270 × 38
+elsewhere. Placement reserves a 54-point format dropdown and a fixed
+number of commands, including the extra Wayland laser. It uses the same surface and
 controls as the scrolling preview in `canvas/live.rs`. Each 32-point
 target owns a separate press lifetime. Pausing replaces the icon and
 updates the status dot after acknowledgement. The laser uses the same
@@ -87,6 +89,16 @@ carried in every recording snapshot. A later stats message can replace
 the queued update without losing the fade. Neither hiding nor teardown
 waits for animation. Keep popup hints away from these controls. A
 separate native tooltip can cross the sample boundary.
+
+On GTK the menu points to the trigger rectangle inside the bar.
+An out-of-bounds point can fall back to the window origin, covering
+the clock. Prefer a deck position with 96 points clear for the menu.
+After a drag, resolve the popup side from the current crop and deck.
+Open down below the crop and up above it. In a margin that fits only
+the bar, show the other format as a single row over the finish buttons.
+A visible popover keeps the bottom edge controls awake. Check
+`record_menu_prefers_clearance_and_stays_in_the_bar_for_narrow_margins`
+and inspect the encoded frames using `docs/headless-e2e.md`.
 
 Finalization removes the controls. A single native animation traverses
 the track until the worker reports a total. The controller sends state
@@ -349,10 +361,39 @@ The native H.264 worker and editor remain silent. Test option conflicts,
 token replacement, missing media and codec caps. Verify actual portal
 selection, restore, hardware negotiation and A/V sync on each desktop.
 
-## CLI GIF export
+## GIF export from the editor and CLI
 
-A `.gif` destination records to a private MP4 first. Explicit audio and
-HDR are incompatible with GIF. The shared implementation
+Ctrl+R starts a recording from a selection. The format dropdown shows
+MP4 or GIF. Selecting a format leaves capture running, including during
+pause. Store the choice by atomic replacement of `last-record-format` in
+the application state directory, independently of `settings.toml`. Even
+discarding a recording keeps the last explicit choice. Missing, malformed
+or unreadable state falls back to MP4. A failed state write is logged and
+the session keeps its selection. Check
+`recording_format_survives_reopen_and_is_independent_of_picker_overrides`.
+
+Save and Copy consume the same selection. A duration limit or external
+Stop on an editor recording uses Save. The native picker proposes the
+selected format. An explicit `.gif` or `.mp4` extension takes priority
+for this save alone, case-insensitively. Without an extension, complete
+the suggested format without overwriting an existing file. Reject
+unsupported suffixes. Only a successful picker export can update the
+remembered directory. Automatic saves skip the picker and allocate a
+unique name. A CLI recording follows its own destination, for example
+`shotori record --duration 3 demo.gif`. Explicit audio and HDR are
+incompatible with GIF.
+
+`crates/save_dialog/src/video.rs` keeps the fast same-device MP4 move
+separate from conversion. The chosen format controls the progress label
+after the picker closes. The controller runs conversion on an export
+worker, using the pending segment throughout both passes. A percentage
+would imply a known output size. Repeated finish requests cannot switch
+formats during conversion. The functional checks include
+`recording_destination_honors_explicit_format_and_protects_implicit_names`,
+`rename_never_delivers_mp4_bytes_as_gif_or_clobbers_a_completed_name`
+and `gif_export_keeps_pending_motion_instead_of_a_static_zero_percent`.
+
+Both GIF paths record to a private MP4. The shared implementation
 in `crates/save_dialog/src/gif.rs` runs FFmpeg twice, first generating a
 palette and then applying it. A single filter graph can buffer the entire
 decoded recording behind palette generation. The two passes share an
@@ -367,8 +408,10 @@ FFmpeg only writes to temporary files. Require successful process exits,
 a GIF header with nonzero dimensions, a final block terminator and trailer,
 then sync the temporary sibling before publication. A generated name
 collision reuses the encoded file with a numeric suffix. Only successful
-publication authorizes deleting the intermediate MP4. On failure, keep both the MP4 and any
-previous destination.
+publication authorizes deleting the intermediate MP4 and offering the
+final file URI for `copy_on_save`. On failure, keep both the MP4 and any
+previous destination. A missing executable gets a localized FFmpeg hint.
+An unavailable source or directory reports a regular save failure.
 Check `gif_is_published_after_encoding`,
 `final_repaint_shorter_than_a_gif_tick_survives_resampling`,
 `short_recording_keeps_one_frame_and_protects_unconfirmed_names`,
@@ -424,21 +467,24 @@ Check `gif_is_published_after_encoding`,
   the original crop dimensions. Only the shader origin changes. The encoder,
   track size and output stay fixed. Cancellation restores the starting
   position. Disabling dragging restores full click-through.
-- The floating HUD offers Pause/Resume, Save, Copy, and Cancel. Every session
+- The floating HUD offers Pause/Resume, Format, Save, Copy and Cancel. Every session
   records into a hidden temporary file on the disk-backed clipboard cache
   directory (`$XDG_CACHE_HOME/shotori/clipboard/.shotori_rec_*.mp4`) so active
-  captures avoid RAM-backed `/tmp`. When Save or Copy begins, the outer border
+  captures avoid RAM-backed `/tmp`. When a finish action begins, the outer border
   hides and the HUD swaps to a live progress bar (indeterminate during encoder
   finalization, determinate percentage during 1 MiB cross-device transfers):
-  - **Save** moves the file directly to `[export].save_dir` when
-    `auto_save = true`, or closes all overlays before opening `Picker::Video`
-    and shows the compact progress bar again if the chosen destination is on
-    another filesystem. Both paths honor `copy_on_save`. A remembered
-    picker directory cannot redirect an automatic save.
-  - **Copy** moves the video into the durable clipboard cache (keeping the
-    newest 10 `shotori_*.mp4` files via `system::clipboard_files::stage_video`)
-    and on Linux offers `text/uri-list` plus `x-special/gnome-copied-files` (without
-    plain-text fallbacks) through the resident Wayland clipboard daemon.
+  - **Save** writes the selected format directly to `[export].save_dir`
+    when `auto_save = true`. Otherwise close all overlays before opening
+    `Picker::Video`. Restore progress during conversion or a cross-device
+    transfer. Both paths honor `copy_on_save`. Remembered picker locations
+    cannot redirect automatic saves.
+  - **Copy** uses the private clipboard cache. Move an MP4 there or run
+    [GIF conversion](#gif-export-from-the-editor-and-cli) into a unique
+    cache path. Offer the file on Linux as `text/uri-list` and
+    `x-special/gnome-copied-files` through the Wayland clipboard daemon.
+    A GIF copy requires a successful offer before removing the source.
+    Conversion failure leaves the previous clipboard intact. Check
+    `gif_copy_keeps_the_recording_until_the_file_offer_is_accepted`.
 - `session.rs` enforces `max_duration` on active wall time so static screens
   still finalize promptly.
 

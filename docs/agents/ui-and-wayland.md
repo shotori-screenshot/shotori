@@ -157,7 +157,14 @@ compositor before changing the shared capture and pin toolbar.
 
 ## Recording
 
-Share `record::Controller` and `canvas::record_bar` between GTK and AppKit.
+Share `record::Controller` and `canvas::record_bar` across native hosts.
+Keep the commands and dropdown aligned with `model::placement`.
+Initialize the bar and controller from the same last recording format.
+A format change leaves capture running. Save and Copy share that choice.
+Keep the GTK popover anchor inside the bar. GTK can reset an external
+anchor to the window origin, covering the clock and entering the sample.
+Choose its side from the current deck after any drag. A picker override
+only changes that export. Use indeterminate progress during conversion.
 Keep frame color, drag threshold, grip bounds and position in shared Rust.
 AppKit uses nonactivating panels. Prefer outside placement, then another display.
 On GTK, reveal overlapping controls at bottom center and auto-hide them

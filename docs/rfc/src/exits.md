@@ -177,6 +177,14 @@ pixels from four simultaneous writers. Check failed publication with
 
 ## File and notification lifetimes
 
+[Recording Copy](record.md#gif-export-from-the-editor-and-cli) offers
+a file in the selected format. Keep the current file and the nine most
+recent earlier MP4 or GIF recordings together. Prune only after the new
+offer succeeds. Compare modification times because the two formats use
+different suffixes for same-second collisions. Skip unrelated names,
+active capture files and non-regular files. Check
+`recording_cache_shares_one_limit_and_protects_the_current_offer`.
+
 `crates/model/src/export.rs` owns filename construction and hands pixels to `image_codec` for encoding. A direct save
 already has a destination. A portal save needs a normal interactive
 window, so `desktop::lifecycle` removes exclusive layer surfaces first.

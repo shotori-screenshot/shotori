@@ -257,9 +257,40 @@ pub const FRAME_TB_H: f32 = 38.;
 pub const FRAME_TB_GAP: f32 = 10.;
 
 /// Compact floating control bar shown outside a live recording region.
-pub const RECORD_BAR_W: f32 = 248.;
+/// Reserve 61 points for the clock, six points per edge for padding
+/// and rim, and a gap before each button. The format trigger reserves
+/// the longer label and its chevron so the finish targets never shift.
+pub const RECORD_ACTIONS: usize = if cfg!(target_os = "linux") { 5 } else { 4 };
+pub const RECORD_FORMAT_W: f32 = 54.;
+pub const RECORD_BAR_W: f32 =
+    61. + 12. + RECORD_ACTIONS as f32 * (BTN_SIZE + BTN_GAP) + RECORD_FORMAT_W + BTN_GAP;
+/// Three fixed commands (Save, Copy, Cancel) follow the format trigger.
+pub const RECORD_FORMAT_X: f32 = RECORD_BAR_W - 6. - 3. * (BTN_SIZE + BTN_GAP) - RECORD_FORMAT_W;
 pub const RECORD_BAR_H: f32 = 38.;
 pub const RECORD_BAR_GAP: f32 = 10.;
+// Two 28-point menu rows plus the GTK inset, rim and compositor shadow.
+const RECORD_MENU_CLEARANCE: i32 = 96;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordMenuSide {
+    Above,
+    Below,
+    WithinBar,
+}
+
+/// Keep a compositor from flipping a constrained popup into the recording.
+/// A side-mounted deck can use either direction, even on short displays.
+pub fn record_menu_side(crop: ScrollRect, deck: ScrollRect, height: i32) -> RecordMenuSide {
+    let above = deck.y + deck.height <= crop.y;
+    let below = deck.y >= crop.y + crop.height;
+    if !above && height - deck.y - deck.height >= RECORD_MENU_CLEARANCE {
+        RecordMenuSide::Below
+    } else if !below && deck.y >= RECORD_MENU_CLEARANCE {
+        RecordMenuSide::Above
+    } else {
+        RecordMenuSide::WithinBar
+    }
+}
 
 /// Keep a compact hit target around the dots outside the recording.
 const RECORD_GRIP_W: i32 = 54;
@@ -368,7 +399,7 @@ pub fn move_record_frame(
 }
 
 /// Place the recording control bar strictly outside `rect` so it never burns
-/// into recorded frames: below → above → right → left → `None`.
+/// into recorded frames. Prefer space for the format menu as well.
 pub fn record_deck(rect: ScrollRect, out_w: i32, out_h: i32) -> Option<ScrollRect> {
     if !rect.fits(out_w, out_h) {
         return None;
@@ -382,47 +413,20 @@ pub fn record_deck(rect: ScrollRect, out_w: i32, out_h: i32) -> Option<ScrollRec
     let cx = (rect.x + (rect.width - bw) / 2).clamp(0, out_w - bw);
     let cy = (rect.y + (rect.height - bh) / 2).clamp(0, out_h - bh);
 
-    // Below
-    let below_y = rect.y + rect.height + gap;
-    if below_y + bh <= out_h {
-        return Some(ScrollRect {
-            x: cx,
-            y: below_y,
-            width: bw,
-            height: bh,
-        });
-    }
-    // Above
-    let above_y = rect.y - gap - bh;
-    if above_y >= 0 {
-        return Some(ScrollRect {
-            x: cx,
-            y: above_y,
-            width: bw,
-            height: bh,
-        });
-    }
-    // Right
-    let right_x = rect.x + rect.width + gap;
-    if right_x + bw <= out_w {
-        return Some(ScrollRect {
-            x: right_x,
-            y: cy,
-            width: bw,
-            height: bh,
-        });
-    }
-    // Left
-    let left_x = rect.x - gap - bw;
-    if left_x >= 0 {
-        return Some(ScrollRect {
-            x: left_x,
-            y: cy,
-            width: bw,
-            height: bh,
-        });
-    }
-    None
+    let deck = |x, y| ScrollRect {
+        x,
+        y,
+        width: bw,
+        height: bh,
+    };
+    let below = deck(cx, rect.y + rect.height + gap);
+    let above = deck(cx, rect.y - gap - bh);
+    let right = deck(rect.x + rect.width + gap, cy);
+    let left = deck(rect.x - gap - bw, cy);
+    [below, above, right, left]
+        .into_iter()
+        .filter(|r| r.fits(out_w, out_h))
+        .min_by_key(|&r| record_menu_side(rect, r, out_h) == RecordMenuSide::WithinBar)
 }
 
 /// Overlapping fallback. Hosts must exclude it from capture or auto-hide it.
@@ -1359,6 +1363,34 @@ mod tests {
             let deck = filtered_record_deck(size).unwrap();
             assert!(deck.fits(size.0, size.1));
             assert_eq!(deck.x, (size.0 - w) / 2);
+        }
+    }
+
+    #[test]
+    fn record_menu_prefers_clearance_and_stays_in_the_bar_for_narrow_margins() {
+        use super::{RecordMenuSide::*, record_deck, record_menu_side};
+
+        for (x, y, width, height, expected) in [
+            (320, 152, 640, 400, Below),
+            // There is room for the bar below, but GTK would flip its menu.
+            (320, 346, 640, 400, Above),
+            (320, 380, 640, 400, Above),
+            (550, 20, 640, 760, Below),
+            (100, 20, 640, 760, Below),
+            (260, 12, 760, 732, WithinBar),
+            (260, 56, 760, 738, WithinBar),
+        ] {
+            let crop = ScrollRect {
+                x,
+                y,
+                width,
+                height,
+            };
+            let deck = record_deck(crop, 1280, 800).unwrap();
+            assert_eq!(record_menu_side(crop, deck, 800), expected, "{crop:?}");
+            if expected == Above {
+                assert!(deck.y + deck.height <= crop.y);
+            }
         }
     }
 

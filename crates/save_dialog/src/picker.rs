@@ -1,5 +1,6 @@
 //! The child only chooses a path. Encoding and all file writes stay in
 //! the parent, so a late portal reply cannot commit an abandoned save.
+use super::RecordingFormat;
 use ::system::{DialogBackend, DialogKind, DialogRequest, System};
 use model::settings::ExportFormat;
 use std::path::{Path, PathBuf};
@@ -14,7 +15,7 @@ pub enum Picker {
         width: u32,
         height: u32,
     },
-    Video,
+    Video(RecordingFormat),
     SaveTemplate,
     OpenTemplate,
     OpenSvg,
@@ -42,9 +43,26 @@ impl Picker {
                 }
                 (DialogKind::Save, i18n::t!("save.dialog_title"))
             }
-            Self::Video => {
-                filters.push((i18n::t!("record.save.mp4_filter").to_string(), &["mp4"]));
-                (DialogKind::Save, i18n::t!("record.save.dialog_title"))
+            Self::Video(preferred) => {
+                let mp4 = (
+                    i18n::t!("record.save.mp4_filter").into_owned(),
+                    &["mp4"][..],
+                );
+                let gif = (
+                    i18n::t!("record.save.gif_filter").into_owned(),
+                    &["gif"][..],
+                );
+                let title = match preferred {
+                    RecordingFormat::Mp4 => {
+                        filters.extend([mp4, gif]);
+                        i18n::t!("record.save.dialog_title")
+                    }
+                    RecordingFormat::Gif => {
+                        filters.extend([gif, mp4]);
+                        i18n::t!("record.save.gif")
+                    }
+                };
+                (DialogKind::Save, title)
             }
             Self::OpenSvg => {
                 filters.push((
@@ -143,13 +161,22 @@ mod tests {
             assert_eq!(request.filters.len(), ExportFormat::ALL.len());
         }
         assert!(matches!(
-            Picker::Video.request(Some(dir), "clip.mp4").kind,
+            Picker::Video(RecordingFormat::Mp4)
+                .request(Some(dir), "clip.mp4")
+                .kind,
             DialogKind::Save
         ));
         assert_eq!(
-            Picker::Video.request(Some(dir), "clip.mp4").filters[0].1,
+            Picker::Video(RecordingFormat::Mp4)
+                .request(Some(dir), "clip.mp4")
+                .filters[0]
+                .1,
             &["mp4"]
         );
+        let gif = Picker::Video(RecordingFormat::Gif).request(Some(dir), "clip.gif");
+        assert_eq!(gif.filters[0].1, &["gif"]);
+        assert_eq!(gif.filters[1].1, &["mp4"]);
+        assert!(matches!(gif.kind, DialogKind::Save));
         assert!(matches!(
             Picker::OpenTemplate.request(None, "").kind,
             DialogKind::Open

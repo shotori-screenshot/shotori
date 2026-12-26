@@ -231,14 +231,14 @@ auto-save at a fresh directory under the isolated home. Keep the laser
 off the document for the flat-color comparison.
 
 1. Launch `capture`, send `drag 200 100 910 500 15`, wait for the selection
-   and send `key ctrl-r`. Record a burst around (410, 495), 290 × 74,
-   starting before the command. The deck should enter once at (431, 510).
+   and send `key ctrl-r`. Record a burst around (390, 495), 330 × 160,
+   starting before the command. The deck should enter once at (402, 510).
    A new second on the clock must leave button positions and opacity alone.
-2. Press Pause at (517, 529), drag out to (340, 570), and release. Expect
+2. Press Pause at (488, 529), drag out to (340, 570), and release. Expect
    continued recording. Click Pause and Resume and hold the pointer on
    the button long enough to trigger any delayed native tooltip. Toggle
-   the laser twice at (551, 529) without pressing inside the crop. Save
-   at (587, 529). Check the real MP4 dimensions with `ffprobe`.
+   the laser twice at (523, 529) without pressing inside the crop. Save
+   at (615, 529). Check the real MP4 dimensions with `ffprobe`.
 3. Inspect every encoded frame, especially the bottom edge above the bar.
    For a flat desktop, use FFmpeg's `signalstats,metadata=print` filter
    to flag frames whose luma range exceeds compression noise. A tooltip
@@ -249,7 +249,24 @@ off the document for the flat-color comparison.
    leave the bar for two seconds, then move to (636, 799) to reveal it.
    With either reduced-motion setting the fade should disappear. A visible
    overlapping fallback on Wayland can itself enter the recording.
-5. Check the last repaint without the HUD. Run `shotori record --fps 2
+5. Press the format control at (569, 529), drag away and release.
+   The menu stays closed. Open, dismiss, then reopen and choose GIF.
+   Pause, change the solid background, resume and click Copy at (650, 529).
+   Resolve the file from both `text/uri-list` and
+   `x-special/gnome-copied-files` after exit. Check the GIF loop flag,
+   dimensions and both colors in order. Reuse the private state directory
+   and save without changing format. Verify GIF again, including the URI
+   with `copy_on_save`. Switch back to MP4 and repeat. A manually typed
+   extension overrides a single save. Inspect streams with `ffprobe`.
+   Check that opening the menu adds no pixels to clips with the bar on
+   each edge. Include (260, 12) sized 760 × 732 and (260, 56) sized
+   760 × 738 where only the compact menu fits.
+6. Remove FFmpeg from the private app's PATH for one run. For another,
+   substitute a process that writes a truncated stream and exits zero.
+   Require failure, the intact previous GIF and a decodable temporary MP4.
+   A failed GIF copy must leave the previous clipboard offer readable.
+   Cancel the picker separately and require no output and no recovery file.
+7. Check the last repaint without the HUD. Run `shotori record --fps 2
    --duration 2.2 --no-cursor clip.mp4` in the private session. After one
    second change the background twice 120 ms apart and leave it still.
    Compare the last decoded frame with the final solid color. Repeat with

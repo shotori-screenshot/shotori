@@ -7590,6 +7590,18 @@ notify:
       de: "Screenshot gespeichert"
       pt: "Captura salva"
       ru: "Снимок сохранён"
+  gif_saved:
+    title:
+      en: "GIF saved"
+      zh-CN: "GIF 已保存"
+      zh-TW: "GIF 已儲存"
+      ja: "GIF を保存しました"
+      ko: "GIF 저장됨"
+      es: "GIF guardado"
+      fr: "GIF enregistré"
+      de: "GIF gespeichert"
+      pt: "GIF salvo"
+      ru: "GIF сохранён"
   video_saved:
     title:
       en: Recording saved
@@ -7952,6 +7964,28 @@ record:
       de: "Aufnahme speichern"
       pt: "Salvar gravação"
       ru: "Сохранить запись"
+    gif:
+      en: "Save as GIF"
+      zh-CN: "保存为 GIF"
+      zh-TW: "儲存為 GIF"
+      ja: "GIF として保存"
+      ko: "GIF로 저장"
+      es: "Guardar como GIF"
+      fr: "Enregistrer au format GIF"
+      de: "Als GIF speichern"
+      pt: "Salvar como GIF"
+      ru: "Сохранить как GIF"
+    gif_filter:
+      en: "Animated GIF"
+      zh-CN: "GIF 动图"
+      zh-TW: "GIF 動圖"
+      ja: "アニメーション GIF"
+      ko: "애니메이션 GIF"
+      es: "GIF animado"
+      fr: "GIF animé"
+      de: "Animiertes GIF"
+      pt: "GIF animado"
+      ru: "Анимированный GIF"
     mp4_filter:
       en: MP4 video
       zh-CN: MP4 视频
@@ -7964,6 +7998,61 @@ record:
       pt: "MP4 Vídeo"
       ru: "MP4 Видео"
   hud:
+    format:
+      en: "Recording format, %{format}"
+      zh-CN: "录屏格式，%{format}"
+      zh-TW: "錄製格式，%{format}"
+      ja: "録画形式、%{format}"
+      ko: "녹화 형식, %{format}"
+      es: "Formato de grabación, %{format}"
+      fr: "Format d’enregistrement, %{format}"
+      de: "Aufnahmeformat, %{format}"
+      pt: "Formato de gravação, %{format}"
+      ru: "Формат записи, %{format}"
+    mp4:
+      en: "MP4"
+      zh-CN: "MP4"
+      zh-TW: "MP4"
+      ja: "MP4"
+      ko: "MP4"
+      es: "MP4"
+      fr: "MP4"
+      de: "MP4"
+      pt: "MP4"
+      ru: "MP4"
+    gif:
+      en: "GIF"
+      zh-CN: "GIF"
+      zh-TW: "GIF"
+      ja: "GIF"
+      ko: "GIF"
+      es: "GIF"
+      fr: "GIF"
+      de: "GIF"
+      pt: "GIF"
+      ru: "GIF"
+    copying_gif:
+      en: "Copying GIF…"
+      zh-CN: "正在复制 GIF…"
+      zh-TW: "正在複製 GIF…"
+      ja: "GIF をコピー中…"
+      ko: "GIF 복사 중…"
+      es: "Copiando GIF…"
+      fr: "Copie du GIF…"
+      de: "GIF wird kopiert…"
+      pt: "Copiando GIF…"
+      ru: "Копирование GIF…"
+    exporting_gif:
+      en: "Exporting GIF…"
+      zh-CN: "正在导出 GIF…"
+      zh-TW: "正在匯出 GIF…"
+      ja: "GIF を書き出し中…"
+      ko: "GIF 내보내는 중…"
+      es: "Exportando GIF…"
+      fr: "Exportation du GIF…"
+      de: "GIF wird exportiert…"
+      pt: "Exportando GIF…"
+      ru: "Экспорт GIF…"
     laser:
       en: Laser pointer
       zh-CN: 激光笔
@@ -8168,6 +8257,17 @@ record:
         de: "Video kopiert. In eine App oder den Dateimanager einfügen."
         pt: "Vídeo copiado. Cole em um aplicativo ou no gerenciador de arquivos."
         ru: "Видео скопировано. Вставьте его в приложение или файловый менеджер."
+      gif:
+        en: "GIF copied. Paste it into a chat or file manager."
+        zh-CN: "GIF 动图已复制，可直接粘贴到聊天软件或文件管理器。"
+        zh-TW: "GIF 動圖已複製，可直接貼上到聊天軟體或檔案管理器。"
+        ja: "GIF をコピーしました。チャットやファイルマネージャーに貼り付けられます。"
+        ko: "GIF를 복사했습니다. 채팅이나 파일 관리자에 붙여넣으세요."
+        es: "GIF copiado. Pégalo en un chat o en el gestor de archivos."
+        fr: "GIF copié. Collez-le dans une conversation ou le gestionnaire de fichiers."
+        de: "GIF kopiert. In einen Chat oder den Dateimanager einfügen."
+        pt: "GIF copiado. Cole em uma conversa ou no gerenciador de arquivos."
+        ru: "GIF скопирован. Вставьте его в чат или файловый менеджер."
     copy_failed:
       title:
         en: Could not copy recording
@@ -8192,6 +8292,17 @@ record:
         de: "Aufnahme konnte nicht gespeichert werden"
         pt: "Erro ao salvar a gravação"
         ru: "Не удалось сохранить запись"
+      missing_ffmpeg:
+        en: "Install FFmpeg to export GIFs"
+        zh-CN: "导出 GIF 需要安装 FFmpeg"
+        zh-TW: "匯出 GIF 需要安裝 FFmpeg"
+        ja: "GIF の書き出しには FFmpeg が必要です"
+        ko: "GIF를 내보내려면 FFmpeg를 설치하세요"
+        es: "Instala FFmpeg para exportar GIF"
+        fr: "Installez FFmpeg pour exporter des GIF"
+        de: "Zum GIF-Export FFmpeg installieren"
+        pt: "Instale o FFmpeg para exportar GIFs"
+        ru: "Установите FFmpeg для экспорта GIF"
       recovery:
         en: "Move this temporary recording before the cache is cleared.\n%{path}"
         zh-CN: "请在清理缓存前将临时录屏移到其他位置。\n%{path}"

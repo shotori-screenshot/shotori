@@ -113,6 +113,18 @@ test session and state which host it was.
    compare the button with the desktop screenshot shortcut. Cancel one
    round, repeat the shortcut during another and check for one combined
    clipboard image and one matching history entry.
+10. On the [recording deck](overlays.md#recording), press the format
+    dropdown and drag away before release. It stays closed. Open it,
+    dismiss it, then switch between MP4 and GIF. Inspect the chevron,
+    checkmark and label. Copy a GIF and reopen the editor to verify the
+    same choice on Save. Check the pending segment and decoded pixels.
+
+In private Sway the 1× dark dropdown showed nine distinct press frames
+and ten release frames. The 1.25× light deck with reduced motion showed
+only endpoints. Verify the system motion preference separately. A
+640 × 400 capture and an 800 × 500 capture retained the two source colors
+in order after pause and resume. Inspect every frame while the menu
+is open, including when the bar sits above a nearly full-height crop.
 
 The [collage burst](collage-motion.gif) came from a local eleven-screen
 page. At 1×, crops of 780 × 222 separated by eight white rows produced

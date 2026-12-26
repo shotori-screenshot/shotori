@@ -225,6 +225,9 @@ transparency_mode = "auto"
 # exit_command = ""
 
 [record]
+# In the editor, Save and Copy use the selected MP4 or GIF format.
+# The last choice is stored separately from settings.toml. The first is MP4.
+# GIF needs FFmpeg and loops at 15 fps with a maximum width of 1280 px.
 # Maximum target frame rate for zero-copy H.264 recording (1..=240).
 fps = 60
 

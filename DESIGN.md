@@ -148,6 +148,12 @@ store is locked. Verify loading, failure, retry and a genuine empty
 result separately. In a [collage](docs/design/collage.md), repeat the
 desktop screenshot shortcut and check the finished image and history.
 
+For [recording](docs/headless-e2e.md#recording-deck-and-live-pixel-regression),
+use a single format dropdown. Verify the checkmark and label agree
+without moving the commands. Reopen the editor and exercise both
+Save and Copy with the restored choice. Decode the actual files and
+verify the last repaint and the pending state during conversion.
+
 For [scroll capture](docs/headless-e2e.md#scroll-frame-and-preview-regression),
 check the last rows after an immediate finish. A repeated rejected frame
 keeps the alignment warning visible and the last good preview in place.

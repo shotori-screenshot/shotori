@@ -9,6 +9,7 @@ use super::macos as host;
 use super::windows as host;
 use super::*;
 use platform::record::RecordRegion;
+use save_dialog::{RecordingFormat, VideoDestination};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -32,17 +33,55 @@ pub struct RecordLaunchSpec {
     pub outputs: Vec<platform::capture::DisplayGeometry>,
 }
 
+pub(super) fn format_label(format: RecordingFormat) -> String {
+    match format {
+        RecordingFormat::Mp4 => i18n::t!("record.hud.mp4"),
+        RecordingFormat::Gif => i18n::t!("record.hud.gif"),
+    }
+    .into_owned()
+}
+
 pub(super) struct RecordHud {
     pub output: String,
     pub rect: (i32, i32, i32, i32),
     pub root: nsh_core::element::Root,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum FinishAction {
-    #[default]
     Save,
     Copy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Export {
+    action: FinishAction,
+    format: RecordingFormat,
+}
+
+impl Export {
+    // Duration limits and IPC stop use the same choice as the Save button.
+    fn save(format: RecordingFormat) -> Self {
+        Self {
+            action: FinishAction::Save,
+            format,
+        }
+    }
+
+    fn label(self) -> String {
+        match (self.action, self.format) {
+            (FinishAction::Save, RecordingFormat::Mp4) => i18n::t!("record.hud.saving"),
+            (FinishAction::Save, RecordingFormat::Gif) => i18n::t!("record.hud.exporting_gif"),
+            (FinishAction::Copy, RecordingFormat::Gif) => i18n::t!("record.hud.copying_gif"),
+            (FinishAction::Copy, RecordingFormat::Mp4) => i18n::t!("record.hud.copying"),
+        }
+        .into_owned()
+    }
+
+    // A palette pass and an encoding pass have no known byte total.
+    fn initial_progress(self) -> Option<f32> {
+        (self.format == RecordingFormat::Mp4).then_some(0.)
+    }
 }
 
 // Progress may skip frames. The worker's return value is the only delivery
@@ -80,13 +119,15 @@ pub(super) struct Controller {
     pub laser: host::record_frame::Laser,
     #[cfg(target_os = "linux")]
     reveal: u32,
+    #[cfg(target_os = "linux")]
+    pub format_menu_open: bool,
     pub local_hud: bool,
     pub moves: Option<async_channel::Sender<CropUpdate>>,
     drag: Option<Drag>,
     pub paused: bool,
     phase_pending: bool,
     pub finalizing: bool,
-    finish_action: FinishAction,
+    destination: Export,
     updates: async_channel::Sender<canvas::RecordHudUpdate>,
     buttons: async_channel::Receiver<canvas::RecordHudCmd>,
     controls: RecordControls,
@@ -194,13 +235,6 @@ impl Controller {
         format!("{:02}:{:02}", secs / 60, secs % 60)
     }
 
-    fn action_label(&self) -> String {
-        match self.finish_action {
-            FinishAction::Save => i18n::t!("record.hud.saving").into_owned(),
-            FinishAction::Copy => i18n::t!("record.hud.copying").into_owned(),
-        }
-    }
-
     // The one-slot channel may replace a reveal with the very next stats
     // update. Keep its generation in every snapshot until the next reveal.
     #[cfg(target_os = "linux")]
@@ -209,16 +243,43 @@ impl Controller {
         self.push_hud();
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn set_format_menu(&mut self, open: bool) {
+        if !self.finalizing && self.format_menu_open != open {
+            self.format_menu_open = open;
+            self.push_hud();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn format(&self) -> RecordingFormat {
+        self.destination.format
+    }
+
+    pub fn select_format(&mut self, format: RecordingFormat) {
+        if self.finalizing || self.destination.format == format {
+            return;
+        }
+        self.destination.format = format;
+        self.push_hud();
+        if let Err(error) = format.remember() {
+            eprintln!("[shotori] could not remember recording format: {error:#}");
+        }
+    }
+
     fn push_hud(&mut self) {
         let update = if self.finalizing {
             canvas::RecordHudUpdate::Progress {
-                label: self.action_label(),
+                label: self.destination.label(),
                 fraction: self.export_progress,
             }
         } else {
             canvas::RecordHudUpdate::Recording {
                 elapsed: Self::format_elapsed(self.elapsed),
                 paused: self.paused,
+                format: self.destination.format,
+                #[cfg(target_os = "linux")]
+                menu_open: self.format_menu_open,
                 #[cfg(target_os = "linux")]
                 laser: self.laser.enabled(),
                 #[cfg(target_os = "linux")]
@@ -245,9 +306,9 @@ impl Controller {
 
     fn spawn_export(&mut self, path: PathBuf) -> Result<ExportWorker> {
         let (tx, progress) = async_channel::bounded(1);
-        self.export_progress = Some(0.);
+        self.export_progress = self.destination.initial_progress();
         self.push_hud();
-        let action = self.finish_action;
+        let Export { action, format } = self.destination;
         let handle = std::thread::Builder::new()
             .name("shotori-record-export".into())
             .spawn(move || {
@@ -259,9 +320,11 @@ impl Controller {
                     }
                 };
                 match action {
-                    FinishAction::Copy => save_dialog::copy_video_with_progress(path, emit)
+                    FinishAction::Copy => save_dialog::copy_video_with_progress(path, format, emit)
                         .inspect(|staged| notification::video_copied(staged)),
-                    FinishAction::Save => save_dialog::save_video_direct_with_progress(path, emit),
+                    FinishAction::Save => {
+                        save_dialog::save_video_direct_with_progress(path, format, emit)
+                    }
                 }
             })?;
         Ok(ExportWorker { progress, handle })
@@ -298,16 +361,13 @@ impl Controller {
                         self.toggle_pause();
                     }
                 }
-                canvas::RecordHudCmd::Save => {
+                #[cfg(target_os = "linux")]
+                canvas::RecordHudCmd::OpenFormatMenu => self.set_format_menu(true),
+                #[cfg(not(target_os = "linux"))]
+                canvas::RecordHudCmd::SelectFormat(format) => self.select_format(format),
+                canvas::RecordHudCmd::Finish(action) => {
                     if !self.finalizing {
-                        self.finish_action = FinishAction::Save;
-                        self.enter_finalizing(&mut border_changed);
-                        self.controls.finish();
-                    }
-                }
-                canvas::RecordHudCmd::Copy => {
-                    if !self.finalizing {
-                        self.finish_action = FinishAction::Copy;
+                        self.destination.action = action;
                         self.enter_finalizing(&mut border_changed);
                         self.controls.finish();
                     }
@@ -369,7 +429,8 @@ impl Controller {
                     };
                     self.result = Some(terminal);
                     if let Some(path) = file
-                        && (self.finish_action == FinishAction::Copy || save_dialog::auto_save())
+                        && (self.destination.action == FinishAction::Copy
+                            || save_dialog::auto_save())
                     {
                         self.enter_finalizing(&mut border_changed);
                         let export = self.spawn_export(path);
@@ -459,10 +520,11 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
     }
     let (tx, rx) = async_channel::bounded(1);
     let (btn_tx, btn_rx) = async_channel::unbounded();
+    let format = RecordingFormat::last_selected();
     let hud = hud_placement.as_ref().map(|(name, rect)| RecordHud {
         output: name.clone(),
         rect: *rect,
-        root: canvas::record_bar(rx, btn_tx, rect.2, rect.3),
+        root: canvas::record_bar(rx, btn_tx, rect.2, rect.3, format),
     });
 
     let output_path = save_dialog::temp_video_path();
@@ -489,13 +551,15 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
         laser: Default::default(),
         #[cfg(target_os = "linux")]
         reveal: 0,
+        #[cfg(target_os = "linux")]
+        format_menu_open: false,
         local_hud: panel.is_some(),
         moves: spec.draggable.then_some(moves),
         drag: None,
         paused: false,
         phase_pending: false,
         finalizing: false,
-        finish_action: FinishAction::Save,
+        destination: Export::save(format),
         updates: tx,
         buttons: btn_rx,
         controls,
@@ -515,7 +579,7 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
     );
     host::record(controller.clone(), hud, start)?;
 
-    let (result, action, export_result) = {
+    let (result, Export { action, format }, export_result) = {
         let mut state = controller.borrow_mut();
         let export = state
             .export
@@ -536,7 +600,7 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
                 .result
                 .take()
                 .context("recording worker closed without a result")?,
-            state.finish_action,
+            state.destination,
             export,
         )
     };
@@ -563,27 +627,33 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
     // file may still be the only usable copy, including on a partial stop.
     let delivery = match export_result {
         Some(result) => result.map(Some),
-        None if action == FinishAction::Save && !save_dialog::auto_save() => {
-            finish_with_picker(&path, save_dialog::choose_video_destination(), |dest| {
-                save_to_destination(&path, dest, hud_placement)
-            })
-        }
-        None => Err(anyhow::anyhow!("recording export ended without a result")),
+        None => match action {
+            FinishAction::Save if !save_dialog::auto_save() => finish_with_picker(
+                &path,
+                save_dialog::choose_video_destination(format),
+                |dest| save_to_destination(&path, dest, hud_placement),
+            ),
+            _ => Err(anyhow::anyhow!("recording export ended without a result")),
+        },
     };
     match delivery {
         Ok(None) => return Ok(()),
         Ok(Some(_)) => {}
         Err(error) => {
-            if action == FinishAction::Save && path.is_file() {
-                notification::video_save_failed(&path);
+            let title = if save_dialog::gif::missing_ffmpeg(&error) {
+                i18n::t!("record.notify.save_failed.missing_ffmpeg")
+            } else {
+                match action {
+                    FinishAction::Copy => i18n::t!("record.notify.copy_failed.title"),
+                    FinishAction::Save => i18n::t!("record.notify.save_failed.title"),
+                }
+            };
+            if path.is_file() {
+                notification::video_export_failed(&path, &title);
                 return Err(error).with_context(|| {
                     format!("temporary recording retained at {}", path.display())
                 });
             }
-            let title = match action {
-                FinishAction::Copy => i18n::t!("record.notify.copy_failed.title"),
-                FinishAction::Save => i18n::t!("record.notify.save_failed.title"),
-            };
             notification::send(&title, &format!("{error:#}"));
             return Err(error);
         }
@@ -599,10 +669,10 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
 
 /// Only an explicit cancellation authorizes deletion. Neither a picker
 /// failure nor a failed move should consume the temporary recording.
-fn finish_with_picker(
+fn finish_with_picker<T>(
     temp_path: &Path,
-    choice: Result<Option<PathBuf>>,
-    save: impl FnOnce(PathBuf) -> Result<PathBuf>,
+    choice: Result<Option<T>>,
+    save: impl FnOnce(T) -> Result<PathBuf>,
 ) -> Result<Option<PathBuf>> {
     if let Some(dest) = choice? {
         return save(dest).map(Some);
@@ -617,33 +687,29 @@ fn finish_with_picker(
 
 fn save_to_destination(
     temp_path: &Path,
-    dest: PathBuf,
+    dest: VideoDestination,
     hud_placement: Option<(String, (i32, i32, i32, i32))>,
 ) -> Result<PathBuf> {
-    match std::fs::rename(temp_path, &dest) {
-        Ok(()) => {
-            save_dialog::video_saved(&dest);
-            return Ok(dest);
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {}
-        Err(err) => return Err(err.into()),
+    if dest.try_move(temp_path)? {
+        return Ok(dest.path().to_path_buf());
     }
-
     let Some((output, rect)) = hud_placement else {
-        return save_dialog::finish_video_save_to(temp_path.to_path_buf(), dest, |_, _| {});
+        return dest.save(temp_path, |_, _| {});
     };
     let (tx, progress) = async_channel::bounded(1);
-    let label = i18n::t!("record.hud.saving").into_owned();
+    // The user may have changed the extension in the native picker.
+    let export = Export::save(dest.format());
+    let label = export.label();
     drop(tx.force_send(canvas::RecordHudUpdate::Progress {
         label: label.clone(),
-        fraction: Some(0.),
+        fraction: export.initial_progress(),
     }));
     let src = temp_path.to_path_buf();
     let target = dest.clone();
     let worker = std::thread::Builder::new()
         .name("shotori-record-save".into())
         .spawn(move || {
-            save_dialog::finish_video_save_to(src, target, |done, total| {
+            target.save(&src, |done, total| {
                 drop(tx.force_send(canvas::RecordHudUpdate::Progress {
                     label: label.clone(),
                     fraction: Some(fraction(done, total)),
@@ -654,7 +720,7 @@ fn save_to_destination(
         Ok(handle) => handle,
         Err(error) => {
             eprintln!("[shotori] failed to spawn record save worker: {error}");
-            return save_dialog::finish_video_save_to(temp_path.to_path_buf(), dest, |_, _| {});
+            return dest.save(temp_path, |_, _| {});
         }
     };
     let hud = RecordHud {
@@ -673,6 +739,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gif_export_keeps_pending_motion_instead_of_a_static_zero_percent() {
+        for action in [FinishAction::Save, FinishAction::Copy] {
+            let gif = Export {
+                action,
+                format: RecordingFormat::Gif,
+            };
+            let mp4 = Export {
+                action,
+                format: RecordingFormat::Mp4,
+            };
+            assert_eq!(gif.initial_progress(), None);
+            assert_eq!(mp4.initial_progress(), Some(0.));
+            assert_ne!(gif.label(), mp4.label());
+        }
+    }
+
+    #[test]
     fn only_picker_cancellation_discards_a_finished_recording() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let temp = dir.path().join("session.mp4");
@@ -685,7 +768,8 @@ mod tests {
             anyhow::anyhow!("picker child failed"),
         ] {
             assert!(
-                finish_with_picker(&temp, Err(failure), |_| panic!("unexpected save")).is_err()
+                finish_with_picker::<PathBuf>(&temp, Err(failure), |_| panic!("unexpected save"))
+                    .is_err()
             );
             assert_eq!(std::fs::read(&temp)?, bytes);
         }
@@ -708,7 +792,7 @@ mod tests {
 
         std::fs::write(&temp, bytes)?;
         assert_eq!(
-            finish_with_picker(&temp, Ok(None), |_| panic!("unexpected save"))?,
+            finish_with_picker::<PathBuf>(&temp, Ok(None), |_| panic!("unexpected save"))?,
             None
         );
         assert!(!temp.exists());

@@ -257,8 +257,7 @@ pub fn saved(path: &std::path::Path) {
     );
 }
 
-/// Notify that a recorded video was saved without attempting image thumbnail
-/// decoding on the `.mp4` file; clicking opens the saved video.
+/// Keep large recordings and animations out of the static thumbnail decoder.
 pub fn video_saved(path: &std::path::Path) {
     let settings = settings::current();
     let cfg = settings.notify();
@@ -266,21 +265,24 @@ pub fn video_saved(path: &std::path::Path) {
         return;
     }
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    spawn_child(
-        i18n::t!("notify.video_saved.title").as_ref(),
-        &path.to_string_lossy(),
-        None,
-        Some(&path),
-    );
+    let title = if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"))
+    {
+        i18n::t!("notify.gif_saved.title")
+    } else {
+        i18n::t!("notify.video_saved.title")
+    };
+    spawn_child(title.as_ref(), &path.to_string_lossy(), None, Some(&path));
 }
 
 /// Recovery is an error notice, independent of the successful-save switch.
-pub fn video_save_failed(path: &std::path::Path) {
+pub fn video_export_failed(path: &std::path::Path, title: &str) {
     if !settings::current().notify().enabled {
         return;
     }
     spawn_child(
-        &i18n::t!("record.notify.save_failed.title"),
+        title,
         &i18n::t!(
             "record.notify.save_failed.recovery",
             path = path.to_string_lossy()
@@ -298,9 +300,17 @@ pub fn video_copied(path: &std::path::Path) {
         return;
     }
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let body = if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"))
+    {
+        i18n::t!("record.notify.copied.gif")
+    } else {
+        i18n::t!("record.notify.copied.body")
+    };
     spawn_child(
         i18n::t!("record.notify.copied.title").as_ref(),
-        i18n::t!("record.notify.copied.body").as_ref(),
+        &body,
         None,
         Some(&path),
     );

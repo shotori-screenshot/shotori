@@ -248,6 +248,12 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
   Keep Unix native picker code and child transport in `crates/unix_system/src/dialog.rs`.
   Preserve the distinction between `Ok(None)` and a picker error all the
   way through delivery. Only cancellation permits discarding a recording.
+  Use `save_dialog::video` for editor recording destinations. Check the
+  final extension before the MP4 fast move. Both the HUD and CLI use
+  `save_dialog::gif` to convert the temporary MP4 after capture stops.
+  For a GIF copy, wait for the file offer to succeed before deleting
+  the source or pruning older clipboard recordings. MP4 and GIF share
+  one ten-file retention limit.
 - `crates/unix_system/src/process.rs` also owns process-group cleanup for custom actions
   and compositor hooks. Desktop openers may exec a user's viewer directly.
   Wait up to 5 s for launch errors and hand longer lifetimes to a reaper.
