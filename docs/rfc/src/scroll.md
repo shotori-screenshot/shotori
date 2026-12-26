@@ -318,7 +318,7 @@ sheet length minus the displayed rows. A window showing the entire
 sheet has no slider. Follow clears the manual position.
 
 Space pauses or resumes. Enter and Ctrl+C copy, Ctrl+S saves, Ctrl+P pins,
-and Escape cancels. On partial failure the host copies the partial image
+and Escape cancels. On partial failure the host tries to copy the partial image
 and reports the reason. The preview carries the latest image, phase, pause state and axis lock
 together. Its NSH toolbar uses the same pause, cancel and finish commands
 as the keyboard. The axis can change until the first accepted frame.
@@ -328,6 +328,35 @@ and column recovery with `document_step_requires_exact_and_distinctive_column_ov
 
 ### Recovering a failed copy
 
+The controller in `crates/shotori-nsh/src/scroll.rs` owns the full image
+after the sampler exits. Hold the first requested action through the final
+repaint. On Copy, a separate worker encodes the immutable pixels and waits
+for the clipboard. The host continues to pump input but ignores repeated
+finish requests until the reply. Only acceptance authorizes screenshot
+history, `save_on_copy` and closing the panel.
+
+```d2
+# The camera can keep moving after the sampler has ended.
+live: Live sampling
+image: Final or partial sheet
+copy: Clipboard offer
+retry: Frozen preview
+saved: Save or pin
+end: Close
+live -> image: Finish or interruption
+image -> copy: Copy
+image -> saved: Save or pin
+copy -> end: Accepted
+copy -> retry: Rejected or worker lost
+retry -> copy: Retry
+retry -> saved: Original pixels
+saved -> retry: Picker error
+retry -> end: Discard
+```
+
+A failed copy writes no recovery image. The same panel offers Copy,
+Save, Pin and Cancel even with notifications disabled. If no panel
+could fit beside the sample, open a centered panel after sampling ends.
 The worker in `crates/scroll_capture/src/session/frozen.rs` shares the
 output buffer and reuses the live camera, wheel, Follow and seek protocol.
 It never reopens a native source. A last accepted repaint updates the
@@ -336,7 +365,11 @@ using the original stride. Transposing the entire finished document again
 would double peak memory. Closing the camera wakes both queues and joins
 the worker before Pin can take sole ownership.
 
-Check `frozen_navigation_matches_live_slices_and_follows_the_last_viewport`,
+Check `rejected_sheet_copy_keeps_the_same_pixels_for_save_pin_or_cancel`,
+`compact_copy_failure_uses_the_short_label_and_keeps_save_enabled`,
+`sheet_copy_requires_positive_acknowledgement_even_after_the_sampler_exits`,
+`keyboard_only_copy_failure_requests_a_visible_preview`,
+`frozen_navigation_matches_live_slices_and_follows_the_last_viewport`,
 `closing_a_backlogged_preview_releases_the_only_full_image` and
 `final_repaint_updates_the_follow_target_without_resampling_a_bitmap`.
 
@@ -357,9 +390,10 @@ Check `finish_folds_late_repaints_once_and_stops_when_settled`,
 `finish_preserves_the_sheet_on_a_lost_or_moved_source` and
 `paused_finish_and_cancel_never_sample`.
 
-When the scroll worker finishes a Save, the host stashes the owned sheet.
-After teardown `complete_pending` calls `save_interactive` with the original
-physical dimensions. Automatic saving uses the configured directory.
+For Save, release the native overlays and call `save_sheet` with the
+original physical dimensions. Keep the controller alive until the save
+returns. A broken picker returns to the frozen preview. Cancellation
+ends the attempt. Automatic saving uses the configured directory.
 A fixed test destination takes precedence. Otherwise open the picker.
 Check `automatic_saves_ignore_picker_history_and_honor_fixed_paths` and
 [encoder limits](export.md#choosing-an-image-format).

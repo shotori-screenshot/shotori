@@ -99,6 +99,10 @@ test session and state which host it was.
 6. For a [save handoff](../headless-e2e.md#save-and-recovery), check that
    a late dialog cannot publish a file. Exercise recovery with notifications
    enabled and disabled. The native desktop owns any notification motion.
+   Reject a clipboard offer twice, change the underlying desktop, then
+   retry or save. Compare the output with the original. Verify that an
+   interruption during recording Copy follows the ordinary Save flow.
+   Check visibility after shrinking the display and with notifications off.
 7. For a [scroll capture](../headless-e2e.md#scroll-frame-and-preview-regression),
    hold a rejected frame through the idle hint. The warning enters once
    and the bitmap stays mounted. Recover with an overlapping frame and

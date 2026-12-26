@@ -15,6 +15,8 @@ pub struct Update {
     pub overview: Option<Overview>,
     pub seek_id: u64,
     pub paused: bool,
+    pub finished: bool,
+    pub busy: bool,
     pub horizontal: bool,
     pub locked: bool,
     pub peeking: bool,
@@ -71,6 +73,10 @@ fn header(w: i32, h: i32) -> (i32, i32) {
         LINE
     };
     (dimensions, status)
+}
+
+pub(crate) fn preview_has_status(w: i32, h: i32) -> bool {
+    header(w, h).1 > 0
 }
 
 const COMMAND_GAP: i32 = 2;
@@ -261,6 +267,8 @@ impl Component for Progress {
         let hint = signal("");
         let animate = capsule::enabled();
         let paused = signal(false);
+        let finished = signal(false);
+        let busy = signal(false);
         let horizontal = signal(false);
         let locked = signal(false);
         let peeking = signal(false);
@@ -297,7 +305,8 @@ impl Component for Progress {
                     camera.set(update.camera);
                     label.set(update.label);
                     status.set(update.status);
-                    if update.paused != paused.get_untracked()
+                    if update.finished != finished.get_untracked()
+                        || update.paused != paused.get_untracked()
                         || update.horizontal != horizontal.get_untracked()
                         || update.locked != locked.get_untracked()
                         || update.peeking != peeking.get_untracked()
@@ -305,6 +314,8 @@ impl Component for Progress {
                         hint.set("");
                     }
                     paused.set(update.paused);
+                    finished.set(update.finished);
+                    busy.set(update.busy);
                     horizontal.set(update.horizontal);
                     locked.set(update.locked);
                     peeking.set(update.peeking);
@@ -318,6 +329,9 @@ impl Component for Progress {
                         sample.update(layers);
                         fit.set(layout);
                     }
+                    // A failed picker can remount the view mid-session.
+                    // Continue numbering releases after its last reply.
+                    issued.set(issued.get_untracked().max(update.seek_id));
                     applied.set(update.seek_id);
                 }
             });
@@ -341,17 +355,30 @@ impl Component for Progress {
                             .when(animate, |v| {
                                 v.transition_colors().duration(capsule::HOVER_MS).ease_out()
                             })
-                            .bg(move || rgba(if paused.get() { c.hint_text } else { c.accent })),
+                            .bg(move || {
+                                rgba(if paused.get() || finished.get() {
+                                    c.hint_text
+                                } else {
+                                    c.accent
+                                })
+                            }),
                     )
                     .child(
-                        text(move || label.get())
-                            .text_color(rgba(c.toolbar_text))
-                            .text_size(px(capsule::LABEL)),
+                        text(move || {
+                            if status_height == 0 && finished.get() {
+                                status.get()
+                            } else {
+                                label.get()
+                            }
+                        })
+                        .truncate()
+                        .text_color(rgba(c.toolbar_text))
+                        .text_size(px(capsule::LABEL)),
                     )
                     .child(
                         text(move || {
                             let key = hint.get();
-                            if key.is_empty() {
+                            if key.is_empty() || (status_height == 0 && finished.get()) {
                                 String::new()
                             } else {
                                 i18n::t!(key).into_owned()
@@ -577,21 +604,25 @@ impl Component for Progress {
                 if let Some(tx) = tx {
                     // Keep the slots fixed through first growth and scrubbing.
                     // Disappearing controls can put Save under a held pointer.
-                    let pause = controls.toggle(
-                        paused,
-                        Icon("pause", "scroll.action.pause"),
-                        Icon("play", "scroll.action.resume"),
-                    );
+                    let pause = controls
+                        .toggle(
+                            paused,
+                            Icon("pause", "scroll.action.pause"),
+                            Icon("play", "scroll.action.resume"),
+                        )
+                        .disabled(move || finished.get());
                     let axis = controls
                         .toggle(
                             horizontal,
                             Icon("arrow-right", "scroll.action.axis_horizontal"),
                             Icon("arrow-down", "scroll.action.axis_vertical"),
                         )
-                        .disabled(move || locked.get());
+                        .disabled(move || finished.get() || locked.get());
                     let follow = controls
                         .command(Icon("eye", "scroll.action.follow"))
-                        .disabled(move || !peeking.get());
+                        .disabled(move || {
+                            busy.get() || !peeking.get() || (dimensions == 0 && finished.get())
+                        });
                     for (cmd, button) in [
                         ("space", pause),
                         ("axis", axis),
@@ -605,12 +636,54 @@ impl Component for Progress {
                         ),
                     ] {
                         let send = tx.clone();
-                        row = row.child(button.on_press(move || {
+                        let button = button.on_press(move || {
                             hint.set("");
                             if let Err(e) = send.try_send(PreviewCommand::Key(cmd)) {
                                 eprintln!("[shotori] scroll command: {e}")
                             }
-                        }));
+                        });
+                        row = match cmd {
+                            "p" | "s" | "c" | "escape" => {
+                                row.child(button.disabled(move || busy.get()))
+                            }
+                            // Disabled styling overrides the button's opacity.
+                            // Hide the whole slot so its glyph cannot bleed
+                            // through the compact failure label.
+                            _ if dimensions == 0 => row.child(
+                                view()
+                                    .size(px(side))
+                                    .opacity(move || if finished.get() { 0_f32 } else { 1. })
+                                    .child(button),
+                            ),
+                            _ => row.child(button),
+                        };
+                    }
+                    // A command-only strip has no header. Reuse the three
+                    // inactive slots without moving the four exit targets.
+                    if dimensions == 0 {
+                        let span = side * 3. + gap * 2.;
+                        let inset = ((w - 2 * INSET) as f32 - side * 7. - gap * 6.) / 2.;
+                        row = row.child(when(
+                            move || finished.get(),
+                            move || {
+                                view()
+                                    .absolute()
+                                    .left(px(inset))
+                                    .w(px(span))
+                                    .h(px(BTN_SIZE))
+                                    .justify_center()
+                                    .pointer_events(PointerEvents::None)
+                                    .when(animate, |v| {
+                                        v.bind_motion(&motion().entering(capsule::enter()))
+                                    })
+                                    .child(
+                                        text(move || status.get())
+                                            .truncate()
+                                            .text_size(px(capsule::HINT))
+                                            .text_color(rgba(c.toolbar_text)),
+                                    )
+                            },
+                        ));
                     }
                 }
                 row

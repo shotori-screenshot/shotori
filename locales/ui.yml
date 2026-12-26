@@ -26,8 +26,8 @@ diagnostics:
 save:
   recovery:
     en: "Temporary copy in cache: %{path}"
-    zh-CN: "临时副本已保存在缓存中，请及时另存。%{path}"
-    zh-TW: "暫存副本已存入快取，請盡快另存。%{path}"
+    zh-CN: "临时副本已保存在缓存中，请及时另存。\n%{path}"
+    zh-TW: "暫存副本已存入快取，請盡快另存。\n%{path}"
     ja: "キャッシュ内の一時コピー：%{path}"
     ko: "캐시의 임시 사본: %{path}"
     es: "Copia temporal en caché: %{path}"
@@ -5670,6 +5670,50 @@ scroll:
       pt: "Erro ao iniciar captura com rolagem: %{error}"
       ru: "Не удалось начать захват с прокруткой: %{error}"
   status:
+    copying:
+      en: "Copying…"
+      zh-CN: "正在复制…"
+      zh-TW: "正在複製…"
+      ja: "コピー中…"
+      ko: "복사 중…"
+      es: "Copiando…"
+      fr: "Copie…"
+      de: "Kopieren…"
+      pt: "Copiando…"
+      ru: "Копирование…"
+    copy_failed:
+      en: "Copy failed. Retry or save."
+      zh-CN: "复制失败，请重试或保存"
+      zh-TW: "複製失敗，請重試或儲存"
+      ja: "コピー失敗。再試行または保存"
+      ko: "복사 실패. 다시 시도하거나 저장하세요"
+      es: "Error al copiar. Reintenta o guarda."
+      fr: "Échec de la copie. Réessayez ou enregistrez."
+      de: "Kopieren fehlgeschlagen. Erneut versuchen oder speichern."
+      pt: "Falha ao copiar. Tente de novo ou salve."
+      ru: "Сбой копирования. Повторите или сохраните."
+    partial_copy_failed:
+      en: "Partial capture. Retry copy or save."
+      zh-CN: "截图中断，已截部分可重试复制或保存"
+      zh-TW: "擷取中斷，可重新複製或儲存已擷取的部分"
+      ja: "一部を撮影。再コピーまたは保存"
+      ko: "일부만 캡처됨. 다시 복사하거나 저장하세요"
+      es: "Captura parcial. Copia o guarda."
+      fr: "Capture partielle. Copiez ou enregistrez."
+      de: "Teilaufnahme. Kopieren oder speichern."
+      pt: "Captura parcial. Copie ou salve."
+      ru: "Снята часть. Скопируйте или сохраните."
+    save_failed:
+      en: "Save failed. Retry or copy."
+      zh-CN: "保存失败，请重试或复制"
+      zh-TW: "儲存失敗，請重試或複製"
+      ja: "保存失敗。再試行またはコピー"
+      ko: "저장 실패. 다시 시도하거나 복사하세요"
+      es: "Error al guardar. Reintenta o copia."
+      fr: "Échec de l’enregistrement. Réessayez ou copiez."
+      de: "Speichern fehlgeschlagen. Erneut versuchen oder kopieren."
+      pt: "Falha ao salvar. Tente de novo ou copie."
+      ru: "Сбой сохранения. Повторите или скопируйте."
     following:
       en: Capturing
       zh-CN: 捕获中

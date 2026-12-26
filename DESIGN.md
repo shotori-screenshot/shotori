@@ -140,8 +140,10 @@ what was exercised and which platforms still need review. A still
 image can establish spacing. It cannot establish timing.
 
 Review [save and recovery](docs/design/overlays.md#notifications-file-pickers-and-tray)
-with separate cancellation, timeout and failed-write cases. Inspect both
-the recovery action and the actual files left behind.
+with separate cancellation, timeout, failed-write and rejected clipboard
+cases. Keep the user's work available for retry in scroll and recording
+controls. Compare the saved sheet with the original and decode saved
+video through its last complete fragment.
 
 In [History](docs/design/settings.md#history), switch tabs while one
 store is locked. Verify loading, failure, retry and a genuine empty

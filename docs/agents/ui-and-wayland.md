@@ -178,6 +178,10 @@ Keep keyboard focus on the desktop and restore grip input on toggle-off.
 Use `canvas/live.rs` for the recording and scrolling decks. Never add a
 native tooltip to a live control. Even a button below the selection can
 cause a popup above it to enter the exported pixels. Keep guidance inline.
+Wait for clipboard acknowledgement before closing the deck. Keep the
+finished data available for retry. If the output shrinks, GTK can move
+the deck over the old crop only after sampling stops. A keyboard-only
+scroll session can then mount a centered panel on failure.
 Use the sheet material, rim and toolbar ink for the GTK grip. Moving must
 preserve the recording phase.
 Drive drag updates from the GTK frame clock. Never wait for the worker in

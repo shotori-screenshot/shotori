@@ -329,6 +329,37 @@ unset. Seed the private clipboard with a sentinel before each run.
    with notifications disabled. For automatic saving to an invalid
    directory, retry a live selection and choose another destination
    for a scroll sheet after teardown.
+7. Copy a known scroll sheet as the reference. Run the same scroll again
+   with Shotori alone using a disposable symlink to the private Wayland
+   socket as its `WAYLAND_DISPLAY`. Once the preview has settled, unlink
+   only the alias. Existing clients stay connected but a new clipboard
+   helper cannot connect. Press Ctrl+C. Repeat with an output resize that
+   invalidates the capture instead of pressing Ctrl+C. Require visible
+   controls even for a full-screen selection or a smaller output. Keep
+   notifications disabled. Change the background, drag the preview rail
+   and retry while the alias is missing. Expect the frozen sheet, the
+   sentinel, no history or `save_on_copy` entry and no recovery PNG.
+   Restore the alias and copy again. Compare the clipboard, one history
+   entry and one automatic copy save with the reference. In separate runs
+   leave the alias missing and use Save, Pin or Escape. Check the saved
+   pixels or pinned image and unchanged clipboard. After a failed picker
+   try Save again. Escape should leave no output.
+8. Launch only the test recorder with SIGXFSZ ignored so a file-size
+   limit returns a write error. Change the background until a complete
+   fragment has flushed. Note the sibling MP4 size and use
+   `prlimit --pid "$child" --fsize="$limit:$limit"` with 128 bytes of
+   headroom. Exercise both continued recording and immediate Copy. Expect
+   the normal save flow for the selected format and an unchanged clipboard.
+   Decode the saved MP4 below and compare its size with the checkpoint.
+   Check that an existing CLI MP4 or GIF stays intact. For CLI clipboard-only
+   failure expect nonzero status and a unique recording in the private
+   working directory.
+9. Without the file-size limit, reject MP4 and GIF clipboard offers as
+   in step 7. Require one unchanged source across failures, no orphan
+   offers and controls for Format, Save, Copy and Cancel. Restore the
+   alias and copy again. In separate runs save, change format before
+   saving, fail a save then retry, or cancel. Decode the delivered files
+   and verify that cancellation leaves the clipboard and destination alone.
 
 ```sh
 ffmpeg -nostdin -v error -xerror -i "$file" -fps_mode passthrough -enc_time_base demux -f null -

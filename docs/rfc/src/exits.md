@@ -225,6 +225,11 @@ the existing cache cleanup policy. They are eligible for removal after
 Cancellation never creates a recovery file. This flow changes neither
 history store nor the clipboard.
 
+[Scroll sheets](scroll.md#recovering-a-failed-copy) and
+[recordings](record.md#gui-exit-floating-hud-and-settings) retain
+their controls after a rejected clipboard offer. A failed native picker
+restores those controls. The user can retry without managing cache files.
+
 Check `failed_write_reuses_pixels_and_only_commits_the_successful_path`,
 `cancellation_and_picker_errors_end_the_attempt_even_after_a_failed_write`
 and `cache_cleanup_removes_only_expired_notification_images`.

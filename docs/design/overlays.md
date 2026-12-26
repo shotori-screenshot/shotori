@@ -203,8 +203,16 @@ failure leave the last valid image visible.
 - Fixed keys are Space for pause or resume, Enter or Ctrl+C for copy,
   Ctrl+S for save, Ctrl+P for pin and Escape for cancel. Format the
   primary modifier for the platform. Cancel publishes nothing. A failure
-  with a usable partial sheet copies it and reports the reason. Without a
-  sheet report failure. Active finish includes pending verified repaints.
+  with a usable partial sheet tries to copy it and reports the reason.
+  Keep the preview mounted until copying succeeds. If copying fails,
+  show the error in the existing status row. Use the short recording
+  toolbar error label if there is no status row. Replace the dimensions
+  on short panels, or reuse the first three cells of a command-only
+  strip. Keep Pin, Save, Copy and Cancel in their original positions.
+  Disable capture changes, retain inspection of the frozen sheet and
+  hide the grip. For a keyboard-only session show a centered preview
+  once sampling stops. Without a sheet report failure.
+  Active finish includes pending verified repaints.
   Paused finish uses the frozen sheet. Keep the selected destination if
   an optional final read fails.
 

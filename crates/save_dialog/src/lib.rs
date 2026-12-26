@@ -90,13 +90,7 @@ pub fn complete_pending() -> anyhow::Result<()> {
         return Ok(());
     };
     let PendingSave::Image { w, h, rgba } = pending;
-    // The editor is already gone. A failed automatic sheet export cannot
-    // return to a live draft like an ordinary capture or a collage can.
-    let automatic = auto_save();
-    if automatic && save_direct_and_notify(w, h, &rgba) {
-        return Ok(());
-    }
-    if let Err(error) = save_with_picker(w, h, &rgba, true, automatic) {
+    if let Err(error) = save_sheet(w, h, &rgba) {
         if FIXED_PATH.get().is_some() {
             return Err(error);
         }
@@ -113,6 +107,16 @@ pub fn complete_pending() -> anyhow::Result<()> {
         });
     }
     Ok(())
+}
+
+/// Both one-shot and scroll exports can offer a different destination
+/// after a failed automatic write. Only the latter still owns a preview.
+pub fn save_sheet(w: u32, h: u32, rgba: &[u8]) -> anyhow::Result<bool> {
+    let automatic = auto_save();
+    if automatic && save_direct_and_notify(w, h, rgba) {
+        return Ok(true);
+    }
+    save_with_picker(w, h, rgba, true, automatic)
 }
 
 /// A multi-round caller can keep its draft on cancellation or failure.

@@ -632,6 +632,9 @@ pub fn scroll(
             stop.quit();
             glib::ControlFlow::Break
         } else {
+            if state.borrow().has_sheet() {
+                keep_finished_panel_visible(&panel);
+            }
             glib::ControlFlow::Continue
         }
     });

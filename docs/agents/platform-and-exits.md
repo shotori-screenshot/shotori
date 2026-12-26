@@ -262,8 +262,11 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
   `SHOTORI_DEBUG_SAVE_PATH`: writes directly without opening the portal
   and supports `keep_open_after_save`.
   A remembered picker directory must never redirect an automatic save.
-  After teardown use `complete_pending` for one-shot screenshots and scroll
-  sheets. A failed picker can recover the sole copy in private cache.
+  After teardown use `complete_pending` for one-shot screenshots. Scroll
+  and recording controllers survive a failed offer. Keep the finished
+  image or MP4 until the user retries, saves or discards it. A scroll
+  sheet can still be pinned. Stop sampling before these actions. A native
+  picker error returns to the controls without restarting capture.
   Use `save_interactive` for collages so the strip retains its own draft.
   A failed write allows another picker choice. Explicit cancellation ends
   the attempt. Remember a picker directory only after publication.
