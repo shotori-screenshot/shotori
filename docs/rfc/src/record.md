@@ -289,6 +289,26 @@ runs windowless with single-instance IPC (`--stop` / `--toggle`),
 `--no-cursor`, and `--clipboard` (copying the finished file as `text/uri-list` +
 `x-special/gnome-copied-files`).
 
+### Retaining the last Wayland repaint
+
+`WaylandVulkanSource` paces high-refresh outputs using 85% of the requested
+frame interval to tolerate vsync jitter. A repaint inside that interval
+can be the last update before the desktop goes idle. Discarding it left
+the recording on an intermediate background for the remainder of the clip.
+
+`Pacer` holds at most one early, matched DMA-BUF sample. It keeps the
+original timestamp, transform and physical crop together. A newer valid
+sample releases the previous slot. Stale timestamps cannot displace it.
+On an idle poll, encode the held sample when the remaining interval has
+elapsed. The encoder counts that interval as used, so a subsequent
+repaint cannot immediately take the same slot. The media clock still
+receives the original presentation time. Stop drains
+the sample once without waiting for another repaint. Resume requires a
+fresh IDR and cannot reuse a held pre-pause frame. See
+`static_tail_preserves_the_latest_repaint_and_its_original_crop`,
+`idle_delivery_cannot_spend_the_same_frame_slot_twice` and
+`stop_drains_once_and_fresh_or_forced_frames_supersede_early_samples`.
+
 ## Experimental Linux portal recording
 
 **Known limitations.** On Radeon 780M with GStreamer 1.28.10, PipeWire
@@ -402,9 +422,8 @@ a short synthetic clip and a corrupt input.
     newest 10 `shotori_*.mp4` files via `system::clipboard_files::stage_video`)
     and on Linux offers `text/uri-list` plus `x-special/gnome-copied-files` (without
     plain-text fallbacks) through the resident Wayland clipboard daemon.
-- `WaylandVulkanSource` paces high-refresh outputs (e.g. 100 Hz/144 Hz) to
-  `max_fps` with an 85% interval tolerance, and `session.rs` enforces
-  `max_duration` on active wall time so static screens still finalize promptly.
+- `session.rs` enforces `max_duration` on active wall time so static screens
+  still finalize promptly.
 
 The progress channel keeps only the latest fraction. The controller joins
 the export worker for the actual delivery result, even if the progress

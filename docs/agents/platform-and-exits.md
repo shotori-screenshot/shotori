@@ -85,6 +85,9 @@ below are relative to `crates/wayland/src/` unless qualified.
 
 ### Wayland implementation
 
+- A Wayland recording source may go idle after an early repaint. Keep
+  the latest matched buffer and crop until replacement, idle or final drain.
+
 - **Wayland protocol state machine (`capture/wayland.rs`)**:
   - Uses `zwlr_screencopy_manager_v1` + `wl_shm` + `zxdg_output_v1`.
   - **`v3+` `buffer_done` gate**: `zwlr_screencopy_frame_v1` v3 sends

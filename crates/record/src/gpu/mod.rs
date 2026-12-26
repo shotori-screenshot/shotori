@@ -7,7 +7,7 @@ mod encode_h264;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use platform::record::{DmabufCaptureSource, EncodedPacket, VideoCodec, VideoConfig};
+use platform::record::{DmabufCaptureSource, EncodedPacket, FrameReady, VideoCodec, VideoConfig};
 
 use crate::PacketSource;
 use context::VulkanContext;
@@ -96,6 +96,75 @@ impl CropTracker {
     }
 }
 
+// A compositor can stop sending frames immediately after a repaint.
+// Keep one slot of the three-buffer ring for the most recent early frame.
+// Its crop belongs to that presentation, even if the grip has since moved.
+#[derive(Debug, PartialEq, Eq)]
+struct Sample {
+    frame: FrameReady,
+    origin: (u32, u32),
+}
+
+struct Pacer {
+    interval_ns: u64,
+    last_pts: Option<u64>,
+    next_slot_ns: u64,
+    pending: Option<(Sample, Instant)>,
+}
+
+impl Pacer {
+    fn new(fps: u32) -> Self {
+        // Leave headroom for jitter near a vsync while filtering extras
+        // on 100 Hz and 144 Hz outputs.
+        Self {
+            interval_ns: (1_000_000_000 / u64::from(fps.max(1))) * 85 / 100,
+            last_pts: None,
+            next_slot_ns: 0,
+            pending: None,
+        }
+    }
+
+    /// Return the slot that can go straight back to the compositor.
+    fn offer(&mut self, sample: Sample, now: Instant, force: bool) -> Option<u32> {
+        let pts = sample.frame.pts_ns;
+        if !force
+            && (self.last_pts.is_some_and(|last| pts <= last)
+                || self
+                    .pending
+                    .as_ref()
+                    .is_some_and(|(old, _)| pts <= old.frame.pts_ns))
+        {
+            return Some(sample.frame.buffer_id);
+        }
+        // Use source timestamps for pacing and a local deadline only to
+        // release the tail when there is no further damage. A burst of
+        // early frames must not start a new full interval on every offer.
+        if force {
+            self.next_slot_ns = pts;
+        }
+        let remaining = self.next_slot_ns.saturating_sub(pts).min(self.interval_ns);
+        let due = now + Duration::from_nanos(remaining);
+        self.pending
+            .replace((sample, due))
+            .map(|(old, _)| old.frame.buffer_id)
+    }
+
+    fn take(&mut self, now: Instant, finishing: bool) -> Option<Sample> {
+        if !finishing && self.pending.as_ref()?.1 > now {
+            return None;
+        }
+        let (sample, _) = self.pending.take()?;
+        self.last_pts = Some(sample.frame.pts_ns);
+        // Idle delivery consumes the slot it waited for. Scheduling from
+        // its earlier source PTS alone lets the next repaint bypass the cap.
+        self.next_slot_ns = self
+            .next_slot_ns
+            .max(sample.frame.pts_ns)
+            .saturating_add(self.interval_ns);
+        Some(sample)
+    }
+}
+
 /// Combines a Wayland DMA-BUF capture source with Vulkan Compute RGB→NV12
 /// conversion and Vulkan Video H.264 hardware encoding.
 pub struct WaylandVulkanSource {
@@ -106,8 +175,8 @@ pub struct WaylandVulkanSource {
     config: VideoConfig,
     force_next_idr: bool,
     tracker: CropTracker,
-    min_interval_ns: u64,
-    last_encoded_pts_ns: Option<u64>,
+    origin: (u32, u32),
+    pacer: Pacer,
 }
 
 impl WaylandVulkanSource {
@@ -153,10 +222,6 @@ impl WaylandVulkanSource {
             pps: encoder.pps().to_vec(),
         };
 
-        // 85% tolerance lets 60fps pacing catch vsync ticks near 16.6ms without
-        // dropping legitimate frames while filtering 100Hz/144Hz extras.
-        let min_interval_ns = (1_000_000_000u64 / u64::from(fps)) * 85 / 100;
-
         Ok(Self {
             capture,
             converter,
@@ -165,8 +230,8 @@ impl WaylandVulkanSource {
             config,
             force_next_idr: false,
             tracker: CropTracker::default(),
-            min_interval_ns,
-            last_encoded_pts_ns: None,
+            origin: (constraints.crop.x, constraints.crop.y),
+            pacer: Pacer::new(fps),
         })
     }
 }
@@ -185,31 +250,58 @@ impl PacketSource for WaylandVulkanSource {
             && let Some(origin) = self.tracker.drain(moves, self.capture.frame_pending())
         {
             let crop = self.capture.constraints().moved_crop(origin);
-            self.converter.set_origin(crop.x, crop.y);
+            self.origin = (crop.x, crop.y);
         }
         let Some(frame) = self.capture.next_frame(timeout)? else {
             self.tracker.discard_pending &= self.capture.frame_pending();
-            return Ok(None);
+            if self.force_next_idr {
+                return Ok(None);
+            }
+            return self.encode_pending(false);
         };
         if let Some(moves) = &self.moves {
             let decision = self.tracker.resolve(moves, frame.pts_ns, timeout);
             if let CropDecision::Sample(origin) | CropDecision::Settled(origin) = decision {
                 let crop = self.capture.constraints().moved_crop(origin);
-                self.converter.set_origin(crop.x, crop.y);
+                self.origin = (crop.x, crop.y);
             }
             if matches!(decision, CropDecision::Drop | CropDecision::Settled(_)) {
                 self.capture.release_buffer(frame.buffer_id)?;
                 return Ok(None);
             }
         }
-        if !self.force_next_idr
-            && self
-                .last_encoded_pts_ns
-                .is_some_and(|prev| frame.pts_ns.saturating_sub(prev) < self.min_interval_ns)
+        let sample = Sample {
+            frame,
+            origin: self.origin,
+        };
+        if let Some(old) = self
+            .pacer
+            .offer(sample, Instant::now(), self.force_next_idr)
         {
-            self.capture.release_buffer(frame.buffer_id)?;
+            self.capture.release_buffer(old)?;
+        }
+        self.encode_pending(false)
+    }
+
+    fn drain_packet(&mut self) -> anyhow::Result<Option<EncodedPacket>> {
+        // Resuming needs a fresh IDR. Never convert a pre-pause sample
+        // into a keyframe when Stop follows Resume before new damage.
+        if self.force_next_idr {
+            if let Some((sample, _)) = self.pacer.pending.take() {
+                self.capture.release_buffer(sample.frame.buffer_id)?;
+            }
             return Ok(None);
         }
+        self.encode_pending(true)
+    }
+}
+
+impl WaylandVulkanSource {
+    fn encode_pending(&mut self, finishing: bool) -> anyhow::Result<Option<EncodedPacket>> {
+        let Some(Sample { frame, origin }) = self.pacer.take(Instant::now(), finishing) else {
+            return Ok(None);
+        };
+        self.converter.set_origin(origin.0, origin.1);
         let force_idr = std::mem::take(&mut self.force_next_idr);
         let encode_result = self
             .converter
@@ -224,7 +316,6 @@ impl PacketSource for WaylandVulkanSource {
         let release_result = self.capture.release_buffer(frame.buffer_id);
         let (data, keyframe) = encode_result?;
         release_result?;
-        self.last_encoded_pts_ns = Some(frame.pts_ns);
         Ok(Some(EncodedPacket {
             pts_ns: frame.pts_ns,
             keyframe,
@@ -236,6 +327,66 @@ impl PacketSource for WaylandVulkanSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sample(buffer_id: u32, ms: u64) -> Sample {
+        Sample {
+            frame: FrameReady {
+                buffer_id,
+                pts_ns: ms * 1_000_000,
+                transform: platform::capture::Transform::Normal,
+            },
+            origin: (buffer_id * 2, 8),
+        }
+    }
+
+    #[test]
+    fn static_tail_preserves_the_latest_repaint_and_its_original_crop() {
+        let mut p = Pacer::new(2);
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!(p.offer(sample(1, 0), start, false), None);
+        assert_eq!(p.take(start, false), Some(sample(1, 0)));
+        assert_eq!(p.offer(sample(2, 16), at(16), false), None);
+        assert_eq!(p.take(at(16), false), None);
+        assert_eq!(p.offer(sample(3, 120), at(120), false), Some(2));
+        assert_eq!(p.offer(sample(1, 100), at(130), false), Some(1));
+        assert_eq!(p.take(at(424), false), None);
+        assert_eq!(p.take(at(425), false), Some(sample(3, 120)));
+        assert_eq!(p.take(at(900), false), None);
+    }
+
+    #[test]
+    fn idle_delivery_cannot_spend_the_same_frame_slot_twice() {
+        let mut p = Pacer::new(1);
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!(p.offer(sample(1, 0), start, false), None);
+        assert_eq!(p.take(start, false), Some(sample(1, 0)));
+        assert_eq!(p.offer(sample(2, 160), at(160), false), None);
+        assert_eq!(p.take(at(850), false), Some(sample(2, 160)));
+        assert_eq!(p.offer(sample(1, 1050), at(1050), false), None);
+        assert_eq!(p.take(at(1050), false), None);
+        assert_eq!(p.offer(sample(3, 1150), at(1150), false), Some(1));
+        assert_eq!(p.take(at(1699), false), None);
+        assert_eq!(p.take(at(1700), false), Some(sample(3, 1150)));
+    }
+
+    #[test]
+    fn stop_drains_once_and_fresh_or_forced_frames_supersede_early_samples() {
+        for (ms, force) in [(16, true), (34, false)] {
+            let mut p = Pacer::new(30);
+            let now = Instant::now();
+            assert_eq!(p.offer(sample(1, 0), now, false), None);
+            assert_eq!(p.take(now, false), Some(sample(1, 0)));
+            assert_eq!(p.offer(sample(2, 8), now, false), None);
+            assert_eq!(p.offer(sample(3, ms), now, force), Some(2));
+            assert_eq!(p.take(now, false), Some(sample(3, ms)));
+            assert_eq!(p.offer(sample(1, ms + 1), now, false), None);
+            assert_eq!(p.take(now, false), None);
+            assert_eq!(p.take(now, true), Some(sample(1, ms + 1)));
+            assert_eq!(p.take(now, true), None);
+        }
+    }
 
     #[test]
     fn moving_crop_uses_the_presented_origin_and_rejects_unmatched_frames() {

@@ -249,6 +249,13 @@ off the document for the flat-color comparison.
    leave the bar for two seconds, then move to (636, 799) to reveal it.
    With either reduced-motion setting the fade should disappear. A visible
    overlapping fallback on Wayland can itself enter the recording.
+5. Check the last repaint without the HUD. Run `shotori record --fps 2
+   --duration 2.2 --no-cursor clip.mp4` in the private session. After one
+   second change the background twice 120 ms apart and leave it still.
+   Compare the last decoded frame with the final solid color. Repeat with
+   `clip.gif` and a 1.3-second stop before the next pacing interval.
+   A previously dropped repaint left the final second on an intermediate
+   background, sometimes the black frame between two Sway backgrounds.
 
 ## Save and recovery
 
