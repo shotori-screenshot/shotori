@@ -63,11 +63,13 @@ Headless Wayland sessions (`WLR_LIBINPUT_NO_DEVICES=1`) start `seat0` with
 | `SHOTORI_TEST_PIN_SOCKET` | socket path | Test child only. Connects to the isolated pin forwarding socket |
 | `SHOTORI_TEST_PALETTE_CHILD` | `1` | Internal marker for the palette test subprocess with an isolated config directory |
 | `SHOTORI_TEST_COLLAGE_CHILD` | `1` | Test-only child marker for Linux collage shortcuts and double-click with isolated settings |
+| `SHOTORI_TEST_HISTORY_CHILD` | worker number | Model test child writing both histories in a shared temporary working directory |
 | `SHOTORI_TEST_SAVE_CHILD` | temporary root path | Linux test child with isolated settings, export directory, fixed path and picker history |
 | `SHOTORI_BOOT` | `1` | Prints cumulative millisecond startup phase traces (`[boot] ... ms`) to stderr |
 | `SHOTORI_DEBUG_SHEET_LOG` | `/abs/path/sheet.log` | Installs an append-only decision log sink for `model::scroll_sheet` |
 | `SHOTORI_SCROLL_TEST_ARTIFACTS` | `/abs/path/dir` | Writes diagnostic PNGs from `crates/stitch/src/scene_tests.rs` |
 | `SHOTORI_NOTIFY_TIMEOUT_SECS` | `<seconds>` | Overrides notification child auto-exit timeout (`crates/notification/src/lib.rs`) |
+| `SHOTORI_SCREENSHOT_HISTORY_DIR` | `/abs/path/dir` | Isolated opt-in screenshot history directory, separate from pins |
 | `SHOTORI_PIN_HISTORY_DIR` | `/abs/path/dir` | Overrides the persistent pin history store directory (`$XDG_DATA_HOME/shotori/pin-history`) for isolated E2E runs |
 
 ### Choosing a frame monitor

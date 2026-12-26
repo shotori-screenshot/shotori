@@ -263,10 +263,14 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
   encoded ceiling and a 256 MiB decoded pixel budget. The decoder checks
   both native bytes and RGBA expansion before allocating the output.
   These limits apply per image and do not bound total process memory.
-- Pin history allows 520 MiB encoded PNGs for the 512 MiB long-capture
-  budget. Both paths cap each dimension at 80,000 pixels.
-- Settings, action manifests, custom OCR configs and the pin index have a
-  2 MiB read limit. A failed read must not trigger a rewrite or orphan sweep.
+- Both history stores allow 520 MiB encoded PNGs for the 512 MiB
+  long-capture budget. Each dimension is capped at 80,000 pixels.
+- Settings, action manifests, custom OCR configs and history indexes have
+  a 2 MiB read limit. A failed read must not trigger a rewrite or orphan sweep.
+- Keep all screenshot and pin mutations in the shared
+  [history transaction](../rfc/src/exits.md#history-transactions). Lock the
+  permanent file through publication and targeted cleanup. Keep pin IDs
+  stable when the backing PNG changes. Never unlink the lock on Clear.
 - Custom commands are trusted local scripts. JSON image fields accept
   regular files, including symlink targets. See `docs/settings.example.toml`.
 

@@ -8,6 +8,7 @@ pub use ::platform::MAX_IMAGE_BYTES;
 /// Long captures may span 20k logical pixels at up to 4x. Generated
 /// collages must also be readable when reopened from history.
 pub const MAX_IMAGE_SIDE: u32 = 80_000;
+pub const HISTORY_PIXEL_BUDGET: u64 = 512 * 1024 * 1024;
 
 pub fn decode(bytes: &[u8]) -> anyhow::Result<DynamicImage> {
     anyhow::ensure!(
@@ -17,9 +18,26 @@ pub fn decode(bytes: &[u8]) -> anyhow::Result<DynamicImage> {
     decode_with_budget(bytes, 256 * 1024 * 1024, false)
 }
 
+/// Check the already-encoded clipboard PNG before it can displace an
+/// older snapshot. Consume through IEND with chunk checksums enabled,
+/// without allocating another full-size RGBA image.
+pub fn check_history_png(bytes: &[u8], width: u32, height: u32) -> anyhow::Result<()> {
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    decoder.ignore_checksums(false);
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(true);
+    let mut reader = decoder.read_info()?;
+    anyhow::ensure!(
+        reader.info().size() == (width, height),
+        "PNG dimensions do not match"
+    );
+    reader.finish()?;
+    Ok(())
+}
+
 /// History can contain a full long capture, but only PNG is accepted.
 pub fn decode_history(bytes: &[u8]) -> anyhow::Result<DynamicImage> {
-    decode_with_budget(bytes, 512 * 1024 * 1024, true)
+    decode_with_budget(bytes, HISTORY_PIXEL_BUDGET, true)
 }
 fn decode_with_budget(bytes: &[u8], budget: u64, png: bool) -> anyhow::Result<DynamicImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;

@@ -48,6 +48,13 @@ Effects that sample a backdrop use only image pixels, never the desktop.
 Check `pin_ink_can_cross_transparent_pixels_while_desktop_gaps_stay_empty`
 against both paths.
 
+The [history store](exits.md#history-transactions) shares the decoder's
+512 MiB pixel budget and 80,000-pixel side limit. For an already encoded
+clipboard PNG, `image_codec::check_history_png` checks the dimensions and
+reads chunks through IEND with checksums enabled. This avoids allocating
+a second full raster on the copy path. Check
+`invalid_input_and_unknown_formats_cannot_evict_valid_entries`.
+
 ## Choosing an image format
 
 Nine 320 × 1920 crops stacked with eight 8-pixel gaps give 320 × 17,344.

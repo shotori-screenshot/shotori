@@ -22,6 +22,7 @@ and taskbar coverage in addition to any GNU cross-check.
 | Does a refused frame change a byte? | Pure sheet tests with known buffers |
 | Does Escape leave a text editor before cancelling capture? | Native session key tests and isolated input playback |
 | Does a fractional-scale overlay cover the right output? | Isolated headless Sway and a physical screenshot |
+| Can independent capture processes keep both histories intact? | Run `cargo test -p model history::tests` and compare committed pixels across [writer processes](exits.md#history-transactions) |
 | Did faster encoding improve startup? | Separate microbenchmarks and process-level timing |
 
 `cargo build --workspace` includes two developer tools.

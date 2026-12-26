@@ -19,7 +19,7 @@ suite with `cargo test --workspace`.
 | `system`, `unix_system`, `fs` | OS selection, Windows and shared Unix services, bounded file I/O and private storage |
 | `pixels`, `image_codec`, `region_detect`, `stitch`, `qr`, `ocr` | Independently testable image and recognition engines |
 | `actions`, `annotation`, `settings`, `i18n`, `theme` | Shortcuts, canvas tools and rasterization, settings codec, translated labels and palettes |
-| `model` | Session, placement, export, collage layout and pin history |
+| `model` | Session, placement, export, collage layout and shared screenshot and pin history storage |
 | `clipboard`, `notification`, `launcher` | Clipboard policy, notification delivery and detached child launches |
 | `save_dialog`, `ocr_service`, `custom_action` | Save handoff, configured OCR and command execution |
 | `ui` | HUD formatting, test scenes, translated labels and toolbar assets |

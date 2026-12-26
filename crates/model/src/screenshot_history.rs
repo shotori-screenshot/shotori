@@ -4,31 +4,17 @@
 //! alongside an atomic `index.json` manifest so users can save, re-copy, pin,
 //! or open a previous copy in the annotation editor later (`shotori history`).
 //!
-//! Privacy and resilience contracts:
-//! - Isolated from `pin-history` and from user save directories; eviction and
-//!   clearing only remove files inside this store's private directory.
-//! - Directory is created via `fs::private_dir` (`0o700`, owner-checked,
-//!   no-follow on Unix) and PNG payloads are read through `fs::history_png`
-//!   (`O_NOFOLLOW`, bounded decode).
-//! - Missing directory or `index.json` yields an empty list with no error.
-//! - Corrupt `index.json` degrades to an empty list with a stderr warning.
-//! - Entries whose `.png` payload was externally deleted are skipped cleanly.
-//! - Every write uses a temporary sibling file + `persist` so concurrent
-//!   readers never observe a half-written manifest or truncated PNG.
+//! A shared transaction protects the manifest and its private PNGs. See
+//! `history` for locking, recovery and deletion rules.
 
+use crate::history::{Entry, Store};
 use ::system::{DirectoryBackend, System};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
-const INDEX_FILE: &str = "index.json";
 /// Environment override used by isolated headless/E2E runs and tests.
 pub const SCREENSHOT_HISTORY_DIR_ENV: &str = "SHOTORI_SCREENSHOT_HISTORY_DIR";
-
-static NEXT_SEQ: AtomicU32 = AtomicU32::new(1);
 
 /// Metadata for one cached copied screenshot (ordered newest-first in `index.json`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,64 +37,34 @@ impl ScreenshotHistoryEntry {
     }
 }
 
-#[derive(Serialize, Deserialize, Default)]
-#[serde(default)]
-struct HistoryManifest {
-    version: u32,
-    entries: Vec<ScreenshotHistoryEntry>,
+impl Entry for ScreenshotHistoryEntry {
+    const KIND: &'static str = "screenshot";
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn file(&self) -> &str {
+        &self.png_file
+    }
+    fn set_size(&mut self, w: u32, h: u32) {
+        (self.width, self.height) = (w, h);
+    }
+    fn from_png(id: String, created_at_ms: i64, png_file: String, width: u32, height: u32) -> Self {
+        Self {
+            id,
+            created_at_ms,
+            png_file,
+            width,
+            height,
+        }
+    }
 }
 
-/// Bounded private directory-backed store of copied screenshot snapshots.
-#[derive(Clone, Debug)]
-pub struct ScreenshotHistoryStore {
-    dir: PathBuf,
-}
+/// Bounded private directory of screenshot snapshots.
+pub type ScreenshotHistoryStore = Store<ScreenshotHistoryEntry>;
 
 impl ScreenshotHistoryStore {
-    pub fn at(dir: PathBuf) -> Self {
-        Self { dir }
-    }
-
     pub fn default_store() -> anyhow::Result<Self> {
         Ok(Self::at(default_history_dir()?))
-    }
-
-    pub fn dir(&self) -> &Path {
-        &self.dir
-    }
-
-    pub fn png_path(&self, entry: &ScreenshotHistoryEntry) -> PathBuf {
-        // Prevent path traversal if `index.json` was hand-edited.
-        let file_name = Path::new(&entry.png_file)
-            .file_name()
-            .unwrap_or_else(|| std::ffi::OsStr::new("invalid.png"));
-        self.dir.join(file_name)
-    }
-
-    /// List valid history entries (newest first), skipping any whose PNG was removed.
-    pub fn entries(&self) -> Vec<ScreenshotHistoryEntry> {
-        self.try_entries().unwrap_or_else(|error| {
-            eprintln!("[shotori] screenshot history unavailable: {error:#}");
-            Vec::new()
-        })
-    }
-
-    // A read failure may hide valid entries. Never run orphan cleanup on the
-    // empty fallback used for display.
-    fn try_entries(&self) -> anyhow::Result<Vec<ScreenshotHistoryEntry>> {
-        Ok(self
-            .read_manifest()?
-            .entries
-            .into_iter()
-            .filter(|e| {
-                e.width > 0 && e.height > 0 && !e.png_file.is_empty() && self.png_path(e).is_file()
-            })
-            .collect())
-    }
-
-    /// Most recently recorded valid history entry.
-    pub fn latest(&self) -> Option<ScreenshotHistoryEntry> {
-        self.entries().into_iter().next()
     }
 
     /// Persist a copied screenshot from already-encoded PNG bytes when `max_entries > 0`.
@@ -122,32 +78,8 @@ impl ScreenshotHistoryStore {
         if max_entries == 0 {
             return Ok(None);
         }
-        anyhow::ensure!(width > 0 && height > 0, "empty screenshot dimensions");
-        anyhow::ensure!(!png_bytes.is_empty(), "empty PNG payload");
-
-        self.ensure_private_dir()?;
-
-        let now_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as i64)
-            .unwrap_or(0);
-        let seq = NEXT_SEQ.fetch_add(1, Ordering::Relaxed);
-        let id = format!("{now_ms}-{}-{seq:04}", std::process::id());
-        let png_file = format!("{id}.png");
-        let mut entries = self.try_entries()?;
-        write_atomic(&self.dir.join(&png_file), png_bytes)?;
-
-        let entry = ScreenshotHistoryEntry {
-            id,
-            created_at_ms: now_ms,
-            width,
-            height,
-            png_file,
-        };
-
-        entries.insert(0, entry.clone());
-        self.prune_and_save(&mut entries, usize::from(max_entries))?;
-        Ok(Some(entry))
+        crate::history::validate_png(width, height, png_bytes)?;
+        self.insert(width, height, png_bytes, max_entries, |_| {})
     }
 
     /// Persist a copied screenshot from raw RGBA8 pixels when `max_entries > 0`.
@@ -161,146 +93,8 @@ impl ScreenshotHistoryStore {
         if max_entries == 0 {
             return Ok(None);
         }
-        anyhow::ensure!(width > 0 && height > 0, "empty screenshot dimensions");
-        let expected = (width as usize)
-            .checked_mul(height as usize)
-            .and_then(|n| n.checked_mul(4))
-            .context("screenshot dimensions overflow")?;
-        anyhow::ensure!(rgba.len() == expected, "invalid RGBA byte length");
-        let png_bytes = crate::export::encode_png_fast(width, height, rgba)?;
-        self.record_png(width, height, &png_bytes, max_entries)
-    }
-
-    /// Decode `(entry, rgba8)` for one stored screenshot by ID.
-    pub fn load_entry(&self, id: &str) -> anyhow::Result<(ScreenshotHistoryEntry, Vec<u8>)> {
-        let entry = self
-            .entries()
-            .into_iter()
-            .find(|e| e.id == id)
-            .with_context(|| format!("screenshot history entry '{id}' not found"))?;
-        let path = self.png_path(&entry);
-        let decoded = super::input::history_png(&path)
-            .with_context(|| format!("decoding {}", path.display()))?
-            .into_rgba8();
-        let (w, h) = decoded.dimensions();
-        let mut resolved = entry;
-        resolved.width = w;
-        resolved.height = h;
-        Ok((resolved, decoded.into_raw()))
-    }
-
-    /// Delete a single history entry and its backing PNG file.
-    pub fn remove(&self, id: &str) -> anyhow::Result<bool> {
-        let mut manifest = self.read_manifest()?;
-        let before = manifest.entries.len();
-        let mut removed_files = Vec::new();
-        manifest.entries.retain(|e| {
-            if e.id == id {
-                removed_files.push(self.png_path(e));
-                false
-            } else {
-                true
-            }
-        });
-        if manifest.entries.len() == before {
-            return Ok(false);
-        }
-        for path in removed_files {
-            drop(std::fs::remove_file(path));
-        }
-        let valid: Vec<_> = manifest
-            .entries
-            .into_iter()
-            .filter(|e| self.png_path(e).is_file())
-            .collect();
-        self.write_manifest(&valid)?;
-        Ok(true)
-    }
-
-    /// Delete every recorded history snapshot in this store.
-    pub fn clear(&self) -> anyhow::Result<()> {
-        if !self.dir.exists() {
-            return Ok(());
-        }
-        if let Ok(read_dir) = std::fs::read_dir(&self.dir) {
-            for item in read_dir.flatten() {
-                let path = item.path();
-                if path.is_file() {
-                    drop(std::fs::remove_file(path));
-                }
-            }
-        }
-        self.write_manifest(&[])
-    }
-
-    fn ensure_private_dir(&self) -> anyhow::Result<()> {
-        super::input::private_dir(&self.dir)
-            .with_context(|| format!("creating private history dir {}", self.dir.display()))
-    }
-
-    fn read_manifest(&self) -> anyhow::Result<HistoryManifest> {
-        let path = self.dir.join(INDEX_FILE);
-        let text = match super::input::config_text(&path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(HistoryManifest::default());
-            }
-            Err(e) => {
-                return Err(e).with_context(|| format!("reading {}", path.display()));
-            }
-        };
-        match serde_json::from_str::<HistoryManifest>(&text) {
-            Ok(m) => Ok(m),
-            Err(e) => {
-                eprintln!(
-                    "[shotori] corrupt screenshot history manifest {} (resetting in memory): {e}",
-                    path.display()
-                );
-                Ok(HistoryManifest::default())
-            }
-        }
-    }
-
-    fn prune_and_save(
-        &self,
-        entries: &mut Vec<ScreenshotHistoryEntry>,
-        max_entries: usize,
-    ) -> anyhow::Result<()> {
-        if entries.len() > max_entries {
-            for evicted in entries.drain(max_entries..) {
-                drop(std::fs::remove_file(self.png_path(&evicted)));
-            }
-        }
-        self.write_manifest(entries)?;
-        self.sweep_orphan_pngs(entries);
-        Ok(())
-    }
-
-    fn write_manifest(&self, entries: &[ScreenshotHistoryEntry]) -> anyhow::Result<()> {
-        self.ensure_private_dir()?;
-        let payload = serde_json::to_vec_pretty(&HistoryManifest {
-            version: 1,
-            entries: entries.to_vec(),
-        })
-        .context("serializing screenshot history manifest")?;
-        write_atomic(&self.dir.join(INDEX_FILE), &payload)
-    }
-
-    fn sweep_orphan_pngs(&self, kept: &[ScreenshotHistoryEntry]) {
-        let keep_names: std::collections::BTreeSet<&str> =
-            kept.iter().map(|e| e.png_file.as_str()).collect();
-        let Ok(read_dir) = std::fs::read_dir(&self.dir) else {
-            return;
-        };
-        for item in read_dir.flatten() {
-            let name = item.file_name();
-            let Some(name_str) = name.to_str() else {
-                continue;
-            };
-            if name_str.ends_with(".png") && !keep_names.contains(name_str) {
-                drop(std::fs::remove_file(item.path()));
-            }
-        }
+        let png = crate::history::encode(width, height, rgba)?;
+        self.insert(width, height, &png, max_entries, |_| {})
     }
 }
 
@@ -314,20 +108,6 @@ pub fn default_history_dir() -> anyhow::Result<PathBuf> {
     Ok(System::data()
         .context("missing application data directory")?
         .join("screenshot-history"))
-}
-
-fn write_atomic(dest: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    let parent = dest
-        .parent()
-        .context("target path has no parent directory")?;
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)
-        .with_context(|| format!("creating temp file in {}", parent.display()))?;
-    std::io::Write::write_all(&mut tmp, bytes)
-        .with_context(|| format!("writing temp file for {}", dest.display()))?;
-    tmp.persist(dest)
-        .map_err(|e| e.error)
-        .with_context(|| format!("persisting {}", dest.display()))?;
-    Ok(())
 }
 
 #[cfg(test)]

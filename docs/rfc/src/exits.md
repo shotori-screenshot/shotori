@@ -125,6 +125,55 @@ transfer to ten seconds and 128 MiB, reject empty data and decode images
 through `model::input`. A missing protocol is distinct from an empty
 clipboard. Run `cargo test --workspace clipboard` for status, timeout and format cases.
 
+## History transactions
+
+Screenshot copies and [pins](pins.md) share the storage protocol in
+`crates/model/src/history.rs`. Each has its own private directory, limit
+and permanent `.history.lock`. Readers take a shared lock. A writer holds
+the exclusive lock from reading the current entries through retiring files.
+Locking the manifest itself would leave waiters on an obsolete file after
+replacement. Clear keeps the lock and unrelated files.
+
+1. Check the dimensions and prepare any new PNG in a private temporary
+   file. Finish encoding and flush the large payload before taking the
+   lock. Multiple processes can prepare images in parallel.
+2. Under the lock, read the latest index. Skip externally removed files.
+   Apply the mutation to that snapshot. Insert at the front, evict from
+   the tail and preserve order during pin edits. A zero limit skips
+   insertion entirely.
+3. Stage two copies of the next index. Publish a new payload under a
+   fresh name without replacing any existing PNG. A changed pin keeps its
+   public ID. Failure to publish `index.json` rolls back just the new file.
+4. The atomic replacement of `index.json` commits the change. Refresh
+   `index.backup.json` with the same metadata, including after deletion.
+   The backup contains no image data. On Unix, sync directory entries
+   after naming the PNG and again before retiring old files.
+5. Delete only names present in the locked snapshot and absent from the
+   committed one. Never sweep all PNGs. An interrupted cleanup may leave
+   an unlisted file. A valid index, even an empty one, remains authoritative.
+
+The v1 index identifies its store kind. Older v1 files use the presence
+of pin geometry to distinguish nonempty stores. Reject a different kind,
+a future schema, a link, an index above 2 MiB or an I/O error without
+rewriting the index or evicting images. An unavailable list can be shown
+as empty, but that display fallback cannot authorize a write.
+
+For a missing or malformed index, try the independent copy first. If
+neither is usable, inspect only regular PNGs with the original
+`milliseconds-pid-sequence.png` name or its pin revision suffix. Decode
+one at a time under the history limits. Recover IDs, dimensions and
+timestamps, ordering by numeric time and sequence. Skip damaged images
+and unrelated files. Ambiguous revisions block a rewrite. Recovery is
+in memory until a successful mutation publishes both indexes. Neither
+a backup index nor a filename can recover deleted pixels.
+
+Run `cargo test -p model history::tests`. In particular,
+`independent_processes_keep_every_snapshot_and_pin_edit` checks decoded
+pixels from four simultaneous writers. Check failed publication with
+`failed_publication_keeps_evicted_and_edited_pixels`, recovery with
+`broken_or_missing_primary_keeps_the_latest_pixels_and_metadata` and
+`legacy_recovery_recognizes_only_managed_pngs_and_respects_clear`.
+
 ## File and notification lifetimes
 
 `crates/model/src/export.rs` owns filename construction and hands pixels to `image_codec` for encoding. A direct save

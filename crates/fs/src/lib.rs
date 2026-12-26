@@ -7,9 +7,19 @@ use std::{
 };
 use system::{DirectoryBackend, System};
 pub const MAX_CONFIG_BYTES: u64 = 2 * 1024 * 1024;
+pub const MAX_HISTORY_BYTES: u64 = 520 * 1024 * 1024;
 
 pub fn private_dir(path: &Path) -> io::Result<()> {
     System::private_dir(path)
+}
+
+/// On Unix syncing a staged file does not persist the rename in its
+/// parent. Windows uses the file flush and native replacement operation.
+pub fn sync_private_dir(path: &Path) -> io::Result<()> {
+    if cfg!(unix) {
+        System::open_history(path)?.sync_all()?;
+    }
+    Ok(())
 }
 
 pub fn read_limited(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
@@ -54,7 +64,7 @@ pub fn history_png(path: &Path) -> anyhow::Result<image_codec::DynamicImage> {
         file.metadata()?.is_file(),
         "expected a regular history image"
     );
-    let bytes = read_limited(file, 520 * 1024 * 1024)?;
+    let bytes = read_limited(file, MAX_HISTORY_BYTES)?;
     image_codec::decode_history(&bytes)
 }
 

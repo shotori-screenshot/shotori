@@ -19,6 +19,7 @@
 pub mod collage;
 pub mod export;
 pub mod geometry;
+mod history;
 pub mod input {
     pub use ::fs::{
         MAX_CONFIG_BYTES, config_text, history_png, private_dir, read_limited, regular_image,
