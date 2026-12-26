@@ -5758,10 +5758,13 @@ name = "unix_system"
 version = "0.22.1"
 dependencies = [
  "anyhow",
+ "ashpd",
+ "futures-lite",
  "platform",
  "rfd",
  "rustix",
  "tempfile",
+ "url",
 ]
 
 [[package]]

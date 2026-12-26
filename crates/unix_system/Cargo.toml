@@ -13,6 +13,11 @@ rustix = { workspace = true, features = ["process", "fs", "event"] }
 tempfile.workspace = true
 rfd = { workspace = true, optional = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "file_chooser"], optional = true }
+futures-lite = { version = "2", optional = true }
+url = { version = "2", optional = true }
+
 [features]
-dialogs = ["dep:rfd"]
+dialogs = ["dep:rfd", "dep:ashpd", "dep:futures-lite", "dep:url"]
 test-support = []

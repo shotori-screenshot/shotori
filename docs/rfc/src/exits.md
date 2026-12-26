@@ -134,6 +134,21 @@ Quitting the event loop alone can strand unflushed close requests.
 Leave time for the compositor to process the teardown. Cancellation has
 no output file to advertise.
 
+On Unix the picker child returns a path through an anonymous file. A
+successful empty reply means cancellation. Timeout, process failure and
+invalid paths are errors. On Linux a save uses the FileChooser portal
+directly through ashpd. Explicit cancellation ends the request. A missing
+portal can fall back to Zenity, where GTK startup failure and cancellation
+normally share exit code 1. Give Cancel and Escape a dedicated exit code
+in this child. Treat an ambiguous exit as failure, including with older
+fallbacks that ignore the override. This protects [temporary recordings](record.md)
+and lets a collage display its retry message.
+
+Check `portal_cancel_never_launches_a_second_picker`,
+`fallback_distinguishes_cancel_from_startup_failure`,
+`portal_save_requires_an_absolute_local_file` and
+`picker_handles_cancel_non_utf8_failure_and_timeout`.
+
 `crates/notification/src/lib.rs` delegates thumbnail generation and delivery to a child.
 The child asks `NotificationBackend` to show the message. On Linux,
 `crates/wayland/src/notification.rs` returns whether the user activated
