@@ -25,6 +25,11 @@ main
                      → check explicit target → NSH → one overlay per output
 ```
 
+When the pin owner cannot supply a closed pin, `pin --restore` selects
+the newest decodable snapshot. `pin --restore-id` looks up only the
+requested ID. Both routes use the [history store](exits.md#history-transactions)
+before placing the pin on a display.
+
 ## Native Shell capture
 
 Run `cargo run --locked -p shotori -- capture`. The CLI calls the `shotori-nsh` library

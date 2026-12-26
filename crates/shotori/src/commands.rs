@@ -1412,14 +1412,12 @@ fn select_target_output_info<'a>(
 fn build_pin_payload(args: &PinArgs) -> anyhow::Result<(pin::PinSpec, Vec<DisplayGeometry>)> {
     if args.restore || args.restore_id.is_some() {
         let store = model::pin_history::PinHistoryStore::default_store()?;
-        let target_id = match &args.restore_id {
-            Some(id) => id.clone(),
+        let (entry, rgba) = match &args.restore_id {
+            Some(id) => store.load_entry(id)?,
             None => store
-                .latest()
-                .map(|e| e.id)
+                .load_first(|_| true)?
                 .context("pin history is empty; nothing to restore")?,
         };
-        let (entry, rgba) = store.load_entry(&target_id)?;
         let infos = capture::probe_outputs()?;
         let layout = infos.into_iter().map(DisplayGeometry::from).collect();
         let mut spec = pin::PinSpec::new(entry.width, entry.height, rgba, entry.logical_bounds());

@@ -37,8 +37,10 @@ use 272-point cards, with a sequential worker decoding previews at up to
 item; re-copying from history does not duplicate entries, and saving a copied
 screenshot always opens the native picker (`save_dialog::save_as`). The
 clear action requires confirmation through NSH and only clears the active tab.
-A history card's context menu uses `reveal_path` on the original PNG. Failures
-go to the history status field. AppKit uses a floating window. The Wayland driver selects a display-specific
+A history card resolves an edited pin's current file by ID before calling
+`reveal_path`. The thumbnail worker also resolves by ID if an edit retired
+the original PNG. Check `existing_pin_card_follows_a_replaced_raster_until_deleted`.
+Failures go to the history status field. AppKit uses a floating window. The Wayland driver selects a display-specific
 socket path for pins. The lock, listener and peer streams are shared with
 [recording](record.md) in `unix_system::ipc`. macOS enables that transport
 only for recording and keeps pin ownership process-local.
@@ -303,11 +305,20 @@ The sender waits for the scene to apply a request. Acceptance
 by the socket alone would let a sender close its editor before learning
 that the receiving scene had failed.
 
-`crates/model/src/pin_history.rs` keeps a bounded collection of PNGs and an
-index.json manifest. Temporary siblings and rename protect each write.
-Missing payloads are skipped. A corrupt manifest warns and yields an
-empty history. The regular history window can restore a snapshot without
-replaying the annotations that created it.
+`crates/model/src/pin_history.rs` uses the same
+[history transaction](exits.md#history-transactions) as screenshot copies.
+A raster edit publishes a new PNG and updates the metadata of the same
+entry together. Geometry-only changes retain the latest raster. An update
+after clear, deletion or eviction cannot create an entry. Check
+`active_pin_changes_never_restore_cleared_or_evicted_rows`.
+
+If the main index breaks, the recovery copy preserves the pin label,
+position, size and opacity. Older stores without usable metadata can
+reconstruct a pin at the origin at native size and 100% opacity without
+a label. Restore the flattened pixels without replaying annotations.
+Automatic restore skips unreadable images and can exclude active IDs.
+An explicit ID must match that snapshot exactly. Check
+`restore_skips_broken_pixels_but_explicit_ids_never_substitute_a_different_pin`.
 
 ## Model operations used by the native controls
 

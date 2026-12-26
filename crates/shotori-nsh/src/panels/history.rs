@@ -6,8 +6,30 @@ use nsh_core::element::ImageSrc;
 
 const THUMB_MAX_SIDE: u32 = 320;
 
-fn thumbnail(path: &Path) -> Result<ImageSrc> {
-    let image = fs::history_png(path)?;
+// Pin edits swap immutable PNGs. Cards can outlive the path they first
+// displayed, so resolve the current revision if the original is gone.
+#[derive(Clone)]
+struct Source {
+    path: PathBuf,
+    pin: Option<(PinHistoryStore, String)>,
+}
+
+impl Source {
+    fn resolve(&self) -> Result<PathBuf> {
+        match &self.pin {
+            Some((store, id)) => store.current_path(id),
+            None => Ok(self.path.clone()),
+        }
+    }
+}
+
+fn thumbnail(source: &Source) -> Result<ImageSrc> {
+    let image = match fs::history_png(&source.path) {
+        Err(_) if source.pin.is_some() && !source.path.try_exists()? => {
+            fs::history_png(&source.resolve()?)?
+        }
+        result => result?,
+    };
     let thumb = if image.width() > THUMB_MAX_SIDE || image.height() > THUMB_MAX_SIDE {
         image.thumbnail(THUMB_MAX_SIDE, THUMB_MAX_SIDE)
     } else {
@@ -29,7 +51,7 @@ fn screenshot_history_enabled() -> bool {
 }
 
 fn spawn_thumbnails(
-    paths: Vec<PathBuf>,
+    sources: Vec<Source>,
     error: Signal<String>,
 ) -> async_channel::Receiver<Result<ImageSrc, String>> {
     // One sequential worker bounds memory even for histories of long captures.
@@ -37,12 +59,12 @@ fn spawn_thumbnails(
     if let Err(e) = std::thread::Builder::new()
         .name("history-thumbnails".into())
         .spawn(move || {
-            for path in paths {
+            for source in sources {
                 if tx.is_closed() {
                     break;
                 }
                 if tx
-                    .send_blocking(thumbnail(&path).map_err(|e| e.to_string()))
+                    .send_blocking(thumbnail(&source).map_err(|e| e.to_string()))
                     .is_err()
                 {
                     break;
@@ -65,7 +87,7 @@ fn icon_action(
 
 fn history_card(
     p: &palette::SettingsSurfaces,
-    path: PathBuf,
+    source: Source,
     src: Signal<Option<ImageSrc>>,
     meta: String,
     label: Option<String>,
@@ -76,10 +98,14 @@ fn history_card(
         .w(px(272.))
         .on_context_menu(move |_: &nsh_core::ContextMenuEvent| {
             use nsh_core::element::desktop::{MenuItem, popup_menu};
-            let path = path.clone();
+            let source = source.clone();
             drop(popup_menu(vec![
                 MenuItem::new(i18n::t!("pin.history.reveal").into_owned()).on_select(move || {
-                    let result = nsh_core::element::reveal_path(path.clone());
+                    let path = match source.resolve() {
+                        Ok(path) => path,
+                        Err(e) => return error.set(e.to_string()),
+                    };
+                    let result = nsh_core::element::reveal_path(path);
                     spawn(async move {
                         if let Err(err) = result.await {
                             error.set(err);
@@ -150,14 +176,16 @@ fn render_screenshots(
         return cards.child(empty);
     }
 
-    let paths = entries
+    let sources: Vec<_> = entries
         .iter()
-        .map(|item| store.png_path(item))
-        .collect::<Vec<_>>();
-    let rx = spawn_thumbnails(paths, error);
+        .map(|item| Source {
+            path: store.png_path(item),
+            pin: None,
+        })
+        .collect();
+    let rx = spawn_thumbnails(sources.clone(), error);
     let mut previews = Vec::new();
-    for item in entries {
-        let path = store.png_path(&item);
+    for (item, source) in entries.into_iter().zip(sources) {
         let src = signal(None::<ImageSrc>);
         previews.push(src);
         let edit_id = item.id.clone();
@@ -211,7 +239,7 @@ fn render_screenshots(
             item.height,
             item.formatted_timestamp()
         );
-        cards = cards.child(history_card(p, path, src, meta, None, actions, error));
+        cards = cards.child(history_card(p, source, src, meta, None, actions, error));
     }
     spawn(async move {
         for target in previews {
@@ -250,14 +278,16 @@ fn render_pins(
         );
     }
 
-    let paths = entries
+    let sources: Vec<_> = entries
         .iter()
-        .map(|item| store.png_path(item))
-        .collect::<Vec<_>>();
-    let rx = spawn_thumbnails(paths, error);
+        .map(|item| Source {
+            path: store.png_path(item),
+            pin: Some((store.as_ref().clone(), item.id.clone())),
+        })
+        .collect();
+    let rx = spawn_thumbnails(sources.clone(), error);
     let mut previews = Vec::new();
-    for item in entries {
-        let path = store.png_path(&item);
+    for (item, source) in entries.into_iter().zip(sources) {
         let src = signal(None::<ImageSrc>);
         previews.push(src);
         let id = item.id.clone();
@@ -308,7 +338,7 @@ fn render_pins(
         );
         cards = cards.child(history_card(
             p,
-            path,
+            source,
             src,
             meta,
             Some(item.label.unwrap_or_default()),
@@ -572,4 +602,42 @@ pub(super) fn body(initial: HistoryTab) -> impl IntoElement {
         .child(actions)
         .child(text(move || error.get()).text_color(p.sidebar_text))
         .child(scroll().flex_1().child(body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use model::pin_history::NewPinRecord;
+
+    #[test]
+    fn existing_pin_card_follows_a_replaced_raster_until_deleted() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = PinHistoryStore::at(dir.path().to_owned());
+        let rect = geometry::Bounds::default();
+        let entry = store
+            .record(
+                NewPinRecord {
+                    width: 1,
+                    height: 1,
+                    rgba: &[10; 4],
+                    rect,
+                    opacity: 100,
+                    label: None,
+                },
+                2,
+            )?
+            .unwrap();
+        let source = Source {
+            path: store.png_path(&entry),
+            pin: Some((store.clone(), entry.id.clone())),
+        };
+        assert!(store.update_entry(&entry.id, rect, 80, Some((2, 1, &[88; 8])))?);
+        assert!(!source.path.exists());
+        assert_eq!(source.resolve()?, store.png_path(&store.latest().unwrap()));
+        assert!(thumbnail(&source).is_ok());
+        store.clear()?;
+        assert!(source.resolve().is_err());
+        assert!(thumbnail(&source).is_err());
+        Ok(())
+    }
 }

@@ -282,6 +282,20 @@ unset. Seed the private clipboard with a sentinel before each run.
 ffmpeg -nostdin -v error -xerror -i "$file" -fps_mode passthrough -enc_time_base demux -f null -
 ```
 
+## History recovery
+
+Use a fresh private compositor and temporary data directory. Enable
+`[history].enabled` and set both history limits to eight. Copy a known
+region. Save its ID and compare the PNG with the source. Truncate only
+the temporary screenshot `index.json`, then copy a different region.
+Expect two entries, two matching PNGs and identical primary and backup
+indexes. Run `shotori history --pin <first-id>` and rotate with R.
+The pin ID must stay fixed while the file changes. Compare with the
+original rotated 90 degrees. Close all pins, truncate the temporary pin
+index and run `shotori pin --restore`. Decrease opacity with the left
+bracket key. Both indexes must now agree on the edited pin and opacity.
+Check the two tabs in `shotori history` and `shotori history pins`.
+
 ## Scroll frame and preview regression
 
 In the isolated compositor above, use a 1600 × 1000 test document with

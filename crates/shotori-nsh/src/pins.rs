@@ -769,12 +769,9 @@ pub fn pin_with_ready(
 #[cfg(target_os = "linux")]
 pub fn restore(active: impl Fn(&str) -> bool) -> Result<PinSpec> {
     let store = PinHistoryStore::default_store()?;
-    let latest = store
-        .entries()
-        .into_iter()
-        .find(|e| !active(&e.id))
+    let (entry, rgba) = store
+        .load_first(|id| !active(id))?
         .context("no closed pin")?;
-    let (entry, rgba) = store.load_entry(&latest.id)?;
     let mut spec = PinSpec::new(entry.width, entry.height, rgba, entry.logical_bounds());
     spec.opacity = Some(entry.opacity);
     spec.history_id = Some(entry.id);
