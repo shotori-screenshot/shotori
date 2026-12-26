@@ -214,7 +214,7 @@ pub fn stage_video_with_progress(
     on_progress: impl FnMut(u64, u64),
 ) -> anyhow::Result<PathBuf> {
     let dest = move_file_unique_with_progress(dir, src, filename, '-', on_progress)?;
-    prune_old_videos_keeping(dir, VIDEO_KEEP, &dest);
+    prune_old_recordings(&dest);
     Ok(dest)
 }
 
@@ -253,28 +253,56 @@ pub fn cleanup_stale_temp_recordings(dir: &Path, max_age: std::time::Duration) {
     }
 }
 
-fn prune_old_videos_keeping(dir: &Path, keep: usize, current: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+// The two no-clobber writers append "-N" for MP4 and "_N" for GIF.
+// Never prune a screenshot, an active recording, or an unrelated animation.
+fn recording_name(name: &str) -> bool {
+    const STAMP: &[u8] = b"0000-00-00_00-00-00";
+    let Some((stamp, suffix)) = name
+        .strip_prefix(VIDEO_PREFIX)
+        .and_then(|s| s.strip_suffix(".mp4").or_else(|| s.strip_suffix(".gif")))
+        .and_then(|s| s.split_at_checked(STAMP.len()))
+    else {
+        return false;
+    };
+    stamp.bytes().zip(STAMP).all(|(byte, &pattern)| {
+        if pattern == b'0' {
+            byte.is_ascii_digit()
+        } else {
+            byte == pattern
+        }
+    }) && (suffix.is_empty()
+        || suffix
+            .strip_prefix(['-', '_'])
+            .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())))
+}
+
+/// Keep the current offer and the newest earlier recordings in one cache.
+/// A lexical sort gets same-second collisions wrong across formats.
+pub fn prune_old_recordings(current: &Path) {
+    let Ok(entries) = std::fs::read_dir(parent_dir(current)) else {
         return;
     };
-    let mut names: Vec<_> = entries
+    let mut recordings: Vec<_> = entries
         .flatten()
-        .map(|entry| entry.file_name())
-        .filter(|name| {
-            let name = name.to_string_lossy();
-            dir.join(name.as_ref()) != current
-                && name.starts_with(VIDEO_PREFIX)
-                && name.ends_with(".mp4")
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path == current || !recording_name(entry.file_name().to_str()?) {
+                return None;
+            }
+            let metadata = entry.metadata().ok()?;
+            if !metadata.is_file() {
+                return None;
+            }
+            Some((metadata.modified().ok()?, path))
         })
         .collect();
-    names.sort();
-    for name in names.into_iter().rev().skip(keep.saturating_sub(1)) {
-        let path = dir.join(name);
+    recordings.sort_unstable();
+    for (_, path) in recordings.into_iter().rev().skip(VIDEO_KEEP - 1) {
         if let Err(err) = std::fs::remove_file(&path)
             && err.kind() != std::io::ErrorKind::NotFound
         {
             eprintln!(
-                "[shotori] failed pruning old clipboard video {}: {err}",
+                "[shotori] failed pruning old clipboard recording {}: {err}",
                 path.display()
             );
         }
@@ -430,6 +458,43 @@ mod tests {
             .count();
         assert_eq!(video_count, VIDEO_KEEP);
         assert!(unrelated.exists());
+    }
+
+    #[test]
+    fn recording_cache_shares_one_limit_and_protects_the_current_offer() -> anyhow::Result<()> {
+        use std::time::{Duration, UNIX_EPOCH};
+        let dir = tempfile::tempdir()?;
+        let unrelated = [
+            "shotori_demo.gif",
+            "shotori_2026-12-21_10-00-00.png",
+            ".shotori_rec_2026-12-21_10-00-00_123_1.mp4",
+            "shotori_2026-12-21_10-00-00_preview.gif",
+        ];
+        for filename in unrelated {
+            std::fs::write(dir.path().join(filename), b"keep")?;
+        }
+        let mut paths = Vec::new();
+        for i in 0..(VIDEO_KEEP + 3) {
+            let suffix = if i % 2 == 0 {
+                format!("_{i}.gif")
+            } else {
+                format!("-{i}.mp4")
+            };
+            let path = dir
+                .path()
+                .join(format!("shotori_2026-12-21_10-00-00{suffix}"));
+            std::fs::File::create(&path)?
+                .set_modified(UNIX_EPOCH + Duration::from_secs(1_700_000_000 + i as u64))?;
+            paths.push(path);
+        }
+        prune_old_recordings(&paths[0]);
+        for (index, path) in paths.iter().enumerate() {
+            assert_eq!(path.exists(), index == 0 || index > 3);
+        }
+        for filename in unrelated {
+            assert!(dir.path().join(filename).exists());
+        }
+        Ok(())
     }
 
     #[test]
