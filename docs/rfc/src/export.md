@@ -72,6 +72,38 @@ Check `export_format_keeps_inclusive_encoder_limits_on_both_axes`,
 `oversized_exports_preserve_pixels_and_avoid_png_collisions` and
 `oversized_explicit_exports_leave_existing_files_untouched`.
 
+## Publishing a complete image
+
+Encode before touching the destination. The shared writer in
+`crates/fs/src/lib.rs` writes a temporary sibling and syncs it before
+publication. A short write, failed sync or failed rename drops the
+temporary file and leaves the old image intact. A directory that cannot
+create siblings or publish them atomically returns a save error.
+
+An explicit file path accepts a writable regular file or a new name.
+Reject symbolic links, read-only files and special files. Verify write
+access without truncating the target. On Unix preserve ownership, group
+and ordinary permission bits or fail the save. New files use the process
+umask. If a new destination appears during staging, refuse the collision.
+An explicit overwrite replaces the selected directory entry only.
+Other hard links still reference the old file.
+
+When the picker returns a name without an extension, the completed path
+has no overwrite confirmation. Publish that exact path with
+`save_new_image`. If occupied, report a collision to the caller so the
+user can choose a different name or explicitly confirm an overwrite.
+
+Automatic saves and `shotori full --path DIR` share the filename template
+and encoder selection. Publish without replacing existing names. Reuse
+the same staged bytes when trying suffixes `_1` through `_9999`. Report
+the path actually published to [notifications](exits.md#file-and-notification-lifetimes).
+
+Check `interrupted_image_write_keeps_the_previous_image_and_leaves_no_partial_file`,
+`explicit_save_preserves_a_file_created_during_staging`,
+`appended_image_extension_never_overwrites_or_renames`,
+`image_replacement_preserves_modes_and_rejects_links_and_special_files`
+and `concurrent_directory_exports_keep_every_image`.
+
 ## Why a one-pixel seam appears
 
 `crates/model/src/export.rs::crop` checks the buffer length and clamps independently

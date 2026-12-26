@@ -286,13 +286,13 @@ pub fn run_full(args: &FullArgs) -> i32 {
     }
 
     if let Some(p) = file_dest {
-        let file = if p.is_dir() {
-            p.join(save_dialog::suggested_name_for(w, h))
+        let saved = if p.is_dir() {
+            model::export::save_to_dir(p, w, h, &rgba, model::settings::current().export())
         } else {
-            p.to_path_buf()
+            model::export::save_image(p, w, h, &rgba).map(|()| p.to_path_buf())
         };
-        match model::export::save_image(&file, w, h, &rgba) {
-            Ok(()) => {
+        match saved {
+            Ok(file) => {
                 if !args.no_notify {
                     notification::saved(&file);
                 }

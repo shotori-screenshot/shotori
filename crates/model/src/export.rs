@@ -5,7 +5,6 @@
 //! scale factor and handle error reporting.
 
 use std::fmt::Write as _;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use ::geometry::*;
@@ -115,6 +114,23 @@ pub fn suggested_filename(w: u32, h: u32) -> String {
     )
 }
 
+fn encode_for_path(
+    path: &Path,
+    w: u32,
+    h: u32,
+    rgba: &[u8],
+    export: &ExportSettings,
+) -> anyhow::Result<Vec<u8>> {
+    encode_image(
+        w,
+        h,
+        rgba,
+        format_for_path(path, export.format),
+        export.png_compression,
+        export.jpeg_quality,
+    )
+}
+
 /// Encode and write `rgba` to `path`, choosing format from `path`'s extension
 /// (or `export.format` when extensionless/unrecognized).
 pub fn save_image_with(
@@ -124,18 +140,15 @@ pub fn save_image_with(
     rgba: &[u8],
     export: &ExportSettings,
 ) -> anyhow::Result<()> {
-    let format = format_for_path(path, export.format);
-    let bytes = encode_image(
-        w,
-        h,
-        rgba,
-        format,
-        export.png_compression,
-        export.jpeg_quality,
-    )?;
-    std::fs::write(path, &bytes)
-        .with_context(|| format!("writing {} ({} KB)", path.display(), bytes.len() / 1024))?;
-    Ok(())
+    let bytes = encode_for_path(path, w, h, rgba, export)?;
+    ::fs::write_image(path, &bytes)
+}
+
+/// A picker that returned an extensionless path cannot have confirmed
+/// replacing the file that matches the completed name.
+pub fn save_new_image(path: &Path, w: u32, h: u32, rgba: &[u8]) -> anyhow::Result<()> {
+    let bytes = encode_for_path(path, w, h, rgba, crate::settings::current().export())?;
+    ::fs::write_new_image(path, &bytes)
 }
 
 /// Encode and write `rgba` to `path` using the active `[export]` settings.
@@ -166,36 +179,26 @@ pub fn save_to_dir_with(
         export.jpeg_quality,
     )?;
     let ext = format.extension();
-    for attempt in 0u32..10_000 {
-        let filename = if attempt == 0 {
+    let names = (0..10_000).map(|attempt| {
+        if attempt == 0 {
             format!("{stem}.{ext}")
         } else {
             format!("{stem}_{attempt}.{ext}")
-        };
-        let candidate = dir.join(filename);
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(mut file) => {
-                if let Err(err) = file.write_all(&bytes).and_then(|()| file.flush()) {
-                    drop(file);
-                    drop(std::fs::remove_file(&candidate));
-                    return Err(err).with_context(|| format!("writing {}", candidate.display()));
-                }
-                return Ok(candidate);
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(err) => {
-                return Err(err).with_context(|| format!("creating {}", candidate.display()));
-            }
         }
-    }
-    anyhow::bail!(
-        "could not find an unused filename for {stem}.{ext} in {}",
-        dir.display()
-    )
+    });
+    ::fs::write_unique_image(dir, names, &bytes)
+}
+
+/// Use the same generated-name policy for explicit CLI directories and automatic saves.
+pub fn save_to_dir(
+    dir: &Path,
+    w: u32,
+    h: u32,
+    rgba: &[u8],
+    export: &ExportSettings,
+) -> anyhow::Result<PathBuf> {
+    let stem = format_filename_stem(&export.filename_template, chrono::Local::now(), w, h);
+    save_to_dir_with(dir, &stem, w, h, rgba, export)
 }
 
 /// Save directly into the configured default folder without opening a file
@@ -203,9 +206,7 @@ pub fn save_to_dir_with(
 pub fn save_to_default_dir(w: u32, h: u32, rgba: &[u8]) -> anyhow::Result<PathBuf> {
     let settings = crate::settings::current();
     let export = settings.export();
-    let dir = export.resolved_save_dir()?;
-    let stem = format_filename_stem(&export.filename_template, chrono::Local::now(), w, h);
-    save_to_dir_with(&dir, &stem, w, h, rgba, export)
+    save_to_dir(&export.resolved_save_dir()?, w, h, rgba, export)
 }
 
 #[cfg(test)]
@@ -400,6 +401,58 @@ mod tests {
             assert_eq!(std::fs::read(file)?, b"original");
         }
         assert_eq!(std::fs::read_dir(root.path())?.count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn appended_image_extension_never_overwrites_or_renames() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("chosen.png");
+        let (w, h, rgba) = gradient_4x3();
+        super::save_new_image(&path, w, h, &rgba)?;
+        assert_eq!(image::open(&path)?.into_rgba8().into_raw(), rgba);
+        let first = std::fs::read(&path)?;
+        let err = super::save_new_image(&path, 1, 1, &[0; 4]).unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(std::fs::read(path)?, first);
+        assert_eq!(std::fs::read_dir(root.path())?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_directory_exports_keep_every_image() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let dir = root.path();
+        let start = std::sync::Barrier::new(8);
+        let original = dir.join("same.png");
+        std::fs::write(&original, b"existing")?;
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let start = &start;
+                scope.spawn(move || {
+                    let pixels = [i, 42, 100, 255];
+                    let export = ExportSettings {
+                        filename_template: "same".into(),
+                        ..Default::default()
+                    };
+                    start.wait();
+                    let path = super::save_to_dir(dir, 1, 1, &pixels, &export).unwrap();
+                    assert_eq!(image::open(path).unwrap().to_rgba8().into_raw(), pixels);
+                });
+            }
+        });
+        assert_eq!(std::fs::read(original)?, b"existing");
+        let mut tones = Vec::new();
+        for n in 1..=8 {
+            let image = image::open(dir.join(format!("same_{n}.png")))?.into_rgba8();
+            tones.push(image.get_pixel(0, 0)[0]);
+        }
+        tones.sort_unstable();
+        assert_eq!(tones, (0..8).collect::<Vec<_>>());
+        assert_eq!(std::fs::read_dir(dir)?.count(), 9);
         Ok(())
     }
 
