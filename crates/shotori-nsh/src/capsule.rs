@@ -175,6 +175,83 @@ mod tests {
     use super::*;
     use nsh_core::animation::{AnimationOp, Graph};
 
+    // DESIGN.md exposes a small YAML projection to design tools. Check the
+    // published roles against their actual owners so a retune cannot leave
+    // the default examples behind. Preserve full names across light and dark.
+    #[test]
+    fn design_tokens_match_the_runtime_roles() {
+        use model::placement::{BAR_PAD, BTN_GAP, BTN_SIZE, ROW_GAP, ROW_H, TOOLBAR_GAP};
+        use std::collections::BTreeMap;
+
+        let doc = include_str!("../../../DESIGN.md");
+        let mut fields = BTreeMap::new();
+        let mut path = Vec::new();
+        for line in doc.lines().skip(1).take_while(|s| *s != "---") {
+            let (key, value) = line.trim().split_once(':').unwrap();
+            path.truncate((line.len() - line.trim_start().len()) / 2);
+            path.push(key);
+            if !value.is_empty() {
+                assert!(
+                    fields
+                        .insert(path.join("."), value.trim().trim_matches('"'))
+                        .is_none()
+                );
+            }
+        }
+        for (base, t) in [
+            ("dark", theme::Theme::dark()),
+            ("light", theme::Theme::light()),
+        ] {
+            for (name, rgba) in [
+                ("accent", t.accent),
+                ("panel", t.toolbar_bg),
+                ("ink", t.toolbar_text),
+                ("rim", t.toolbar_border),
+                ("hover", t.toolbar_hover),
+            ] {
+                assert_eq!(
+                    fields[&format!("colors.{base}.{name}")],
+                    format!("#{:06X}", rgba >> 8)
+                );
+            }
+        }
+        for (name, value) in [
+            ("rounded.panel", PANEL_RADIUS),
+            ("rounded.control", CONTROL_RADIUS),
+            ("rounded.hint", HINT_RADIUS),
+            ("typography.command.fontSize", LABEL),
+            ("typography.hint.fontSize", HINT),
+            ("spacing.command-gap", BTN_GAP),
+            ("spacing.panel-padding", BAR_PAD),
+            ("spacing.row-gap", ROW_GAP),
+            ("spacing.selection-gap", TOOLBAR_GAP),
+            ("spacing.inset", (ROW_H - BTN_SIZE) / 2.),
+            ("components.command.width", BTN_SIZE),
+            ("components.command.height", BTN_SIZE),
+            ("components.toolbar.height", ROW_H),
+        ] {
+            assert_eq!(fields[name], format!("{value}px"), "{name}");
+        }
+        for (name, ms) in [
+            ("hover", HOVER_MS),
+            ("press", RESPONSE_MS),
+            ("enter", ENTER_MS),
+            ("slide", SLIDE_MS),
+            ("notice", NOTICE_MS),
+            ("popup", POPUP_MS),
+            ("reorder", REORDER_MS),
+            ("navigation", NAVIGATION_MS),
+            ("sidebar", SIDEBAR_MS),
+            ("snap", SNAP_MS),
+        ] {
+            assert_eq!(
+                fields[&format!("motion.{name}.duration")],
+                format!("{ms}ms"),
+                "{name}"
+            );
+        }
+    }
+
     #[test]
     fn either_preference_reduces_motion() {
         assert!(motion_allowed(false, false));

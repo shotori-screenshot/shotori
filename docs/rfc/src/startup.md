@@ -196,8 +196,8 @@ The Capsule values and shared surface, button and hint builders live in
 child compresses on press and recovers on release or cancellation. The
 parent retains the hit area and provides immediate opacity feedback even
 with motion off. Preferences supply the draft value to the shared policy.
-The Capsule tests advance the NSH animation graph through normal and
-reduced samples.
+The Capsule tests compare runtime values to the design index and advance
+the NSH animation graph through normal and reduced samples.
 Tests in `bar/motion.rs` cover
 row replacement, first appearance and fractional tool offsets.
 

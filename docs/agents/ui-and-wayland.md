@@ -65,7 +65,8 @@ Keep pin actions in `pins.rs` and the unlock hit area aligned with the NSH
 button using `pins::CHIP`. The pin's context menu and feedback badge use
 `pins/popup.rs` in separate native surfaces. Keep the badge input-free.
 Release menu input on dismissal and before dispatching a one-shot action.
-Leave Linux menu and badge effects to the compositor.
+Leave Linux window effects to the compositor. The custom NSH content
+uses the brief pin menu and notice transitions in [Motion](../design/motion.md).
 `linux/pin_edit.rs` owns the board's temporary exclusive annotation layer.
 Omit the edited row from paint and input. Use its live image rectangle
 for the anchor and `ScreenshotSession::render_pin` for
@@ -128,7 +129,14 @@ focus to the underlying desktop. Destroy it and synchronize GTK before
 the next capture. Recreate it on monitor changes without discarding
 the collection. Restrict surface input to the visible control. Keep grip
 coordinates in the stationary output layer and thumbnail gestures local
-to the NSH preview.
+to the NSH preview. Keep the full-size child mounted during disclosure.
+Make only the footer and open detail interactive. Exclude their gap
+and clear the hidden region immediately when closing.
+
+Read [DESIGN.md](../../DESIGN.md) and the [control contracts](../design/controls.md)
+for every visible feature. Build new floating rows with `capsule::surface`,
+`capsule::button` and `capsule::hint`. Reuse the [motion roles](../design/motion.md)
+and `capsule::enabled()`. Preferences consult `enabled_for` with their draft.
 
 Follow the [Capsule design language](../design/capsule.md) for surface roles,
 control states and motion. Keep hit rectangles in the existing model.

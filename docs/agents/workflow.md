@@ -60,6 +60,7 @@ checks enforced by `.github/workflows/ci.yml`:
 ```bash
 cargo +1.97.0 check --locked --workspace
 cargo check --locked -p wayland --no-default-features
+cargo xtask check-design
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace --all-targets --features perf -- -D warnings
@@ -73,6 +74,7 @@ the same commit/branch:
 
 | When You Change... | You Must Also Update... |
 | --- | --- |
+| A visible feature, new control or changed interaction | [DESIGN.md](../../DESIGN.md), the owning component page and [motion evidence](../design/review.md). Update the shared role, token test and reference media together when those change. |
 | Rust paths, subsystem boundaries, algorithms or behavior | [RFC source index](../rfc/src/sources.md) and affected current chapters in the same PR. Run `mdbook build docs/rfc` and `cargo xtask check-rfc --rendered`. See [tool setup](../rfc/src/index.md#build-and-read-offline). Check examples against tests. |
 | Any user-visible UI text, tooltip, or notification | `locales/ui.yml` (all explicit `Language::ALL` columns; quote YAML boolean-like keys such as `"off"`) |
 | `Settings` schema, defaults, or `[keys]` / `[toolbar]` ids (`crates/settings/src/`) | [`docs/settings.example.toml`](../settings.example.toml) |

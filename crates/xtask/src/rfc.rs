@@ -1,4 +1,5 @@
 //! Validate navigation, source coverage and examples independently of mdBook.
+use crate::collect;
 use anyhow::{Context, Result, ensure};
 use regex::Regex;
 use std::{
@@ -6,23 +7,6 @@ use std::{
     fs,
     path::Path,
 };
-
-fn collect(root: &Path, dir: &Path, ext: &str, files: &mut BTreeSet<String>) -> Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        if entry.file_type()?.is_dir() {
-            collect(root, &path, ext, files)?
-        } else if path.extension().is_some_and(|e| e == ext) {
-            files.insert(
-                path.strip_prefix(root)?
-                    .to_string_lossy()
-                    .replace('\\', "/"),
-            );
-        }
-    }
-    Ok(())
-}
 
 fn inventory(
     expected: &BTreeSet<String>,

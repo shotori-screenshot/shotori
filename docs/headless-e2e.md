@@ -269,3 +269,14 @@ screenshot history in its settings. Set a text sentinel with `wl-copy`.
    that the final crop appears once. Also disable the strip's original
    output after connecting a second private output. Finish on the new
    screen and check that the first crop retained its resolution.
+
+### Capsule motion and reduced motion
+
+The [native motion check](design/checks.md#native-motion-check) automates
+the disclosure on a fresh private seat. For additional surfaces follow
+[the frame procedure](design/review.md#capture-a-transition). In a private
+session set `[capture]` *reduce_motion* to true for one launch. Reset it
+to false and set `gtk-enable-animations=false` under `[Settings]` in
+the private `$XDG_CONFIG_HOME/gtk-4.0/settings.ini` for a second launch.
+Compare with both flags permitting motion. Include a reversal while the
+transition is still running and an idle sample after it settles.

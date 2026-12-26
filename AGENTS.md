@@ -28,7 +28,7 @@ Load **only** the docs relevant to your task:
 | Any task / orientation | `crates/shotori/src/lib.rs` header · [`docs/agents/README.md`](docs/agents/README.md) |
 | Module boundaries, CLI, actions, coordinates, adding settings/shortcuts | [`docs/agents/architecture.md`](docs/agents/architecture.md) |
 | Wayland screencopy, pixel formats, window snap IPC, exits & daemons | [`docs/agents/platform-and-exits.md`](docs/agents/platform-and-exits.md) |
-| UI design, component states, motion, visual review | [Capsule design language](docs/design/capsule.md) |
+| **Any visible feature or change**, including functional work that adds UI | [DESIGN.md](DESIGN.md) · [Shotori Capsule skill](.agents/skills/shotori-capsule/SKILL.md) · matching component page |
 | Overlays, pins, settings window, Wayland layer-shell, themes, i18n | [`docs/agents/ui-and-wayland.md`](docs/agents/ui-and-wayland.md) · [`docs/theme.example.toml`](docs/theme.example.toml) |
 | Canvas annotations, toolbar options, rasterizer, undo/selection/focus | [`docs/agents/annotations.md`](docs/agents/annotations.md) · [`docs/annotation-parity.md`](docs/annotation-parity.md) |
 | Unit tests, native session tests, headless pixel review, `SHOTORI_DEBUG_*`, perf | [`docs/agents/testing-and-verification.md`](docs/agents/testing-and-verification.md) · [`docs/headless-e2e.md`](docs/headless-e2e.md) |
@@ -40,12 +40,26 @@ If `.codegraph/` exists at the workspace root, query CodeGraph
 (`codegraph_explore` MCP tool or `codegraph explore "<symbol or question>"`)
 before grepping or reading broad file trees.
 
+## First working version of a UI
+
+- Use the repository skill `shotori-capsule` and [design index](DESIGN.md)
+  before editing. Read the skill file directly if the host cannot load it.
+  Pick a sibling control, its shared implementation and its motion roles.
+  A new feature includes its visual states and transitions in the same change.
+- Keep the motion owner mounted across data updates. Recreating the collage
+  window on each disclosure erased continuity. A hover color or final
+  screenshot alone cannot demonstrate press, selection or disclosure feedback.
+- Follow the [review matrix](docs/design/review.md). Show intermediate and
+  settled frames, cancellation and reduced motion, or name the missing
+  verification. Document deliberate immediate responses and scoped exceptions.
+
 ## Commands & CI Gate
 
 ```bash
 cargo build                                                # default package only (NOT --workspace)
 cargo build --workspace                                    # includes crates/vptr + crates/scrollprobe
 cargo check --locked -p wayland --no-default-features
+cargo xtask check-design                                   # motion policy and design references
 cargo fmt --all --check                                    # CI gate 1
 cargo clippy --workspace --all-targets -- -D warnings                  # CI gate 2
 cargo clippy --workspace --all-targets --features perf -- -D warnings  # CI gate 3 (perf feature)

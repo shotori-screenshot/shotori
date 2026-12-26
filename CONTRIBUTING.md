@@ -42,6 +42,21 @@ archives and Debian packages. The default build loads the OCR engine on
 demand. See [OCR setup](docs/ocr-custom-model.md) for the distro library
 option and offline deployments.
 
+## Building a visible feature
+
+Start with [Shotori Capsule](DESIGN.md) even when the task is a functional
+change. Choose a sibling surface and reuse its shared controls. The first
+working version should include press and cancellation behavior, selection,
+focus, motion and its reduced equivalent. Use the [component worksheet
+and review matrix](docs/design/review.md) when adding a new pattern.
+A [repository skill](.agents/skills/shotori-capsule/SKILL.md) points
+coding agents at exactly the same files. No external skill is required.
+
+Include sanitized evidence in your PR. Show a transition in progress
+and at rest, plus the result with motion disabled. Describe which hosts,
+palettes and scales you tested. Use the [isolated test guide](docs/headless-e2e.md)
+and [design checks](docs/design/checks.md). Never include private desktop data.
+
 ## Before you open a PR
 
 Run the Linux workspace checks locally. CI also checks portable crates, Windows startup and the [RFC book](docs/rfc/src/index.md).
@@ -49,6 +64,7 @@ Run the Linux workspace checks locally. CI also checks portable crates, Windows 
 ```sh
 cargo +1.97.0 check --locked --workspace
 cargo check --locked -p wayland --no-default-features
+cargo xtask check-design
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace --all-targets --features perf -- -D warnings

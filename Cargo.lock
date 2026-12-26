@@ -6478,10 +6478,14 @@ dependencies = [
  "anyhow",
  "clap",
  "image",
+ "markdown",
+ "percent-encoding",
  "plist",
+ "proc-macro2",
  "regex",
  "rustix",
  "serde_json",
+ "syn 2.0.119",
  "tempfile",
 ]
 

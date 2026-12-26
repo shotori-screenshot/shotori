@@ -1,0 +1,140 @@
+---
+version: alpha
+name: Shotori Capsule
+colors:
+  dark:
+    accent: "#FF6A00"
+    panel: "#202028"
+    ink: "#E8E8EE"
+    rim: "#3E3E4C"
+    hover: "#2C2C3A"
+  light:
+    accent: "#FF6A00"
+    panel: "#FAFAFC"
+    ink: "#30343B"
+    rim: "#C3C7CE"
+    hover: "#EAEDF2"
+typography:
+  command:
+    fontFamily: system-ui
+    fontSize: 12px
+  hint:
+    fontFamily: system-ui
+    fontSize: 11.5px
+  row:
+    fontFamily: system-ui
+    fontSize: 14px
+    lineHeight: 20px
+  title:
+    fontFamily: system-ui
+    fontSize: 20px
+    fontWeight: 600
+    lineHeight: 28px
+rounded:
+  panel: 14px
+  control: 8px
+  hint: 7px
+spacing:
+  rim: 1px
+  command-gap: 3px
+  inset: 6px
+  panel-padding: 8px
+  row-gap: 8px
+  selection-gap: 10px
+motion:
+  hover:
+    duration: 95ms
+    timingFunction: ease-out
+  press:
+    duration: 120ms
+    timingFunction: cubic-bezier(0.2, 0.8, 0.3, 1.35)
+  enter:
+    duration: 160ms
+    timingFunction: ease
+  slide:
+    duration: 150ms
+    timingFunction: ease
+  notice:
+    duration: 85ms
+    timingFunction: ease
+  popup:
+    duration: 110ms
+    timingFunction: ease
+  reorder:
+    duration: 105ms
+    timingFunction: ease-out
+  navigation:
+    duration: 175ms
+    timingFunction: ease-out
+  sidebar:
+    duration: 180ms
+    timingFunction: cubic-bezier(0.333333, 1, 0.666667, 1)
+  snap:
+    duration: 110ms
+    timingFunction: cubic-bezier(0.333333, 1, 0.666667, 1)
+components:
+  command:
+    rounded: "{rounded.control}"
+    width: 32px
+    height: 32px
+  toolbar:
+    rounded: "{rounded.panel}"
+    height: 44px
+---
+
+# Shotori Capsule
+
+A person taking a screenshot should be able to see the subject, predict
+the next gesture and finish immediately. Every new feature has two
+deliverables in its first working version. The command has to work, and
+its visible states and transitions have to explain what the command did.
+
+**Start with a sibling.** The [annotation toolbar](docs/design/toolbar.md)
+defines floating controls. The [collage strip](docs/design/collage.md)
+shows a disclosure and reorderable selection. The
+[settings window](docs/design/settings.md) defines standalone panels.
+
+![Toolbar reference, dark](docs/design/toolbar-dark.png)
+![Toolbar reference, light](docs/design/toolbar-light.png)
+
+## How to use the values
+
+The YAML above is a compact interchange view of [the Rust
+roles](crates/shotori-nsh/src/capsule.rs). A `px` here means one logical
+point in Shotori's NSH layout at 1×. Read the [geometry and palette
+rules](docs/design/foundations.md) before converting to physical pixels.
+The colors describe the base Shotori palettes, before compositing and
+overrides. Runtime code resolves semantic colors from the active theme.
+Use the platform UI font. Keep glyphs centered at 18 points.
+
+## Before implementing
+
+Choose the surface, name the comparable control, and trace the command
+from input through commit, cancellation and recovery. Pick the state
+cue and motion role for each change. A reveal may be interrupted, a
+slider must track the pointer and a frozen image must remain intact.
+The [design guide](docs/design/capsule.md) routes each decision.
+
+| Need | Read and reuse |
+| --- | --- |
+| Color, opacity, typography, shape, shadow, spacing, scale | [Foundations](docs/design/foundations.md) |
+| Input, feedback, focus, labels, localization, recovery | [Control contracts](docs/design/controls.md) |
+| Trigger, start, end, time, easing, interruption, reduced motion | [Motion](docs/design/motion.md) |
+| Crop, marks, HUD, snapping, export integrity | [Capture and annotation](docs/design/capture.md) |
+| Tools, menus, picker, overflow | [Toolbar](docs/design/toolbar.md) |
+| Repeated capture, thumbnails, disclosure, discard | [Collage](docs/design/collage.md) |
+| Recording, scrolling, pins, recognition, notifications, tray | [Overlays](docs/design/overlays.md) |
+| Preferences, History, OCR setup | [Windows](docs/design/settings.md) |
+| Start a component, review a change, document a variance | [Delivery and review](docs/design/review.md) |
+| Diagnose a CI failure | [Automated checks](docs/design/checks.md) |
+
+## Before handing off
+
+Run `cargo xtask check-design` and the repository checks. Verify the
+changed interaction on its native rendering path. Capture a transition
+in progress, the settled state and the reduced-motion result. Report
+what was exercised and which platforms still need review. A still
+image can establish spacing. It cannot establish timing.
+
+[Repository skill](.agents/skills/shotori-capsule/SKILL.md) ·
+[Contributing](CONTRIBUTING.md) · [Origins of the approach](docs/design/review.md#design-system-references)

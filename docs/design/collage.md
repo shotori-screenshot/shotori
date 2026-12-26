@@ -58,7 +58,7 @@ above the controls. Keep the bottom edge fixed when there is room.
 | Trigger | Result |
 | --- | --- |
 | Return from capture | The new strip enters once. A monitor change preserves the draft and remaps in place. |
-| Open or fold | Make the disclosure reversible. The footer keeps its position. The chevron turns 90° with the panel. A second press reverses immediately. |
+| Open or fold | Use [the reversible disclosure](motion.md#drive-a-reversible-disclosure). The footer keeps its position. The chevron turns 90° with the panel. A second press reverses immediately. |
 | Select a tile | Within an unchanged page move the outline in 150 ms. A page, width or item count change settles in place. A same-page selection retains all preview and thumbnail texture keys. |
 | Reorder | The insertion line tracks input directly. On release commit one move. A canceled drag clears the line. |
 | Change gap, alignment, direction or undo | Recompute the preview and dimensions. Never restart the panel entrance. |

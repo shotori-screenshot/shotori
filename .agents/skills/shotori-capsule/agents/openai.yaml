@@ -1,0 +1,4 @@
+interface:
+  display_name: "Shotori Capsule"
+  short_description: "Build and review native Shotori UI and motion"
+  default_prompt: "Use $shotori-capsule to implement and verify an interface change in Shotori."

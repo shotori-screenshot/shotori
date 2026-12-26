@@ -52,10 +52,20 @@ when measuring preview timing. The bench module measures components.
 The perf feature adds `crates/shotori/src/perf.rs` for startup, capture, export, warm
 windows and resident memory. Compare like build profiles and screen sizes.
 
+### Native motion evidence
+
+The local Capsule script under `.agents/skills/shotori-capsule/scripts/`
+starts a private seat. It compares a sequence of preview samples with
+the settled state, checks footer position and reverses a disclosure.
+It exercises the two reduced-motion preferences in separate launches.
+The `capsule` unit tests check the shared Rust roles against the
+`DESIGN.md` header and sample the NSH animation graph. Neither the
+parser nor the unit tests exercise the native compositor.
+
 ## From source to packages
 
 `.github/workflows/ci.yml` runs format checks, locked Clippy with and without
-the perf feature, locked workspace tests and the RFC check. Each CI job sets a
+the perf feature, locked workspace tests, Capsule checks and the RFC check. Each CI job sets a
 timeout (`15` minutes for the RFC build, `30` for portable cross-checks, `45`
 for Windows and `60` for Linux), and pull-request runs cancel superseded
 commits on the same PR while `main` runs stay queued. All workspace members inherit
@@ -147,6 +157,14 @@ It is independent of the application. `generate-icons` renders the SVG with
 `dmg-layout` stores a Carbon alias and binary property lists in a single
 Finder leaf. Oversized records fail before writing and packaging can fall
 back to a plain image.
+
+The Linux documentation job also runs `cargo xtask check-design`. It
+parses the Rust syntax in `shotori-nsh` for motion decisions that belong
+in Capsule. It checks local links and images in the design guide and
+repository skill. A missing file or a local animation duration reports the
+source and fails the job. Run `cargo test -p xtask design::` for parser
+fixtures. The checks cannot tell whether a surface stayed mounted during
+a transition. Use a private compositor to observe the intermediate frames.
 
 Linux canvas and pin runs start private headless Sway directly with an
 empty inherited environment and isolated runtime paths. The runner checks

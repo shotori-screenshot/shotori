@@ -240,6 +240,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/wayland/src/windowsnap/mod.rs` | [Choosing a visible window](windows.md) |
 | `crates/wayland/src/windowsnap/niri.rs` | [Choosing a visible window](windows.md) |
 | `crates/wayland/src/windowsnap/sway.rs` | [Choosing a visible window](windows.md) |
+| `crates/xtask/src/design.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/xtask/src/dmg.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/xtask/src/icons.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/xtask/src/main.rs` | [Building and verifying Shotori](engineering.md) |

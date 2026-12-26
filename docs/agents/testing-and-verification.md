@@ -10,6 +10,13 @@ gesture scripts require manual input or vptr on NSH.
 Compilation alone never proves correctness in a Wayland/GPU application.
 Match the verification tier to what your change touches.
 
+For visible changes run `cargo xtask check-design` and use the
+[Capsule review matrix](../design/review.md). In addition to final
+screenshots, observe the transition, reverse it, then repeat separately
+with reduced motion requested by the host and by Shotori. The
+[collage smoke test](../design/checks.md#native-motion-check) exercises
+the real NSH and GTK surfaces on a private seat.
+
 ## 1. The Four Verification Tiers
 
 | Tier | Command / Tool | Compositor Needed? | What It Proves |

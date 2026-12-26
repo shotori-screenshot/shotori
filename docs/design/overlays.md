@@ -1,0 +1,299 @@
+# Live overlays, recognition and desktop feedback
+
+[Capsule](capsule.md) · [Capture canvas](capture.md) · [Toolbar](toolbar.md) · [Collage](collage.md)
+
+An overlay has two audiences. The operator needs reachable commands.
+The person viewing the resulting image or video needs an unobstructed
+sample. Specify both outcomes before choosing a surface.
+
+The following measurements describe current implementations in logical
+points unless marked otherwise. **Existing differences** identify local
+treatments and gaps. New controls should share the [Capsule implementation](../../crates/shotori-nsh/src/capsule.rs)
+and [toolbar feedback](toolbar.md) for the same role. Retain specialized
+geometry where enlarging a control would obscure sampled pixels.
+
+## Choose a surface and its input owner
+
+| Job | Pointer and keyboard | Motion boundary |
+| --- | --- | --- |
+| Outline a region | Transparent outside the grip. In Wayland laser mode the recording interior receives the gesture. | Match the sample origin directly. Never ease a grip, a sample rectangle or a resize. |
+| Run a recording | Only the bar and enabled recording controls take pointer input. The source application keeps keyboard focus. | Introduce the controls once. Update the clock and progress in place. |
+| Follow a scrolling page | Wheel events inside the sample reach the page. Events on the preview inspect the sheet. Preserve keyboard finish and cancel even when no panel fits. | Keep the last good bitmap mounted. A camera update should move only the viewport indicator and rail. |
+| Manipulate a pin | Hit the top visible pin, or only the unlock chip on a locked pin. Its menu takes keyboard input. Its badge never does. | Keep the image stable through focus, movement and zoom. Animate the menu or notice independently. |
+| Request a decision | An OCR setup window or native picker owns the next decision. Release any exclusive capture input first. | A dismissed owner must release input immediately. Never wait for an exit effect before showing the next surface. |
+| Report completion | Use the desktop's notification service or a local badge owned by the active pin. | The desktop owns native presentation. Updating one repeated value must not replay an entrance. |
+
+Use the [placement model](../../crates/model/src/placement.rs) for live
+frames. The sample must fit on one output. Draw four 2-point strokes
+outside it with 2 points of clear space before the sample. Clip the
+strokes to that output. A frame at the screen edge may lose a stroke.
+Never shrink the sample or move a stroke inward to recover it.
+
+## Recording
+
+See [controller](../../crates/shotori-nsh/src/record.rs),
+[recording bar](../../crates/shotori-nsh/src/canvas.rs),
+[GTK frame](../../crates/shotori-nsh/src/linux/record_frame.rs) and
+[platform differences](../rfc/src/record.md).
+
+### Fit and appearance
+
+- Require both axes to meet the [16-point minimum](../../crates/platform/src/record.rs).
+  Try a 248 × 38 bar, gap 10, below, above, right, then left. Center
+  along the shared edge and clamp to the display. Next try another output
+  with 10-point margins. The last choice is bottom center on the source
+  display. Reject a launch if controls cannot fit or open.
+- A movable region has a 54 × 18 grip, 6 away from the sample. Prefer
+  above, below, then either side. Shift it clear of the bar. Hide it when
+  movement is disabled, while finalizing or if no exterior location fits.
+  The GTK dotted grip uses toolbar background, border and text colors.
+- Keep the elapsed time on the left, minutes and seconds separated by a
+  colon with at least two digits per field. Use an 8-point status dot,
+  6 points to the clock, 10 horizontal inset and a group of 28-square
+  controls with 3-point gaps, radius 6 and glyphs of 15. Order the actions
+  Pause or Resume, Laser where available, Save, Copy, Cancel.
+- Recording uses red `#E5484D`, paused uses amber `#F5A623`. The dot is
+  opaque and the frame uses 242/255 alpha. Pair this color change with
+  the visible Pause or Play glyph and localized accessible action.
+  Keep Cancel visually separate from finishing a recording.
+
+### Live behavior
+
+| Event | Required response |
+| --- | --- |
+| Start, pause, resume | Draw the outline promptly. A second pause toggle must wait for the worker to acknowledge the first. Change the phase color and icon together. Keep the clock stable during pause. Ordinary elapsed-time reports are throttled to at most one per 200 ms. |
+| Move the frame | Begin when either axis reaches 2 points of motion. A grip click has no recording effect. Preserve the recording phase, output and track dimensions. Follow the latest pointer on the frame clock. On GTK hide a moving local bar and restore it after 65 ms of stillness. A bar on another display stays visible. |
+| Expose overlapping controls | The [GTK host](../../crates/shotori-nsh/src/linux.rs) hides the fallback bar after 2 seconds away. Leave a centered 248 × 2 target along the bottom edge to reveal it. Hover, pause or finalization keeps it visible. AppKit and Win32 use capture exclusion. |
+| Point with the Wayland laser | Exchange grip input for input inside the crop. Clip the 22-radius red glow with a white center to the crop. Hold steady during press and track drag directly. Fade linearly for 850 ms after release. Stop redrawing on expiry. Switching off clears the dot immediately and restores pass-through. |
+| Save or Copy | Remove border, grip and laser. Replace commands with an action label and progress. Keep one finish in flight. Save directly or remove the overlay before a native video picker. Copy hands off the video file. |
+| Cancel or fail | Cancel before finalization abandons the recording. Canceling the destination picker removes the disposable recording. Distinguish a partial recording and its reason from a failure with no usable file. Never announce success before delivery. |
+
+Finalization has no trustworthy percentage. The current 4-point progress
+track is inset 11 on each side, radius 2. Its moving segment occupies
+30% of the track with a 24-point minimum, bounded to the track. For a
+known transfer show the actual rounded percentage. At zero the fill is
+empty. A positive fill gets at least 6 points and never exceeds the track.
+A 248-point bar has a 226-point track and at 50% fills 113 points.
+
+**Existing differences.** The bar uses a 12-point radius, `toolbar_bg`
+and `toolbar_border`. Several commands implement hover alone. The
+indeterminate segment uses a 32-step pulse. New work should provide full
+Capsule press and cancellation feedback, a static busy label under reduced
+motion and real progress updates whenever known. The laser is intentional
+recorded content. Its fade is separate from control feedback. On GTK the
+fallback bar itself can appear in the recording while visible. Test the
+actual video before promising a clean frame.
+
+## Scrolling capture
+
+See [scroll controller](../../crates/shotori-nsh/src/scroll.rs),
+[preview and rail](../../crates/shotori-nsh/src/canvas.rs),
+[GTK input](../../crates/shotori-nsh/src/linux/scroll_frame.rs) and
+[worker behavior](../rfc/src/scroll.md).
+
+### Fit the preview without covering the source
+
+1. Prefer a side with at least 276 free, then a compact side with at
+   least 172. Break ties within a tier to the right. Resolve width with
+   `scroll_panel_width` between 160 and 264, separated by 12. Align to
+   the sample top within the output. The usual side height is the larger
+   of 184 and the sample height, capped to the screen.
+2. With no side available, try an aligned strip below or above, width
+   176–460 capped to screen width, height 48–240. Reserve 26 points for
+   grip clearance. Keep the panel entirely clear throughout a drag.
+3. Next try another output of at least 284 × 204. Place the preview at
+   (10, 10) there without changing the sampling output. For a full-screen
+   sample with no room, retain keyboard controls. The Windows host must
+   obtain focus before starting a session with no clickable controls.
+4. Use a 46 × 18 vertical grip with a 4-point gap, centered above or below.
+   Hide it when neither fits, while paused or after horizontal growth
+   locks the axis. GTK shows two contrasting chevrons on an accent pill.
+
+### Anatomy and live states
+
+| Part | Current geometry | Behavior |
+| --- | --- | --- |
+| Shell and labels | Radius 12, 1-point border, padding 6, gap 4. At height 96 add an 18-high dimensions line. At 142 add an 18-high status line. | Use `toolbar_text` for dimensions and `hint_text` for status. The growing dimension follows the active axis. Pause takes priority over phase text. |
+| Image well | Width minus 28. Height minus 48 and an additional 0, 22 or 44 for the label rows. Each dimension floors at 1. | Fit from the top and clip both image slots to this same well. Keep a 1-point accent viewport outline only while it describes a smaller area. |
+| Rail | Reserve 14 for pointer input. Draw an 8-wide accent thumb with radius 4. Keep at least 18 of thumb height within the available well. | Hide when all rows fit. Drag relative to the grab point. A track press outside the thumb centers it on the press. Map the full travel to the first through last available window. |
+| Command row | Height 30. Cell side is the smaller of 30 and (panel width − 16) / 7. Radius 6, glyph 16. | Show Pause or Resume, axis change until locked, Follow only during a manual peek, then Pin, Save, Copy and Cancel. Provide localized names and hints. |
+
+For a 264 × 400 deck the preview is **236 × 308**, with a separate
+14-point rail. The old 254-wide illustrative strip in the long-capture
+notes is not this well's geometry. Publish the well's dimensions and
+display scale together. A status change must retain the current texture.
+On an image load failure leave the last valid image visible.
+
+- While waiting, show the current size and allow the axis to change.
+  On the first accepted growth, lock the axis. During following, update
+  the visible window and sheet size together. A wheel line over the preview
+  moves 18 rows. Follow returns to the current capture position.
+- A rejection leaves the sheet unchanged. Distinguish missing overlap,
+  unstable pixels, stalled progress, layout shift and maximum length.
+  Guide the user back into overlap when recovery is possible. Resume
+  still requires overlap. Do not simulate growth with eased scrolling.
+- The grip requests a sampling hold. Keep the old frame until the worker
+  acknowledges it. Move vertically and update a side panel with the frame.
+  Releasing before growth replaces the seed. After vertical growth, match
+  the new sample against the accepted viewport. A finish queued on release
+  must use the new region.
+- Fixed keys are Space for pause or resume, Enter or Ctrl+C for copy,
+  Ctrl+S for save, Ctrl+P for pin and Escape for cancel. Format the
+  primary modifier for the platform. Cancel publishes nothing. A failure
+  with a usable partial sheet copies it and reports the reason. Without a
+  sheet report failure.
+
+**Existing differences.** The deck uses the toolbar palette, NSH glass
+on macOS and a native backdrop on Windows. Its compact controls have
+local hover styles. Apply shared motion to new commands while preserving
+the visible sample, grip and rail positions during every feedback frame.
+
+## Floating pins
+
+See [pin model](../../crates/model/src/pin.rs),
+[commands](../../crates/shotori-nsh/src/pins.rs),
+[Linux board](../../crates/shotori-nsh/src/canvas/pin_board.rs),
+[menu and badge](../../crates/shotori-nsh/src/pins/popup.rs) and
+[platform placement](../rfc/src/pins.md).
+
+### Image, focus and movement
+
+- Keep the image rectangular at its true aspect ratio. Overlay the optional
+  1-point `pin_border` within its extent. At 2× a 1142 × 1099 pixel image
+  needs 571 × 549.5 points. Preserve the half point. At native zoom with
+  border disabled the interior should match the source exactly.
+- On Linux, paint back to front and hit-test in reverse. Raise and target
+  the chosen pin together. With shadow enabled, the focused unlocked pin
+  gets a dark shadow and an accent glow. The glow accepts no input. A
+  focus change, move or zoom must retain the loaded texture. Decode a
+  replacement in the hidden slot before switching image and bounds.
+- Move directly with the pointer. Keep a grabbable 24-point slice per
+  axis on a real output where possible. The snap radii are 10 at screen
+  edges and 8 at sibling pins. By default only sibling snapping is on.
+  Arrows move by 1, Shift+arrows by 10.
+- Wheel zoom anchors at the pointer. The default step is 1.12×, with a
+  configurable 5–50% step. Ctrl+wheel adjusts opacity by default. Clamp
+  opacity to 20–100%. Brackets adjust it by 10 percentage points.
+  Reset zoom with 0. Double-click has no assigned action by default.
+- T collapses to a 56-square thumbnail. Dragging and expanding restores
+  the saved size at the new origin. L toggles click-through. Keep the
+  18-square unlock target reachable. On the Linux board it has radius 5
+  and a 13-point lock glyph. Only that chip receives input on a locked pin.
+
+### Menu, badge and editing
+
+| Surface | Geometry and state | Dismissal and motion |
+| --- | --- | --- |
+| Context menu | 276 × 292, plus 28 for Unlock All when present. Radius 12, padding 8, 28-high rows and 16-point glyphs. Flip at the right and bottom edges, then clamp to the display. | Scale from 97% to 100% over 110 ms. Use the shared 95 ms hover response. Escape, outside press or loss of owner dismisses the menu. Suppress it in edit and click-through modes. |
+| Opacity row | Show zoom relative to the expanded image and reserve 46 for the opacity value. Keep minus and plus on either side. | Opacity steps keep the menu open. Release menu input before dispatching other commands. |
+| Value badge | Height 32, radius 16, width 80 for percentages. Other labels use 14 per character plus 30, clamped to 96–360. Center 8 above, then below, then inside and clamp. | Scale from 97% to 100% over 85 ms. Reuse an equal-sized badge on wheel bursts and reset the 1200 ms lifetime. It takes no input and stays legible independently of image opacity. |
+
+Keep [one feedback owner](../../crates/shotori-nsh/src/pins/manager.rs)
+per output within the pin manager. A move or a new owner retires the old
+badge. Skip scale and hover interpolation under either reduced-motion
+preference. Show the selected and hovered states immediately.
+
+Use the top row for annotation, rotations, flips, grayscale, inversion,
+collapse and click-through. Keep the percentage row separate. Below it
+align labels and platform shortcuts for Copy, Save, OCR, QR, Paste and
+History. Put Restore beside History and Close last. R and Shift+R rotate
+in opposite directions, H and V flip, G and I toggle the two filters.
+The pin keeps its unfiltered source while filters are active. Copy and
+Save use the displayed image. Escape, Delete or Backspace closes the
+focused pin only when an inner interaction does not own the key.
+
+A or Space starts annotation. Keep the image fixed in a temporary
+transparent editor and use the [shared toolbar](toolbar.md). Text input
+and polyline completion take Enter first. Otherwise Enter applies the
+edit. Escape dismisses an open control or cancels inline input first,
+then can discard the edit session. Keep the previous pin intact on
+cancel. If rasterization fails keep editing available. An edit can grow
+into transparency around the original image. Never sample the desktop
+through clear areas.
+
+**Existing differences.** The compact menu and badge use their own
+entrance scales and radii. Preserve them for these transient surfaces.
+The [GTK outside-press layer](../../crates/shotori-nsh/src/linux/pin_popup.rs)
+is deliberately transparent and interactive only for a menu. Using it
+for a value badge would block work beneath the pin.
+
+## OCR setup and recognition results
+
+See [setup window](../../crates/shotori-nsh/src/panels.rs),
+[desktop dispatch](../../crates/shotori/src/commands.rs),
+[OCR delivery](../../crates/ocr_service/src/lib.rs) and
+[QR reading order](../../crates/qr/src/lib.rs).
+
+| Stage | Display and behavior |
+| --- | --- |
+| Ready | Read original capture pixels for desktop OCR and QR. Pin recognition operates on its own frame. QR needs no installation prompt. Keep the result a text operation. |
+| Missing components | Open the 540 × 280 setup window only when needed. Use the panel header at 56 high with semibold title. Identify the missing engine, selected model or both. Keep privacy information visible before consent. |
+| Decision | Right-align Cancel and Download in that order with equal padding and radius 7. Current NSH spacing uses `px_4`, `pb_4`, `gap_3` for the body and `gap_2` between actions. Never download on hover or initial display. |
+| Running | Disable duplicate starts. Show a 5-point track, accent fill, file name, file index and count, and decimal MB to one place. Poll at 120 ms. A missing byte total leaves the fraction at zero. Keep the status area scrollable and Cancel reachable. |
+| Failure or cancellation | Show a download error in place and enable retry. Cancel requests a stop and closes the setup window. A requesting pin temporarily yields input and restores its presentation afterwards. Only successful setup resumes OCR. |
+| Success | Normalize OCR lines according to the configured option. For QR, group by row, order left to right, deduplicate payloads and join with newlines. Copy once. Show success only after the clipboard accepts the text. |
+| Empty or failed | Empty results must leave the clipboard untouched. Distinguish no content from recognition failure and clipboard failure. OCR uses the first line of the error, capped at 120 characters plus an ellipsis when truncated. |
+
+**Existing differences.** The setup screen uses local toolbar colors and
+button styles. Future changes should add shared press and focus states,
+keep progress truthful and preserve the status text during reduced motion.
+Some QR error paths, including the pin worker, log the failure. When
+changing those paths add localized failure feedback. The desktop path
+does not currently mount a separate OCR spinner or a results editor.
+
+## Notifications, file pickers and tray
+
+- Use [notifications](../../crates/notification/src/lib.rs) for results
+  that outlive the initiating surface. Give the title an outcome and
+  the body one useful detail. Keep each translation in
+  [the locale table](../../locales/ui.yml). Successful copy, save, OCR
+  and QR notices follow their individual switches and the master switch.
+  The settings test action deliberately bypasses the saved master switch.
+- The requested timeout defaults to 10 seconds, bounded to 2–30. The
+  desktop controls actual visibility and animation. Image thumbnails
+  have a maximum edge of 256 physical pixels. Target the full image or
+  saved video on activation where supported. Text results preview up to
+  60 characters on one line and may open cached text. Never auto-open a
+  QR payload. A missing notification service must not invalidate delivery.
+- Use the [native picker](../../crates/save_dialog/src/lib.rs) after
+  releasing capture surfaces. Keep the suggested file name and format
+  consistent. Cancel is a separate outcome from a failed write. Preserve
+  any still-live draft and avoid a false success notice. On a successful
+  save, a failed optional copy remains a separate delivery issue.
+- The [tray](../../crates/tray/src/lib.rs) uses a localized tooltip and
+  a native menu. Group Screenshot, Pin Clipboard, Restore Pin, screenshot
+  and pin histories, and Unlock Pins. Separate Settings and Quit. Keep
+  native menu accelerators separate from [global shortcuts](../../crates/tray/src/hotkeys.rs).
+  On macOS either mouse button opens the menu. Other hosts also support
+  primary-click capture. Leave native hover, opening and dismissal to
+  the platform.
+- Windows and macOS global tray shortcuts start unbound. A failed
+  registration marks only the affected menu entry with the chord.
+  Preserve unaffected shortcuts and all menu actions. On Wayland use
+  compositor bindings. With configuration enabled the resident process
+  checks for changes every 500 ms and refreshes language without restart.
+
+## Acceptance scenes
+
+Use [isolated Wayland validation](../headless-e2e.md) and synthetic content.
+Repeat in both palettes, normal and reduced motion, at 1× and 1.25×. Add
+2× for native pin alignment. Report untested hosts explicitly.
+
+1. Record a region with a clear side. Pause, move, resume, save and inspect
+   actual video frames for the outline and controls. Repeat with a full
+   output, test the bottom edge and document any visible fallback bar.
+2. On a long patterned page test a short deck, a side deck and no deck.
+   Scroll outside the preview, scrub inside it, pause and jump too far.
+   Return to overlap. Queue finish at grip release. Check that rejected
+   samples add no rows and the last usable frame survives an error.
+3. Overlap two pins and click through the glow. At 5% zoom and 20% opacity
+   open the menu near an edge. Step opacity twice, dismiss outside, toggle
+   click-through, unlock, annotate, cancel, then apply. Inspect a burst
+   for a single badge, stable pixels and no rectangular flash at corners.
+4. Cancel OCR midway, retry offline, then use a prepared local model.
+   Test empty text, a clipboard failure and several QR codes with repeats.
+   Check the clipboard and notification separately. Disable notifications
+   and confirm successful copy and save still work.
+5. Change language with the tray running. Trigger a shortcut conflict on
+   a supported host. Confirm one affected label, working sibling commands,
+   one invocation per activation and normal native dismissal.

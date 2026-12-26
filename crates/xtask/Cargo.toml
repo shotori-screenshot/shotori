@@ -9,7 +9,12 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+markdown = "1"
+percent-encoding = "2"
+proc-macro2 = { version = "1", features = ["span-locations"] }
 regex = "1"
+syn = { version = "2", features = ["full", "visit"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 plist = { version = "1", default-features = false }
 

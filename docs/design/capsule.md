@@ -8,9 +8,28 @@ entrance animation finishes.
 The capture toolbar is the reference component. The pin annotation editor
 shares its renderer. Use these foundations when touching recording, pin
 controls, settings or history. Those surfaces still have their own layouts.
-Each gets a component page when its behavior has been tested.
+Each page distinguishes the current implementation from the review criteria.
 
-See the [annotation toolbar](toolbar.md) and [Linux collage strip](collage.md).
+Start with [DESIGN.md](../../DESIGN.md) and the
+[repository skill](../../.agents/skills/shotori-capsule/SKILL.md).
+Use the same guide for a new feature, regression fix or outside contribution.
+
+| Decision | Reference |
+| --- | --- |
+| Palette, units, layout, icons, typography and elevation | [Foundations](foundations.md) |
+| State, semantics, accessibility and recovery | [Controls](controls.md) |
+| Event, moving part, duration, curve, final state and interruptions | [Motion](motion.md) |
+| Canvas, selection, HUD, marks and export | [Capture](capture.md) |
+| Command and option rows, swatches and menus | [Toolbar](toolbar.md) |
+| Independent captures and a reversible preview | [Collage](collage.md) |
+| Recording, scroll, pin, recognition and native handoffs | [Overlays](overlays.md) |
+| Settings, History and OCR setup | [Windows](settings.md) |
+| New component or change to an existing role | [Review](review.md) · [Checks](checks.md) |
+
+The toolbar is the reference for a new floating command. Older HUDs
+still have local differences, listed under the owning surface. Match the
+shared role unless the host or the interaction calls for a documented
+exception. Avoid copying a legacy value just because it is nearby.
 
 ## Foundations
 
@@ -56,6 +75,12 @@ Use a short verb for an action and a noun for a tool. Supply localized
 accessible names even when the visible control is an icon.
 
 ### Motion
+
+Specify the trigger, moving element, duration, easing, final state,
+interruption and reduced-motion equivalent before implementing a new
+control. Use [the timing table](motion.md) and the shared Capsule button.
+Keep command geometry fixed throughout press. Inspect a frame sequence
+during the first visual review.
 
 Use one cue per change. Position describes continuity, scale describes
 pressure, and opacity introduces a new layer. Keep the final state legible

@@ -1,7 +1,13 @@
 //! Repository maintenance commands, kept outside the application dependency graph.
 use anyhow::Result;
 use clap::Parser;
-use std::path::PathBuf;
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+};
+
+mod design;
 
 #[cfg(any(target_os = "macos", test))]
 mod dmg;
@@ -10,8 +16,27 @@ mod icons;
 mod perf;
 mod rfc;
 
+fn collect(root: &Path, dir: &Path, ext: &str, files: &mut BTreeSet<String>) -> Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            collect(root, &path, ext, files)?
+        } else if path.extension().is_some_and(|e| e == ext) {
+            files.insert(
+                path.strip_prefix(root)?
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+            );
+        }
+    }
+    Ok(())
+}
+
 #[derive(Parser)]
 enum Task {
+    /// Check Capsule motion usage and local design references.
+    CheckDesign,
     /// Validate the RFC book and Rust inventory.
     CheckRfc {
         #[arg(long)]
@@ -33,6 +58,7 @@ enum Task {
 
 fn main() -> Result<()> {
     match Task::parse() {
+        Task::CheckDesign => design::check(),
         Task::CheckRfc {
             rendered,
             test_list,
