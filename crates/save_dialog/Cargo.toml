@@ -15,3 +15,6 @@ notification.workspace = true
 i18n.workspace = true
 rust-i18n.workspace = true
 system = { workspace = true, features = ["dialogs"] }
+
+[dev-dependencies]
+tempfile.workspace = true

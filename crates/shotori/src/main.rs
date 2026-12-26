@@ -268,15 +268,11 @@ fn main() {
         }
         Ok(())
     });
-    if let Err(error) = result {
+    // The deferred picker must run after the native layer has released input.
+    if let Err(error) = result.and_then(|()| save_dialog::complete_pending()) {
         eprintln!("[shotori] {error:#}");
         std::process::exit(1);
     }
-    // ③ Save flow: Ctrl+S stashed a selection and quit the overlay — now
-    // that the app loop (and the covering layer-shell surface) is gone, the
-    // native save dialog can take over the screen. No-op on every other
-    // exit path.
-    save_dialog::complete_pending();
 
     // Startup-suite children report their peak RSS on the way out
     #[cfg(feature = "perf")]

@@ -292,6 +292,13 @@ Test placement with `scroll_deck_tracks_edges_and_stays_clear_during_drag`,
 release ordering with `save_queued_during_frame_drag_uses_the_released_region`
 and column recovery with `document_step_requires_exact_and_distinctive_column_overlap`.
 
+When the scroll worker finishes a Save, the host stashes the owned sheet.
+After teardown `complete_pending` calls `save_interactive` with the original
+physical dimensions. Automatic saving uses the configured directory.
+A fixed test destination takes precedence. Otherwise open the picker.
+Check `automatic_saves_ignore_picker_history_and_honor_fixed_paths` and
+[encoder limits](export.md#choosing-an-image-format).
+
 ## Limits and preview
 
 Horizontal capture transposes the problem into row motion. Budget eight

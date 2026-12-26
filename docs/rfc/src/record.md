@@ -396,7 +396,8 @@ a short synthetic clip and a corrupt input.
   - **Save** moves the file directly to `[export].save_dir` when
     `auto_save = true`, or closes all overlays before opening `Picker::Video`
     and shows the compact progress bar again if the chosen destination is on
-    another filesystem; honors `copy_on_save`.
+    another filesystem. Both paths honor `copy_on_save`. A remembered
+    picker directory cannot redirect an automatic save.
   - **Copy** moves the video into the durable clipboard cache (keeping the
     newest 10 `shotori_*.mp4` files via `system::clipboard_files::stage_video`)
     and on Linux offers `text/uri-list` plus `x-special/gnome-copied-files` (without

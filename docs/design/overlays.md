@@ -315,6 +315,11 @@ does not currently mount a separate OCR spinner or a results editor.
   consistent. Cancel is a separate outcome from a failed write. Preserve
   any still-live draft and avoid a false success notice. On a successful
   save, a failed optional copy remains a separate delivery issue.
+- Automatic saves of images and recordings use the configured directory.
+  The remembered directory affects only the next picker. For a sheet or
+  collage too large for the preferred encoder, use PNG for the suggested
+  name, preferred filter and direct save. Hide unsupported format choices.
+  Honor an explicit extension or report a failure.
 - The [tray](../../crates/tray/src/lib.rs) uses a localized tooltip and
   a native menu. Group Screenshot, Pin Clipboard, Restore Pin, screenshot
   and pin histories, and Unlock Pins. Separate Settings and Quit. Keep

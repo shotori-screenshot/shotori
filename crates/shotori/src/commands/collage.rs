@@ -4,7 +4,7 @@
 use super::{
     DisplayGeometry, ScreenshotSession, capture, compute_image_pin_bounds, pin, windowsnap,
 };
-use anyhow::{Context as _, Result, bail, ensure};
+use anyhow::{Context as _, Result, ensure};
 use model::{session::RasterSelection, settings};
 use shotori_nsh::{
     Exit,
@@ -100,11 +100,7 @@ fn export(strip: &mut Strip, action: Finish) -> Result<bool> {
             Ok(!config.capture().keep_open_after_copy)
         }
         Finish::Save => {
-            if save_dialog::auto_save() {
-                if !save_dialog::save_direct_and_notify(w, h, &rgba) {
-                    bail!("direct save failed");
-                }
-            } else if !save_dialog::save_interactive(w, h, &rgba)? {
+            if !save_dialog::save_interactive(w, h, &rgba)? {
                 return Ok(false);
             }
             Ok(!config.capture().keep_open_after_save)

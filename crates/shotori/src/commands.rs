@@ -665,8 +665,7 @@ fn edit_history_entry(id: &str) -> anyhow::Result<()> {
     if let Some(exit) = shotori_nsh::edit_image(frame, session)? {
         deliver(exit)?;
     }
-    save_dialog::complete_pending();
-    Ok(())
+    save_dialog::complete_pending()
 }
 
 fn pin_history_screenshot(id: &str) -> anyhow::Result<(pin::PinSpec, Vec<DisplayGeometry>)> {
@@ -1344,16 +1343,7 @@ pub fn deliver(exit: shotori_nsh::Exit) -> anyhow::Result<()> {
     let pin_image = |width, height, data| open_pin(pin::PinSpec::new(width, height, data, bounds));
     match action.as_str() {
         "copy" => shotori_nsh::copy_interactive(w, h, &rgba)?,
-        "save" => {
-            if save_dialog::auto_save() {
-                anyhow::ensure!(
-                    save_dialog::save_direct_and_notify(w, h, &rgba),
-                    "save failed"
-                );
-            } else {
-                save_dialog::stash(w, h, rgba);
-            }
-        }
+        "save" => save_dialog::stash(w, h, rgba),
         "pin" => pin_image(w, h, rgba)?,
         "ocr" => {
             if !ocr_service::components_missing() || shotori_nsh::panels::setup_ocr()? {

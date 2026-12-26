@@ -45,7 +45,7 @@ fn take_pending() -> Option<PendingSave> {
 /// Where the dialog starts: last chosen folder when `remember_last_dir` is
 /// enabled, otherwise `[export].save_dir` (`~/Pictures/Shotori` by default,
 /// created on demand because portals reject a non-existent default folder).
-fn default_dir() -> PathBuf {
+fn picker_dir() -> PathBuf {
     let settings = model::settings::current();
     let export = settings.export();
     let dir = if export.remember_last_dir
@@ -86,23 +86,27 @@ pub fn auto_save() -> bool {
     FIXED_PATH.get().is_none() && model::settings::current().export().auto_save
 }
 
-/// Open the picker only once all layer-shell windows have gone away.
-pub fn complete_pending() {
+/// Finish the one-shot handoff only once all layer-shell windows have gone away.
+pub fn complete_pending() -> anyhow::Result<()> {
     let Some(pending) = take_pending() else {
-        return;
+        return Ok(());
     };
     match pending {
         PendingSave::Image { w, h, rgba } => {
-            if let Err(error) = save_interactive(w, h, &rgba) {
-                eprintln!("[shotori] save: {error:#}");
-            }
+            save_interactive(w, h, &rgba)?;
         }
     }
+    Ok(())
 }
 
-/// Call after releasing exclusive input. A multi-round caller needs to
-/// distinguish picker cancellation from a write failure to keep its draft.
+/// Apply the same save policy to the editor, scroll sheets and collages
+/// after teardown. Only cancellation returns false, so a multi-round
+/// caller can surface a real failure while keeping its draft.
 pub fn save_interactive(w: u32, h: u32, rgba: &[u8]) -> anyhow::Result<bool> {
+    if auto_save() {
+        anyhow::ensure!(save_direct_and_notify(w, h, rgba), "direct save failed");
+        return Ok(true);
+    }
     let Some(path) = image_path(w, h) else {
         return Ok(false);
     };
@@ -176,7 +180,8 @@ pub fn save_video_direct_with_progress(
     temp_path: PathBuf,
     on_progress: impl FnMut(u64, u64),
 ) -> anyhow::Result<PathBuf> {
-    let dir = default_dir();
+    // Remembering the last picker location must never redirect automatic saves.
+    let dir = std::path::absolute(model::settings::current().export().resolved_save_dir()?)?;
     std::fs::create_dir_all(&dir)?;
     let dest = system::clipboard_files::move_file_unique_with_progress(
         &dir,
@@ -203,7 +208,7 @@ pub fn choose_video_destination() -> Option<PathBuf> {
     }
     let settings = model::settings::current();
     let export_cfg = settings.export();
-    let mut chosen = Picker::Video.choose(Some(&default_dir()), &suggested_video_name())?;
+    let mut chosen = Picker::Video.choose(Some(&picker_dir()), &suggested_video_name())?;
     if chosen.extension().is_none() {
         chosen.set_extension("mp4");
     }
@@ -245,7 +250,7 @@ fn image_path(w: u32, h: u32) -> Option<PathBuf> {
         width: w,
         height: h,
     };
-    let mut path = picker.choose(Some(&default_dir()), &suggested_name_for(w, h))?;
+    let mut path = picker.choose(Some(&picker_dir()), &suggested_name_for(w, h))?;
     // A renamed, extensionless file must match the original suggestion.
     if path.extension().is_none() {
         path.set_extension(export_cfg.format.for_dimensions(w, h).extension());
@@ -323,4 +328,78 @@ fn write_and_notify(path: &std::path::Path, w: u32, h: u32, rgba: &[u8], copy: b
     // The thumbnail renders inside the notify child from this very file
     notification::saved(path);
     true
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn automatic_saves_ignore_picker_history_and_honor_fixed_paths() -> anyhow::Result<()> {
+        // Both the active settings and the fixed path are process-global.
+        const CHILD: &str = "SHOTORI_TEST_SAVE_CHILD";
+        let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) else {
+            let dir = tempfile::tempdir()?;
+            let status = std::process::Command::new(std::env::current_exe()?)
+                .args([
+                    "--exact",
+                    "tests::automatic_saves_ignore_picker_history_and_honor_fixed_paths",
+                ])
+                .env_clear()
+                .env(CHILD, dir.path())
+                .env("HOME", dir.path())
+                .env("XDG_CONFIG_HOME", dir.path().join("config"))
+                .env("XDG_STATE_HOME", dir.path().join("state"))
+                .env("XDG_CACHE_HOME", dir.path().join("cache"))
+                .status()?;
+            assert!(status.success());
+            return Ok(());
+        };
+        let config = root.join("config/shotori");
+        fs::create_dir_all(&config)?;
+        fs::write(
+            config.join("settings.toml"),
+            r#"
+[export]
+auto_save = true
+remember_last_dir = true
+save_dir = "~/chosen"
+filename_template = "sheet"
+[notify]
+enabled = false
+"#,
+        )?;
+        model::settings::init(false);
+        assert!(auto_save());
+        let remembered = root.join("remembered");
+        fs::create_dir(&remembered)?;
+        model::settings::write_last_save_dir(&remembered);
+        assert_eq!(picker_dir(), remembered);
+
+        // The scroll host publishes an owned sheet before the deferred
+        // handoff. Neither that handoff nor direct video uses the picker.
+        stash(1, 2, vec![140; 8]);
+        complete_pending()?;
+        complete_pending()?;
+        let chosen = root.join("chosen");
+        assert!(chosen.join("sheet.png").is_file());
+        assert_eq!(fs::read_dir(&chosen)?.count(), 1);
+        let recording = temp_video_path();
+        fs::write(&recording, b"finished")?;
+        let video = save_video_direct_with_progress(recording, |_, _| {})?;
+        assert_eq!(video.parent(), Some(chosen.as_path()));
+        assert_eq!(fs::read(video)?, b"finished");
+        assert_eq!(fs::read_dir(&remembered)?.count(), 0);
+
+        let fixed = root.join("fixed.png");
+        set_fixed_path(fixed.clone());
+        assert!(!auto_save());
+        stash(1, 2, vec![140; 8]);
+        complete_pending()?;
+        assert!(fixed.is_file());
+        assert_eq!(choose_video_destination(), Some(fixed));
+        assert_eq!(picker_dir(), remembered);
+        Ok(())
+    }
 }

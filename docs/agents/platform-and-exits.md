@@ -248,6 +248,10 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
 - **Direct save** (`[export] auto_save = true`) or
   `SHOTORI_DEBUG_SAVE_PATH`: writes directly without opening the portal
   and supports `keep_open_after_save`.
+  A remembered picker directory must never redirect an automatic save.
+  Use `save_interactive` after teardown for both scroll sheets and collages.
+  Resolve the preferred image encoder with `ExportFormat::for_dimensions`
+  before generating a name, filter or implicit extension.
 
 ### External input limits (`fs` and `image_codec`)
 

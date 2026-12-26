@@ -61,12 +61,13 @@ right_click_cancel = false
 reduce_motion = false
 
 [export]
-# Default directory for saving screenshots (supports a leading `~`).
+# Default directory for screenshots and recordings (supports a leading `~`).
 # Unset or blank uses `~/Pictures/Shotori`.
 # save_dir = "~/Pictures/Shotori"
 
 # Save directly to `save_dir` when clicking Save / pressing Ctrl+S,
-# skipping the native file dialog (issue #42).
+# skipping the native file dialog. Applies to scroll sheets, collages
+# and editor recordings as well as individual screenshots.
 auto_save = false
 
 # When the file dialog is used, start in the folder chosen on the
