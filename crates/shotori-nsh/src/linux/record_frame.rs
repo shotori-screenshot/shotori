@@ -7,65 +7,54 @@ use gtk::cairo::Context as Paint;
 use std::time::{Duration, Instant};
 
 use geometry::{Bounds, Pixels, point, px, size};
+use model::laser::Laser;
 use model::session::ScrollRect;
 
-const FADE: Duration = Duration::from_millis(850);
+fn paint_laser(ctx: &Paint, r: ScrollRect, laser: &Laser, now: Instant) -> Result<()> {
+    let Some((head, alpha)) = laser.dot(now) else {
+        return Ok(());
+    };
+    ctx.save()?;
+    ctx.rectangle(r.x.into(), r.y.into(), r.width.into(), r.height.into());
+    ctx.clip();
 
-#[derive(Default)]
-pub(crate) struct Laser {
-    enabled: bool,
-    dot: Option<(f64, f64, Option<Instant>)>,
-}
-
-impl Laser {
-    pub fn enabled(&self) -> bool {
-        self.enabled
-    }
-
-    pub fn toggle(&mut self) {
-        self.enabled = !self.enabled;
-        self.dot = None;
-    }
-
-    fn point_at(&mut self, x: f64, y: f64, released: bool) {
-        self.dot = Some((x, y, released.then(Instant::now)));
-    }
-
-    pub fn fade(&mut self, now: Instant) -> bool {
-        let Some((_, _, Some(start))) = self.dot else {
-            return false;
-        };
-        if now.duration_since(start) >= FADE {
-            self.dot = None;
+    // The frame is still transparent here. Replace coverage within each
+    // band so overlapping round caps never accumulate into bright beads.
+    ctx.set_operator(gtk::cairo::Operator::Source);
+    ctx.set_line_cap(gtk::cairo::LineCap::Round);
+    for (width, green, blue, strength) in [
+        (14., 0., 0., 0.10),
+        (8., 0., 0., 0.32),
+        (4., 0., 0., 0.95),
+        (1.5, 0.65, 0.55, 1.),
+    ] {
+        for (from, to, intensity) in laser.segments(now) {
+            ctx.set_line_width(width * (0.35 + 0.65 * intensity));
+            ctx.set_source_rgba(1., green, blue, strength * intensity);
+            ctx.move_to(from.x, from.y);
+            ctx.line_to(to.x, to.y);
+            ctx.stroke()?;
         }
-        true
     }
 
-    fn paint(&self, ctx: &Paint, r: ScrollRect) -> Result<()> {
-        let Some((x, y, released)) = self.dot else {
-            return Ok(());
-        };
-        ctx.save()?;
-        ctx.rectangle(r.x.into(), r.y.into(), r.width.into(), r.height.into());
-        ctx.clip();
-        let alpha = released.map_or(1., |t| {
-            (1. - t.elapsed().as_secs_f64() / FADE.as_secs_f64()).max(0.)
-        });
-        let glow = gtk::cairo::RadialGradient::new(x, y, 0., x, y, 22.);
-        for (radius, g, b, a) in [
-            (0., 1., 1., 1.),
-            (0.12, 1., 1., 1.),
-            (0.21, 0., 0., 1.),
-            (0.45, 0., 0., 0.45),
-            (1., 0., 0., 0.),
-        ] {
-            glow.add_color_stop_rgba(radius, 1., g, b, a * alpha);
-        }
-        ctx.set_source(&glow)?;
-        ctx.paint()?;
-        ctx.restore()?;
-        Ok(())
+    ctx.set_operator(gtk::cairo::Operator::Over);
+    let (x, y) = (head.x, head.y);
+    const RADIUS: f64 = 22.;
+    let glow = gtk::cairo::RadialGradient::new(x, y, 0., x, y, RADIUS);
+    for (radius, g, b, a) in [
+        (0., 1., 1., 1.),
+        (0.12, 1., 1., 1.),
+        (0.21, 0., 0., 1.),
+        (0.45, 0., 0., 0.45),
+        (1., 0., 0., 0.),
+    ] {
+        glow.add_color_stop_rgba(radius, 1., g, b, a * alpha);
     }
+    ctx.set_source(&glow)?;
+    ctx.rectangle(x - RADIUS, y - RADIUS, RADIUS * 2., RADIUS * 2.);
+    ctx.fill()?;
+    ctx.restore()?;
+    Ok(())
 }
 
 fn bounds(r: ScrollRect) -> Bounds<Pixels> {
@@ -82,7 +71,7 @@ fn paint(ctx: &Paint, controller: &Controller, width: i32, height: i32) -> Resul
         return Ok(());
     }
     ctx.set_operator(gtk::cairo::Operator::Over);
-    controller.laser.paint(ctx, controller.rect)?;
+    paint_laser(ctx, controller.rect, &controller.laser, Instant::now())?;
     color(ctx, controller.border_color());
     let screen = geometry::Bounds::new(
         geometry::point(geometry::px(0.), geometry::px(0.)),
@@ -201,7 +190,7 @@ pub(super) fn attach_drag(
         origin.set((x, y));
         let mut s = session.borrow_mut();
         if s.laser.enabled() && !s.finalizing {
-            s.laser.point_at(x, y, false);
+            s.laser.begin(point(x, y));
             if let Some(widget) = g.widget().and_then(|w| w.first_child()) {
                 widget.queue_draw();
             }
@@ -210,19 +199,31 @@ pub(super) fn attach_drag(
     let active = Rc::new(Cell::new(false));
     let window = win.downgrade();
     let deck = hud.filter(|_| state.borrow().local_hud).cloned();
-    let motion = move |g: &gtk::GestureDrag, x, y, released| {
+    let motion = move |g: &gtk::GestureDrag, offset: Option<(f64, f64)>, released| {
         if state.borrow().laser.enabled() {
             let mut s = state.borrow_mut();
             if !s.finalizing {
-                let (sx, sy) = start.get();
-                s.laser.point_at(sx + x, sy + y, released);
+                let now = Instant::now();
+                // Cancellation has no final coordinates. Returning to the
+                // press origin would draw a stray line across the recording.
+                if let Some((x, y)) = offset {
+                    let (sx, sy) = start.get();
+                    s.laser.move_to(point(sx + x, sy + y), now);
+                }
+                if released {
+                    s.laser.release(now);
+                }
                 if let Some(widget) = g.widget().and_then(|w| w.first_child()) {
                     widget.queue_draw();
                 }
             }
             return;
         }
-        if !state.borrow_mut().drag_motion((x, y), released) || active.replace(true) {
+        if !state
+            .borrow_mut()
+            .drag_motion(offset.unwrap_or_default(), released)
+            || active.replace(true)
+        {
             return;
         }
         if let Some(win) = window.upgrade() {
@@ -230,10 +231,10 @@ pub(super) fn attach_drag(
         }
     };
     let update = motion.clone();
-    drag.connect_drag_update(move |g, x, y| update(g, x, y, false));
+    drag.connect_drag_update(move |g, x, y| update(g, Some((x, y)), false));
     let end = motion.clone();
-    drag.connect_drag_end(move |g, x, y| end(g, x, y, true));
-    drag.connect_cancel(move |g, _| motion(g, 0., 0., true));
+    drag.connect_drag_end(move |g, x, y| end(g, Some((x, y)), true));
+    drag.connect_cancel(move |g, _| motion(g, None, true));
     win.add_controller(drag);
 }
 
@@ -298,34 +299,44 @@ fn drive_drag(
 
 #[cfg(test)]
 mod tests {
-    use super::{FADE, Instant, Laser};
+    use super::gtk::cairo::{Format, ImageSurface};
+    use super::{Instant, Laser, Paint, ScrollRect, paint_laser, point};
+    use std::time::Duration;
 
     #[test]
-    fn laser_only_animates_after_release_and_stops_on_expiry() {
+    fn laser_paints_a_continuous_fading_trail_clipped_to_the_crop() -> super::Result<()> {
         let mut laser = Laser::default();
-        assert!(!laser.enabled());
+        let now = Instant::now();
         laser.toggle();
-        laser.point_at(30., 45., false);
-        assert!(!laser.fade(Instant::now() + FADE));
-        laser.point_at(40., 55., true);
-        let released = laser.dot.unwrap().2.unwrap();
-        assert!(laser.fade(released + FADE / 2));
-        assert!(laser.dot.is_some());
-        assert!(laser.fade(released + FADE));
-        assert!(laser.dot.is_none());
-        assert!(!laser.fade(released + FADE));
-        assert!(laser.enabled());
-    }
-
-    #[test]
-    fn toggling_off_clears_the_dot_and_restores_pointer_mode() {
-        let mut laser = Laser::default();
-        laser.toggle();
-        laser.point_at(10., 20., true);
-        laser.toggle();
-        assert!(!laser.enabled());
-        assert!(laser.dot.is_none());
-        assert!(!laser.fade(Instant::now()));
+        laser.begin(point(40., 40.));
+        laser.move_to(point(160., 40.), now);
+        laser.release(now);
+        let rect = ScrollRect {
+            x: 32,
+            y: 36,
+            width: 112,
+            height: 8,
+        };
+        let mut samples = Vec::new();
+        for elapsed in [0, 425, 850] {
+            let mut surface = ImageSurface::create(Format::A8, 240, 100)?;
+            let ctx = Paint::new(&surface)?;
+            ctx.scale(1.25, 1.25);
+            paint_laser(&ctx, rect, &laser, now + Duration::from_millis(elapsed))?;
+            drop(ctx);
+            let stride = surface.stride() as usize;
+            let data = surface.data()?;
+            let alpha = |x: usize, y: usize| data[y * stride + x];
+            assert_eq!(alpha(100, 44), 0);
+            assert_eq!(alpha(180, 50), 0);
+            if elapsed == 0 {
+                assert!((50..180).all(|x| alpha(x, 50) > 200));
+            }
+            samples.push(alpha(100, 50));
+        }
+        assert!(samples[0] > samples[1] && samples[1] > 0);
+        assert_eq!(samples[2], 0);
+        Ok(())
     }
 
     #[test]

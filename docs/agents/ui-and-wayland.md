@@ -171,6 +171,9 @@ On GTK, reveal overlapping controls at bottom center and auto-hide them
 after two seconds away. Visible controls appear in the video.
 In pointer mode the GTK recording frame takes input only on its external grip when
 `record.draggable` is enabled. The laser button toggles crop input directly.
+Keep timed laser strokes in `model::laser` and paint them inside the crop
+in `linux/record_frame.rs` so MP4 and GIF share the recorded trail.
+Use the existing recording tick through the final clearing repaint.
 Keep keyboard focus on the desktop and restore grip input on toggle-off.
 Use `canvas/live.rs` for the recording and scrolling decks. Never add a
 native tooltip to a live control. Even a button below the selection can

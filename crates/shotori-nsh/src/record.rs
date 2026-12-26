@@ -116,7 +116,7 @@ pub(super) struct Controller {
     pub rect: ScrollRect,
     pub screen: (i32, i32),
     #[cfg(target_os = "linux")]
-    pub laser: host::record_frame::Laser,
+    pub laser: model::laser::Laser,
     #[cfg(target_os = "linux")]
     reveal: u32,
     #[cfg(target_os = "linux")]

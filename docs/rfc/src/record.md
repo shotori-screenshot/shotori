@@ -437,10 +437,24 @@ Check `gif_is_published_after_encoding`,
   it again. Pause and finalization keep it visible. Fail before starting the
   worker if the controls cannot open or fit.
 - The Wayland laser button toggles pointer capture inside the recording
-  rectangle directly. Hold and drag to show a glowing dot. Release to fade
-  it over 850 ms. The frame stops redrawing when the dot expires. Toggling
-  off clears the dot immediately and restores click-through. Neither mode
-  takes keyboard focus. Tests cover expiry and switching off during a fade.
+  rectangle without taking keyboard focus. `model::laser::Laser` keeps the
+  latest dot and up to 256 timed segments in logical output coordinates.
+  A press starts a separate path. Moves within 4 ms update the latest
+  endpoint without resetting its age. Repeated positions add no ink.
+  Each segment tapers and fades over 850 ms even while held. Release
+  starts the dot's own 850 ms fade. Cancellation uses the last position
+  to avoid drawing a line back to the origin. The existing GTK tick
+  requests one last clearing repaint on expiry. Switching off clears
+  all ink immediately and restores click-through.
+- The GTK frame clips both the dot and the trail to the crop before
+  compositing. Overlapping round caps replace coverage within each band
+  to avoid bright spots. The captured pixels feed both MP4 and GIF, so
+  the trail lifetime is independent of export frame rate and toolbar
+  motion preferences. Check `laser_trail_ages_during_drag_and_leaves_a_steady_head`,
+  `laser_keeps_dense_samples_bounded_and_separate_strokes_disjoint`,
+  `laser_release_keeps_last_position_and_clears_after_a_delayed_tick`,
+  `laser_click_has_no_trail_and_switching_off_clears_all_ink` and
+  `laser_paints_a_continuous_fading_trail_clipped_to_the_crop`.
 - In pointer mode only the external grip receives input. The border and interior stay
   click-through. Recording shares long capture's input helper but draws
   a dotted handle with the recording toolbar's background, border and text
