@@ -2,7 +2,144 @@
 //! Both tabs share the same bounded thumbnail decoder and card grid while
 //! staying backed by separate private stores.
 use super::*;
-use nsh_core::element::ImageSrc;
+use model::{pin_history::PinHistoryEntry, screenshot_history::ScreenshotHistoryEntry};
+use nsh_core::element::{AnyElement, ImageSrc};
+
+enum Listing {
+    Screenshots(ScreenshotHistoryStore, Vec<ScreenshotHistoryEntry>, bool),
+    Pins(PinHistoryStore, Vec<PinHistoryEntry>),
+}
+
+impl Listing {
+    fn read(tab: HistoryTab) -> Result<Self> {
+        Ok(match tab {
+            HistoryTab::Screenshots => {
+                let store = ScreenshotHistoryStore::default_store()?;
+                let entries = store.try_entries()?;
+                let disabled = entries.is_empty() && !screenshot_history_enabled();
+                Self::Screenshots(store, entries, disabled)
+            }
+            HistoryTab::Pins => {
+                let store = PinHistoryStore::default_store()?;
+                let entries = store.try_entries()?;
+                Self::Pins(store, entries)
+            }
+        })
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Screenshots(_, entries, _) => entries.len(),
+            Self::Pins(_, entries) => entries.len(),
+        }
+    }
+}
+
+type Job = Box<dyn FnOnce() + Send>;
+
+fn request<T: Send + 'static>(
+    job: impl FnOnce() -> Result<T> + Send + 'static,
+) -> (Job, async_channel::Receiver<Result<T>>) {
+    let (tx, rx) = async_channel::bounded(1);
+    let run = move || {
+        // A newer request or a closed page drops the reply channel.
+        if !tx.is_closed() {
+            drop(tx.send_blocking(job()));
+        }
+    };
+    (Box::new(run), rx)
+}
+
+// A store lock can outlive the window. Keep at most one reader per tab
+// so a blocked screenshot writer cannot stall pins or grow a thread
+// per refresh. The window never joins a worker waiting on another process.
+fn worker() -> Result<async_channel::Sender<Job>> {
+    let (tx, rx) = async_channel::bounded::<Job>(1);
+    std::thread::Builder::new()
+        .name("history-io".into())
+        .spawn(move || {
+            while let Ok(job) = rx.recv_blocking() {
+                job();
+            }
+        })?;
+    Ok(tx)
+}
+
+#[derive(Clone, Copy)]
+struct Io(Stored<Option<async_channel::Sender<Job>>>);
+
+impl Io {
+    async fn run<T: Send + 'static>(
+        self,
+        job: impl FnOnce() -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let queue = self.0.with(|slot| -> Result<_> {
+            if let Some(tx) = slot
+                && !tx.is_closed()
+            {
+                return Ok(tx.clone());
+            }
+            let tx = worker()?;
+            *slot = Some(tx.clone());
+            Ok(tx)
+        })?;
+        let (task, rx) = request(job);
+        queue
+            .send(task)
+            .await
+            .map_err(|_| anyhow::anyhow!("history worker stopped"))?;
+        rx.recv().await?
+    }
+}
+
+type Browser = Resource<Listing, ()>;
+
+fn count(list: Browser) -> Option<usize> {
+    // NSH retains the last value through loading and errors, even when
+    // the requested tab changed. Only Ready belongs to this request.
+    match list.state() {
+        ResourceState::Ready => list.with(|v| v.map(Listing::len)),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Actions {
+    io: Io,
+    error: Signal<String>,
+    busy: Signal<bool>,
+    reload: Signal<usize>,
+}
+
+impl Actions {
+    fn run<T: Send + 'static>(
+        self,
+        work: impl FnOnce() -> Result<T> + Send + 'static,
+        finish: impl FnOnce(T) + 'static,
+    ) {
+        if self.busy.get_untracked() {
+            return;
+        }
+        self.busy.set(true);
+        self.error.set(String::new());
+        let version = self.reload.get_untracked();
+        spawn(async move {
+            let result = self.io.run(work).await;
+            if self.reload.get_untracked() != version {
+                return;
+            }
+            self.busy.set(false);
+            match result {
+                Ok(value) => finish(value),
+                Err(e) => self.error.set(e.to_string()),
+            }
+        });
+    }
+
+    fn change(self, work: impl FnOnce() -> Result<()> + Send + 'static) {
+        self.run(work, move |()| self.reload.update(|n| *n += 1));
+    }
+}
 
 const THUMB_MAX_SIDE: u32 = 320;
 
@@ -80,9 +217,12 @@ fn spawn_thumbnails(
 fn icon_action(
     icon_name: &'static str,
     label_key: &'static str,
+    busy: Signal<bool>,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    icon_button(icon_name, i18n::t!(label_key).into_owned()).on_press(on_press)
+    icon_button(icon_name, i18n::t!(label_key).into_owned())
+        .disabled(busy)
+        .on_press(on_press)
 }
 
 fn history_card(
@@ -92,7 +232,7 @@ fn history_card(
     meta: String,
     label: Option<String>,
     actions: impl IntoElement,
-    error: Signal<String>,
+    state: Actions,
 ) -> impl IntoElement {
     let mut card = view()
         .w(px(272.))
@@ -101,16 +241,18 @@ fn history_card(
             let source = source.clone();
             drop(popup_menu(vec![
                 MenuItem::new(i18n::t!("pin.history.reveal").into_owned()).on_select(move || {
-                    let path = match source.resolve() {
-                        Ok(path) => path,
-                        Err(e) => return error.set(e.to_string()),
-                    };
-                    let result = nsh_core::element::reveal_path(path);
-                    spawn(async move {
-                        if let Err(err) = result.await {
-                            error.set(err);
-                        }
-                    });
+                    let source = source.clone();
+                    state.run(
+                        move || source.resolve(),
+                        move |path| {
+                            let result = nsh_core::element::reveal_path(path);
+                            spawn(async move {
+                                if let Err(err) = result.await {
+                                    state.error.set(err);
+                                }
+                            });
+                        },
+                    );
                 }),
             ]));
         })
@@ -137,225 +279,201 @@ fn history_card(
     card.child(actions)
 }
 
-fn render_screenshots(
-    store: &Rc<ScreenshotHistoryStore>,
-    p: &palette::SettingsSurfaces,
-    reload: Signal<usize>,
-    error: Signal<String>,
-    count: Signal<usize>,
-) -> impl IntoElement {
-    let entries = store.entries();
-    let enabled = screenshot_history_enabled();
-    count.set(entries.len());
-    let mut cards = view().flex_row().flex_wrap().gap_4().p_3();
-    if entries.is_empty() {
-        let (title_key, body_key) = if enabled {
-            (
-                "history.screenshots.empty_title",
-                "history.screenshots.empty_body",
-            )
-        } else {
-            (
-                "history.screenshots.disabled_title",
-                "history.screenshots.disabled_body",
-            )
+fn cards(list: &Listing, p: &palette::SettingsSurfaces, state: Actions) -> impl IntoElement {
+    let mut grid = view().flex_row().flex_wrap().gap_4().p_3();
+    if list.len() == 0 {
+        let (title, detail) = match list {
+            Listing::Screenshots(_, _, true) => (
+                i18n::t!("history.screenshots.disabled_title"),
+                i18n::t!("history.screenshots.disabled_body"),
+            ),
+            Listing::Screenshots(_, _, false) => (
+                i18n::t!("history.screenshots.empty_title"),
+                i18n::t!("history.screenshots.empty_body"),
+            ),
+            Listing::Pins(..) => (
+                i18n::t!("pin.history.empty_title"),
+                i18n::t!("pin.history.empty_body"),
+            ),
         };
         let mut empty = view()
             .items_center()
             .w_full()
             .py_4()
             .gap_2()
-            .child(text(i18n::t!(title_key).into_owned()).text_color(p.sidebar_text))
-            .child(text(i18n::t!(body_key).into_owned()).text_color(p.muted));
-        if !enabled {
+            .child(text(title.into_owned()).text_color(p.sidebar_text))
+            .child(text(detail.into_owned()).text_color(p.muted));
+        if matches!(list, Listing::Screenshots(_, _, true)) {
             empty = empty.child(view().pt_2().child(button(
                 i18n::t!("history.screenshots.open_settings").into_owned(),
                 || launcher::launch_detached_args(&["settings", "export"]),
             )));
         }
-        return cards.child(empty);
+        return grid.child(empty);
     }
 
-    let sources: Vec<_> = entries
-        .iter()
-        .map(|item| Source {
-            path: store.png_path(item),
-            pin: None,
-        })
-        .collect();
-    let rx = spawn_thumbnails(sources.clone(), error);
     let mut previews = Vec::new();
-    for (item, source) in entries.into_iter().zip(sources) {
+    let mut sources = Vec::new();
+    for i in 0..list.len() {
+        let (id, source, meta, label) = match list {
+            Listing::Screenshots(store, entries, _) => {
+                let row = &entries[i];
+                (
+                    &row.id,
+                    Source {
+                        path: store.png_path(row),
+                        pin: None,
+                    },
+                    format!(
+                        "{} × {}   {}",
+                        row.width,
+                        row.height,
+                        row.formatted_timestamp()
+                    ),
+                    None,
+                )
+            }
+            Listing::Pins(store, entries) => {
+                let row = &entries[i];
+                (
+                    &row.id,
+                    Source {
+                        path: store.png_path(row),
+                        pin: Some((store.clone(), row.id.clone())),
+                    },
+                    format!(
+                        "{} × {}   {}",
+                        row.width,
+                        row.height,
+                        row.formatted_timestamp()
+                    ),
+                    Some(row.label.clone().unwrap_or_default()),
+                )
+            }
+        };
         let src = signal(None::<ImageSrc>);
         previews.push(src);
-        let edit_id = item.id.clone();
-        let copy_id = item.id.clone();
-        let save_id = item.id.clone();
-        let pin_id = item.id.clone();
-        let delete_id = item.id.clone();
-        let copy_store = store.clone();
-        let save_store = store.clone();
-        let remove_store = store.clone();
-
-        let actions = view()
-            .flex_row()
-            .gap_1()
-            .items_center()
-            .child(button(
-                i18n::t!("history.screenshots.annotate").into_owned(),
-                move || launcher::launch_detached_args(&["history", "--edit", &edit_id]),
-            ))
-            .child(icon_action("copy", "toolbar.copy", move || {
-                let res = copy_store
-                    .load_entry(&copy_id)
-                    .and_then(|(entry, rgba)| crate::copy(entry.width, entry.height, &rgba));
-                if let Err(e) = res {
-                    error.set(e.to_string());
+        sources.push(source.clone());
+        let primary_id = id.clone();
+        let pin_id = id.clone();
+        let delete_id = id.clone();
+        let pin = matches!(list, Listing::Pins(..));
+        let primary = if pin {
+            i18n::t!("common.pin")
+        } else {
+            i18n::t!("history.screenshots.annotate")
+        };
+        let mut actions = view().flex_row().gap_1().items_center().child(button(
+            primary.into_owned(),
+            move || {
+                if pin {
+                    launcher::launch_detached_args(&["pin", "--restore-id", &primary_id]);
+                } else {
+                    launcher::launch_detached_args(&["history", "--edit", &primary_id]);
                 }
-            }))
-            .child(icon_action("save", "toolbar.save", move || {
-                let res = save_store.load_entry(&save_id).map(|(entry, rgba)| {
-                    save_dialog::save_as(entry.width, entry.height, &rgba);
+            },
+        ));
+        let load = {
+            let id = id.clone();
+            move || -> Result<_> {
+                if pin {
+                    let (entry, rgba) = PinHistoryStore::default_store()?.load_entry(&id)?;
+                    Ok((entry.width, entry.height, rgba))
+                } else {
+                    let (entry, rgba) = ScreenshotHistoryStore::default_store()?.load_entry(&id)?;
+                    Ok((entry.width, entry.height, rgba))
+                }
+            }
+        };
+        let copy = load.clone();
+        actions = actions
+            .child(icon_action("copy", "toolbar.copy", state.busy, move || {
+                state.run(copy.clone(), move |(w, h, rgba)| {
+                    if let Err(e) = crate::copy(w, h, &rgba) {
+                        state.error.set(e.to_string());
+                    }
                 });
-                if let Err(e) = res {
-                    error.set(e.to_string());
-                }
             }))
-            .child(icon_action("pin", "common.pin", move || {
+            .child(icon_action("save", "toolbar.save", state.busy, move || {
+                state.run(load.clone(), move |(w, h, rgba)| {
+                    if pin {
+                        save_dialog::save_pin(w, h, &rgba);
+                    } else {
+                        save_dialog::save_as(w, h, &rgba);
+                    }
+                });
+            }));
+        if !pin {
+            actions = actions.child(icon_action("pin", "common.pin", state.busy, move || {
                 launcher::launch_detached_args(&["history", "--pin", &pin_id]);
-            }))
-            .child(icon_action(
-                "trash",
-                "native_shell.remove",
-                move || match remove_store.remove(&delete_id) {
-                    Ok(_) => reload.update(|n| *n += 1),
-                    Err(e) => error.set(e.to_string()),
-                },
-            ));
-
-        let meta = format!(
-            "{} × {}   {}",
-            item.width,
-            item.height,
-            item.formatted_timestamp()
-        );
-        cards = cards.child(history_card(p, source, src, meta, None, actions, error));
+            }));
+        }
+        actions = actions.child(icon_action(
+            "trash",
+            "native_shell.remove",
+            state.busy,
+            move || {
+                let id = delete_id.clone();
+                state.change(move || {
+                    if pin {
+                        PinHistoryStore::default_store()?.remove(&id)?;
+                    } else {
+                        ScreenshotHistoryStore::default_store()?.remove(&id)?;
+                    }
+                    Ok(())
+                });
+            },
+        ));
+        grid = grid.child(history_card(p, source, src, meta, label, actions, state));
     }
+
+    let rx = spawn_thumbnails(sources, state.error);
+    let revision = state.reload.get_untracked();
     spawn(async move {
         for target in previews {
-            match rx.recv().await {
+            let next = rx.recv().await;
+            if state.reload.get_untracked() != revision {
+                return;
+            }
+            match next {
                 Ok(Ok(img)) => target.set(Some(img)),
-                Ok(Err(e)) => error.set(e),
+                Ok(Err(e)) => state.error.set(e),
                 Err(_) => break,
             }
         }
     });
-    cards
+    grid
 }
 
-fn render_pins(
-    store: &Rc<PinHistoryStore>,
-    p: &palette::SettingsSurfaces,
-    reload: Signal<usize>,
-    error: Signal<String>,
-    count: Signal<usize>,
-) -> impl IntoElement {
-    let entries = store.entries();
-    count.set(entries.len());
-    let mut cards = view().flex_row().flex_wrap().gap_4().p_3();
-    if entries.is_empty() {
-        return cards.child(
+fn page(list: Browser, p: &palette::SettingsSurfaces, state: Actions) -> AnyElement {
+    if list.state() == ResourceState::Ready
+        && let Some(grid) = list.with(|rows| rows.map(|rows| cards(rows, p, state).into_element()))
+    {
+        return grid;
+    }
+    let status = view().w_full().items_center().py_4().gap_2();
+    if list.state() == ResourceState::Errored {
+        return status
+            .child(text(i18n::t!("history.unavailable").into_owned()).text_color(p.sidebar_text))
+            .child(text(i18n::t!("history.check_folder").into_owned()).text_color(p.muted))
+            .child(
+                view()
+                    .pt_2()
+                    .child(button(i18n::t!("history.retry").into_owned(), move || {
+                        list.refetch()
+                    })),
+            )
+            .into_element();
+    }
+    let title = i18n::t!("history.loading").into_owned();
+    status
+        .child(text(title.clone()).text_color(p.sidebar_text))
+        .child(
             view()
-                .items_center()
-                .w_full()
-                .py_4()
-                .gap_2()
-                .child(
-                    text(i18n::t!("pin.history.empty_title").into_owned())
-                        .text_color(p.sidebar_text),
-                )
-                .child(text(i18n::t!("pin.history.empty_body").into_owned()).text_color(p.muted)),
-        );
-    }
-
-    let sources: Vec<_> = entries
-        .iter()
-        .map(|item| Source {
-            path: store.png_path(item),
-            pin: Some((store.as_ref().clone(), item.id.clone())),
-        })
-        .collect();
-    let rx = spawn_thumbnails(sources.clone(), error);
-    let mut previews = Vec::new();
-    for (item, source) in entries.into_iter().zip(sources) {
-        let src = signal(None::<ImageSrc>);
-        previews.push(src);
-        let id = item.id.clone();
-        let copy_id = id.clone();
-        let save_id = id.clone();
-        let delete_id = id.clone();
-        let copy_store = store.clone();
-        let save_store = store.clone();
-        let remove = store.clone();
-
-        let actions = view()
-            .flex_row()
-            .gap_1()
-            .items_center()
-            .child(button(i18n::t!("common.pin").into_owned(), move || {
-                launcher::launch_detached_args(&["pin", "--restore-id", &id])
-            }))
-            .child(icon_action("copy", "toolbar.copy", move || {
-                let res = copy_store
-                    .load_entry(&copy_id)
-                    .and_then(|(entry, rgba)| crate::copy(entry.width, entry.height, &rgba));
-                if let Err(e) = res {
-                    error.set(e.to_string());
-                }
-            }))
-            .child(icon_action("save", "toolbar.save", move || {
-                let res = save_store.load_entry(&save_id).map(|(entry, rgba)| {
-                    save_dialog::save_pin(entry.width, entry.height, &rgba);
-                });
-                if let Err(e) = res {
-                    error.set(e.to_string());
-                }
-            }))
-            .child(icon_action(
-                "trash",
-                "native_shell.remove",
-                move || match remove.remove(&delete_id) {
-                    Ok(_) => reload.update(|n| *n += 1),
-                    Err(e) => error.set(e.to_string()),
-                },
-            ));
-
-        let meta = format!(
-            "{} × {}   {}",
-            item.width,
-            item.height,
-            item.formatted_timestamp()
-        );
-        cards = cards.child(history_card(
-            p,
-            source,
-            src,
-            meta,
-            Some(item.label.unwrap_or_default()),
-            actions,
-            error,
-        ));
-    }
-    spawn(async move {
-        for target in previews {
-            match rx.recv().await {
-                Ok(Ok(img)) => target.set(Some(img)),
-                Ok(Err(e)) => error.set(e),
-                Err(_) => break,
-            }
-        }
-    });
-    cards
+                .w(px(180.))
+                .child(download_track(signal(None), 4., title)),
+        )
+        .into_element()
 }
 
 pub(super) fn body(initial: HistoryTab) -> impl IntoElement {
@@ -363,7 +481,24 @@ pub(super) fn body(initial: HistoryTab) -> impl IntoElement {
     let active_tab = signal(initial);
     let reload = signal(0usize);
     let error = signal(String::new());
-    let count = signal(0usize);
+    let readers = [Io(stored(None)), Io(stored(None))];
+    let busy = signal(false);
+    let list: Browser = resource(
+        move || Some((active_tab.get(), reload.get())),
+        move |(tab, _), _| async move {
+            readers[tab as usize]
+                .run(move || Listing::read(tab))
+                .await
+                .map_err(|e| {
+                    eprintln!("[shotori] {tab:?} history unavailable: {e:#}");
+                })
+        },
+    );
+    let refresh = move || {
+        error.set(String::new());
+        busy.set(false);
+        reload.update(|n| *n += 1);
+    };
     let base = view().flex_1().px_4().pb_4().gap_3().bg(p.canvas_bg);
 
     // Keep a single background behind both labels. A new measurement is
@@ -425,8 +560,10 @@ pub(super) fn body(initial: HistoryTab) -> impl IntoElement {
             .on_press(move || {
                 if active_tab.get_untracked() != tab {
                     slide.set(panel_motion() && frames.get_untracked().iter().all(Option::is_some));
-                    error.set(String::new());
-                    active_tab.set(tab);
+                    batch(|| {
+                        active_tab.set(tab);
+                        refresh();
+                    });
                 }
             })
         }
@@ -461,33 +598,22 @@ pub(super) fn body(initial: HistoryTab) -> impl IntoElement {
         )
         .child(tabs);
 
-    let (screenshot_store, pin_store) = match (
-        ScreenshotHistoryStore::default_store(),
-        PinHistoryStore::default_store(),
-    ) {
-        (Ok(s), Ok(pins)) => (Rc::new(s), Rc::new(pins)),
-        (Err(e), _) | (_, Err(e)) => {
-            return base
-                .child(header(heading))
-                .child(text(e.to_string()).text_color(p.sidebar_text));
-        }
+    let state = move |tab: HistoryTab| Actions {
+        io: readers[tab as usize],
+        error,
+        busy,
+        reload,
     };
-
-    let s_body = screenshot_store.clone();
-    let p_body = pin_store.clone();
     let p_cards = p.clone();
     let previous = std::cell::Cell::new(initial);
     let body = dynamic(move || {
-        reload.get();
         let tab = active_tab.get();
         let from = previous.replace(tab);
-        let cards = match tab {
-            HistoryTab::Screenshots => {
-                render_screenshots(&s_body, &p_cards, reload, error, count).into_element()
-            }
-            HistoryTab::Pins => render_pins(&p_body, &p_cards, reload, error, count).into_element(),
-        };
-        page_frame(from as usize, tab as usize, panel_motion()).child(cards)
+        let p = p_cards.clone();
+        // Only tab switches own the entrance. A reply replaces the contents
+        // without replaying the page transition or moving the selected marker.
+        page_frame(from as usize, tab as usize, panel_motion())
+            .child(dynamic(move || page(list, &p, state(tab))))
     });
 
     // Measure after NSH reserves the native controls, including left-side layouts.
@@ -501,21 +627,26 @@ pub(super) fn body(initial: HistoryTab) -> impl IntoElement {
                 || launcher::launch_detached_args(&["pin", "--clipboard"]),
             ));
         }
-        row.child(button(
-            i18n::t!("pin.history.refresh").into_owned(),
-            move || reload.update(|v| *v += 1),
-        ))
+        row.child(
+            button(i18n::t!("pin.history.refresh").into_owned(), refresh)
+                .disabled(move || list.loading() || busy.get()),
+        )
     };
 
     let heading = heading
         .on_layout(move |frame: &Bounds<Points>| wide.set(frame.size.width.0 >= 620.))
         .child(
-            text(move || match active_tab.get() {
-                HistoryTab::Screenshots => {
-                    i18n::t!("history.screenshots.subtitle", count = count.get()).into_owned()
-                }
-                HistoryTab::Pins => {
-                    i18n::t!("pin.history.subtitle", count = count.get()).into_owned()
+            text(move || {
+                let Some(count) = count(list) else {
+                    return String::new();
+                };
+                match active_tab.get() {
+                    HistoryTab::Screenshots => {
+                        i18n::t!("history.screenshots.subtitle", count = count).into_owned()
+                    }
+                    HistoryTab::Pins => {
+                        i18n::t!("pin.history.subtitle", count = count).into_owned()
+                    }
                 }
             })
             .text_color(p.muted)
@@ -524,19 +655,9 @@ pub(super) fn body(initial: HistoryTab) -> impl IntoElement {
         )
         .child(dynamic(move || wide.get().then(quick_actions)));
 
-    let s_folder = screenshot_store.dir().to_owned();
-    let p_folder = pin_store.dir().to_owned();
-    let s_clear = screenshot_store.clone();
-    let p_clear = pin_store.clone();
-
     let actions = dynamic(move || {
         let tab = active_tab.get();
-        let folder = match tab {
-            HistoryTab::Screenshots => s_folder.clone(),
-            HistoryTab::Pins => p_folder.clone(),
-        };
-        let s_clear = s_clear.clone();
-        let p_clear = p_clear.clone();
+        let state = state(tab);
         let mut row = view()
             .flex_row()
             .flex_wrap()
@@ -558,17 +679,23 @@ pub(super) fn body(initial: HistoryTab) -> impl IntoElement {
         row.child(button(
             i18n::t!("pin.history.open_folder").into_owned(),
             move || {
-                if let Err(err) = fs::private_dir(&folder) {
-                    eprintln!("[shotori] history dir: {err}");
-                }
-                open_path(folder.clone());
+                state.run(
+                    move || {
+                        let folder = match tab {
+                            HistoryTab::Screenshots => {
+                                model::screenshot_history::default_history_dir()?
+                            }
+                            HistoryTab::Pins => model::pin_history::default_history_dir()?,
+                        };
+                        fs::private_dir(&folder)?;
+                        Ok(folder)
+                    },
+                    open_path,
+                );
             },
         ))
-        .child(button(
-            i18n::t!("pin.history.clear_all").into_owned(),
-            move || {
-                let s_clear = s_clear.clone();
-                let p_clear = p_clear.clone();
+        .child(
+            button(i18n::t!("pin.history.clear_all").into_owned(), move || {
                 let (title, detail) = match tab {
                     HistoryTab::Screenshots => (
                         i18n::t!("history.tab.screenshots").into_owned(),
@@ -584,18 +711,19 @@ pub(super) fn body(initial: HistoryTab) -> impl IntoElement {
                     detail,
                     i18n::t!("pin.history.clear_all").into_owned(),
                     move || {
-                        let res = match tab {
-                            HistoryTab::Screenshots => s_clear.clear(),
-                            HistoryTab::Pins => p_clear.clear(),
-                        };
-                        match res {
-                            Ok(()) => reload.update(|v| *v += 1),
-                            Err(e) => error.set(e.to_string()),
+                        if active_tab.get_untracked() == tab {
+                            state.change(move || match tab {
+                                HistoryTab::Screenshots => {
+                                    ScreenshotHistoryStore::default_store()?.clear()
+                                }
+                                HistoryTab::Pins => PinHistoryStore::default_store()?.clear(),
+                            });
                         }
                     },
                 );
-            },
-        ))
+            })
+            .disabled(move || busy.get() || count(list).unwrap_or_default() == 0),
+        )
     });
 
     base.child(header(heading))
@@ -608,6 +736,40 @@ pub(super) fn body(initial: HistoryTab) -> impl IntoElement {
 mod tests {
     use super::*;
     use model::pin_history::NewPinRecord;
+
+    #[test]
+    fn blocked_history_read_does_not_hold_the_other_tab_or_replay_stale_work() -> Result<()> {
+        use std::{sync::mpsc, time::Duration};
+        let shots = worker()?;
+        let pins = worker()?;
+        let (release, wait) = mpsc::channel();
+        let (done, events) = mpsc::channel();
+        let started = done.clone();
+        let (job, first) = request(move || {
+            started.send("locked")?;
+            wait.recv()?;
+            Ok(())
+        });
+        shots.send_blocking(job).unwrap();
+        let timeout = Duration::from_secs(3);
+        assert_eq!(events.recv_timeout(timeout)?, "locked");
+        let stale = done.clone();
+        let (job, canceled) = request(move || Ok(stale.send("stale")?));
+        shots.send_blocking(job).unwrap();
+        drop(canceled);
+        let other = done.clone();
+        let (job, active) = request(move || Ok(other.send("pins")?));
+        pins.send_blocking(job).unwrap();
+        assert_eq!(events.recv_timeout(timeout)?, "pins");
+        active.recv_blocking()??;
+        release.send(())?;
+        first.recv_blocking()??;
+        let (job, retry) = request(move || Ok(done.send("retry")?));
+        shots.send_blocking(job).unwrap();
+        assert_eq!(events.recv_timeout(timeout)?, "retry");
+        retry.recv_blocking()??;
+        Ok(())
+    }
 
     #[test]
     fn existing_pin_card_follows_a_replaced_raster_until_deleted() -> Result<()> {

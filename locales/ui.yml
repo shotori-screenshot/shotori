@@ -8205,6 +8205,50 @@ record:
         ru: "Переместите временную запись до очистки кеша.\n%{path}"
 
 history:
+  loading:
+    en: "Loading history…"
+    zh-CN: "正在读取历史记录…"
+    zh-TW: "正在讀取歷史記錄…"
+    ja: "履歴を読み込み中…"
+    ko: "기록을 불러오는 중…"
+    es: "Cargando historial…"
+    fr: "Chargement de l’historique…"
+    de: "Verlauf wird geladen…"
+    pt: "Carregando histórico…"
+    ru: "Загрузка истории…"
+  unavailable:
+    en: "Couldn’t load history"
+    zh-CN: "无法读取历史记录"
+    zh-TW: "無法讀取歷史記錄"
+    ja: "履歴を読み込めませんでした"
+    ko: "기록을 불러올 수 없습니다"
+    es: "No se pudo cargar el historial"
+    fr: "Impossible de charger l’historique"
+    de: "Verlauf konnte nicht geladen werden"
+    pt: "Não foi possível carregar o histórico"
+    ru: "Не удалось загрузить историю"
+  check_folder:
+    en: "Check access to the history folder and try again."
+    zh-CN: "请检查历史记录文件夹的访问权限，然后重试。"
+    zh-TW: "請檢查歷史記錄資料夾的存取權限，然後重試。"
+    ja: "履歴フォルダへのアクセス権を確認して、もう一度お試しください。"
+    ko: "기록 폴더의 접근 권한을 확인한 후 다시 시도하세요."
+    es: "Comprueba el acceso a la carpeta del historial y vuelve a intentarlo."
+    fr: "Vérifiez l’accès au dossier de l’historique et réessayez."
+    de: "Zugriff auf den Verlaufsordner prüfen und erneut versuchen."
+    pt: "Confira o acesso à pasta do histórico e tente novamente."
+    ru: "Проверьте доступ к папке истории и повторите попытку."
+  retry:
+    en: "Retry"
+    zh-CN: "重试"
+    zh-TW: "重試"
+    ja: "再試行"
+    ko: "다시 시도"
+    es: "Reintentar"
+    fr: "Réessayer"
+    de: "Erneut versuchen"
+    pt: "Tentar novamente"
+    ru: "Повторить"
   title:
     en: History
     zh-CN: 历史记录

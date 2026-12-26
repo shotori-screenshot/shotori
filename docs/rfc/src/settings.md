@@ -141,6 +141,11 @@ stationary tab strip. Only a change between measured tabs enables
 horizontal travel. Refreshes, decoder responses and counts leave the
 strip in place.
 
+History shares the indeterminate track below while its active store
+loads. Only a successful read exposes a count and cards. A read error
+offers Retry in place. The [History window](pins.md) uses separate
+workers for each tab and discards stale responses.
+
 The OCR setup and model list share `download_track`. The polling task
 publishes an optional percentage, with `None` before the worker knows
 the file size. NSH takes 0–100 and a full-height indicator. Only the

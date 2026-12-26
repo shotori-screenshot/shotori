@@ -51,6 +51,20 @@ after system controls and padding. Quick actions move together
 to the wrapping action row below that threshold. A store failure keeps a
 draggable header above the error.
 
+Each tab runs its list reads and card file operations on a dedicated
+worker with one queued slot. A slow lock on one store cannot prevent a
+switch to the other. The NSH resource owns the latest request and drops
+the previous reply channel on refresh or navigation. Queued work with a
+closed receiver can be skipped. A transaction already running can finish.
+Check the page revision before posting a thumbnail, dialog or action
+result. The native picker stays on the UI thread.
+
+Use `try_entries` to distinguish an unavailable index from an empty store.
+Only the ready state exposes its count and cards. Disable Clear while
+loading, after an error or at zero entries. Retry starts a fresh read.
+Check `browser_lists_distinguish_an_empty_store_from_an_inaccessible_index`
+and `blocked_history_read_does_not_hold_the_other_tab_or_replay_stale_work`.
+
 An OCR request keeps the pin frame on its worker. When components are
 missing, a re-executed `--ocr-setup` process owns the confirmation window
 on its main thread. The owner temporarily yields input and hides behind

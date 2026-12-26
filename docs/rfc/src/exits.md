@@ -155,8 +155,9 @@ replacement. Clear keeps the lock and unrelated files.
 The v1 index identifies its store kind. Older v1 files use the presence
 of pin geometry to distinguish nonempty stores. Reject a different kind,
 a future schema, a link, an index above 2 MiB or an I/O error without
-rewriting the index or evicting images. An unavailable list can be shown
-as empty, but that display fallback cannot authorize a write.
+rewriting the index or evicting images. The History window uses
+`try_entries` to report an unavailable list and offer Retry. A caller
+using the best-effort `entries` fallback cannot authorize a write from it.
 
 For a missing or malformed index, try the independent copy first. If
 neither is usable, inspect only regular PNGs with the original

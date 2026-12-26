@@ -105,6 +105,10 @@ test session and state which host it was.
    compare the full export after finishing immediately. Drag the rail
    in both directions while paused. Check the grab offset during motion
    and the viewport outline just before and after release.
+8. For [History](../headless-e2e.md#history-recovery), hold one store
+   lock and switch tabs in both directions. Reverse the marker in flight.
+   Verify a stationary loading segment with reduced motion, no stale
+   counts on failure and a successful Retry without another page entrance.
 
 The [collage burst](collage-motion.gif) came from a local eleven-screen
 page. At 1×, crops of 780 × 222 separated by eight white rows produced

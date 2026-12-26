@@ -126,6 +126,13 @@ process alive after the last window closes, so `panel_window()` sets
 than lingering invisibly and blocking a fresh tray launch through Launch
 Services. Embedded capture views must leave those menus to their host.
 
+## History
+
+Use `try_entries` on each tab's own worker. Keep store locks, full PNG reads
+and mutations off the panel thread. Only the current ready resource may
+supply cards and count. A failed read offers Retry. Test tab switches with
+one store locked and an unreadable index in a private profile.
+
 ## Floating controls
 
 The Linux [collage strip](../rfc/src/collage.md) must release keyboard

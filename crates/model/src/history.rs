@@ -300,7 +300,9 @@ impl<E: Entry> Store<E> {
         })
     }
 
-    fn try_entries(&self) -> Result<Vec<E>> {
+    /// Use this for the browser: a failed read cannot establish a zero count.
+    /// May wait for another process or rebuild a damaged index from PNGs.
+    pub fn try_entries(&self) -> Result<Vec<E>> {
         if !self.dir.try_exists()? {
             return Ok(Vec::new());
         }
@@ -658,6 +660,29 @@ mod tests {
             b.iter()
                 .all(|e| e.opacity == 64 && e.label.as_deref() == Some("sample"))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn browser_lists_distinguish_an_empty_store_from_an_inaccessible_index() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let (shots, pins) = stores(root.path());
+        assert!(shots.try_entries()?.is_empty());
+        assert!(pins.try_entries()?.is_empty());
+        shots.record(1, 1, &[11; 4], 2)?;
+        pins.record(pin(&[22; 4]), 2)?;
+        for dir in [shots.dir(), pins.dir()] {
+            fs::rename(dir.join(INDEX), dir.join("saved"))?;
+            fs::create_dir(dir.join(INDEX))?;
+        }
+        assert!(shots.try_entries().is_err());
+        assert!(pins.try_entries().is_err());
+        for dir in [shots.dir(), pins.dir()] {
+            fs::remove_dir(dir.join(INDEX))?;
+            fs::rename(dir.join("saved"), dir.join(INDEX))?;
+        }
+        assert_eq!(shots.try_entries()?.len(), 1);
+        assert_eq!(pins.try_entries()?.len(), 1);
         Ok(())
     }
 

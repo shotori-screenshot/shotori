@@ -312,6 +312,16 @@ index and run `shotori pin --restore`. Decrease opacity with the left
 bracket key. Both indexes must now agree on the edited pin and opacity.
 Check the two tabs in `shotori history` and `shotori history pins`.
 
+Hold an exclusive `flock` on the temporary store's `.history.lock`.
+Refresh its tab and switch to the other tab while loading. Verify that
+the second grid remains usable. Switch back, release the lock and check
+the count and thumbnails. Repeat in reverse. With a non-root test user,
+make the temporary `index.json` unreadable. Expect folder guidance, Retry,
+no count and disabled Clear. Restore its permissions and retry. Copy a
+known card, compare every pixel, then remove it and inspect both indexes.
+Repeat with each reduced-motion setting. Sample the marker and loading
+track during the transition as well as after it settles.
+
 ## Scroll frame and preview regression
 
 In the isolated compositor above, use a 1600 × 1000 test document with

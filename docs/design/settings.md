@@ -242,8 +242,8 @@ valid draft replaces the bad value. Saving is still explicit.
 
 Keep Screenshots and Pins in one window with separate stores, counts,
 empty states and clear actions. `shotori history` defaults to Screenshots.
-`shotori history pins` opens Pins. Switching tabs resets the visible error
-and displays the new tab's count. Preserve the native drag area.
+`shotori history pins` opens Pins. Switching tabs resets the visible error.
+Display a count only after the active request succeeds. Preserve the native drag area.
 
 - **Header.** Nest two 8-radius buttons inside a 10-radius well. Keep a
   visible border and fill on the active choice. Measure the heading
@@ -269,11 +269,18 @@ and displays the new tab's count. Preserve the native drag area.
   reveals the backing file. Current icon actions use 30-point squares,
   radius 8 and 16-point glyphs. Removing a single item acts immediately.
   Preserve a logical focus destination after deletion and reload.
-- **Empty and failed.** Distinguish disabled screenshot retention from
+- **Loading.** Keep tabs available. Show the localized loading label and
+  a 180 × 4 indeterminate track. As in OCR setup, a quarter-width segment
+  travels out and back in 1200 ms or stays centered with reduced motion.
+  Hide stale cards and counts. Enable Clear only
+  for a loaded, nonempty list with no card action in progress.
+- **Empty.** Distinguish disabled screenshot retention from
   enabled but empty history. Offer the settings route when disabled.
-  Keep the empty pin explanation specific to pins. A failed store open
-  leaves the heading and an error. A failed thumbnail leaves its well
-  and reports an error while other entries continue loading.
+  Keep the empty pin explanation specific to pins.
+- **Failed.** Keep the heading, show folder guidance and offer Retry
+  in place. Never display a zero count for a failed read. A failed
+  thumbnail leaves its well and reports an error while other entries
+  continue loading.
 
 The active tab exposes its selected state. One measured marker slides
 behind the labels over 150 ms. Resizing or an unknown origin settles the

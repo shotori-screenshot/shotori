@@ -142,7 +142,7 @@ fn pill(content: impl IntoElement) -> nsh_base::ButtonElement {
         .bg(palette::surfaces().pill_bg)
 }
 
-fn button(label: String, action: impl Fn() + 'static) -> impl IntoElement {
+fn button(label: String, action: impl Fn() + 'static) -> nsh_base::ButtonElement {
     pill(
         text(label.clone())
             .text_sm()
