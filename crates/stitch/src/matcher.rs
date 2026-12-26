@@ -6,7 +6,7 @@
 //! loop treats as a state, not an error.
 
 use super::profile::{BAND_COUNT, BandWeights, MIN_EVIDENCE_ROWS, RowProfile};
-use super::{Refusal, SheetLimits};
+use super::{Refusal, ScrollSheet, SheetLimits};
 use subpixel::refine_basin;
 
 /// The best offset found for a frame pair and the evidence for it.
@@ -60,6 +60,96 @@ fn overlap_window(h: i32, d: i32, trim_top: i32, trim_bot: i32) -> (usize, usize
     let end = (h - trim_bot - d.max(0)).max(0) as usize;
     let first = ((-d).max(0).max(trim_top)) as usize;
     (first, end)
+}
+
+impl ScrollSheet {
+    /// Return the two views in document order only when the *entire*
+    /// overlap agrees. The previous poll can be a rejected frame, so
+    /// read the accepted viewport directly from the sheet.
+    pub(super) fn exact_views<'a>(
+        &'a self,
+        frame: &'a [u8],
+        dy: i32,
+    ) -> Option<(&'a [u8], &'a [u8])> {
+        let step = dy.unsigned_abs() as usize;
+        let h = self.viewport_height as usize;
+        let stride = self.width as usize * 4;
+        if step == 0
+            || step > h.saturating_sub(self.options.min_overlap as usize)
+            || step > (h as f32 * self.options.max_motion_ratio) as usize
+            || self.horizontal_offset != 0
+            || self.subpixel_carry != 0.
+            || stride == 0
+            || frame.len() != h * stride
+        {
+            return None;
+        }
+        let start = self.state.position as usize * stride;
+        let anchor = self.canvas.get(start..start + frame.len())?;
+        let (early, late) = if dy > 0 {
+            (anchor, frame)
+        } else {
+            (frame, anchor)
+        };
+        (early[step * stride..] == late[..(h - step) * stride]).then_some((early, late))
+    }
+
+    /// Small labels on otherwise identical cards can disappear in the
+    /// trimmed mean. An exact integer winner still needs positive evidence
+    /// against every alternative, including zero and a reversal. One
+    /// blinking pixel or antialiasing shimmer cannot decide the direction.
+    pub(super) fn unique_exact_step(
+        &self,
+        frame: &[u8],
+        cur: &RowProfile,
+        best: &OffsetEstimate,
+    ) -> bool {
+        if best.foreground
+            || self.fixed_backdrop
+            || self.sidebar.is_some()
+            || best.cost != 0.
+            // A blinking label outside the winning overlap can be
+            // trimmed out of another perfect match. Keep ties refused.
+            || best.runner_up == 0.
+            || best.subpixel_dy != best.dy as f32
+            || self.exact_views(frame, best.dy).is_none()
+        {
+            return false;
+        }
+        (-best.window..=best.window)
+            .filter(|&d| d != best.dy)
+            .all(|d| contradicts_shift(&self.stable_profile, cur, d))
+    }
+}
+
+/// Limit each check to 64 rows, even on a tall mostly blank page.
+/// Missing a difference only vetoes recovery. Require differences
+/// beyond antialiasing noise in several rows and columns.
+fn contradicts_shift(base: &RowProfile, cur: &RowProfile, d: i32) -> bool {
+    const SAMPLE_ROWS: usize = 64;
+    const DETAIL_ROWS: usize = 8;
+    const DETAIL_PIXELS: usize = 4;
+    let (first, end) = overlap_window(cur.height as i32, d, 0, 0);
+    let step = (end - first).div_ceil(SAMPLE_ROWS).max(1);
+    let stride = cur.stride;
+    let mut rows = 0;
+    for y in (first..end).step_by(step) {
+        let a = (y as i32 + d) as usize * stride;
+        let b = y * stride;
+        let prev = &base.data[a..a + stride];
+        let next = &cur.data[b..b + stride];
+        if prev == next {
+            continue;
+        }
+        let differences = prev.iter().zip(next).filter(|(p, q)| p.abs_diff(**q) > 3);
+        if differences.take(DETAIL_PIXELS).count() == DETAIL_PIXELS {
+            rows += 1;
+            if rows == DETAIL_ROWS {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Weighted band-mean cost: the cheap signal that ranks candidate

@@ -186,8 +186,9 @@ pub struct SheetLimits {
     /// counts as a match. 2.5 absorbs the ±1–2 shimmer of GPU-antialiased
     /// re-renders of identical content.
     pub cost_threshold: f32,
-    /// The best offset is only accepted when the best *different* offset
-    /// (outside the ±2-row correlation peak) is at least this much worse.
+    /// The best offset normally requires the best *different* offset
+    /// (outside the ±2-row correlation peak) to be at least this much worse.
+    /// An exact overlap can instead disprove each competing integer shift.
     /// This is the periodic-texture guard: a striped table matches at
     /// `d`, `d±period`, `d±2·period`… all with near-zero cost, and a
     /// margin test surfaces that ambiguity instead of guessing.
@@ -722,7 +723,7 @@ impl ScrollSheet {
         let mut placement = if self.horizontal_offset != 0 && normalized.is_none() {
             Placement::Reject(Refusal::LayoutShift)
         } else {
-            self.classify(&self.stable_profile, &profile, document_motion)
+            self.classify(&profile, document_motion, Some(frame))
         };
         if matches!(placement, Placement::Reject(_))
             && let Some(dy) = document_motion
@@ -746,7 +747,7 @@ impl ScrollSheet {
                     profile = aligned.profile;
                     self.motion = previous_motion;
                     self.motion.observe(&self.prev_profile, &profile);
-                    placement = self.classify(&self.stable_profile, &profile, document_motion);
+                    placement = self.classify(&profile, document_motion, Some(&aligned.pixels));
                     recovered = aligned.pixels;
                     recovered.as_slice()
                 }
@@ -775,23 +776,15 @@ impl ScrollSheet {
         outcome
     }
 
-    /// One matcher verdict against a specific comparison base.
+    /// Lateral probes have only a profile. They cannot verify a raw
+    /// overlap or run the foreground matcher before alignment.
     fn classify(
         &self,
-        base: &RowProfile,
         cur: &RowProfile,
         document_motion: Option<i32>,
+        frame: Option<&[u8]>,
     ) -> Placement {
-        self.classify_with(base, cur, document_motion, document_motion.is_none())
-    }
-
-    fn classify_with(
-        &self,
-        base: &RowProfile,
-        cur: &RowProfile,
-        document_motion: Option<i32>,
-        allow_foreground: bool,
-    ) -> Placement {
+        let base = &self.stable_profile;
         // Committed sticky bands extend the edge trim of the scan.
         let trim = (self.sticky.top, self.sticky.bot);
         let mut weights = self.motion.weights;
@@ -802,8 +795,9 @@ impl ScrollSheet {
                 }
             }
         }
-        let allow_foreground =
-            allow_foreground && !self.sidebar.as_ref().is_some_and(|s| s.is_independent());
+        let allow_foreground = frame.is_some()
+            && document_motion.is_none()
+            && !self.sidebar.as_ref().is_some_and(|s| s.is_independent());
         let Some(mut estimate) = estimate_offset(
             base,
             cur,
@@ -892,6 +886,16 @@ impl ScrollSheet {
                 && estimate.runner_up > estimate.cost
         });
         if !coherent_column && estimate.runner_up - estimate.cost < self.options.ambiguity_margin {
+            if document_motion.is_none()
+                && let Some(frame) = frame
+                && self.unique_exact_step(frame, cur, &estimate)
+            {
+                sheet_log(format_args!(
+                    "#{} Verified exact overlap dy={}",
+                    self.frames_pushed, estimate.dy
+                ));
+                return Placement::Match(estimate);
+            }
             sheet_log(format_args!(
                 "#{} Refused(Unclear) dy={} cost={:.2} runner={:.2} margin={:.2}",
                 self.frames_pushed,

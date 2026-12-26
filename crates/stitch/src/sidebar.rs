@@ -130,10 +130,7 @@ impl Sidebar {
         let column_position = if self.independent && column_only {
             let profile =
                 RowProfile::from_rgba(&pixels, self.sheet.width, self.sheet.viewport_height);
-            match self
-                .sheet
-                .classify(&self.sheet.stable_profile, &profile, None)
-            {
+            match self.sheet.classify(&profile, None, Some(&pixels)) {
                 Placement::Match(estimate) => Some(
                     (self.sheet.state.position as f64
                         + f64::from(self.sheet.subpixel_carry)
@@ -845,33 +842,11 @@ impl FlowTail {
 /// Periodic rows, blank gutters and independently moving panes cannot
 /// use the body as their sole motion evidence.
 pub(super) fn exact_step(sheet: &ScrollSheet, frame: &[u8], dy: i32) -> bool {
-    let step = dy.unsigned_abs() as usize;
-    let h = sheet.viewport_height as usize;
-    if step == 0
-        || step > h.saturating_sub(sheet.options.min_overlap as usize)
-        || step > (h as f32 * sheet.options.max_motion_ratio) as usize
-        || sheet.horizontal_offset != 0
-        || sheet.subpixel_carry != 0.
-    {
+    let Some((early, late)) = sheet.exact_views(frame, dy) else {
         return false;
-    }
+    };
     let stride = sheet.width as usize * 4;
-    if stride == 0 || frame.len() != h * stride {
-        return false;
-    }
-    let start = sheet.state.position as usize * stride;
-    let Some(anchor) = sheet.canvas.get(start..start + h * stride) else {
-        return false;
-    };
-    let (early, late) = if dy > 0 {
-        (anchor, frame)
-    } else {
-        (frame, anchor)
-    };
-    let overlap = &early[step * stride..];
-    if overlap != &late[..overlap.len()] {
-        return false;
-    }
+    let overlap = &early[dy.unsigned_abs() as usize * stride..];
     // Search a bounded number of distinct textured rows, rather than
     // comparing every possible translation of a mostly white column.
     overlap

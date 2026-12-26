@@ -122,6 +122,10 @@ when tuning):
 
 - `a_smooth_flick_of_a_real_page_folds_every_frame` — eased-out flick,
   fractional offsets, every frame must fold
+- `repeated_cards_keep_the_last_step_in_both_directions` — repeated
+  templates with narrow labels, exact output after every step and repeat
+- `blinking_label_cannot_break_a_periodic_tie` — a local repaint must
+  never reverse the inferred direction of a periodic document
 - `a_sparse_page_stays_exact_whatever_the_matcher_refuses` — mostly-blank
   page; the case where flat rows used to outvote real ones
 - `a_fast_flick_beyond_the_window_refuses_instead_of_shifting` — steps past

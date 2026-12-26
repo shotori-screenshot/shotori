@@ -60,12 +60,11 @@ impl ScrollSheet {
                 continue;
             }
             let profile = candidate_profile(offset);
-            let (subpixel_dy, cost) =
-                match self.classify_with(&self.stable_profile, &profile, document_motion, false) {
-                    Placement::Match(estimate) => (estimate.subpixel_dy, estimate.cost),
-                    Placement::Still => (0.0, 0.0),
-                    Placement::Reject(_) => continue,
-                };
+            let (subpixel_dy, cost) = match self.classify(&profile, document_motion, None) {
+                Placement::Match(estimate) => (estimate.subpixel_dy, estimate.cost),
+                Placement::Still => (0.0, 0.0),
+                Placement::Reject(_) => continue,
+            };
             let support = translation_support(
                 &self.stable_profile,
                 &profile,

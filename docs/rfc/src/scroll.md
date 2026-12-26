@@ -21,17 +21,22 @@ and matching. A 40 ms iteration therefore adds no further scheduled wait.
 An unusable frame writes nothing and cannot become the next anchor.
 If the user jumps a full page, scrolling back into overlap can recover.
 Before the first motion, moving the frame can replace the seed. After
-motion it ends the capture with a partial result. A size change also
-invalidates the comparison geometry.
+vertical growth the grip can still expose rows on release. An unexpected
+move outside that gesture or a size change ends normal sampling with a
+partial result.
 
 ```d2
 # A verified step may change the viewport. Rejected frames preserve all pixels.
 pair: Anchor + incoming frame
 estimate: Rank and verify offsets
+exact: Verify entire overlap\nand rule out other shifts
 write: Evaluate motion\nand limits
 hold: No movement
 pair -> estimate
 estimate -> write: Match
+estimate -> exact: Exact integer with weak margin
+exact -> write: Unique
+exact -> hold: Ambiguous
 estimate -> hold: Still or reject
 ```
 
@@ -133,7 +138,8 @@ and `cargo test --workspace startup_failure_never_announces`.
    with previous row j+d after excluding fixed margins. The runner-up
    lies outside the best peak's ±2-row neighborhood. Check both absolute
    cost and separation from that runner-up. Periodic material can pass
-   the first check while failing the second.
+   the first check while failing the second. A zero-cost integer with
+   a small positive margin has one additional check below.
 4. `matcher/subpixel.rs` compares vertically blended phases and compensates
    for the smoothing that would otherwise lower costs artificially.
    Accumulate fractional motion before rounding placement. For example,
@@ -185,6 +191,27 @@ E(d)=\frac{\sum_{j\in K}w_j e_j(d)}{\sum_{j\in K}w_j}
 
 This is the integer verification path. Fractional refinement and the
 foreground fallback can still change which candidate wins.
+
+### Resolving a weak margin on repeated cards
+
+In a 400-row view, +112 can match all 288 overlapping rows while −276
+aligns the same template two cards away. The latter matched closely
+enough to score 1.06 against the usual 1.5 margin. The next poll can be
+identical to the rejected frame, leaving no further motion to resolve it.
+
+`unique_exact_step` requires an integer winner with zero cost, a positive
+runner-up cost and no fractional carry. It checks every overlapping RGBA
+byte against the accepted viewport, including the margins. Fixed backdrops,
+foreground matches, split views, lateral probes and synchronized column
+hints keep their own rules. For every other integer in the search window,
+including zero and both directions, check up to 64 rows of the untrimmed
+overlap. Require at least eight rows with four or more interior pixels
+differing by more than three luma levels. If any alternative lacks that
+evidence, keep the refusal. No prediction or scroll direction breaks a tie.
+
+Check `repeated_cards_keep_the_last_step_in_both_directions`,
+`repeated_cards_require_exact_edges_and_recover_from_the_accepted_view`
+and `blinking_label_cannot_break_a_periodic_tie`.
 
 ### Reversing direction
 

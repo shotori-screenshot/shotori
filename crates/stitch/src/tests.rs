@@ -392,6 +392,112 @@ fn one_pixel_change_reports_no_motion_and_keeps_anchor_fresh() {
     );
 }
 
+/// The 400-row viewport shows two nearly identical cards. An offset of
+/// +112 aligns the next view perfectly, but -276 also aligns the template.
+/// Only the small item labels distinguish cards two periods apart.
+fn card_page(rows: usize, label_width: usize) -> Vec<u8> {
+    let mut page = Vec::new();
+    for y in 0..rows {
+        let mut row = ink_row((y % 194) as u32);
+        if y % 194 % 24 < 7 {
+            let value = 52 + 28 * ((y / 194) % 4) as u8;
+            for pixel in &mut row.as_chunks_mut::<4>().0[16..16 + label_width] {
+                pixel[..3].fill(value);
+            }
+        }
+        page.extend(row);
+    }
+    page
+}
+
+#[test]
+fn repeated_cards_keep_the_last_step_in_both_directions() {
+    const STRIDE: usize = W as usize * 4;
+    let page = card_page(960, 4);
+    let view = |y: usize| &page[y * STRIDE..(y + 400) * STRIDE];
+    for (start, steps) in [
+        (0, [112, 224, 336, 448, 560]),
+        (560, [448, 336, 224, 112, 0]),
+    ] {
+        let mut s = ScrollSheet::new(W, 400, view(start), SheetLimits::default()).unwrap();
+        for y in steps {
+            let fold = s.push(view(y));
+            let (first, last) = (start.min(y), start.max(y));
+            assert_eq!(s.height() as usize, 400 + last - first, "{y}: {fold:?}");
+            assert_eq!(s.push(view(y)), Fold::Unchanged);
+            assert!(s.canvas() == &page[first * STRIDE..(last + 400) * STRIDE]);
+        }
+    }
+}
+
+#[test]
+fn repeated_cards_require_exact_edges_and_recover_from_the_accepted_view() {
+    let page = card_page(512, 4);
+    let seed = &page[..400 * W as usize * 4];
+    let next = &page[112 * W as usize * 4..];
+    let mut s = ScrollSheet::new(W, 400, seed, SheetLimits::default()).unwrap();
+    let mut torn = next.to_vec();
+    // Outside the luma profile, but inside the claimed overlap.
+    torn[0] ^= 0xff;
+    assert_eq!(s.push(&torn), Fold::Refused(Refusal::Unclear));
+    assert!(s.canvas() == seed);
+    assert!(matches!(s.push(next), Fold::GrewBottom { growth: 112, .. }));
+    assert!(s.canvas() == page);
+
+    let mut horizontal = ScrollSheet::new_with_axis(
+        400,
+        W,
+        &transpose_rgba(seed, W, 400),
+        SheetLimits::default(),
+        Axis::Horizontal,
+    )
+    .unwrap();
+    assert!(matches!(
+        horizontal.push(&transpose_rgba(next, W, 400)),
+        Fold::GrewBottom { growth: 112, .. }
+    ));
+    assert!(horizontal.into_output().2 == transpose_rgba(&page, W, 512));
+}
+
+#[test]
+fn repeated_cards_with_only_a_single_column_of_noise_stay_ambiguous() {
+    let page = card_page(512, 1);
+    let mut s = ScrollSheet::new(
+        W,
+        400,
+        &page[..400 * W as usize * 4],
+        SheetLimits::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        s.push(&page[112 * W as usize * 4..]),
+        Fold::Refused(Refusal::Unclear)
+    );
+    assert_eq!(s.height(), 400);
+}
+
+#[test]
+fn blinking_label_cannot_break_a_periodic_tie() {
+    // The page actually moved up 276 rows. Its 388-row template makes
+    // +112 look perfect too. A blinking label inside only the -276
+    // overlap must not make the sheet grow in the opposite direction.
+    let view = |start: u32| {
+        (start..start + 400)
+            .flat_map(|y| ink_row(y % 388))
+            .collect::<Vec<_>>()
+    };
+    let anchor = view(276);
+    let mut next = view(0);
+    for row in &mut next.as_chunks_mut::<{ W as usize * 4 }>().0[304..312] {
+        for pixel in &mut row.as_chunks_mut::<4>().0[16..20] {
+            pixel[..3].fill(120);
+        }
+    }
+    let mut s = ScrollSheet::new(W, 400, &anchor, SheetLimits::default()).unwrap();
+    assert_eq!(s.push(&next), Fold::Refused(Refusal::Unclear));
+    assert!(s.canvas() == anchor);
+}
+
 #[test]
 fn periodic_texture_is_ambiguous_not_guessy() {
     // Repeated *similar* content: every 48 rows the page repeats the
