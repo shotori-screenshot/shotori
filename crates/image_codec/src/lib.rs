@@ -59,6 +59,18 @@ pub enum ExportFormat {
 impl ExportFormat {
     pub const ALL: [Self; 3] = [Self::Png, Self::Jpeg, Self::Webp];
 
+    /// Choose a format before generating a name for a long capture or collage.
+    /// Lossless WebP stores each dimension minus one in 14 bits. JPEG stores
+    /// the dimension itself in 16 bits. PNG preserves the full raster.
+    pub fn for_dimensions(self, w: u32, h: u32) -> Self {
+        let side = w.max(h);
+        match self {
+            Self::Webp if side > 1 << 14 => Self::Png,
+            Self::Jpeg if side > u32::from(u16::MAX) => Self::Png,
+            _ => self,
+        }
+    }
+
     pub const fn id(self) -> &'static str {
         match self {
             Self::Png => "png",
@@ -170,6 +182,13 @@ pub fn encode_image(
     png_compression: PngCompression,
     jpeg_quality: u8,
 ) -> anyhow::Result<Vec<u8>> {
+    // Explicit paths must keep their format. Reject an impossible JPEG
+    // before allocating an RGB copy of the entire sheet.
+    anyhow::ensure!(
+        w > 0 && h > 0 && format.for_dimensions(w, h) == format,
+        "unsupported {} dimensions {w}x{h}",
+        format.id()
+    );
     let expected = (w as usize).saturating_mul(h as usize).saturating_mul(4);
     anyhow::ensure!(
         rgba.len() == expected,
@@ -215,6 +234,29 @@ pub fn encode_image(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_format_keeps_inclusive_encoder_limits_on_both_axes() {
+        for (format, limit, expected) in [
+            (ExportFormat::Webp, 16_384, image::ImageFormat::WebP),
+            (ExportFormat::Jpeg, 65_535, image::ImageFormat::Jpeg),
+        ] {
+            for (w, h) in [(limit, 1), (1, limit)] {
+                assert_eq!(format.for_dimensions(w, h), format);
+                let rgba = vec![255; limit as usize * 4];
+                let encoded = encode_image(w, h, &rgba, format, PngCompression::Fast, 90).unwrap();
+                assert_eq!(image::guess_format(&encoded).unwrap(), expected);
+            }
+            for (w, h) in [(limit + 1, 1), (1, limit + 1)] {
+                assert_eq!(format.for_dimensions(w, h), ExportFormat::Png);
+                let rgba = vec![255; (limit + 1) as usize * 4];
+                assert!(encode_image(w, h, &rgba, format, PngCompression::Fast, 90).is_err());
+            }
+        }
+        for format in ExportFormat::ALL {
+            assert!(encode_image(0, 1, &[], format, PngCompression::Fast, 90).is_err());
+        }
+    }
 
     #[test]
     fn bounded_pixel_expansion() {

@@ -94,7 +94,7 @@ pub fn format_filename_stem(
         .unwrap_or_else(|| format!("Shotori_{w}x{h}"))
 }
 
-/// Format a suggested filename (stem + configured extension) for `export`.
+/// Match the suggested extension to the format a direct save would use.
 pub fn suggested_filename_for(
     export: &ExportSettings,
     now: chrono::DateTime<chrono::Local>,
@@ -102,7 +102,7 @@ pub fn suggested_filename_for(
     h: u32,
 ) -> String {
     let stem = format_filename_stem(&export.filename_template, now, w, h);
-    format!("{stem}.{}", export.format.extension())
+    format!("{stem}.{}", export.format.for_dimensions(w, h).extension())
 }
 
 /// Format a suggested filename using the active `[export]` settings.
@@ -156,15 +156,16 @@ pub fn save_to_dir_with(
 ) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(dir)
         .with_context(|| format!("creating save directory {}", dir.display()))?;
+    let format = export.format.for_dimensions(w, h);
     let bytes = encode_image(
         w,
         h,
         rgba,
-        export.format,
+        format,
         export.png_compression,
         export.jpeg_quality,
     )?;
-    let ext = export.format.extension();
+    let ext = format.extension();
     for attempt in 0u32..10_000 {
         let filename = if attempt == 0 {
             format!("{stem}.{ext}")
@@ -211,7 +212,7 @@ pub fn save_to_default_dir(w: u32, h: u32, rgba: &[u8]) -> anyhow::Result<PathBu
 mod tests {
     use super::{
         crop, encode_image, format_filename_stem, format_for_path, save_image_with, save_png,
-        save_to_dir_with,
+        save_to_dir_with, suggested_filename_for,
     };
     use crate::settings::{ExportFormat, ExportSettings, PngCompression};
     use ::geometry::{Bounds, Pixels, point, px, size};
@@ -353,6 +354,53 @@ mod tests {
         // Invalid template (contains path separator) degrades safely to factory
         let fallback = format_filename_stem("../escape", now, 800, 600);
         assert!(fallback.starts_with("Shotori_2026-11-14_09-05-07"));
+    }
+
+    #[test]
+    fn oversized_exports_preserve_pixels_and_avoid_png_collisions() -> anyhow::Result<()> {
+        for (format, w, h) in [
+            (ExportFormat::Webp, 1, 16_385),
+            (ExportFormat::Jpeg, 65_536, 1),
+        ] {
+            let root = tempfile::tempdir()?;
+            let export = ExportSettings {
+                format,
+                filename_template: "Shot_{w}x{h}".into(),
+                ..Default::default()
+            };
+            let stem = format!("Shot_{w}x{h}");
+            let now = chrono::Local::now();
+            let name = suggested_filename_for(&export, now, w, h);
+            assert_eq!(name, format!("{stem}.png"));
+            let existing = root.path().join(name);
+            std::fs::write(&existing, b"original")?;
+            let rgba = [120, 30, 210, 70].repeat((w * h) as usize);
+            let saved = save_to_dir_with(root.path(), &stem, w, h, &rgba, &export)?;
+            assert_eq!(saved, root.path().join(format!("{stem}_1.png")));
+            assert_eq!(std::fs::read(existing)?, b"original");
+            let image = image_codec::decode_history(&std::fs::read(saved)?)?.into_rgba8();
+            assert_eq!(image.dimensions(), (w, h));
+            assert_eq!(image.into_raw(), rgba);
+            assert_eq!(
+                suggested_filename_for(&export, now, 1, 1),
+                format!("Shot_1x1.{}", format.extension())
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_explicit_exports_leave_existing_files_untouched() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        for (name, h) in [("chosen.webp", 16_385), ("chosen.JPEG", 65_536)] {
+            let file = root.path().join(name);
+            std::fs::write(&file, b"original")?;
+            let rgba = vec![255; h as usize * 4];
+            assert!(save_image_with(&file, 1, h, &rgba, &ExportSettings::default()).is_err());
+            assert_eq!(std::fs::read(file)?, b"original");
+        }
+        assert_eq!(std::fs::read_dir(root.path())?.count(), 2);
+        Ok(())
     }
 
     #[test]

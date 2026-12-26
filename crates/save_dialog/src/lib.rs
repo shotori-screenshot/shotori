@@ -240,11 +240,15 @@ fn image_path(w: u32, h: u32) -> Option<PathBuf> {
     }
     let settings = model::settings::current();
     let export_cfg = settings.export();
-    let mut path =
-        Picker::Image(export_cfg.format).choose(Some(&default_dir()), &suggested_name_for(w, h))?;
-    // If the user drops the extension while renaming, append the configured format
+    let picker = Picker::Image {
+        preferred: export_cfg.format,
+        width: w,
+        height: h,
+    };
+    let mut path = picker.choose(Some(&default_dir()), &suggested_name_for(w, h))?;
+    // A renamed, extensionless file must match the original suggestion.
     if path.extension().is_none() {
-        path.set_extension(export_cfg.format.extension());
+        path.set_extension(export_cfg.format.for_dimensions(w, h).extension());
     }
     if export_cfg.remember_last_dir
         && let Some(parent) = path.parent()

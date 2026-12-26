@@ -9,7 +9,11 @@ use std::time::Duration;
 const TIMEOUT: Duration = Duration::from_secs(120);
 
 pub enum Picker {
-    Image(ExportFormat),
+    Image {
+        preferred: ExportFormat,
+        width: u32,
+        height: u32,
+    },
     Video,
     SaveTemplate,
     OpenTemplate,
@@ -21,9 +25,15 @@ impl Picker {
     fn request<'a>(&self, directory: Option<&'a Path>, name: &'a str) -> DialogRequest<'a> {
         let mut filters: Vec<(String, &'static [&'static str])> = Vec::new();
         let (kind, title) = match *self {
-            Self::Image(preferred) => {
+            Self::Image {
+                preferred,
+                width,
+                height,
+            } => {
+                let preferred = preferred.for_dimensions(width, height);
                 for fmt in std::iter::once(preferred)
                     .chain(ExportFormat::ALL.into_iter().filter(|&f| f != preferred))
+                    .filter(|&f| f.for_dimensions(width, height) == f)
                 {
                     filters.push((
                         super::filter_label(fmt).to_string(),
@@ -106,7 +116,12 @@ mod tests {
     fn picker_requests_preserve_intent_and_filter_order() {
         let dir = Path::new("screens");
         for fmt in ExportFormat::ALL {
-            let request = Picker::Image(fmt).request(Some(dir), "screen");
+            let request = Picker::Image {
+                preferred: fmt,
+                width: 640,
+                height: 480,
+            }
+            .request(Some(dir), "screen");
             assert!(matches!(request.kind, DialogKind::Save));
             assert_eq!(request.directory, Some(dir));
             assert_eq!(request.filters[0].1, fmt.filter_extensions());
@@ -128,5 +143,23 @@ mod tests {
             Picker::Folder.request(None, "").kind,
             DialogKind::Folder
         ));
+    }
+
+    #[test]
+    fn long_sheet_filters_only_offer_encodable_formats() {
+        for (height, formats) in [
+            (16_384, vec!["webp", "png", "jpg"]),
+            (16_385, vec!["png", "jpg"]),
+            (65_536, vec!["png"]),
+        ] {
+            let request = Picker::Image {
+                preferred: ExportFormat::Webp,
+                width: 200,
+                height,
+            }
+            .request(None, "sheet");
+            let offered: Vec<_> = request.filters.iter().map(|(_, ext)| ext[0]).collect();
+            assert_eq!(offered, formats);
+        }
     }
 }

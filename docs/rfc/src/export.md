@@ -48,6 +48,23 @@ Effects that sample a backdrop use only image pixels, never the desktop.
 Check `pin_ink_can_cross_transparent_pixels_while_desktop_gaps_stay_empty`
 against both paths.
 
+## Choosing an image format
+
+Nine 320 × 1920 crops stacked with eight 8-pixel gaps give 320 × 17,344.
+The collection fits, but lossless WebP cannot represent that height.
+`ExportFormat::for_dimensions` checks both physical axes. WebP allows
+16,384 and JPEG allows 65,535 pixels per side, inclusive. Above either
+format's limit use PNG for generated filenames, automatic output and the
+preferred picker filter. Omit incompatible formats from the filter list.
+Preserve the full image and the saved preference.
+When a caller names a WebP or JPEG explicitly, reject an unsupported size
+before opening the destination. Never write PNG bytes under that extension.
+
+Check `export_format_keeps_inclusive_encoder_limits_on_both_axes`,
+`long_sheet_filters_only_offer_encodable_formats`,
+`oversized_exports_preserve_pixels_and_avoid_png_collisions` and
+`oversized_explicit_exports_leave_existing_files_untouched`.
+
 ## Why a one-pixel seam appears
 
 `crates/model/src/export.rs::crop` checks the buffer length and clamps independently

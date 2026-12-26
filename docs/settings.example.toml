@@ -78,6 +78,8 @@ remember_last_dir = false
 filename_template = "Shotori_%Y-%m-%d_%H-%M-%S_%3f"
 
 # Default file format for saved screenshots: "png" | "jpeg" | "webp".
+# Generated names and automatic saves use PNG if either side exceeds
+# 16,384 pixels for WebP or 65,535 for JPEG. Explicit extensions take priority.
 # (Clipboard and stdout always use PNG.)
 format = "png"
 

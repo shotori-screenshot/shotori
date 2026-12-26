@@ -125,8 +125,10 @@ strip returns with all committed items, so retry cannot append the last
 crop again. A canceled file picker also returns to the strip.
 
 - Copy uses `copy_interactive` once, including configured history and backup.
-- Save honors direct save, the picker and copy-on-save. Keep-open options
-  return to the strip after successful copy or save.
+- Save honors direct save, the picker and copy-on-save. Choose the
+  [default format](export.md#choosing-an-image-format) from the combined
+  dimensions including gaps. Keep-open options return to the strip after
+  successful copy or save.
 - Pin fits the flattened result to the last output or a remaining display.
   The pin owner releases the draft after acceptance, before its resident
   event loop. Failure during setup leaves the collection available.
