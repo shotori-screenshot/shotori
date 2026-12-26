@@ -2,7 +2,10 @@
 //! lifetime so focus, lock and z-order changes never drop its GDK texture;
 //! stage replacement rasters in a hidden slot until their load completes.
 use super::*;
-use crate::pins::CHIP;
+use crate::{
+    capsule,
+    pins::{Command, popup},
+};
 use geometry::{Bounds, Pixels};
 use nsh_core::geometry::{DevicePixels, Size};
 use std::{cell::Cell, rc::Rc};
@@ -15,6 +18,7 @@ pub(crate) struct Tile {
     pub opacity: u8,
     pub focus: bool,
     pub unlock: Option<(i32, i32)>,
+    pub actions: async_channel::Sender<Command>,
 }
 impl Tile {
     fn key(&self) -> u64 {
@@ -29,6 +33,7 @@ impl PartialEq for Tile {
             && self.opacity == other.opacity
             && self.focus == other.focus
             && self.unlock == other.unlock
+            && self.actions.same_channel(&other.actions)
     }
 }
 
@@ -269,20 +274,32 @@ impl Component for Board {
                     .top(move || px(top_rect().top().into()))
                     .w(move || px(width_rect().size.width.into()))
                     .h(move || px(height_rect().size.height.into()))
+                    // A click-through image may cover another tile's unlock chip.
+                    .pointer_events(move || {
+                        if tile.get().unlock.is_some() {
+                            PointerEvents::None
+                        } else {
+                            PointerEvents::BoxOnly
+                        }
+                    })
                     .opacity(move || f32::from(tile.get().opacity) / 100.);
                 if cfg.pin().shadow {
-                    use crate::bar::render::shadow;
+                    use capsule::shadow;
                     let glow = [
                         shadow(5., 18., -2., 0x00000059),
                         shadow(0., 12., 1., (c.accent & 0xffffff00) | 0x88),
                     ];
-                    layer = layer.style_when(
-                        move || {
-                            let current = tile.get();
-                            current.focus && current.unlock.is_none()
-                        },
-                        move |s| s.shadow(glow),
-                    );
+                    layer = layer
+                        .when(capsule::enabled(), |v| {
+                            v.transition_shadow().duration(capsule::HOVER_MS).ease_out()
+                        })
+                        .style_when(
+                            move || {
+                                let current = tile.get();
+                                current.focus && current.unlock.is_none()
+                            },
+                            move |s| s.shadow(glow),
+                        );
                 }
                 for (slot_idx, slot_sig) in mounted.slots.into_iter().enumerate() {
                     let slot_rect = live_rect.clone();
@@ -353,30 +370,23 @@ impl Component for Board {
                     .top_0()
                     .w_full()
                     .h_full()
+                    .pointer_events(PointerEvents::BoxNone)
                     .z_index(move || index.get() as i32)
                     .child(layer)
                     .child(when(
                         move || tile.get().unlock.is_some(),
                         move || {
-                            view()
+                            popup::unlock_button()
                                 .absolute()
                                 .left(move || px(tile.get().unlock.unwrap_or_default().0 as f32))
                                 .top(move || px(tile.get().unlock.unwrap_or_default().1 as f32))
-                                .size(px(CHIP as f32))
-                                .rounded(px(5.))
-                                .bg(rgba(c.toolbar_bg))
-                                .cursor(Cursor::Pointer)
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    image(ImageSrc::svg_markup(
-                                        &ui::toolbar::glyph("lock").replace(
-                                            "currentColor",
-                                            &format!("#{:06x}", c.toolbar_text >> 8),
-                                        ),
-                                    ))
-                                    .size(px(13.)),
-                                )
+                                .on_press(move || {
+                                    if let Err(e) =
+                                        tile.get_untracked().actions.try_send(Command::UnlockOne)
+                                    {
+                                        eprintln!("[shotori] unlock pin: {e}");
+                                    }
+                                })
                         },
                     ))
             }))
@@ -411,6 +421,7 @@ mod tests {
             opacity: 100,
             focus: false,
             unlock: None,
+            actions: async_channel::unbounded().0,
         }
     }
 

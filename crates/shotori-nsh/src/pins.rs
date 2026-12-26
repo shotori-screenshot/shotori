@@ -19,6 +19,7 @@ pub(super) enum Command {
     Opacity(i16),
     Nudge(i32, i32),
     Ghost,
+    UnlockOne,
     #[cfg(target_os = "linux")]
     Unlock,
     Menu(Option<(f32, f32)>),
@@ -49,6 +50,11 @@ pub(super) enum WindowChange {
     Close,
 }
 pub const CHIP: i32 = 18;
+
+fn stepped_opacity(current: u8, delta: i16) -> u8 {
+    i16::from(current).saturating_add(delta).clamp(20, 100) as u8
+}
+
 pub struct Pin {
     pub menu: bool,
     commands: Option<async_channel::WeakSender<Command>>,
@@ -438,14 +444,16 @@ impl Pin {
             }
             Nudge(x, y) => return Ok(WindowChange::Move(x, y)),
             Opacity(d) => {
-                self.opacity = (i16::from(self.opacity) + d).clamp(20, 100) as u8;
+                self.opacity = stepped_opacity(self.opacity, d);
                 self.opacity_badge();
                 self.persist(false);
                 return Ok(WindowChange::Alpha);
             }
             #[cfg(target_os = "linux")]
             Unlock => launcher::launch_detached_args(&["pin", "--unlock"]),
-            Ghost => {
+            // A global unlock can land between pressing and releasing the chip.
+            UnlockOne if !self.ghost => return Ok(WindowChange::None),
+            Ghost | UnlockOne => {
                 self.ghost = !self.ghost;
                 self.badge(
                     if self.ghost {
@@ -910,7 +918,8 @@ mod tests {
         );
         assert_eq!(pin.apply(shortcut(&pin, "l", false)?)?, WindowChange::Input);
         assert!(pin.ghost);
-        pin.apply(Command::Ghost)?;
+        assert_eq!(pin.apply(Command::UnlockOne)?, WindowChange::Input);
+        assert_eq!(pin.apply(Command::UnlockOne)?, WindowChange::None);
         assert!(!pin.ghost);
         pin.apply(Command::Opacity(-120))?;
         assert_eq!(pin.opacity, 20);

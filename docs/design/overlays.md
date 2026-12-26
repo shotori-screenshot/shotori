@@ -164,8 +164,9 @@ See [pin model](../../crates/model/src/pin.rs),
   border disabled the interior should match the source exactly.
 - On Linux, paint back to front and hit-test in reverse. Raise and target
   the chosen pin together. With shadow enabled, the focused unlocked pin
-  gets a dark shadow and an accent glow. The glow accepts no input. A
-  focus change, move or zoom must retain the loaded texture. Decode a
+  gets a dark shadow and an accent glow. Ease only these shadows in or
+  out over 95 ms. The glow accepts no input. A focus change, move or
+  zoom must retain the loaded texture. Decode a
   replacement in the hidden slot before switching image and bounds.
 - Move directly with the pointer. Keep a grabbable 24-point slice per
   axis on a real output where possible. The snap radii are 10 at screen
@@ -177,21 +178,34 @@ See [pin model](../../crates/model/src/pin.rs),
   Reset zoom with 0. Double-click has no assigned action by default.
 - T collapses to a 56-square thumbnail. Dragging and expanding restores
   the saved size at the new origin. L toggles click-through. Keep the
-  18-square unlock target reachable. On the Linux board it has radius 5
-  and a 13-point lock glyph. Only that chip receives input on a locked pin.
+  18-square unlock target reachable. Its radius is 5, with a 13-point
+  lock glyph on a sheet fill and a 1-point rim. Only this chip takes input
+  on a locked pin. Hold and drag away to cancel. An unlock arriving from
+  another source during the press must never lock the pin again.
 
 ### Menu, badge and editing
 
 | Surface | Geometry and state | Dismissal and motion |
 | --- | --- | --- |
 | Context menu | 276 × 292, plus 28 for Unlock All when present. Radius 12, padding 8, 28-high rows and 16-point glyphs. Flip at the right and bottom edges, then clamp to the display. | Scale from 97% to 100% over 110 ms. Use the shared 95 ms hover response. Escape, outside press or loss of owner dismisses the menu. Suppress it in edit and click-through modes. |
-| Opacity row | Show zoom relative to the expanded image and reserve 46 for the opacity value. Keep minus and plus on either side. | Opacity steps keep the menu open. Release menu input before dispatching other commands. |
+| Opacity row | Show zoom relative to the expanded image and reserve 46 for the opacity value. Keep minus and plus on either side. Disable minus at 20% and plus at 100%. | Opacity steps keep the menu open. Release menu input before dispatching other commands. |
 | Value badge | Height 32, radius 16, width 80 for percentages. Other labels use 14 per character plus 30, clamped to 96–360. Center 8 above, then below, then inside and clamp. | Scale from 97% to 100% over 85 ms. Reuse an equal-sized badge on wheel bursts and reset the 1200 ms lifetime. It takes no input and stays legible independently of image opacity. |
 
 Keep [one feedback owner](../../crates/shotori-nsh/src/pins/manager.rs)
 per output within the pin manager. A move or a new owner retires the old
-badge. Skip scale and hover interpolation under either reduced-motion
-preference. Show the selected and hovered states immediately.
+badge. Use the sheet fill and rim for both transient surfaces, except
+when the host owns the material. Keep the OS corner treatment intact.
+
+Use the [shared button](controls.md#floating-command-anatomy) for the
+strip, stepper, menu rows and unlock chip. Hover eases for 95 ms.
+Press scales the symbol to 91% with the 120 ms response. For menu rows
+keep both the label and the right-aligned shortcut still. Use 12-point
+labels and 11.5-point shortcuts. Ellipsize a long label before its
+shortcut can collide with Restore. Keep its full name in the hint and
+accessible label. Show active grayscale, inversion and thumbnail states
+with solid accent and selected semantics. With either reduced-motion
+preference, settle immediately and keep pressed opacity, hover, focus,
+disabled state and selection visible.
 
 Use the top row for annotation, rotations, flips, grayscale, inversion,
 collapse and click-through. Keep the percentage row separate. Below it

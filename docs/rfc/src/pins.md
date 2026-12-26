@@ -62,7 +62,10 @@ The image sends a context request in local logical coordinates.
 `pins/popup.rs` supplies the NSH view shared by all hosts. The top strip
 contains transforms, annotation, filters, collapse and click-through.
 Reset shows the zoom relative to the expanded base. Opacity steps keep
-the menu open. Other commands release its input guard before dispatch.
+the menu open. The stepper and the pin use the same clamp. Each step
+disables at its own endpoint and updates the visible value only after
+queueing the command succeeds. Other commands release the input guard
+before dispatch.
 The lower rows use the same bindings as the pin, with a separate restore
 button beside history. Editing and click-through suppress the menu.
 
@@ -77,9 +80,14 @@ theme backgrounds under rounded corners. Compare all four outer pixels
 against the scene before opening at both 1x and 2x.
 
 NSH scales a newly mounted menu or badge from 97% to full size over
-110 or 85 ms respectively. Menu hover colors transition over 95 ms.
-System or app reduced motion bypasses these effects. Check consecutive
-frames when opening the menu and compare final bounds in both modes.
+110 or 85 ms respectively. The menu and unlock chip share Capsule's
+95 ms hover and 120 ms pressure feedback. Menu glyphs compress inside
+fixed targets. Checked filters and the collapsed thumbnail retain solid
+accent. With system or app reduced motion, opacity still signals a
+press and selection stays visible. Check consecutive frames when opening
+the menu and compare final bounds in both modes. Run
+`cargo test -p shotori-nsh pins::popup::tests` for scale interpolation,
+wheel-burst reuse, endpoint behavior and command delivery.
 
 - GTK uses overlay-layer windows on the matched monitor. A transparent
   backing surface catches outside presses on that output. Paint its clear
@@ -130,7 +138,9 @@ GTK installs the union of integer image rectangles, excluding hidden
 owners and reducing locked images to their unlock chips. Presses search
 the same rectangles in reverse paint order. Raising the hit row changes
 both visual order and keyboard targeting. When the layer has focus,
-`pin.shadow` enables an accent glow on the front unlocked image.
+`pin.shadow` enables an accent glow on the front unlocked image. The
+95 ms focus transition affects only the shadows. Move, resize and
+texture replacement remain synchronous with the current ready frame.
 To verify, overlap two pins, activate the lower one, then click through
 its glow onto the other image. Check both the overlap color and glow.
 
@@ -237,7 +247,14 @@ thumbnail while keeping the full raster and zoom. A quarter turn while
 collapsed swaps the saved dimensions. Double-click uses the pin preference.
 
 L leaves an 18-unit unlock button over the image. Only the button contributes to the GTK
-input region for that pin. The Windows message timer updates
+input region for that pin. The board publishes each tile's command
+sender to NSH. The Base button dispatches `UnlockOne` only on activation.
+GTK skips the locked image and never toggles on the initial press.
+Keep full-output tile wrappers transparent to pointer events outside
+their children. A locked image must allow a lower chip to respond.
+Hold the chip and release outside to verify cancellation. Then unlock
+from another process during the next press and verify the release cannot
+relock the image. The Windows message timer updates
 the transparent layered-window style at the button boundary. AppKit
 uses the same test for `ignoresMouseEvents`. Only the Linux board accepts
 `pin --unlock` from a second process. It keeps up to 24 closed snapshots

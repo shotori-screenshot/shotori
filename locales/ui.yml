@@ -5123,6 +5123,28 @@ pin:
       pt: "Nenhum histórico"
       ru: "История пуста"
   menu:
+    unlock:
+      en: Unlock this pin
+      zh-CN: 解锁此贴图
+      zh-TW: 解除鎖定此貼圖
+      ja: このピンのロックを解除
+      ko: 이 핀 잠금 해제
+      es: Desbloquear esta imagen
+      fr: Déverrouiller cette épingle
+      de: Dieses Bild entsperren
+      pt: Desbloquear esta imagem
+      ru: Разблокировать это изображение
+    expand:
+      en: Expand
+      zh-CN: 展开
+      zh-TW: 展開
+      ja: 展開
+      ko: 펼치기
+      es: Expandir
+      fr: Développer
+      de: Aufklappen
+      pt: Expandir
+      ru: Развернуть
     decrease_opacity:
       en: Decrease opacity
       zh-CN: 降低不透明度

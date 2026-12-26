@@ -371,25 +371,12 @@ fn pin_view(
         content = content.child(dynamic(move || {
             let tx = unlock.clone();
             ghost.get().then(|| {
-                nsh_base::button()
+                super::pins::popup::unlock_button()
                     .absolute()
                     .right_0()
                     .top_0()
-                    .size(px(super::pins::CHIP as f32))
-                    .rounded(px(5.))
-                    .bg(rgba(c.toolbar_bg))
-                    .items_center()
-                    .justify_center()
-                    .accessibility_label(i18n::t!("pin.menu.unlock_all").into_owned())
-                    .child(
-                        image(ImageSrc::svg_markup(&ui::toolbar::glyph("lock").replace(
-                            "currentColor",
-                            &format!("#{:06x}", c.toolbar_text >> 8),
-                        )))
-                        .size(px(13.)),
-                    )
                     .on_press(move || {
-                        if let Err(e) = tx.try_send(Ghost) {
+                        if let Err(e) = tx.try_send(UnlockOne) {
                             eprintln!("[shotori] unlock: {e}")
                         }
                     })

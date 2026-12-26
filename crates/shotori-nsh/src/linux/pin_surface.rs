@@ -149,7 +149,7 @@ impl Board {
             ControlCommand::UnlockAll => {
                 for item in self.shared.items.borrow().iter().filter_map(Weak::upgrade) {
                     if item.state.borrow().ghost {
-                        item.send(Command::Ghost);
+                        item.send(Command::UnlockOne);
                     }
                 }
             }
@@ -307,6 +307,7 @@ impl Surface {
                 opacity: pin.opacity,
                 focus: self.win.is_active() && items.last().is_some_and(|last| last.id == item.id),
                 unlock: pin.ghost.then_some((x, y)),
+                actions: item.tx.clone(),
             });
         }
         if let Some(surface) = self.win.surface() {
@@ -540,13 +541,8 @@ impl Surface {
         };
         let item = items[idx].clone();
         let pin = item.state.borrow();
-        if pin.ghost {
-            if button == Some(1) {
-                item.send(Command::Ghost);
-            }
-            return;
-        }
-        if pin.menu {
+        // NSH owns the unlock button through release, including a drag away.
+        if pin.ghost || pin.menu {
             return;
         }
         if let Some(scroll) = e.downcast_ref::<gdk::ScrollEvent>() {

@@ -1,6 +1,9 @@
 //! Shared pin panels. Native hosts own focus, placement and input regions.
-use super::{Command, Pin};
-use crate::canvas::Native;
+use super::{Command, Pin, stepped_opacity};
+use crate::{
+    canvas::Native,
+    capsule::{self, ButtonStyle},
+};
 use Command::*;
 use async_channel::{Receiver, Sender};
 use nsh_core::{
@@ -29,13 +32,15 @@ struct Actions {
     unlock: bool,
 }
 impl Actions {
-    fn send(&self, cmd: Command) {
+    fn send(&self, cmd: Command) -> bool {
         if !matches!(cmd, Opacity(_)) {
             dismiss(&self.tx);
         }
         if let Err(e) = self.tx.try_send(cmd) {
             eprintln!("[shotori] pin menu: {e}");
+            return false;
         }
+        true
     }
 }
 
@@ -134,6 +139,18 @@ fn root(contents: Contents) -> Root {
     Root::new::<Popup>(move || Native(contents.clone()))
 }
 
+fn entrance(notice: bool) -> MotionSpec {
+    let duration = if notice {
+        capsule::NOTICE_MS
+    } else {
+        capsule::POPUP_MS
+    };
+    MotionSpec::new(KeyframeTiming::new(duration)).track(
+        MotionChannel::Scale,
+        [Keyframe::new(0.97), Keyframe::new(1.)],
+    )
+}
+
 struct Popup;
 impl Component for Popup {
     type Props = Native<Contents>;
@@ -145,8 +162,8 @@ impl Component for Popup {
             .flex_1()
             .rounded(px(if notice { 16. } else { 12. }))
             .border_1()
-            .border_color(rgba(c.toolbar_border))
-            .bg(rgba(c.toolbar_bg));
+            .border_color(rgba(c.capsule_border()))
+            .bg(rgba(c.capsule_sheet_surface()));
         #[cfg(target_os = "macos")]
         let panel = if theme::native_material() {
             panel
@@ -159,23 +176,9 @@ impl Component for Popup {
         };
         #[cfg(windows)]
         let panel = panel.windows_backdrop(Some(nsh_core::WindowsBackdrop::default()));
-        let animate = crate::capsule::enabled();
-        let panel = if animate {
-            let enter = motion().entering(
-                MotionSpec::new(KeyframeTiming::new(if notice {
-                    crate::capsule::NOTICE_MS
-                } else {
-                    crate::capsule::POPUP_MS
-                }))
-                .track(
-                    MotionChannel::Scale,
-                    [Keyframe::new(0.97), Keyframe::new(1.)],
-                ),
-            );
-            panel.bind_motion(&enter)
-        } else {
-            panel
-        };
+        let panel = panel.when(capsule::enabled(), |v| {
+            v.bind_motion(&motion().entering(entrance(notice)))
+        });
         match contents {
             Contents::Empty => panel,
             Contents::Notice(label, rx) => {
@@ -187,12 +190,12 @@ impl Component for Popup {
                 });
                 panel.items_center().justify_center().child(
                     text(move || value.get())
-                        .text_sm()
+                        .text_size(px(capsule::LABEL))
                         .text_color(rgba(c.toolbar_text)),
                 )
             }
             Contents::Commands(actions) => {
-                panel.child(scroll().flex_1().child(commands(actions, c, animate)))
+                panel.child(scroll().flex_1().child(commands(actions, c)))
             }
         }
     }
@@ -225,43 +228,54 @@ fn glyph(name: &str, color: u32) -> impl IntoElement {
     .size(px(16.))
 }
 
-fn commands(a: Actions, c: Theme, animate: bool) -> impl IntoElement {
+pub(crate) fn unlock_button() -> nsh_base::ButtonElement {
+    let c = theme::c();
+    let lock = image(ImageSrc::svg_markup(
+        &ui::toolbar::glyph("lock")
+            .replace("currentColor", &format!("#{:06x}", c.toolbar_text >> 8)),
+    ))
+    .size(px(13.));
+    capsule::button(
+        i18n::t!("pin.menu.unlock").into_owned(),
+        ButtonStyle::Plain,
+        lock,
+    )
+    .size(px(super::CHIP as f32))
+    .rounded(px(5.))
+    .bg(rgba(c.capsule_sheet_surface()))
+    .border_1()
+    .border_color(rgba(c.capsule_border()))
+    .cursor(Cursor::Pointer)
+}
+
+fn commands(a: Actions, c: Theme) -> impl IntoElement {
     let fg = rgba(c.toolbar_text);
-    let hover = rgba(c.toolbar_hover);
     let opacity = signal(a.opacity);
-    let button = move || {
-        nsh_base::button()
-            .h(px(28.))
-            .rounded(px(6.))
-            .items_center()
-            .justify_center()
-            .when(animate, |v| {
-                v.transition_colors()
-                    .duration(crate::capsule::HOVER_MS)
-                    .ease_out()
-            })
-            .hover(move |v| v.bg(hover))
-    };
     let tool = |cmd: Command, name: &str, key: &str, active: bool| {
         let sender = a.clone();
         let label = i18n::t!(key).into_owned();
-        button()
-            .w(px(28.))
-            .accessibility_label(label.clone())
-            .tooltip(
-                view()
-                    .p_2()
-                    .rounded(px(6.))
-                    .bg(rgba(c.toolbar_bg))
-                    .child(text(label).text_xs().text_color(fg)),
-            )
-            .when(active, |s| s.bg(rgba(c.toolbar_selected)))
-            .child(glyph(name, if active { c.accent } else { c.toolbar_text }))
-            .on_press(move || {
-                if let Opacity(d) = cmd {
-                    opacity.update(|v| *v = (i16::from(*v) + d).clamp(20, 100) as u8);
+        let style = if active {
+            ButtonStyle::Solid { selected: true }
+        } else {
+            ButtonStyle::Plain
+        };
+        capsule::button(label.clone(), style, glyph(name, style.ink()))
+            .size(px(28.))
+            .tooltip(capsule::hint(label))
+            .when(matches!(cmd, Collapse), |b| b.expanded(Some(!a.collapsed)))
+            .disabled(move || {
+                if let Opacity(delta) = cmd {
+                    let current = opacity.get();
+                    return stepped_opacity(current, delta) == current;
                 }
-                sender.send(cmd);
+                false
+            })
+            .on_press(move || {
+                if sender.send(cmd)
+                    && let Opacity(delta) = cmd
+                {
+                    opacity.update(|v| *v = stepped_opacity(*v, delta));
+                }
             })
     };
     let mut strip = view().flex_row().justify_between();
@@ -276,26 +290,41 @@ fn commands(a: Actions, c: Theme, animate: bool) -> impl IntoElement {
         (
             Collapse,
             if a.collapsed { "expand" } else { "collapse" },
-            "pin.menu.collapse",
+            if a.collapsed {
+                "pin.menu.expand"
+            } else {
+                "pin.menu.collapse"
+            },
             a.collapsed,
         ),
         (Ghost, "lock", "pin.menu.click_through", false),
     ] {
         strip = strip.child(tool(cmd, name, key, on));
     }
-    let line = move || view().my(px(5.)).h(px(1.)).bg(rgba(c.toolbar_border));
+    let line = move || view().my(px(5.)).h(px(1.)).bg(rgba(c.capsule_border()));
     let reset = a.clone();
+    let zoom = format!("{} · {}%", i18n::t!("pin.menu.reset_zoom"), a.zoom);
     let controls = view()
         .flex_row()
         .items_center()
         .child(
-            button().flex_1().on_press(move || reset.send(Reset)).child(
-                text(format!("{} · {}%", i18n::t!("pin.menu.reset_zoom"), a.zoom))
-                    .text_sm()
-                    .text_color(fg),
-            ),
+            capsule::button(
+                zoom.clone(),
+                ButtonStyle::Plain,
+                text(zoom.clone())
+                    .text_size(px(capsule::LABEL))
+                    .text_color(fg)
+                    .number_of_lines(1u32)
+                    .text_overflow(nsh_core::EllipsizeMode::Middle),
+            )
+            .flex_1()
+            .h(px(28.))
+            .tooltip(capsule::hint(zoom))
+            .on_press(move || {
+                reset.send(Reset);
+            }),
         )
-        .child(view().w(px(1.)).h(px(16.)).bg(rgba(c.toolbar_border)))
+        .child(view().w(px(1.)).h(px(16.)).bg(rgba(c.capsule_border())))
         .child(tool(
             Opacity(-10),
             "minus",
@@ -305,7 +334,7 @@ fn commands(a: Actions, c: Theme, animate: bool) -> impl IntoElement {
         .child(
             view().w(px(46.)).items_center().child(
                 text(move || format!("{}%", opacity.get()))
-                    .text_sm()
+                    .text_size(px(capsule::LABEL))
                     .text_color(fg),
             ),
         )
@@ -330,16 +359,35 @@ fn commands(a: Actions, c: Theme, animate: bool) -> impl IntoElement {
         } else {
             actions::pretty_keystroke(hint)
         };
-        button()
-            .flex_1()
-            .flex_row()
-            .px(px(8.))
-            .gap(px(9.))
-            .on_press(move || sender.send(cmd))
-            .child(glyph(name, c.toolbar_text))
-            .child(text(i18n::t!(key).into_owned()).text_sm().text_color(fg))
-            .child(view().flex_1())
-            .child(text(hint).text_xs().text_color(rgba(c.hint_text)))
+        let label = i18n::t!(key).into_owned();
+        // Keep labels and shortcut columns still while the glyph responds.
+        capsule::button(
+            label.clone(),
+            ButtonStyle::Plain,
+            glyph(name, c.toolbar_text),
+        )
+        .h(px(28.))
+        .flex_1()
+        .flex_row()
+        .justify_start()
+        .px(px(8.))
+        .gap(px(9.))
+        .on_press(move || {
+            sender.send(cmd);
+        })
+        .tooltip(capsule::hint(label.clone()))
+        .child(
+            text(label)
+                .text_size(px(capsule::LABEL))
+                .text_color(fg)
+                .truncate()
+                .flex_1(),
+        )
+        .child(
+            text(hint)
+                .text_size(px(capsule::HINT))
+                .text_color(rgba(c.hint_text)),
+        )
     };
     for (cmd, name, key, hint) in [
         (Copy, "copy", "toolbar.copy", "ctrl-c"),
@@ -388,14 +436,97 @@ mod tests {
             #[cfg(target_os = "linux")]
             unlock: false,
         };
-        actions.send(Opacity(-10));
-        actions.send(Opacity(-10));
-        actions.send(Reset);
+        assert!(actions.send(Opacity(-10)));
+        assert!(actions.send(Opacity(-10)));
+        assert!(actions.send(Reset));
         for _ in 0..2 {
             assert!(matches!(rx.try_recv(), Ok(Opacity(-10))));
         }
         assert!(matches!(rx.try_recv(), Ok(Menu(None))));
         assert!(matches!(rx.try_recv(), Ok(Reset)));
         assert!(rx.is_empty());
+        drop(rx);
+        assert!(!actions.send(Opacity(10)));
+    }
+
+    #[test]
+    fn opacity_steps_stop_at_the_same_bounds_as_the_pin() {
+        for (from, delta, to) in [
+            (20, -10, 20),
+            (25, -10, 20),
+            (20, 10, 30),
+            (100, 10, 100),
+            (95, 10, 100),
+            (100, -10, 90),
+        ] {
+            assert_eq!(stepped_opacity(from, delta), to);
+        }
+    }
+
+    #[test]
+    fn repeated_percentages_update_the_existing_badge_and_extend_its_lifetime() {
+        let (tx, rx) = async_channel::bounded(1);
+        let mut slot = Some(Badge {
+            window: (),
+            size: (80, 32),
+            tx,
+            until: Instant::now(),
+        });
+        for label in ["80%", "100%"] {
+            Badge::show(
+                &mut slot,
+                label.into(),
+                |_| Err("unexpected remount"),
+                |_, size| {
+                    assert_eq!(size, (80, 32));
+                    Ok(())
+                },
+            )
+            .unwrap();
+        }
+        assert_eq!(rx.try_recv().as_deref(), Ok("100%"));
+        assert!(!slot.unwrap().expired());
+    }
+
+    #[test]
+    fn menu_and_notice_entrances_animate_only_the_chrome_scale() {
+        use nsh_core::animation::{AnimationOp, Graph};
+        let nodes = [2, 4, 6, 8, 10, 12, 14, 16, 18];
+        let node = nodes[MotionChannel::Scale.index()];
+        for (notice, duration) in [(true, capsule::NOTICE_MS), (false, capsule::POPUP_MS)] {
+            let spec = entrance(notice);
+            assert_eq!(spec.timing.duration_ms, duration);
+            assert_eq!(
+                spec.start_values().collect::<Vec<_>>(),
+                [(MotionChannel::Scale, 0.97)]
+            );
+            for reduced in [false, true] {
+                let mut graph = Graph::default();
+                let mut finished = Vec::new();
+                graph.apply(
+                    AnimationOp::CreateValue { node, value: 0.97 },
+                    &mut finished,
+                );
+                graph.apply(
+                    AnimationOp::StartComposite {
+                        animation: 20,
+                        key: 22,
+                        spec: spec.composite(&nodes, reduced),
+                    },
+                    &mut finished,
+                );
+                graph.tick(0., &mut finished);
+                graph.tick(0.04, &mut finished);
+                let middle = graph.value(node).unwrap();
+                if reduced {
+                    assert_eq!(middle, 1.);
+                } else {
+                    assert!(middle > 0.97 && middle < 1.);
+                }
+                graph.tick(0.13, &mut finished);
+                assert_eq!(graph.value(node), Some(1.));
+                assert!(!graph.is_animating());
+            }
+        }
     }
 }
