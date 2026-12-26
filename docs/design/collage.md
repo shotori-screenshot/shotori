@@ -65,6 +65,7 @@ above the controls. Keep the bottom edge fixed when there is room.
 | Remove the final item | Show an empty state. Keep capture and undo available. Disable the three output commands. |
 | Fail to export | Keep committed crops. Show the failure in the well. Retry once without repeating the last addition. |
 | Discard | Require confirmation when the draft or undo history has content. The previous close position cancels. |
+| Desktop screenshot shortcut | Invoke Capture next in the visible strip. Leave keyboard focus in the underlying app. Respect discard confirmation and the 32-image limit. Repeated presses during a round queue no further captures. |
 | Capture next, finish or dismiss | Release the layer synchronously. Never retain a fading surface during screencopy. |
 
 ## Native checks

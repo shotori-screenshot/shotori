@@ -158,6 +158,18 @@ fn main() {
         Command::Tray => return,
     };
 
+    // The existing strip must unmap itself before its next screencopy.
+    // A second editor here would photograph it and lose the collection.
+    #[cfg(target_os = "linux")]
+    match shotori_nsh::collage::forward_capture(gui_args) {
+        Ok(true) => return,
+        Ok(false) => {}
+        Err(error) => {
+            eprintln!("[shotori] collage shortcut: {error:#}");
+            std::process::exit(1);
+        }
+    }
+
     // macOS gates ScreenCaptureKit behind Screen Recording. Ask before the
     // window snapshot starts so the user can drag Shotori's icon straight
     // into the System Settings list; other backends always report granted.

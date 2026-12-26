@@ -18,12 +18,19 @@ main
 ├─ tray (default on macOS) → resident launcher
 ├─ command runner → outputs, file processing, full capture, pin, settings …
 └─ capture (alias gui, default on Linux and Windows) → interactive capture
+   ├─ Wayland shortcut → existing collage, if present → return
    ├─ start compositor query ──────────────────┐
    └─ freeze outputs                           │
                      → warm cached OCR        │
                      → collect window snapshot┘
                      → check explicit target → NSH → one overlay per output
 ```
+
+On Wayland, check for the [active collage](collage.md) before querying
+windows. A normal shortcut can start the next round without capturing
+the strip. The noninteractive `full --path DIR` command always uses the
+[directory export policy](export.md#publishing-a-complete-image), including
+suffixes for collisions. An explicit file path keeps its requested name.
 
 When the pin owner cannot supply a closed pin, `pin --restore` selects
 the newest decodable snapshot. `pin --restore-id` looks up only the
@@ -292,7 +299,7 @@ compositor-free parts see [selection](selection.md) and [export](export.md).
 | Exit | Handoff and failure behavior |
 | --- | --- |
 | Copy | The [clipboard helper](exits.md) owns the Wayland offer. A failed copy leaves the editor open. |
-| Save | Direct saves honor the keep-open setting. The picker consumes pending pixels after native teardown. Cancellation writes nothing. |
+| Save | Direct saves honor the keep-open setting. The [picker](exits.md#file-and-notification-lifetimes) holds the same pixels across write failures after native teardown. Cancellation writes nothing. |
 | OCR and QR | Both consume the original pixels. A missing OCR model opens a separate download confirmation. |
 | Pin | The [pin transport](pins.md) forwards the crop or creates a native host. |
 | Custom action | The [action worker](export.md) uses the selected source. A returned pin opens after native teardown. |

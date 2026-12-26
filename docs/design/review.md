@@ -109,6 +109,10 @@ test session and state which host it was.
    lock and switch tabs in both directions. Reverse the marker in flight.
    Verify a stationary loading segment with reduced motion, no stale
    counts on failure and a successful Retry without another page entrance.
+9. For a [collage](../headless-e2e.md#collecting-a-collage-on-wayland),
+   compare the button with the desktop screenshot shortcut. Cancel one
+   round, repeat the shortcut during another and check for one combined
+   clipboard image and one matching history entry.
 
 The [collage burst](collage-motion.gif) came from a local eleven-screen
 page. At 1×, crops of 780 × 222 separated by eight white rows produced

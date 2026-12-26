@@ -13,7 +13,8 @@ across a sequence of editors. The first Add hands off a rendered
 `RasterSelection` through `Exit::Collage`. Each subsequent editor works
 on a new set of screens and window anchors. Each round contributes one
 crop. Shift still modifies existing selection and annotation gestures.
-Opening another Shotori process starts an independent session.
+While the strip is open, the usual screenshot shortcut requests another
+round in that draft. This also works when the launcher is a tray command.
 
 ```d2
 # Each desktop capture closes before returning to the strip or publishing one combined result.
@@ -24,6 +25,8 @@ round: Editor with count
 plan: Compose marked crops
 exit: Copy, save or pin
 initial -> strip: Add
+shortcut: Desktop capture shortcut
+shortcut -> strip: Next in current draft
 strip -> snap: Capture next or replace
 snap -> round: New screens
 round -> strip: Add or cancel
@@ -63,7 +66,26 @@ thumbnail sources. A page change or recovery from a notice refreshes
 them. Tests cover texture identity, the input gap, top-edge clamp and
 thumbnail endpoints.
 
-The strip receives no keyboard shortcuts. The chip in the fresh editor
+On Wayland the strip keeps keyboard focus in the underlying app. Bare
+`shotori`, `shotori capture` and `shotori gui` check for the display's
+private `collage` endpoint before freezing any screens. Explicit targets,
+tools and nonzero delays keep their own behavior. The launcher sends
+`SHTRNXT1` and waits for a one-byte reply. The owner reports a queued
+request (1) or a busy session (0). Neither reply opens a second editor.
+After sending, a broken reply is an error because a capture may have
+started. No images or input coordinates travel over this connection.
+
+The strip owns the listener across rounds. Each mounted surface supplies
+one weak route to its own action queue. The worker consumes that route
+on the first valid request. The same `Action::Next` handles button and
+launcher input, including the discard prompt and the 32-image limit.
+Rearm on a rejected action or a fresh mount. Closing the queue invalidates
+the old route before the next screencopy. Dropping the strip releases
+the listener even if a pin keeps the process alive. Check
+`shortcuts_are_consumed_once_and_never_cross_rounds` and
+`targeted_delayed_and_prearmed_captures_bypass_shortcut_discovery`.
+
+The chip in the fresh editor
 includes the pending count when size labels are enabled. During replacement
 the count excludes the old item. Escape unwinds editor interactions before
 abandoning the round.

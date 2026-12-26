@@ -145,7 +145,8 @@ the recovery action and the actual files left behind.
 
 In [History](docs/design/settings.md#history), switch tabs while one
 store is locked. Verify loading, failure, retry and a genuine empty
-result separately.
+result separately. In a [collage](docs/design/collage.md), repeat the
+desktop screenshot shortcut and check the finished image and history.
 
 For [scroll capture](docs/headless-e2e.md#scroll-frame-and-preview-regression),
 check the last rows after an immediate finish. A repeated rejected frame

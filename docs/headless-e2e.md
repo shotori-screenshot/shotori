@@ -414,6 +414,12 @@ screenshot history in its settings. Set a text sentinel with `wl-copy`.
    that the final crop appears once. Also disable the strip's original
    output after connecting a second private output. Finish on the new
    screen and check that the first crop retained its resolution.
+6. Repeat step 2 with a bare `shotori` launcher, then `shotori capture`
+   or `shotori gui` in place of the button. Repeat the launcher while
+   the editor is already active. A single Escape returns to the same
+   strip. Finish with Enter or Add followed by Copy. Check the 640 × 388
+   reference from step 3, a single history entry and no leftover editor.
+   A new launcher after finishing should start an ordinary capture.
 
 ### Capsule motion and reduced motion
 

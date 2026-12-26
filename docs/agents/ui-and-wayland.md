@@ -136,7 +136,8 @@ one store locked and an unreadable index in a private profile.
 ## Floating controls
 
 The Linux [collage strip](../rfc/src/collage.md) must release keyboard
-focus to the underlying desktop. Destroy it and synchronize GTK before
+focus to the underlying desktop. Arm the launcher's one-shot route to
+`Action::Next` only on the mounted strip. Destroy it and synchronize GTK before
 the next capture. Recreate it on monitor changes without discarding
 the collection. Restrict surface input to the visible control. Keep grip
 coordinates in the stationary output layer and thumbnail gestures local

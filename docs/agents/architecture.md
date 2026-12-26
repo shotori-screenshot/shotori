@@ -105,6 +105,9 @@ The Linux [collage controller](../rfc/src/collage.md) in
 `shotori/src/commands/collage.rs` outlives each editor. Keep any new
 single-image exits out of `ToolbarButton::allowed_in_collage`. Both the
 visible row and `Session::command_allowed` must enforce the same rule.
+Route ordinary launcher requests through `collage::forward_capture`
+before acquiring any screens. Explicit capture targets, tools and delays
+retain their CLI behavior.
 
 1. Register defaults in `crates/actions/src/lib.rs` and document the key.
 2. Handle the ID in `shotori_nsh::Session::act`. Test keyboard dispatch

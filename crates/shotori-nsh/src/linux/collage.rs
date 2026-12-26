@@ -191,10 +191,12 @@ pub(crate) fn show(strip: &mut Strip) -> Result<Request> {
         };
         let invalidate = monitor.connect_invalidate(refresh.clone());
         let geometry = monitor.connect_geometry_notify(refresh);
+        let shortcut = tx.downgrade();
         app.load(App::Rust(editor_root(collage::root(rx, tx))));
         win.present();
         enter = false;
         position.get().apply(&win, &layer, &widget);
+        strip.arm_shortcut(shortcut.clone());
         let result: Result<Option<Request>> = glib::MainContext::default().block_on(async {
             while let Ok(action) = actions.recv().await {
                 if matches!(action, Action::Remap) {
@@ -202,6 +204,11 @@ pub(crate) fn show(strip: &mut Strip) -> Result<Request> {
                 }
                 if let Some(request) = strip.apply(action) {
                     return Ok(Some(request));
+                }
+                if matches!(action, Action::Next) {
+                    // Confirmation or the item limit rejected the gesture.
+                    // The same mounted strip can handle a fresh press later.
+                    strip.arm_shortcut(shortcut.clone());
                 }
                 let mut pos = position.get();
                 if strip.expanded() != pos.expanded {
@@ -217,6 +224,7 @@ pub(crate) fn show(strip: &mut Strip) -> Result<Request> {
             }
             anyhow::bail!("collage controls disconnected")
         });
+        actions.close();
         monitor.disconnect(invalidate);
         monitor.disconnect(geometry);
         let pos = position.get();

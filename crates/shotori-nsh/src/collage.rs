@@ -6,7 +6,9 @@ use model::{
     session::RasterSelection,
 };
 
+mod shortcut;
 mod view;
+pub use shortcut::forward_capture;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Finish {
@@ -46,6 +48,7 @@ pub(super) enum Action {
 
 #[derive(Default)]
 pub struct Strip {
+    shortcut: Option<shortcut::Shortcut>,
     images: Collection,
     active: Option<u64>,
     output: String,
@@ -69,7 +72,19 @@ impl Strip {
     }
 
     pub fn show(&mut self) -> Result<Request> {
+        if self.shortcut.is_none() {
+            match shortcut::Shortcut::start() {
+                Ok(shortcut) => self.shortcut = shortcut,
+                Err(error) => eprintln!("[shotori] collage shortcut unavailable: {error:#}"),
+            }
+        }
         super::linux::collage::show(self)
+    }
+
+    pub(super) fn arm_shortcut(&self, target: async_channel::WeakSender<Action>) {
+        if let Some(shortcut) = &self.shortcut {
+            shortcut.arm(target);
+        }
     }
 
     pub fn warn(&mut self, message: String) {
