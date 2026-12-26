@@ -7,6 +7,7 @@
 //!   selections, hover tracking, click-snapping, cropping)
 //! - [`export`]: logical bounds → physical crop → PNG
 //! - [`collage`]: ordered rendered crops and lossless multi-capture composition
+//! - [`laser`]: time-based recording pointer and trail in output coordinates
 //! - [`placement`]: the two-zone chrome layout contract (label on top,
 //!   toolbar at the bottom — disjoint by construction)
 //! - [`regiondetect`]: pixel-based smart-selection candidates (hover /
@@ -26,6 +27,7 @@ pub mod input {
     };
     pub use image_codec::{MAX_IMAGE_BYTES, decode};
 }
+pub mod laser;
 pub mod pin;
 pub mod pin_history;
 pub mod placement;

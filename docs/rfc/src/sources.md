@@ -60,6 +60,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/model/src/export.rs` | [Composing the final pixels](export.md) |
 | `crates/model/src/geometry.rs` | [Selection across displays](selection.md) |
 | `crates/model/src/history.rs` | [Clipboard, files and helpers](exits.md) |
+| `crates/model/src/laser.rs` | [Recording a region to H.264](record.md) |
 | `crates/model/src/lib.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/model/src/pin.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/model/src/pin_history.rs` | [Keeping a pin on screen](pins.md) |
