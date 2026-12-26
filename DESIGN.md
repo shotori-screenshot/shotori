@@ -143,5 +143,9 @@ Review [save and recovery](docs/design/overlays.md#notifications-file-pickers-an
 with separate cancellation, timeout and failed-write cases. Inspect both
 the recovery action and the actual files left behind.
 
+For [scroll capture](docs/headless-e2e.md#scroll-frame-and-preview-regression),
+check the last rows after an immediate finish. A repeated rejected frame
+keeps the alignment warning visible and the last good preview in place.
+
 [Repository skill](.agents/skills/shotori-capsule/SKILL.md) ·
 [Contributing](CONTRIBUTING.md) · [Origins of the approach](docs/design/review.md#design-system-references)

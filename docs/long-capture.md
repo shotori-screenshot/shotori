@@ -16,8 +16,12 @@ Current session invariants (covered by unit tests in
   fold and on resume after a pause. Resume still requires overlap with the
   last accepted viewport. Scroll back into range after a large jump;
 - moving the rectangle replaces the seed until the first accepted motion.
-  After that point, moving the rectangle stops capture with a partial image.
-  Changes in logical size or physical dimensions always stop capture;
+  A vertical grip release can then add verified rows. Unexpected moves
+  or changes in logical or physical size end normal capture with a partial
+  image;
+- an active finish checks for pending repaints in the same rectangle.
+  A failed final read preserves both the confirmed rows and the user's
+  chosen destination. Paused finish and cancel never sample;
 - `SheetLimits::max_height` is scaled by the output's physical-to-logical
   ratio (bounded by a 512 MiB sheet memory ceiling) and hitting it
   surfaces `Phase::MaxLength` in the panel HUD (or delivers a localized

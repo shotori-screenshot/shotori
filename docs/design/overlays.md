@@ -167,6 +167,8 @@ On an image load failure leave the last valid image visible.
   moves 18 rows. Follow returns to the current capture position.
 - A rejection leaves the sheet unchanged. Distinguish missing overlap,
   unstable pixels, stalled progress, layout shift and maximum length.
+  If the rejected frame repeats, keep its warning visible. Identical
+  polls must neither replay the entrance nor advance the stall counter.
   Guide the user back into overlap when recovery is possible. Resume
   still requires overlap. Do not simulate growth with eased scrolling.
 - The grip requests a sampling hold. Keep the old frame until the worker
@@ -178,7 +180,9 @@ On an image load failure leave the last valid image visible.
   Ctrl+S for save, Ctrl+P for pin and Escape for cancel. Format the
   primary modifier for the platform. Cancel publishes nothing. A failure
   with a usable partial sheet copies it and reports the reason. Without a
-  sheet report failure.
+  sheet report failure. Active finish includes pending verified repaints.
+  Paused finish uses the frozen sheet. Keep the selected destination if
+  an optional final read fails.
 
 Allow 14 total horizontal inset. Use 32-square cells and reduce the six
 gaps from 3 to 1 before shrinking any target. When necessary, divide

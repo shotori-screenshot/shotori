@@ -99,6 +99,10 @@ test session and state which host it was.
 6. For a [save handoff](../headless-e2e.md#save-and-recovery), check that
    a late dialog cannot publish a file. Exercise recovery with notifications
    enabled and disabled. The native desktop owns any notification motion.
+7. For a [scroll capture](../headless-e2e.md#scroll-frame-and-preview-regression),
+   hold a rejected frame through the idle hint. The warning enters once
+   and the bitmap stays mounted. Recover with an overlapping frame and
+   compare the full export after finishing immediately.
 
 The [collage burst](collage-motion.gif) came from a local eleven-screen
 page. At 1×, crops of 780 × 222 separated by eight white rows produced

@@ -306,7 +306,7 @@ pub enum Phase {
     MaxLength,
 }
 
-/// Changed-but-unplaceable frames before the HUD stops calling it a
+/// Unplaceable observations before the HUD stops calling it a
 /// one-off tear: a smooth-scroll tear clears within a poll or two, and a
 /// warning that flashes on every flick is noise.
 const NO_OVERLAP_FRAMES: u32 = 2;
@@ -314,12 +314,9 @@ const NO_OVERLAP_FRAMES: u32 = 2;
 /// capture cadence this is ~2 s of scrolling.
 pub(super) const STALLED_FRAMES: u32 = 40;
 
-/// The refusal ladder: how many frames in a row have changed without
-/// being placeable, and WHY the newest one failed. `refusals` counts
-/// CHANGED frames since the last frame folded in — duplicates (nothing
-/// moved) are not refusals, so a reader pausing mid-capture never looks
-/// broken, and the loop clears the streak on a still frame for the same
-/// reason.
+/// One repeat can confirm that a rejection persisted beyond a torn
+/// frame. Further duplicates hold the warning without advancing the
+/// stall counter. A verified still or a new fold clears transient warnings.
 ///
 /// The reason picks the word on the chip: "no overlap" is advice about
 /// scroll speed, "unstable" is a statement about the area. Reporting

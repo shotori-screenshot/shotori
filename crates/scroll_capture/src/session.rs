@@ -126,6 +126,56 @@ fn fail_with_partial(events: &Sender<ScrollEvent>, sheet: ScrollSheet, reason: S
     }));
 }
 
+/// Finish can beat the last repaint to the worker. Keep the normal poll
+/// cadence until three consecutive duplicates or six samples. The time
+/// budget limits starting more work, not an in-flight native capture.
+/// Never reseed here: an optional read must not lose the existing sheet
+/// or turn a pending Save or Pin into partial-failure clipboard delivery.
+fn settle_before_finish(
+    sheet: &mut ScrollSheet,
+    geometry: Geometry,
+    capturer: &mut impl Sampler,
+    events: &Sender<ScrollEvent>,
+    poll: Duration,
+) {
+    const MAX_SAMPLES: u32 = 6;
+    let deadline = Instant::now() + MANUAL_POLL * MAX_SAMPLES;
+    let mut repeats = 0;
+    for attempt in 0..MAX_SAMPLES {
+        let tick = Instant::now();
+        if tick >= deadline || events.is_closed() {
+            break;
+        }
+        let (sampled, frame) = match capturer.capture_once() {
+            Ok(frame) => frame.into_parts(),
+            Err(error) => {
+                eprintln!("[shotori] scroll: final sample unavailable: {error:#}");
+                break;
+            }
+        };
+        if sampled != geometry {
+            eprintln!("[shotori] scroll: region changed during finish");
+            break;
+        }
+        let outcome = sheet.push(&frame);
+        if outcome == Fold::Unchanged {
+            repeats += 1;
+            if repeats == 3 {
+                break;
+            }
+        } else {
+            println!("[shotori] scroll: final sample → {outcome:?}");
+            if matches!(outcome, Fold::Refused(Refusal::TooSmall | Refusal::TooTall)) {
+                break;
+            }
+            repeats = 0;
+        }
+        if attempt + 1 < MAX_SAMPLES {
+            std::thread::sleep(poll.min(MANUAL_POLL).saturating_sub(tick.elapsed()));
+        }
+    }
+}
+
 /// Ship the finished canvas and log the session summary.
 fn deliver(events: &Sender<ScrollEvent>, sheet: ScrollSheet) {
     let (pushed, accepted) = sheet.stats();
@@ -399,6 +449,9 @@ fn run_session(
                 std::thread::sleep(Duration::from_millis(100));
             }
             Ok(Cmd::Finish) => {
+                if !paused && !matches!(streak, Some((_, Refusal::TooTall))) {
+                    settle_before_finish(&mut sheet, geometry, capturer, events, timings.poll);
+                }
                 deliver(events, sheet);
                 return;
             }
@@ -551,9 +604,17 @@ fn run_session(
             // A still frame clears transient refusal streaks, EXCEPT
             // `TooTall`: pausing at the height cap does not make room
             // for more rows, so the truncation chip must stay visible.
-            Fold::Unchanged | Fold::Still => {
+            Fold::Still => {
                 if !matches!(streak, Some((_, Refusal::TooTall))) {
                     streak = None;
+                }
+            }
+            // Seeing the same rejected pixels again confirms the page
+            // settled there. Surface the warning, but do not keep counting
+            // duplicates toward Stalled while the reader is stationary.
+            Fold::Unchanged => {
+                if let Some((1, reason)) = streak {
+                    streak = Some((2, reason));
                 }
             }
         }
@@ -1182,6 +1243,123 @@ mod tests {
         assert!(!reason.is_empty());
     }
 
+    /// Queue commands before the first poll so finish ordering is deterministic.
+    fn run_queued(
+        source: &mut impl Sampler,
+        commands: impl IntoIterator<Item = Cmd>,
+    ) -> Vec<ScrollEvent> {
+        let sheet = ScrollSheet::new(W, H, &frame_at(0), SheetLimits::default()).unwrap();
+        let (events, output) = async_channel::unbounded();
+        let (input, cmds) = async_channel::unbounded();
+        for cmd in commands {
+            input.try_send(cmd).unwrap();
+        }
+        run_session(
+            sheet,
+            GEOMETRY,
+            source,
+            &events,
+            &cmds,
+            &mut Preview::new(PreviewGeometry::new()),
+            SessionTimings {
+                poll: Duration::ZERO,
+                ..SessionTimings::default()
+            },
+        );
+        drop(events);
+        std::iter::from_fn(|| output.try_recv().ok()).collect()
+    }
+
+    #[test]
+    fn a_frozen_rejection_keeps_its_warning_until_overlap_returns() {
+        let mut frames =
+            std::iter::repeat_n(vec![255; (W * H * 4) as usize], 50).chain([frame_at(24)]);
+        let events = run_queued(
+            &mut || {
+                let frame = frames
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("end of script"))?;
+                RegionFrame::new(GEOMETRY.rect, W, H, frame)
+            },
+            [],
+        );
+        let phases: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                ScrollEvent::Phase(phase) => Some(*phase),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            phases,
+            [Phase::Following, Phase::NoOverlap, Phase::Following]
+        );
+    }
+
+    #[test]
+    fn finish_folds_late_repaints_once_and_stops_when_settled() {
+        // A stale compositor frame, two queued scroll repaints and a
+        // shorter final step. The later unrelated page must stay out.
+        let mut src = ScriptedFrames::new([0, 24, 31, 31, 31, 31, 90].map(frame_at));
+        let events = run_queued(&mut src, [Cmd::Finish]);
+        let Some(ScrollEvent::Finished { height, rgba, .. }) = events.last() else {
+            panic!("missing finished sheet");
+        };
+        assert_eq!(*height, H + 31);
+        let mut expected = frame_at(0);
+        expected.extend_from_slice(&frame_at(31)[((H - 31) * W * 4) as usize..]);
+        assert!(rgba.as_ref() == &expected);
+        assert_eq!(src.frames.len(), 1);
+    }
+
+    #[test]
+    fn finish_limits_continuous_motion_and_ignores_rejected_pixels() {
+        let mut src = ScriptedFrames::new((1..=10).map(|i| frame_at(8 * i)));
+        let events = run_queued(&mut src, [Cmd::Finish]);
+        assert!(
+            matches!(events.last(), Some(ScrollEvent::Finished { height, .. }) if *height == H + 48)
+        );
+        assert_eq!(src.frames.len(), 4);
+
+        let mut src = ScriptedFrames::new([frame_at(24), vec![255; (W * H * 4) as usize]]);
+        let events = run_queued(&mut src, [Cmd::Finish]);
+        assert!(
+            matches!(events.last(), Some(ScrollEvent::Finished { height, rgba, .. })
+            if *height == H + 24 && rgba.ends_with(&frame_at(24)))
+        );
+    }
+
+    #[test]
+    fn paused_finish_and_cancel_never_sample() {
+        let mut src = ScriptedFrames::new([frame_at(24)]);
+        let events = run_queued(&mut src, [Cmd::Pause, Cmd::Finish]);
+        assert!(matches!(
+            events.last(),
+            Some(ScrollEvent::Finished { height: H, .. })
+        ));
+        let events = run_queued(&mut src, [Cmd::Cancel]);
+        assert!(matches!(events.last(), Some(ScrollEvent::Cancelled)));
+        assert_eq!(src.frames.len(), 1);
+    }
+
+    #[test]
+    fn finish_preserves_the_sheet_on_a_lost_or_moved_source() {
+        let moved = ScrollRect {
+            y: 24,
+            ..GEOMETRY.rect
+        };
+        for sample in [
+            None,
+            Some(RegionFrame::new(moved, W, H, frame_at(24)).unwrap()),
+        ] {
+            let events = run_queued(&mut OneFrame(sample), [Cmd::Finish]);
+            assert!(
+                matches!(events.last(), Some(ScrollEvent::Finished { height: H, rgba, .. })
+                if rgba.as_ref() == &frame_at(0))
+            );
+        }
+    }
+
     #[test]
     fn closed_command_channel_delivers_sheet_instead_of_hanging() {
         let sheet =
@@ -1207,6 +1385,7 @@ mod tests {
             }
         }
         assert!(finished);
+        assert_eq!(src.frames.len(), 1);
     }
 
     #[test]

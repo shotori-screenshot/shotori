@@ -164,7 +164,7 @@ pub enum ScrollEvent {
 enum Cmd {
     /// Acknowledge between samples and wait until the UI drops the grip.
     HoldFrame(Sender<()>),
-    /// Stop scrolling and deliver the canvas as-is.
+    /// Settle pending repaints if active, then deliver the canvas.
     Finish,
     /// Stop and discard.
     Cancel,

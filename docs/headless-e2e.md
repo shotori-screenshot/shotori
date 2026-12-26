@@ -297,6 +297,22 @@ The document must only move during the first step. Compare all exported
 rows against the source. Also test a wide selection, a full output with
 and without a secondary display, and switching axis before the first fold.
 
+For the last-step regression, use a 710 × 400 physical crop of a static
+page with 194-pixel cards, small changing labels and repeated text.
+Advance by 112 physical pixels per wheel event. Finish on the third,
+fifth and ninth steps in separate sessions. Compare every pixel with
+the corresponding source prefix at heights 736, 960 and 1408. Check the
+actual final viewport separately so a dropped wheel event cannot pass
+as a matcher result. Repeat with the page delaying its wheel handler by
+150 ms and send Ctrl+S immediately after the last wheel event. The
+virtual keyboard holds modifiers for 120 ms before the key press, so
+this can place the final repaint just after the finish command.
+
+Replace the page briefly with solid white. Hold it past the waiting
+hint and inspect the warning. Return to the page one step farther
+down. Expect a single status change, the old preview retained until
+the next image loads and no white rows in the exported PNG.
+
 See [measured canvas scenarios](canvas-performance.md) for a repeatable drag sequence and the Wayland trace parser.
 
 For the compact cases use a 1280 × 800 logical output. A crop from

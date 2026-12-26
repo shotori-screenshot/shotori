@@ -47,6 +47,11 @@ that column and report a zero-row shift. A verified subpixel match that
 rounds to zero can also sharpen the existing viewport if it brings the
 sampling phase closer to an integer. Neither case extends the sheet.
 
+An identical poll after a refusal confirms the page settled on the
+unplaced frame. Show the existing warning until alignment returns.
+Further copies keep that warning without counting toward a stall.
+See `a_frozen_rejection_keeps_its_warning_until_overlap_returns`.
+
 ## From an output-local rectangle to a seed
 
 `crates/wayland/src/scroll.rs` resolves the connector and
@@ -318,6 +323,23 @@ as the keyboard. The axis can change until the first accepted frame.
 Test placement with `scroll_deck_tracks_edges_and_stays_clear_during_drag`,
 release ordering with `save_queued_during_frame_drag_uses_the_released_region`
 and column recovery with `document_step_requires_exact_and_distinctive_column_overlap`.
+
+### Finishing during a repaint
+
+Copy, Save and Pin can reach the worker before the compositor presents
+the final scroll. On an active, uncapped sheet, `settle_before_finish`
+samples at the regular cadence until three consecutive duplicates or
+six attempts. A 168 ms budget limits new attempts. A native call already
+in flight retains its own deadline. Only the same geometry can contribute,
+using the same matcher and sheet limits as ordinary polls. A failed read,
+changed region or cap ends this check with the last accepted sheet and
+the requested exit intact. Pause, cancel and command-channel teardown
+skip the extra reads.
+
+Check `finish_folds_late_repaints_once_and_stops_when_settled`,
+`finish_limits_continuous_motion_and_ignores_rejected_pixels`,
+`finish_preserves_the_sheet_on_a_lost_or_moved_source` and
+`paused_finish_and_cancel_never_sample`.
 
 When the scroll worker finishes a Save, the host stashes the owned sheet.
 After teardown `complete_pending` calls `save_interactive` with the original
