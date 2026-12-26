@@ -188,10 +188,7 @@ fn main() {
         .target()
         .as_ref()
         .is_some_and(|t| t.uses_compositor_ipc());
-    let pending_snapshot =
-        (window_snap_enabled || model::settings::current().semantic_regions() || target_needs_ipc)
-            .then(desktop::windowsnap::SnapshotQuery::start)
-            .flatten();
+    let pending_snapshot = desktop::windowsnap::SnapshotQuery::start();
 
     // ① Freeze all screens (must complete before the overlays appear)
     let caps = match capture::capture_all_outputs() {
@@ -220,15 +217,24 @@ fn main() {
 
     let caps: Vec<_> = caps.into_iter().map(std::sync::Arc::new).collect();
     ::platform::boot_mark("windowsnap wait");
-    let snapshot = pending_snapshot.and_then(|query| match query.finish_result() {
-        Ok(snapshot) => Some(snapshot),
-        Err(error) => {
-            if target_needs_ipc {
-                eprintln!("[shotori] window discovery failed: {error:#}");
+    // The focused screen matters on multi-display desktops even when
+    // both kinds of window-assisted selection are disabled. Collect before
+    // the overlays take focus, within the original discovery deadline.
+    let need_snapshot = caps.len() > 1
+        || window_snap_enabled
+        || model::settings::current().semantic_regions()
+        || target_needs_ipc;
+    let snapshot = pending_snapshot
+        .filter(|_| need_snapshot)
+        .and_then(|query| match query.finish_result() {
+            Ok(snapshot) => Some(snapshot),
+            Err(error) => {
+                if target_needs_ipc {
+                    eprintln!("[shotori] window discovery failed: {error:#}");
+                }
+                None
             }
-            None
-        }
-    });
+        });
     ::platform::boot_mark("windowsnap received");
     println!(
         "[shotori] window snap: {}",
@@ -268,12 +274,12 @@ fn main() {
     }
     #[cfg(feature = "perf")]
     let warm = (std::env::var_os("SHOTORI_PERF_WARM").is_some()).then(|| caps.clone());
-    let result = shotori_nsh::edit(caps, session, snapshot.rects).and_then(|exit| {
+    let result = shotori_nsh::edit(caps, session, snapshot).and_then(|exit| {
         #[cfg(feature = "perf")]
         if let Some(frames) = warm {
             platform::boot_mark("warm reopen requested");
             let editor = model::session::ScreenshotSession::new(frames.clone(), vec![]);
-            drop(shotori_nsh::edit(frames, editor, vec![])?);
+            drop(shotori_nsh::edit(frames, editor, Default::default())?);
         }
         if let Some(exit) = exit {
             shotori::commands::deliver(exit)?;

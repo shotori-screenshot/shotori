@@ -9,6 +9,7 @@ use model::{
     settings,
 };
 use platform::capture::{Capture, DisplayTarget};
+use platform::windowsnap::CompositorSnapshot;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 mod bar;
@@ -60,22 +61,24 @@ pub enum Exit {
 pub fn edit_collage(
     frames: Vec<Arc<Capture>>,
     mut editor: ScreenshotSession,
-    anchors: Vec<platform::windowsnap::SnapRect>,
+    snapshot: CompositorSnapshot,
     count: usize,
 ) -> Result<Option<Exit>> {
     editor.start_collage_round(count);
-    edit(frames, editor, anchors)
+    edit(frames, editor, snapshot)
 }
 
 pub fn edit(
     frames: Vec<Arc<Capture>>,
     editor: ScreenshotSession,
-    anchors: Vec<platform::windowsnap::SnapRect>,
+    snapshot: CompositorSnapshot,
 ) -> Result<Option<Exit>> {
     #[cfg(target_os = "macos")]
     crate::macos::refresh_appearance();
     platform::boot_mark("nsh run entered");
     let (mut session, screens) = Session::prepare(frames, editor)?;
+    session.seed_focus(&snapshot);
+    let anchors = snapshot.rects;
     let scene = &*ui::e2e::SCENE;
     if let Some(out) = session
         .outputs
@@ -208,6 +211,9 @@ struct Session {
     detectors: Option<std::sync::mpsc::Receiver<(String, model::regiondetect::RegionDetector)>>,
     editor: ScreenshotSession,
     outputs: Vec<Output>,
+    // The keyboard grab can land on the last mapped overlay. While idle,
+    // the selection has no toolbar host to identify the intended screen.
+    screen_focus: Option<usize>,
     pressed: Option<usize>,
     last_drag: Option<(geometry::Point<Pixels>, bool, bool)>,
     wheel: f32,
@@ -276,6 +282,7 @@ impl Session {
             first_pointer: Default::default(),
             detectors: None,
             outputs,
+            screen_focus: None,
             pressed: None,
             last_drag: None,
             wheel: 0.,
@@ -426,6 +433,49 @@ impl Session {
         Ok(())
     }
 
+    fn seed_focus(&mut self, snapshot: &CompositorSnapshot) {
+        let index = |name: &str| self.outputs.iter().position(|o| o.name == name);
+        self.screen_focus = snapshot
+            .focused_output
+            .as_deref()
+            .and_then(index)
+            .or_else(|| {
+                let window = snapshot.focused_window()?;
+                self.editor
+                    .dominant_output_for(window.bounds())
+                    .and_then(index)
+            });
+    }
+
+    fn hover(&mut self, index: usize, x: f32, y: f32, initial: bool) -> Result<()> {
+        let name = &self
+            .outputs
+            .get(index)
+            .context("unknown hover window")?
+            .name;
+        let p = point(px(x), px(y));
+        let global = self.editor.to_global(name, p);
+        // A stationary pointer can be on a different monitor from the
+        // focused app. Mapping and layout replays still seed its hover.
+        if self.screen_focus.is_none() || (!initial && self.editor.pointer_global() != Some(global))
+        {
+            self.screen_focus = Some(index);
+        }
+        let before = canvas::hud::cursor(&self.editor);
+        #[cfg(target_os = "linux")]
+        self.first_pointer.get_or_init(|| global);
+        let moved = self.editor.pointer_move_with(name, p, self.shift, self.alt);
+        if self.editor.hover_at(name, p)
+            || moved
+            || self.editor.pointer_hud_follows_pointer()
+            || self.editor.eraser_ring_follows_pointer()
+            || before != canvas::hud::cursor(&self.editor)
+        {
+            self.paint()?;
+        }
+        Ok(())
+    }
+
     fn input(&mut self, index: usize, event: Input, x: f32, y: f32) -> Result<bool> {
         if matches!(event, Input::Right | Input::Press) {
             if self.dismiss_controls() {
@@ -443,6 +493,9 @@ impl Session {
             }
         }
         let output = self.outputs.get(index).context("unknown press window")?;
+        if matches!(event, Input::Press | Input::Wheel(_)) && self.pressed.is_none() {
+            self.screen_focus = Some(index);
+        }
         let name = &output.name;
         let p = point(px(x), px(y));
         if self.editor.toolbar_drag_active() {
@@ -621,19 +674,8 @@ impl Session {
                 }
             }
             Input::Motion if self.pressed.is_none() => {
-                let before = canvas::hud::cursor(&self.editor);
-                #[cfg(target_os = "linux")]
-                self.first_pointer
-                    .get_or_init(|| self.editor.to_global(name, p));
-                let moved = self.editor.pointer_move_with(name, p, self.shift, self.alt);
-                if !self.editor.hover_at(name, p)
-                    && !moved
-                    && !self.editor.pointer_hud_follows_pointer()
-                    && !self.editor.eraser_ring_follows_pointer()
-                    && before == canvas::hud::cursor(&self.editor)
-                {
-                    return Ok(false);
-                }
+                self.hover(index, x, y, false)?;
+                return Ok(false);
             }
             _ if self.pressed != Some(index) => return Ok(false),
             Input::Motion => {
@@ -681,6 +723,20 @@ impl Session {
         }
         self.paint()?;
         Ok(false)
+    }
+
+    fn key_on(
+        &mut self,
+        index: usize,
+        key: &str,
+        ctrl: bool,
+        shift: bool,
+        alt: bool,
+    ) -> Result<bool> {
+        // Use the key recipient only if neither the compositor nor the
+        // pointer identified a screen.
+        self.screen_focus.get_or_insert(index);
+        self.key(key, ctrl, shift, alt)
     }
 
     fn key(&mut self, key: &str, ctrl: bool, shift: bool, alt: bool) -> Result<bool> {
@@ -827,10 +883,15 @@ impl Session {
             return Ok(false);
         }
         let editor = &mut self.editor;
-        let output = self
-            .outputs
-            .iter()
-            .find(|o| editor.active_on(&o.name))
+        let idle_screen = self
+            .screen_focus
+            .filter(|_| {
+                id == "select_screen"
+                    && matches!(editor.selection(), model::selection::Selection::Idle)
+            })
+            .and_then(|i| self.outputs.get(i));
+        let output = idle_screen
+            .or_else(|| self.outputs.iter().find(|o| editor.active_on(&o.name)))
             .unwrap_or(&self.outputs[0])
             .name
             .clone();

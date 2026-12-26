@@ -65,21 +65,21 @@ fn capture_next(count: usize) -> Result<Option<Exit>> {
     // may have a different scale or origin by the time the strip closes.
     let config = settings::current();
     let snap = config.capture().window_snap;
-    let query = (snap || config.semantic_regions())
-        .then(windowsnap::SnapshotQuery::start)
-        .flatten();
+    let query = windowsnap::SnapshotQuery::start();
     let frames: Vec<_> = capture::capture_all_outputs()?
         .into_iter()
         .map(Arc::new)
         .collect();
     ensure!(!frames.is_empty(), "no displays available");
-    let anchors = query
-        .and_then(|q| q.finish_result().ok())
-        .unwrap_or_default()
-        .rects;
-    let editor =
-        ScreenshotSession::new(frames.clone(), if snap { anchors.clone() } else { vec![] });
-    shotori_nsh::edit_collage(frames, editor, anchors, count)
+    let snapshot = query
+        .filter(|_| frames.len() > 1 || snap || config.semantic_regions())
+        .and_then(windowsnap::SnapshotQuery::finish)
+        .unwrap_or_default();
+    let editor = ScreenshotSession::new(
+        frames.clone(),
+        if snap { snapshot.rects.clone() } else { vec![] },
+    );
+    shotori_nsh::edit_collage(frames, editor, snapshot, count)
 }
 
 /// True when the session should close. Keep the draft on cancellation,

@@ -231,6 +231,7 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
     let main = glib::MainLoop::new(None, false);
     let state = Rc::new(RefCell::new(session));
     let failure = Rc::new(RefCell::new(None));
+    let mapping = Rc::new(Cell::new(screens.len()));
     let mut windows = vec![];
     for (index, (screen, monitor)) in screens.into_iter().zip(targets).enumerate() {
         let win = gtk::Window::builder().decorated(false).build();
@@ -293,7 +294,8 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
             {
                 return glib::Propagation::Proceed;
             }
-            match keyboard.borrow_mut().key(
+            match keyboard.borrow_mut().key_on(
+                index,
                 &name,
                 mods.contains(M::CONTROL_MASK),
                 mods.contains(M::SHIFT_MASK),
@@ -313,19 +315,35 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
         let state = state.clone();
         let failure = failure.clone();
         let (cursor, motion) = track_pointer(&win);
-        // Mapping the overlay under a stationary pointer delivers an enter,
-        // not necessarily a motion. Never synthesize a drag across outputs.
+        // Mapping the last overlay can send a stationary pointer enter to
+        // any of the others. Drain those events after the compositor has
+        // placed every surface. Later a fast crossing can also be just an
+        // enter, even on a monitor that never paints another frame.
+        let pending = mapping.clone();
+        win.connect_realize(move |win| {
+            let Some(surface) = win.surface() else { return };
+            let placed = Cell::new(false);
+            let pending = pending.clone();
+            surface.connect_enter_monitor(move |_, _| {
+                if !placed.replace(true) {
+                    let pending = pending.clone();
+                    glib::idle_add_local_once(move || pending.set(pending.get().saturating_sub(1)));
+                }
+            });
+        });
+        let mapping = mapping.clone();
         let initial = state.clone();
         let errors = failure.clone();
         let stop = quit.clone();
         motion.connect_enter(move |_, x, y| {
             let mut session = initial.borrow_mut();
+            let first_enter = mapping.get() != 0 && session.editor.pointer_global().is_none();
             if session.pressed.is_none()
                 && matches!(
                     session.editor.selection(),
                     model::selection::Selection::Idle
                 )
-                && let Err(err) = session.input(index, Input::Motion, x as f32, y as f32)
+                && let Err(err) = session.hover(index, x as f32, y as f32, first_enter)
             {
                 errors.replace(Some(err));
                 stop.quit();

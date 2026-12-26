@@ -199,7 +199,7 @@ pub fn run(mut session: Session, screens: Vec<Screen>) -> Result<()> {
                     unsafe { shotori_forward() };
                     continue;
                 }
-                if session.key(&e.key(), e.ctrl(), e.shift(), e.alt())? {
+                if session.key_on(e.slot as usize, &e.key(), e.ctrl(), e.shift(), e.alt())? {
                     return Ok(());
                 }
                 continue;

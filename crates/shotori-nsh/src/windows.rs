@@ -145,6 +145,11 @@ pub(super) fn detector_waker() -> impl Fn() + Send {
 fn host(mut session: Session, screens: Vec<Screen>) -> Result<()> {
     let mut monitors = desktop::monitor_rects()?;
     platform::boot_mark("displays matched");
+    // Showing a window beneath a stationary cursor can post WM_MOUSEMOVE.
+    // Keep the pre-overlay keyboard focus until the cursor actually moves.
+    let mut cursor = POINT::default();
+    let initial_cursor =
+        (unsafe { GetCursorPos(&mut cursor) } != 0).then_some((cursor.x, cursor.y));
     let mut overlays = vec![];
     for screen in screens {
         let frame = screen.frame;
@@ -245,7 +250,7 @@ fn host(mut session: Session, screens: Vec<Screen>) -> Result<()> {
                             TranslateMessage(&msg);
                             DispatchMessageW(&msg);
                         }
-                    } else if session.key(&key, ctrl, session.shift, session.alt)? {
+                    } else if session.key_on(i, &key, ctrl, session.shift, session.alt)? {
                         return Ok(());
                     }
                     continue;
@@ -280,6 +285,14 @@ fn host(mut session: Session, screens: Vec<Screen>) -> Result<()> {
                         unsafe {
                             DispatchMessageW(&msg);
                         }
+                        continue;
+                    }
+                    if matches!(event, Input::Motion)
+                        && session.pressed.is_none()
+                        && session.editor.pointer_global().is_none()
+                        && initial_cursor == Some((msg.pt.x, msg.pt.y))
+                    {
+                        session.hover(i, x, y, true)?;
                         continue;
                     }
                     if matches!(event, Input::Press) {
