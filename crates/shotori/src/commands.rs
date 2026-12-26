@@ -28,6 +28,7 @@ use save_dialog::gif;
 
 #[cfg(target_os = "linux")]
 mod collage;
+mod recording;
 
 /// Sleep before screen capture when `--delay` was requested.
 /// Values are already validated as finite and `>= 0` by clap; capped at one
@@ -982,48 +983,6 @@ fn send_record_stop(stream: &mut dyn platform::ipc::Stream) -> i32 {
     0
 }
 
-fn deliver_recording(args: &RecordArgs, source: std::path::PathBuf, destination: &Path) -> i32 {
-    let path = match gif::finish(source.clone(), destination) {
-        Ok(path) => path,
-        Err(e) => {
-            eprintln!(
-                "[shotori] GIF export failed: {e:#}. MP4 retained at {}",
-                source.display()
-            );
-            return 1;
-        }
-    };
-    let copy_only = args.clipboard && args.path.is_none();
-    if copy_only {
-        let staged = match save_dialog::copy_video(path.clone()) {
-            Ok(p) => p,
-            Err(err) => {
-                eprintln!("[shotori] copy recording failed: {err:#}");
-                return 1;
-            }
-        };
-        if !args.no_notify {
-            notification::video_copied(&staged);
-        }
-    } else {
-        if args.clipboard
-            && let Err(err) = clipboard::copy_file(&path)
-        {
-            eprintln!("[shotori] copy recording failed: {err:#}");
-            return 1;
-        }
-        if !args.no_notify {
-            if args.clipboard {
-                notification::video_copied(&path);
-            } else {
-                notification::video_saved(&path);
-            }
-        }
-    }
-
-    0
-}
-
 /// `shotori record`: hardware video recording CLI without overlay windows.
 pub fn run_record(args: &RecordArgs) -> i32 {
     {
@@ -1064,11 +1023,8 @@ pub fn run_record(args: &RecordArgs) -> i32 {
         };
 
         let copy_only = args.clipboard && args.path.is_none();
-        let destination = if copy_only {
-            save_dialog::temp_video_path()
-        } else {
-            resolve_record_path(args.path.as_deref())
-        };
+        // A rejected clipboard-only request still needs a regular filename.
+        let destination = resolve_record_path(args.path.as_deref());
         if !copy_only
             && let Some(parent) = destination.parent()
             && !parent.as_os_str().is_empty()
@@ -1096,7 +1052,7 @@ pub fn run_record(args: &RecordArgs) -> i32 {
 
         record_signal::install();
 
-        let output_path = if gif::is_gif(&destination) {
+        let output_path = if copy_only || gif::is_gif(&destination) {
             save_dialog::temp_video_path()
         } else {
             destination.clone()
@@ -1140,11 +1096,18 @@ pub fn run_record(args: &RecordArgs) -> i32 {
                     record_signal::requested()
                 },
             );
-            if let Err(err) = result {
-                eprintln!("[shotori] portal recording failed: {err:#}");
-                return 1;
-            }
-            return deliver_recording(args, output_path, &destination);
+            return match result {
+                Ok(portal::Outcome::Published) => {
+                    recording::deliver(args, output_path, &destination, None)
+                }
+                Ok(portal::Outcome::Interrupted { path, reason }) => {
+                    recording::deliver(args, path, &destination, Some(&format!("{reason:#}")))
+                }
+                Err(err) => {
+                    eprintln!("[shotori] portal recording failed: {err:#}");
+                    1
+                }
+            };
         }
         let explicit = args.explicit_target();
         let snapshot = match &explicit {
@@ -1230,57 +1193,21 @@ pub fn run_record(args: &RecordArgs) -> i32 {
                     duration,
                 }) => {
                     eprintln!(
-                        "[shotori] recorded {} frames ({:.2}s, {} bytes) -> {}",
+                        "[shotori] recorded {} frames ({:.2}s, {} bytes)",
                         frames_written,
                         duration.as_secs_f32(),
-                        bytes_written,
-                        path.display()
+                        bytes_written
                     );
-                    break deliver_recording(args, path, &destination);
+                    break recording::deliver(args, path, &destination, None);
                 }
                 Ok(record::RecordEvent::Failed {
                     reason,
                     partial_path,
                 }) => {
-                    eprintln!("[shotori] record failed: {reason}");
-                    if let Some(p) = partial_path {
-                        if copy_only {
-                            match save_dialog::copy_video(p.clone()) {
-                                Ok(staged) => {
-                                    eprintln!(
-                                        "[shotori] copied partial recording -> {}",
-                                        staged.display()
-                                    );
-                                    if !args.no_notify {
-                                        notification::send(
-                                            i18n::t!("record.notify.stopped_early.title").as_ref(),
-                                            i18n::t!(
-                                                "record.notify.stopped_early.partial",
-                                                reason = reason
-                                            )
-                                            .as_ref(),
-                                        );
-                                    }
-                                }
-                                Err(copy_err) => {
-                                    eprintln!(
-                                        "[shotori] failed copying partial recording {}: {copy_err:#}",
-                                        p.display()
-                                    );
-                                    if let Err(rm_err) = std::fs::remove_file(&p)
-                                        && rm_err.kind() != std::io::ErrorKind::NotFound
-                                    {
-                                        eprintln!(
-                                            "[shotori] failed removing temp recording {}: {rm_err}",
-                                            p.display()
-                                        );
-                                    }
-                                }
-                            }
-                        } else {
-                            eprintln!("[shotori] saved partial recording to {}", p.display());
-                        }
+                    if let Some(path) = partial_path {
+                        break recording::deliver(args, path, &destination, Some(&reason));
                     }
+                    eprintln!("[shotori] record failed: {reason}");
                     break 1;
                 }
                 Ok(record::RecordEvent::Unverified { reason, path }) => {

@@ -207,6 +207,7 @@ pub fn save_video_direct_with_progress(
     Ok(dest)
 }
 
+// Only the controller knows whether to announce a complete or partial recording.
 fn saved(dest: &Path, manual: bool) {
     let current = settings::current();
     let export = current.export();
@@ -223,7 +224,6 @@ fn saved(dest: &Path, manual: bool) {
     {
         eprintln!("[shotori] video copy_on_save failed: {err:#}");
     }
-    notification::video_saved(dest);
 }
 
 #[cfg(test)]

@@ -44,7 +44,8 @@ source: PacketSource
 clock: VfrClock (90 kHz)
 h264: Annex-B to AVCC
 mux: Fmp4Muxer
-part: Sibling .part file
+part: Private sibling MP4
+recover: Verified partial MP4
 out: Atomic output MP4
 
 border: External grip drag
@@ -60,6 +61,10 @@ source -> h264: access unit
 h264 -> mux: length-prefixed NALs + avcC
 mux -> part: ftyp, moov, moof + mdat
 part -> out: sync + rename on finish
+part -> recover: seal complete fragments on error
+gst -> recover: check video track and trim broken tail
+recover -> save: normal save flow
+save: Picker or configured destination
 ```
 
 By default both CLI and editor defer opening the source to the recording worker.
@@ -114,7 +119,7 @@ Wayland endpoint and a private macOS temporary directory select the socket.
 A stable file lock serializes stale socket recovery. Only the owner may
 unlink its own socket inode. Accepted streams explicitly switch to blocking
 mode with timeouts. A stop peer waits for EOF through finalization. Close
-the listener and stop peers before waiting for the user in a picker.
+the listener and stop peers before waiting for a picker or an export retry.
 `stop_peer_waits_for_owner_to_release_accepted_stream` covers the handoff.
 
 On Windows a named auto-reset event in the local login session elects
@@ -373,8 +378,22 @@ and source through PipeWire-Pulse, the PulseAudio plugin and FDK AAC.
 Both encode to 48 kHz stereo on the pipeline clock. The muxer writes
 one-second fragments. Stop sends SIGINT to the separate process group’s
 launcher with EOS enabled. Detect stalled output in ten-second intervals and bound finalization to five
-seconds. Publish
-the sibling temporary file only after successful exit and a media fragment.
+seconds. After the writer exits, walk box boundaries through EOF. Read the
+video track ID from `moov` and match it against `tfhd` in a fragment with
+samples in `trun`. An early audio fragment alone cannot qualify a recording.
+Advance the recovery boundary only after a complete, nonempty `mdat` paired
+with its `moof`. A broken tail, including a truncated index, can be trimmed
+back to the last such boundary once video exists.
+
+Only replace a destination with a complete, synced file after a successful
+process exit. Hand a verified prefix to CLI delivery as `Outcome::Interrupted`
+with the original error. If writer shutdown, reading, trimming or syncing fails,
+label the file unverified. Discard structurally invalid output with no
+complete video fragment. Check
+`portal_retains_complete_video_prefix_without_publishing_a_failed_capture`,
+`portal_keeps_unverified_bytes_if_repair_fails` and
+`portal_publishes_complete_files_and_retains_them_on_rename_failure`.
+
 The native H.264 worker and editor remain silent. Test option conflicts,
 token replacement, missing media and codec caps. Verify actual portal
 selection, restore, hardware negotiation and A/V sync on each desktop.
@@ -400,6 +419,18 @@ remembered directory. Automatic saves skip the picker and allocate a
 unique name. A CLI recording follows its own destination, for example
 `shotori record --duration 3 demo.gif`. Explicit audio and HDR are
 incompatible with GIF.
+
+`crates/shotori/src/commands/recording.rs` reports interrupted CLI
+captures as failures even when a partial file survives. Publish a verified
+prefix in the requested format without replacing an older file. If GIF
+conversion fails, try to publish an MP4 beside the requested GIF. A
+clipboard-only request has no controls for retry. On interruption or a
+rejected offer, use a unique default recording name in the working
+directory. Report the final path and leave the previous clipboard alone.
+Check `interrupted_cli_gif_uses_a_unique_destination`,
+`failed_cli_gif_export_saves_mp4_beside_the_requested_target`,
+`cli_copy_failure_saves_the_recording_without_replacing_a_file` and
+`cli_fallback_save_failure_keeps_the_only_source`.
 
 `crates/save_dialog/src/video.rs` keeps the fast same-device MP4 move
 separate from conversion. The chosen format controls the progress label
@@ -427,9 +458,10 @@ a GIF header with nonzero dimensions, a final block terminator and trailer,
 then sync the temporary sibling before publication. A generated name
 collision reuses the encoded file with a numeric suffix. Only successful
 publication authorizes deleting the intermediate MP4 and offering the
-final file URI for `copy_on_save`. On failure, keep both the MP4 and any
-previous destination. A missing executable gets a localized FFmpeg hint.
-An unavailable source or directory reports a regular save failure.
+final file URI for `copy_on_save`. Conversion failure leaves the previous
+destination intact. The editor keeps the MP4 for another attempt and
+shows a localized hint if FFmpeg is missing. The CLI publishes the MP4
+under a unique name beside the requested GIF and reports failure.
 Check `gif_is_published_after_encoding`,
 `final_repaint_shorter_than_a_gif_tick_survives_resampling`,
 `short_recording_keeps_one_frame_and_protects_unconfirmed_names`,
@@ -510,27 +542,40 @@ Check `gif_is_published_after_encoding`,
     `Picker::Video`. Restore progress during conversion or a cross-device
     transfer. Both paths honor `copy_on_save`. Remembered picker locations
     cannot redirect automatic saves.
-  - **Copy** uses the private clipboard cache. Move an MP4 there or run
+  - **Copy** uses the private clipboard cache. Stage an MP4 by link or copy, or run
     [GIF conversion](#gif-export-from-the-editor-and-cli) into a unique
     cache path. Offer the file on Linux as `text/uri-list` and
     `x-special/gnome-copied-files` through the Wayland clipboard daemon.
-    A GIF copy requires a successful offer before removing the source.
-    Conversion failure leaves the previous clipboard intact. Check
+    Wait for acknowledgement before removing the source MP4 for either
+    format. On rejection, remove only the new staging file. Check
+    `rejected_recording_offer_keeps_original_and_previous_clipboard` and
     `gif_copy_keeps_the_recording_until_the_file_offer_is_accepted`.
 - `session.rs` enforces `max_duration` on active wall time so static screens
   still finalize promptly.
 
-The progress channel keeps only the latest fraction. The controller joins
-the export worker for the actual delivery result, even if the progress
-window cannot open. Only successful delivery can announce a partial save.
-`finish_with_picker` deletes the temporary file only on a cancellation
-reply. A reported picker error, a timeout or a failed transfer returns an
-error and gives the retained path in stderr and in the failure notice.
-Notification activation opens the MP4 on supported hosts. The path is
-temporary. When allocating a new recording, Shotori removes abandoned
-temporary files older than 24 hours. Move recovered files before cleanup.
+The controller distinguishes capture completion from delivery. A sealed
+partial recording always enters Save, including an error while draining
+after Copy. Respect the selected format and automatic save setting. On
+success report the early stop and the final file. Keep the reason in
+diagnostics because it may contain internal paths. Unverified bytes
+are for diagnostics only. Never offer them for playback.
 
-Check `only_picker_cancellation_discards_a_finished_recording` and the
+The progress channel keeps only the latest fraction. Join the export
+worker for the actual result. On a failed offer, conversion or direct
+save, keep the source and return to Format, Save, Copy and Cancel on
+the same HUD. Discard stale input and release IPC waiters before waiting
+for a decision. The recorder is finished and cannot resume. A failed
+automatic save switches subsequent Save attempts to the picker.
+
+Close all overlays before a native picker. If it fails, times out or
+cannot publish the file, reopen the controls without starting another
+recorder. Only explicit cancellation discards the source. The internal
+MP4 lives in the private recording cache and is never a user handoff.
+
+Check `rejected_copy_restores_actions_after_worker_exit_and_ignores_stale_input`,
+`interrupted_copy_uses_the_normal_save_flow_and_keeps_the_format`,
+`failed_automatic_save_allows_a_new_location_or_explicit_discard`,
+`only_picker_cancellation_discards_a_finished_recording` and the
 [picker transport](exits.md#file-and-notification-lifetimes).
 
 ## Checks

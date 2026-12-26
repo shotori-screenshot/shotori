@@ -10,10 +10,11 @@ use save_dialog::RecordingFormat;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum RecordHudUpdate {
-    Recording {
+    Controls {
         elapsed: String,
         paused: bool,
         format: RecordingFormat,
+        failure: Option<String>,
         #[cfg(target_os = "linux")]
         menu_open: bool,
         #[cfg(target_os = "linux")]
@@ -47,6 +48,7 @@ struct RecordSub(
     i32,
     i32,
     RecordingFormat,
+    Option<String>,
 );
 impl PartialEq for RecordSub {
     fn eq(&self, other: &Self) -> bool {
@@ -64,9 +66,17 @@ pub fn record_bar(
     w: i32,
     h: i32,
     initial: RecordingFormat,
+    failure: Option<String>,
 ) -> Root {
     Root::new::<RecordBar>(move || {
-        Native(RecordSub(Some(rx.clone()), Some(tx.clone()), w, h, initial))
+        Native(RecordSub(
+            Some(rx.clone()),
+            Some(tx.clone()),
+            w,
+            h,
+            initial,
+            failure.clone(),
+        ))
     })
 }
 
@@ -78,6 +88,7 @@ pub fn record_progress_bar(rx: async_channel::Receiver<RecordHudUpdate>, w: i32,
             w,
             h,
             RecordingFormat::default(),
+            None,
         ))
     })
 }
@@ -175,11 +186,12 @@ impl Component for RecordBar {
     type Event = NoEvent;
 
     fn view(
-        Native(RecordSub(rx, tx, w, h, initial)): Self::Props,
+        Native(RecordSub(rx, tx, w, h, initial, failure)): Self::Props,
         _: Scope<NoEvent>,
     ) -> impl IntoElement {
         let c = ui::theme::c();
         let in_progress = signal(tx.is_none());
+        let failure = signal(failure);
         let elapsed = signal("00:00".to_owned());
         let paused = signal(false);
         let format = signal(initial);
@@ -198,10 +210,11 @@ impl Component for RecordBar {
                 let mut last_reveal = 0;
                 while let Ok(update) = rx.recv().await {
                     match update {
-                        RecordHudUpdate::Recording {
+                        RecordHudUpdate::Controls {
                             elapsed: e,
                             paused: p,
                             format: value,
+                            failure: message,
                             #[cfg(target_os = "linux")]
                             menu_open,
                             #[cfg(target_os = "linux")]
@@ -210,6 +223,7 @@ impl Component for RecordBar {
                             reveal,
                         } => {
                             in_progress.set(false);
+                            failure.set(message);
                             elapsed.set(e);
                             paused.set(p);
                             format.set(value);
@@ -252,45 +266,81 @@ impl Component for RecordBar {
                     side: BTN_SIZE,
                     hint: None,
                 };
-                let pause = controls.toggle(
-                    paused,
-                    Icon("pause", "record.hud.pause"),
-                    Icon("play", "record.hud.resume"),
-                );
-                let actions: [_; model::placement::RECORD_ACTIONS] = [
-                    (pause, RecordHudCmd::TogglePause),
-                    #[cfg(target_os = "linux")]
-                    {
-                        let icon = Icon("laser", "record.hud.laser");
-                        (
-                            controls.toggle(laser, icon, icon),
-                            RecordHudCmd::ToggleLaser,
-                        )
-                    },
-                    (
-                        controls.command(Icon("save", "record.hud.save")),
-                        RecordHudCmd::Finish(FinishAction::Save),
-                    ),
-                    (
-                        controls.command(Icon("copy", "record.hud.copy")),
-                        RecordHudCmd::Finish(FinishAction::Copy),
-                    ),
-                    (
-                        controls.command(Icon("x", "record.hud.cancel")),
-                        RecordHudCmd::Cancel,
-                    ),
-                ];
-                for (button, command) in actions {
-                    if matches!(command, RecordHudCmd::Finish(FinishAction::Save)) {
-                        row = row.child(format_picker(format, menu, tx.clone()));
-                    }
+                let command = |button: nsh_base::ButtonElement, command| {
                     let send = tx.clone();
-                    row = row.child(button.on_press(move || {
+                    button.on_press(move || {
                         if let Err(e) = send.try_send(command) {
                             eprintln!("[shotori] record command: {e}");
                         }
-                    }));
+                    })
+                };
+                let message = failure.get();
+                // Replace the clock and capture-only toggles. Keeping all
+                // remaining commands right-aligned preserves their hit cells.
+                if message.is_none() {
+                    row = row.child(command(
+                        controls.toggle(
+                            paused,
+                            Icon("pause", "record.hud.pause"),
+                            Icon("play", "record.hud.resume"),
+                        ),
+                        RecordHudCmd::TogglePause,
+                    ));
+                    #[cfg(target_os = "linux")]
+                    {
+                        let icon = Icon("laser", "record.hud.laser");
+                        row = row.child(command(
+                            controls.toggle(laser, icon, icon),
+                            RecordHudCmd::ToggleLaser,
+                        ));
+                    }
                 }
+                row = row.child(format_picker(format, menu, tx.clone()));
+                for (icon, action) in [
+                    (
+                        Icon("save", "record.hud.save"),
+                        RecordHudCmd::Finish(FinishAction::Save),
+                    ),
+                    (
+                        Icon("copy", "record.hud.copy"),
+                        RecordHudCmd::Finish(FinishAction::Copy),
+                    ),
+                    (Icon("x", "record.hud.cancel"), RecordHudCmd::Cancel),
+                ] {
+                    row = row.child(command(controls.command(icon), action));
+                }
+                let retry = message.is_some();
+                let status = view()
+                    .flex_1()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(4.));
+                let status = if let Some(message) = message {
+                    status.child(
+                        text(message)
+                            .truncate()
+                            .text_size(px(capsule::LABEL))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgba(c.toolbar_text)),
+                    )
+                } else {
+                    status
+                        .child(
+                            view()
+                                .size(px(8.))
+                                .rounded(px(4.))
+                                .when(animate, |v| {
+                                    v.transition_colors().duration(capsule::HOVER_MS).ease_out()
+                                })
+                                .bg(move || rgba(crate::record::phase_ink(paused.get()))),
+                        )
+                        .child(
+                            text(move || elapsed.get())
+                                .text_size(px(capsule::LABEL))
+                                .text_color(rgba(c.toolbar_text)),
+                        )
+                };
                 view()
                     .w_full()
                     .h_full()
@@ -298,28 +348,10 @@ impl Component for RecordBar {
                     .items_center()
                     .px(px(5.))
                     .gap(px(BTN_GAP))
-                    .child(
-                        view()
-                            .flex_1()
-                            .flex_row()
-                            .items_center()
-                            .justify_center()
-                            .gap(px(4.))
-                            .child(
-                                view()
-                                    .size(px(8.))
-                                    .rounded(px(4.))
-                                    .when(animate, |v| {
-                                        v.transition_colors().duration(capsule::HOVER_MS).ease_out()
-                                    })
-                                    .bg(move || rgba(crate::record::phase_ink(paused.get()))),
-                            )
-                            .child(
-                                text(move || elapsed.get())
-                                    .text_size(px(capsule::LABEL))
-                                    .text_color(rgba(c.toolbar_text)),
-                            ),
-                    )
+                    .when(animate && retry, |v| {
+                        v.bind_motion(&motion().entering(capsule::enter()))
+                    })
+                    .child(status)
                     .child(row)
             }));
         #[cfg(target_os = "linux")]

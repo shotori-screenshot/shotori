@@ -647,6 +647,25 @@ pub fn scroll(
 }
 
 pub(super) mod record_frame;
+
+// A mode change can end sampling and strand the original controls beyond
+// the new output edge. Once sampling stops it is safe to overlap the crop.
+fn keep_finished_panel_visible(panel: &gtk::Window) {
+    let Some(monitor) = panel.monitor() else {
+        return;
+    };
+    let area = monitor.geometry();
+    for (edge, available, extent) in [
+        (Edge::Left, area.width(), panel.width()),
+        (Edge::Top, area.height(), panel.height()),
+    ] {
+        let offset = panel.margin(edge);
+        if offset > 0 && offset + extent > available {
+            panel.set_margin(edge, (available - extent - 10).max(0));
+        }
+    }
+}
+
 fn install_floating_css() -> Result<()> {
     init_gtk()?;
     ensure!(
@@ -845,7 +864,7 @@ pub(super) fn record(
     let mut menu: Option<gtk::PopoverMenu> = None;
     glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
         let (done, changed) = state.borrow_mut().tick();
-        let show_menu = !done && state.borrow().format_menu_open && !state.borrow().finalizing;
+        let show_menu = !done && state.borrow().format_menu_open;
         if show_menu && menu.is_none() {
             let popup = record_format_menu(&parent, &state);
             popup.popup();
@@ -855,6 +874,9 @@ pub(super) fn record(
         }
         if changed {
             record_frame::refresh(&border, Some(&deck), &state.borrow());
+        }
+        if state.borrow().finalizing {
+            keep_finished_panel_visible(&deck);
         }
         if state.borrow_mut().laser.fade(std::time::Instant::now())
             && let Some(area) = border.child()

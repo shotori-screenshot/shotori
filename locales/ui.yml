@@ -226,6 +226,28 @@ common:
     de: "Kopieren in die Zwischenablage fehlgeschlagen"
     pt: "Não foi possível copiar para a área de transferência"
     ru: "Не удалось скопировать в буфер обмена"
+  hud_copy_failed:
+    en: "Copy failed"
+    zh-CN: "复制失败"
+    zh-TW: "複製失敗"
+    ja: "コピー失敗"
+    ko: "복사 실패"
+    es: "Fallo al copiar"
+    fr: "Échec de copie"
+    de: "Kopierfehler"
+    pt: "Erro ao copiar"
+    ru: "Сбой копии"
+  hud_save_failed:
+    en: "Save failed"
+    zh-CN: "保存失败"
+    zh-TW: "儲存失敗"
+    ja: "保存失敗"
+    ko: "저장 실패"
+    es: "Fallo al guardar"
+    fr: "Échec d’enreg."
+    de: "Speicherfehler"
+    pt: "Erro ao salvar"
+    ru: "Сбой записи"
   clear_notify_confirm:
     en: Clear cached notification images?
     zh-CN: 确认清空通知图片缓存？
@@ -7998,6 +8020,17 @@ record:
       pt: "MP4 Vídeo"
       ru: "MP4 Видео"
   hud:
+    gif_failed:
+      en: "GIF failed"
+      zh-CN: "GIF 导出失败"
+      zh-TW: "GIF 匯出失敗"
+      ja: "GIF 出力失敗"
+      ko: "GIF 변환 실패"
+      es: "Error de GIF"
+      fr: "Échec GIF"
+      de: "GIF-Fehler"
+      pt: "Erro de GIF"
+      ru: "Ошибка GIF"
     format:
       en: "Recording format, %{format}"
       zh-CN: "录屏格式，%{format}"
@@ -8212,16 +8245,16 @@ record:
         pt: "Gravação interrompida"
         ru: "Запись прервана"
       partial:
-        en: "Saved recorded footage before error: %{reason}"
-        zh-CN: "出错前已保存已录片段：%{reason}"
-        zh-TW: "出錯前已儲存已錄片段：%{reason}"
-        ja: "エラー発生前の録画を保存しました：%{reason}"
-        ko: "오류 발생 전까지 녹화를 저장했습니다. %{reason}"
-        es: "Se guardó el vídeo anterior al error: %{reason}"
-        fr: "Vidéo sauvegardée jusqu’à l’erreur : %{reason}"
-        de: "Aufnahme bis zum Fehler gespeichert: %{reason}"
-        pt: "Vídeo salvo até o erro: %{reason}"
-        ru: "Запись сохранена до момента ошибки: %{reason}"
+        en: "Saved the playable part of the recording.\n%{location}"
+        zh-CN: "已保存可播放的部分。\n%{location}"
+        zh-TW: "已儲存可播放的部分。\n%{location}"
+        ja: "再生できる部分を保存しました。\n%{location}"
+        ko: "재생 가능한 부분을 저장했습니다.\n%{location}"
+        es: "Se guardó la parte reproducible de la grabación.\n%{location}"
+        fr: "La partie lisible de l’enregistrement a été enregistrée.\n%{location}"
+        de: "Der abspielbare Teil der Aufnahme wurde gespeichert.\n%{location}"
+        pt: "A parte reproduzível da gravação foi salva.\n%{location}"
+        ru: "Сохранена воспроизводимая часть записи.\n%{location}"
     failed:
       title:
         en: Recording failed
@@ -8234,6 +8267,17 @@ record:
         de: "Aufnahme fehlgeschlagen"
         pt: "Falha na gravação"
         ru: "Ошибка записи"
+      body:
+        en: "No playable video could be saved."
+        zh-CN: "未能保存可播放的录屏。"
+        zh-TW: "無法儲存可播放的錄影。"
+        ja: "再生可能な動画を保存できませんでした。"
+        ko: "재생 가능한 동영상을 저장할 수 없습니다."
+        es: "No se pudo guardar un vídeo reproducible."
+        fr: "Impossible d’enregistrer une vidéo lisible."
+        de: "Kein abspielbares Video gespeichert."
+        pt: "Não foi possível salvar um vídeo reproduzível."
+        ru: "Не удалось сохранить воспроизводимое видео."
     copied:
       title:
         en: Recording copied
@@ -8268,30 +8312,7 @@ record:
         de: "GIF kopiert. In einen Chat oder den Dateimanager einfügen."
         pt: "GIF copiado. Cole em uma conversa ou no gerenciador de arquivos."
         ru: "GIF скопирован. Вставьте его в чат или файловый менеджер."
-    copy_failed:
-      title:
-        en: Could not copy recording
-        zh-CN: 复制录屏失败
-        zh-TW: 複製錄屏失敗
-        ja: "録画をコピーできませんでした"
-        ko: "녹화 복사 실패"
-        es: "No se pudo copiar la grabación"
-        fr: "Impossible de copier la vidéo"
-        de: "Aufnahme konnte nicht kopiert werden"
-        pt: "Erro ao copiar a gravação"
-        ru: "Не удалось скопировать запись"
     save_failed:
-      title:
-        en: Couldn’t save recording
-        zh-CN: 无法保存录屏
-        zh-TW: 無法保存錄屏
-        ja: "録画を保存できませんでした"
-        ko: "녹화 저장 실패"
-        es: "No se pudo guardar la grabación"
-        fr: "Impossible d’enregistrer la vidéo"
-        de: "Aufnahme konnte nicht gespeichert werden"
-        pt: "Erro ao salvar a gravação"
-        ru: "Не удалось сохранить запись"
       missing_ffmpeg:
         en: "Install FFmpeg to export GIFs"
         zh-CN: "导出 GIF 需要安装 FFmpeg"
@@ -8303,17 +8324,6 @@ record:
         de: "Zum GIF-Export FFmpeg installieren"
         pt: "Instale o FFmpeg para exportar GIFs"
         ru: "Установите FFmpeg для экспорта GIF"
-      recovery:
-        en: "Move this temporary recording before the cache is cleared.\n%{path}"
-        zh-CN: "请在清理缓存前将临时录屏移到其他位置。\n%{path}"
-        zh-TW: "請在清理快取前將暫存錄影移到其他位置。\n%{path}"
-        ja: "キャッシュが消去される前に一時録画ファイルを移動してください。\n%{path}"
-        ko: "캐시가 삭제되기 전에 임시 녹화 파일을 옮기세요.\n%{path}"
-        es: "Mueve la grabación temporal antes de que se borre la caché.\n%{path}"
-        fr: "Déplacez la vidéo temporaire avant que le cache soit vidé.\n%{path}"
-        de: "Verschiebe die temporäre Aufnahme, bevor der Cache geleert wird.\n%{path}"
-        pt: "Mova a gravação temporária antes que o cache seja limpo.\n%{path}"
-        ru: "Переместите временную запись до очистки кеша.\n%{path}"
 
 history:
   loading:

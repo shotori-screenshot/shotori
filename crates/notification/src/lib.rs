@@ -109,7 +109,6 @@ fn cache_png(dir: &std::path::Path, prefix: &str, png: &[u8]) -> std::io::Result
 }
 
 /// A failed picker after teardown can leave no live editor to retry from.
-/// Keep this separate from opt-in history and never publish it as a save.
 pub fn recover_image(png: &[u8]) -> anyhow::Result<PathBuf> {
     let path = cache_png(&open_cache_dir()?, "recovery-", png)?;
     if settings::current().notify().enabled {
@@ -276,20 +275,23 @@ pub fn video_saved(path: &std::path::Path) {
     spawn_child(title.as_ref(), &path.to_string_lossy(), None, Some(&path));
 }
 
-/// Recovery is an error notice, independent of the successful-save switch.
-pub fn video_export_failed(path: &std::path::Path, title: &str) {
+/// Report only the saved file. Low-level errors may contain internal
+/// recording paths, which belong in the diagnostic log.
+pub fn video_partial(path: &std::path::Path) {
     if !settings::current().notify().enabled {
         return;
     }
-    spawn_child(
-        title,
-        &i18n::t!(
-            "record.notify.save_failed.recovery",
-            path = path.to_string_lossy()
-        ),
-        None,
-        is_video_target(path).then_some(path),
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let title = i18n::t!("record.notify.stopped_early.title");
+    let body = i18n::t!(
+        "record.notify.stopped_early.partial",
+        location = path.to_string_lossy()
     );
+    let playable = is_video_target(&path)
+        || path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"));
+    spawn_child(&title, &body, None, playable.then_some(&path));
 }
 
 /// Notify that a recorded video file URI was placed on the clipboard.

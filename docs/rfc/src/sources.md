@@ -189,6 +189,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/shotori/src/bench/stitch.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/shotori/src/commands.rs` | [From command to window](startup.md) |
 | `crates/shotori/src/commands/collage.rs` | [Combining separate captures](collage.md) |
+| `crates/shotori/src/commands/recording.rs` | [Recording a region to H.264](record.md) |
 | `crates/shotori/src/lib.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/shotori/src/main.rs` | [From command to window](startup.md) |
 | `crates/shotori/src/perf.rs` | [Building and verifying Shotori](engineering.md) |

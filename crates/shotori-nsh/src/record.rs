@@ -91,6 +91,25 @@ struct ExportWorker {
     handle: std::thread::JoinHandle<Result<PathBuf>>,
 }
 
+/// Once the encoder stops, only delivery can be retried. Native hosts keep
+/// the border and input region hidden even while the controls are usable.
+enum Delivery {
+    Capturing,
+    Exporting(ExportWorker),
+    Retry(String),
+    Picker,
+    Finished(Result<Option<PathBuf>>),
+}
+
+impl Delivery {
+    fn failure(&self) -> Option<String> {
+        match self {
+            Self::Retry(label) => Some(label.clone()),
+            _ => None,
+        }
+    }
+}
+
 fn join_export(handle: std::thread::JoinHandle<Result<PathBuf>>) -> Result<PathBuf> {
     handle
         .join()
@@ -137,11 +156,13 @@ pub(super) struct Controller {
     /// picker is about to open) so `--stop` / `--toggle` wait without blocking
     /// on user dialog interaction.
     stop_peers: Vec<Box<dyn Stream>>,
-    export: Option<Result<ExportWorker>>,
+    source: PathBuf,
+    interruption: Option<String>,
+    delivery: Delivery,
+    use_picker: bool,
     export_progress: Option<f32>,
     last_hud_push: Instant,
     elapsed: Duration,
-    result: Option<RecordEvent>,
 }
 
 pub(super) fn phase_ink(paused: bool) -> u32 {
@@ -245,7 +266,7 @@ impl Controller {
 
     #[cfg(target_os = "linux")]
     pub fn set_format_menu(&mut self, open: bool) {
-        if !self.finalizing && self.format_menu_open != open {
+        if self.accepts_actions() && self.format_menu_open != open {
             self.format_menu_open = open;
             self.push_hud();
         }
@@ -257,7 +278,7 @@ impl Controller {
     }
 
     pub fn select_format(&mut self, format: RecordingFormat) {
-        if self.finalizing || self.destination.format == format {
+        if !self.accepts_actions() || self.destination.format == format {
             return;
         }
         self.destination.format = format;
@@ -267,17 +288,22 @@ impl Controller {
         }
     }
 
+    fn accepts_actions(&self) -> bool {
+        !self.finalizing || matches!(self.delivery, Delivery::Retry(_))
+    }
+
     fn push_hud(&mut self) {
-        let update = if self.finalizing {
+        let update = if !self.accepts_actions() {
             canvas::RecordHudUpdate::Progress {
                 label: self.destination.label(),
                 fraction: self.export_progress,
             }
         } else {
-            canvas::RecordHudUpdate::Recording {
+            canvas::RecordHudUpdate::Controls {
                 elapsed: Self::format_elapsed(self.elapsed),
                 paused: self.paused,
                 format: self.destination.format,
+                failure: self.delivery.failure(),
                 #[cfg(target_os = "linux")]
                 menu_open: self.format_menu_open,
                 #[cfg(target_os = "linux")]
@@ -299,15 +325,18 @@ impl Controller {
     fn enter_finalizing(&mut self, border_changed: &mut bool) {
         if !self.finalizing {
             self.finalizing = true;
+            #[cfg(target_os = "linux")]
+            {
+                self.format_menu_open = false;
+            }
             *border_changed = true;
             self.push_hud();
         }
     }
 
-    fn spawn_export(&mut self, path: PathBuf) -> Result<ExportWorker> {
+    fn spawn_export(&self) -> Result<ExportWorker> {
+        let path = self.source.clone();
         let (tx, progress) = async_channel::bounded(1);
-        self.export_progress = self.destination.initial_progress();
-        self.push_hud();
         let Export { action, format } = self.destination;
         let handle = std::thread::Builder::new()
             .name("shotori-record-export".into())
@@ -320,14 +349,121 @@ impl Controller {
                     }
                 };
                 match action {
-                    FinishAction::Copy => save_dialog::copy_video_with_progress(path, format, emit)
-                        .inspect(|staged| notification::video_copied(staged)),
+                    FinishAction::Copy => save_dialog::copy_video_with_progress(path, format, emit),
                     FinishAction::Save => {
                         save_dialog::save_video_direct_with_progress(path, format, emit)
                     }
                 }
             })?;
         Ok(ExportWorker { progress, handle })
+    }
+
+    fn release_stop_channel(&mut self) {
+        // The caller should never wait on a human decision, including a retry.
+        drop(self.listener.take());
+        self.stop_peers.clear();
+    }
+
+    fn retry(&mut self, error: &anyhow::Error) {
+        eprintln!("[shotori] recording export failed: {error:#}");
+        self.release_stop_channel();
+        // A repeated release from the previous row must never start another
+        // offer or discard a newly finished recording.
+        while self.buttons.try_recv().is_ok() {}
+        if self.destination.action == FinishAction::Save {
+            // An inaccessible automatic directory would fail on every retry.
+            self.use_picker = true;
+        }
+        let label = if save_dialog::gif::missing_ffmpeg(error) {
+            notification::send(
+                &i18n::t!("record.hud.gif_failed"),
+                &i18n::t!("record.notify.save_failed.missing_ffmpeg"),
+            );
+            i18n::t!("record.hud.gif_failed")
+        } else {
+            match self.destination.action {
+                FinishAction::Copy => i18n::t!("common.hud_copy_failed"),
+                FinishAction::Save => i18n::t!("common.hud_save_failed"),
+            }
+        };
+        self.delivery = Delivery::Retry(label.into_owned());
+        self.push_hud();
+    }
+
+    fn complete_export(&mut self, result: Result<PathBuf>) -> bool {
+        if let Err(error) = &result
+            && self.source.is_file()
+        {
+            self.retry(error);
+            return false;
+        }
+        self.delivery = Delivery::Finished(result.map(Some));
+        true
+    }
+
+    fn deliver(&mut self, action: FinishAction) -> bool {
+        self.destination.action = action;
+        #[cfg(target_os = "linux")]
+        {
+            self.format_menu_open = false;
+        }
+        if action == FinishAction::Save && self.use_picker {
+            self.delivery = Delivery::Picker;
+            return true;
+        }
+        match self.spawn_export() {
+            Ok(worker) => {
+                self.delivery = Delivery::Exporting(worker);
+                self.export_progress = self.destination.initial_progress();
+                self.push_hud();
+                false
+            }
+            Err(error) => self.complete_export(Err(error)),
+        }
+    }
+
+    fn terminal(&mut self, event: RecordEvent, border_changed: &mut bool) -> bool {
+        let action = match event {
+            RecordEvent::Finished { path, .. } => {
+                self.source = path;
+                self.destination.action
+            }
+            RecordEvent::Failed {
+                reason,
+                partial_path: Some(path),
+            } => {
+                // A failure may arrive during the drain triggered by Copy.
+                // Always save a usable prefix through the normal save flow.
+                eprintln!("[shotori] recording stopped early: {reason}");
+                self.source = path;
+                self.interruption = Some(reason);
+                FinishAction::Save
+            }
+            RecordEvent::Cancelled => {
+                self.delivery = Delivery::Finished(Ok(None));
+                return true;
+            }
+            RecordEvent::Failed {
+                reason,
+                partial_path: None,
+            } => {
+                self.delivery = Delivery::Finished(Err(anyhow::anyhow!(reason)));
+                return true;
+            }
+            RecordEvent::Unverified { reason, path } => {
+                eprintln!(
+                    "[shotori] unverified recording retained at {}: {reason}",
+                    path.display()
+                );
+                self.delivery = Delivery::Finished(Err(anyhow::anyhow!(
+                    i18n::t!("record.notify.failed.body").into_owned()
+                )));
+                return true;
+            }
+            RecordEvent::Stats(_) | RecordEvent::Phase(_) => return false,
+        };
+        self.enter_finalizing(border_changed);
+        self.deliver(action)
     }
 
     /// Drain UI commands, IPC stop requests, recording worker events, and any
@@ -337,13 +473,19 @@ impl Controller {
 
         let mut border_changed = false;
 
-        if let Some(Ok(worker)) = &self.export {
-            let done = worker.handle.is_finished();
-            if let Ok(progress) = worker.progress.try_recv() {
-                self.export_progress = Some(progress);
-                self.push_hud();
+        if let Delivery::Exporting(worker) = &self.delivery {
+            if !worker.handle.is_finished() {
+                if let Ok(progress) = worker.progress.try_recv() {
+                    self.export_progress = Some(progress);
+                    self.push_hud();
+                }
+                return (false, false);
             }
-            return (done, border_changed);
+            if let Delivery::Exporting(worker) =
+                std::mem::replace(&mut self.delivery, Delivery::Capturing)
+            {
+                return (self.complete_export(join_export(worker.handle)), false);
+            }
         }
 
         while let Ok(cmd) = self.buttons.try_recv() {
@@ -366,18 +508,29 @@ impl Controller {
                 #[cfg(not(target_os = "linux"))]
                 canvas::RecordHudCmd::SelectFormat(format) => self.select_format(format),
                 canvas::RecordHudCmd::Finish(action) => {
-                    if !self.finalizing {
+                    if matches!(self.delivery, Delivery::Retry(_)) {
+                        return (self.deliver(action), false);
+                    } else if !self.finalizing {
                         self.destination.action = action;
                         self.enter_finalizing(&mut border_changed);
                         self.controls.finish();
                     }
                 }
                 canvas::RecordHudCmd::Cancel => {
-                    if !self.finalizing {
+                    if matches!(self.delivery, Delivery::Retry(_)) {
+                        self.delivery = Delivery::Finished(discard(&self.source).map(|()| None));
+                        return (true, false);
+                    } else if !self.finalizing {
                         self.controls.cancel();
                     }
                 }
             }
+        }
+
+        // The terminal event was already consumed. Its disconnected worker
+        // channel says nothing about whether the user is done with this file.
+        if matches!(self.delivery, Delivery::Retry(_)) {
+            return (false, false);
         }
 
         if let Some(listener) = &self.listener
@@ -419,26 +572,8 @@ impl Controller {
                     }
                 }
                 Ok(terminal) => {
-                    let file = match &terminal {
-                        RecordEvent::Finished { path, .. }
-                        | RecordEvent::Failed {
-                            partial_path: Some(path),
-                            ..
-                        } => Some(path.clone()),
-                        _ => None,
-                    };
-                    self.result = Some(terminal);
-                    if let Some(path) = file
-                        && (self.destination.action == FinishAction::Copy
-                            || save_dialog::auto_save())
-                    {
-                        self.enter_finalizing(&mut border_changed);
-                        let export = self.spawn_export(path);
-                        let failed = export.is_err();
-                        self.export = Some(export);
-                        return (failed, border_changed);
-                    }
-                    return (true, border_changed);
+                    let done = self.terminal(terminal, &mut border_changed);
+                    return (done, border_changed);
                 }
                 Err(async_channel::TryRecvError::Empty) => break,
                 Err(async_channel::TryRecvError::Closed) => return (true, border_changed),
@@ -518,15 +653,19 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
             (deck.x, deck.y, deck.width, deck.height),
         ));
     }
-    let (tx, rx) = async_channel::bounded(1);
-    let (btn_tx, btn_rx) = async_channel::unbounded();
+    let mut placement = hud_placement.context("missing recording controls")?;
+    let controls_for = |(name, rect): &(String, (i32, i32, i32, i32)), format, failure| {
+        let (tx, rx) = async_channel::bounded(1);
+        let (btn_tx, btn_rx) = async_channel::unbounded();
+        let hud = RecordHud {
+            output: name.clone(),
+            rect: *rect,
+            root: canvas::record_bar(rx, btn_tx, rect.2, rect.3, format, failure),
+        };
+        (hud, tx, btn_rx)
+    };
     let format = RecordingFormat::last_selected();
-    let hud = hud_placement.as_ref().map(|(name, rect)| RecordHud {
-        output: name.clone(),
-        rect: *rect,
-        root: canvas::record_bar(rx, btn_tx, rect.2, rect.3, format),
-    });
-
+    let (mut hud, tx, btn_rx) = controls_for(&placement, format, None);
     let output_path = save_dialog::temp_video_path();
 
     let out_name = spec.output.clone();
@@ -566,105 +705,82 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
         events,
         listener,
         stop_peers: Vec::new(),
-        export: None,
+        source: output_path,
+        interruption: None,
+        delivery: Delivery::Capturing,
+        use_picker: !save_dialog::auto_save(),
         export_progress: None,
         last_hud_push: Instant::now(),
         elapsed: Duration::ZERO,
-        result: None,
     }));
 
     notification::send(
         i18n::t!("record.notify.running.title").as_ref(),
         i18n::t!("record.notify.running.body").as_ref(),
     );
-    host::record(controller.clone(), hud, start)?;
-
-    let (result, Export { action, format }, export_result) = {
-        let mut state = controller.borrow_mut();
-        let export = state
-            .export
-            .take()
-            .map(|worker| worker.and_then(|worker| join_export(worker.handle)));
-        if let Some(deck) = state.local_deck() {
-            hud_placement = Some((
-                state.output.clone(),
-                (deck.x, deck.y, deck.width, deck.height),
-            ));
-        }
-        // Release the IPC listener and stop peers before opening any blocking
-        // save dialog so `--toggle` / `--stop` never hang on user interaction.
-        drop(state.listener.take());
-        state.stop_peers.clear();
-        (
-            state
-                .result
-                .take()
-                .context("recording worker closed without a result")?,
-            state.destination,
-            export,
-        )
-    };
-    drop(controller);
-
-    let (path, partial_reason) = match result {
-        RecordEvent::Finished { path, .. } => (path, None),
-        RecordEvent::Failed {
-            reason,
-            partial_path: Some(path),
-        } => (path, Some(reason)),
-        RecordEvent::Failed {
-            reason,
-            partial_path: None,
-        } => {
-            notification::send(i18n::t!("record.notify.failed.title").as_ref(), &reason);
-            anyhow::bail!("{reason}");
-        }
-        RecordEvent::Cancelled => return Ok(()),
-        _ => anyhow::bail!("recording ended without a terminal event"),
-    };
-
-    // Do not offer a picker after a background export failed. The captured
-    // file may still be the only usable copy, including on a partial stop.
-    let delivery = match export_result {
-        Some(result) => result.map(Some),
-        None => match action {
-            FinishAction::Save if !save_dialog::auto_save() => finish_with_picker(
-                &path,
-                save_dialog::choose_video_destination(format),
-                |dest| save_to_destination(&path, dest, hud_placement),
-            ),
-            _ => Err(anyhow::anyhow!("recording export ended without a result")),
-        },
-    };
-    match delivery {
-        Ok(None) => return Ok(()),
-        Ok(Some(_)) => {}
-        Err(error) => {
-            let title = if save_dialog::gif::missing_ffmpeg(&error) {
-                i18n::t!("record.notify.save_failed.missing_ffmpeg")
-            } else {
-                match action {
-                    FinishAction::Copy => i18n::t!("record.notify.copy_failed.title"),
-                    FinishAction::Save => i18n::t!("record.notify.save_failed.title"),
-                }
-            };
-            if path.is_file() {
-                notification::video_export_failed(&path, &title);
-                return Err(error).with_context(|| {
-                    format!("temporary recording retained at {}", path.display())
-                });
+    let mut start = Some(start);
+    loop {
+        // A native picker must own focus without overlays. If it fails we
+        // reopen just the controls, never the recorder or its IPC listener.
+        host::record(controller.clone(), Some(hud), || {
+            if let Some(start) = start.take() {
+                start();
             }
-            notification::send(&title, &format!("{error:#}"));
-            return Err(error);
+        })?;
+
+        let mut state = controller.borrow_mut();
+        state.release_stop_channel();
+        if let Some(deck) = state.local_deck() {
+            placement.1 = (deck.x, deck.y, deck.width, deck.height);
         }
+        let Export { action, format } = state.destination;
+        let result = match std::mem::replace(&mut state.delivery, Delivery::Capturing) {
+            Delivery::Finished(result) => result,
+            Delivery::Picker => {
+                let path = state.source.clone();
+                // The picker and progress window can pump native events.
+                drop(state);
+                let result = finish_with_picker(
+                    &path,
+                    save_dialog::choose_video_destination(format),
+                    |dest| save_to_destination(&path, dest, placement.clone()),
+                );
+                state = controller.borrow_mut();
+                if let Err(error) = &result
+                    && path.is_file()
+                {
+                    state.retry(error);
+                    (hud, state.updates, state.buttons) =
+                        controls_for(&placement, format, state.delivery.failure());
+                    continue;
+                }
+                result
+            }
+            _ => anyhow::bail!("recording worker closed without a result"),
+        };
+        match result {
+            Ok(None) => return Ok(()),
+            Ok(Some(delivered)) => match (action, state.interruption.as_deref()) {
+                (FinishAction::Save, Some(reason)) => {
+                    eprintln!(
+                        "[shotori] partial recording at {}: {reason}",
+                        delivered.display()
+                    );
+                    notification::video_partial(&delivered);
+                }
+                (FinishAction::Save, None) => notification::video_saved(&delivered),
+                (FinishAction::Copy, _) => notification::video_copied(&delivered),
+            },
+            Err(error) => {
+                notification::send(
+                    &i18n::t!("record.notify.failed.title"),
+                    &i18n::t!("record.notify.failed.body"),
+                );
+                return Err(error);
+            }
+        }
+        return Ok(());
     }
-    if let Some(reason) = partial_reason {
-        notification::send(
-            i18n::t!("record.notify.stopped_early.title").as_ref(),
-            i18n::t!("record.notify.stopped_early.partial", reason = reason).as_ref(),
-        );
-    }
-    Ok(())
 }
 
 /// Only an explicit cancellation authorizes deletion. Neither a picker
@@ -677,25 +793,27 @@ fn finish_with_picker<T>(
     if let Some(dest) = choice? {
         return save(dest).map(Some);
     }
+    discard(temp_path)?;
+    Ok(None)
+}
+
+fn discard(temp_path: &Path) -> Result<()> {
     if let Err(err) = std::fs::remove_file(temp_path)
         && err.kind() != std::io::ErrorKind::NotFound
     {
         return Err(err).context("removing cancelled recording");
     }
-    Ok(None)
+    Ok(())
 }
 
 fn save_to_destination(
     temp_path: &Path,
     dest: VideoDestination,
-    hud_placement: Option<(String, (i32, i32, i32, i32))>,
+    (output, rect): (String, (i32, i32, i32, i32)),
 ) -> Result<PathBuf> {
     if dest.try_move(temp_path)? {
         return Ok(dest.path().to_path_buf());
     }
-    let Some((output, rect)) = hud_placement else {
-        return dest.save(temp_path, |_, _| {});
-    };
     let (tx, progress) = async_channel::bounded(1);
     // The user may have changed the extension in the native picker.
     let export = Export::save(dest.format());
@@ -737,6 +855,132 @@ fn save_to_destination(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn finished_controller(
+        source: &Path,
+        action: FinishAction,
+    ) -> (
+        Controller,
+        async_channel::Sender<canvas::RecordHudCmd>,
+        async_channel::Receiver<canvas::RecordHudUpdate>,
+    ) {
+        let (send, buttons) = async_channel::unbounded();
+        let (updates, hud) = async_channel::bounded(1);
+        // The capture thread has already exited when the offer is rejected.
+        let (_, events) = async_channel::unbounded();
+        let controller = Controller {
+            output: "test".to_owned(),
+            screen: (1280, 800),
+            rect: ScrollRect {
+                x: 320,
+                y: 152,
+                width: 640,
+                height: 400,
+            },
+            #[cfg(target_os = "linux")]
+            laser: Default::default(),
+            #[cfg(target_os = "linux")]
+            reveal: 0,
+            #[cfg(target_os = "linux")]
+            format_menu_open: false,
+            local_hud: true,
+            moves: Some(async_channel::bounded(1).0),
+            drag: None,
+            paused: false,
+            phase_pending: false,
+            finalizing: true,
+            destination: Export {
+                action,
+                format: RecordingFormat::Gif,
+            },
+            updates,
+            buttons,
+            controls: RecordControls::dead(),
+            events,
+            listener: None,
+            stop_peers: Vec::new(),
+            source: source.to_owned(),
+            interruption: None,
+            delivery: Delivery::Capturing,
+            use_picker: true,
+            export_progress: None,
+            last_hud_push: Instant::now(),
+            elapsed: Duration::ZERO,
+        };
+        (controller, send, hud)
+    }
+
+    #[test]
+    fn rejected_copy_restores_actions_after_worker_exit_and_ignores_stale_input() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("capture.mp4");
+        std::fs::write(&source, b"original recording")?;
+        for format in [RecordingFormat::Mp4, RecordingFormat::Gif] {
+            let (mut state, buttons, hud) = finished_controller(&source, FinishAction::Copy);
+            state.destination.format = format;
+            buttons.try_send(canvas::RecordHudCmd::Cancel)?;
+            buttons.try_send(canvas::RecordHudCmd::Finish(FinishAction::Copy))?;
+            assert!(!state.complete_export(Err(anyhow::anyhow!("clipboard rejected"))));
+            assert_eq!(state.tick(), (false, false));
+            assert!(state.accepts_actions() && state.finalizing && state.grip().is_none());
+            assert!(matches!(
+                hud.try_recv()?,
+                canvas::RecordHudUpdate::Controls { failure: Some(message), format: selected, .. }
+                    if selected == format && !message.is_empty()
+            ));
+            buttons.try_send(canvas::RecordHudCmd::TogglePause)?;
+            buttons.try_send(canvas::RecordHudCmd::Finish(FinishAction::Save))?;
+            assert_eq!(state.tick(), (true, false));
+            assert!(!state.paused);
+            assert!(matches!(state.delivery, Delivery::Picker));
+            assert_eq!(state.destination, Export::save(format));
+            assert_eq!(std::fs::read(&source)?, b"original recording");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_copy_uses_the_normal_save_flow_and_keeps_the_format() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("partial.mp4");
+        std::fs::write(&source, b"prefix")?;
+        let (mut state, _, _) =
+            finished_controller(&dir.path().join("other.mp4"), FinishAction::Copy);
+        let event = RecordEvent::Failed {
+            reason: "failed drain".into(),
+            partial_path: Some(source.clone()),
+        };
+        let mut changed = false;
+        assert!(state.terminal(event, &mut changed));
+        assert!(matches!(state.delivery, Delivery::Picker));
+        assert_eq!(state.destination, Export::save(RecordingFormat::Gif));
+        assert_eq!(state.source, source);
+        assert_eq!(state.interruption.as_deref(), Some("failed drain"));
+        Ok(())
+    }
+
+    #[test]
+    fn failed_automatic_save_allows_a_new_location_or_explicit_discard() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("capture.mp4");
+        std::fs::write(&source, b"original")?;
+        let (mut state, buttons, _) = finished_controller(&source, FinishAction::Save);
+        state.use_picker = false;
+        assert!(!state.complete_export(Err(anyhow::anyhow!("invalid directory"))));
+        assert_eq!(state.tick(), (false, false));
+        buttons.try_send(canvas::RecordHudCmd::Finish(FinishAction::Save))?;
+        assert_eq!(state.tick(), (true, false));
+        assert!(matches!(state.delivery, Delivery::Picker));
+
+        state.retry(&anyhow::anyhow!("picker timed out"));
+        assert_eq!(state.tick(), (false, false));
+        assert_eq!(std::fs::read(&source)?, b"original");
+        buttons.try_send(canvas::RecordHudCmd::Cancel)?;
+        assert_eq!(state.tick(), (true, false));
+        assert!(matches!(state.delivery, Delivery::Finished(Ok(None))));
+        assert!(!source.exists());
+        Ok(())
+    }
 
     #[test]
     fn gif_export_keeps_pending_motion_instead_of_a_static_zero_percent() {

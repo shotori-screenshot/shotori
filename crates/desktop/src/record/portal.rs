@@ -7,13 +7,15 @@ use ashpd::desktop::{
     screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType},
 };
 use std::{
-    io::{Read, Seek, SeekFrom, Write},
+    io::{Read, Write},
+    os::unix::fs::FileExt,
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command},
     time::{Duration, Instant},
 };
 use system::{DirectoryBackend, System};
+use tempfile::NamedTempFile;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub enum Codec {
@@ -143,37 +145,218 @@ fn wait_for_eos(
     }
 }
 
-// SIGINT before the first frame may produce just the initialization boxes.
-// Never publish that over a previous recording.
-fn verify_fragment(file: &mut std::fs::File) -> Result<()> {
-    let len = file.metadata()?.len();
-    let mut offset = 0;
-    let mut fragment = false;
-    while len - offset >= 8 {
-        file.seek(SeekFrom::Start(offset))?;
-        let mut size = [0; 4];
-        let mut kind = [0; 4];
-        file.read_exact(&mut size)?;
-        file.read_exact(&mut kind)?;
-        let mut n = u64::from(u32::from_be_bytes(size));
-        if n == 1 {
-            let mut extended = [0; 8];
-            file.read_exact(&mut extended)?;
-            n = u64::from_be_bytes(extended);
-        }
-        ensure!((8..=len - offset).contains(&n), "invalid MP4 box size");
-        if &kind == b"moof" {
-            fragment = true;
-        }
-        if fragment && &kind == b"mdat" && n > 8 {
-            return Ok(());
-        }
-        offset += n;
+fn stop_child(child: &mut Child) -> std::io::Result<()> {
+    if child.try_wait()?.is_none() {
+        child.kill()?;
+        child.wait()?;
     }
-    anyhow::bail!("portal recording contains no media fragment")
+    Ok(())
 }
 
-pub fn record(path: &Path, options: Options, mut stop: impl FnMut() -> bool) -> Result<()> {
+// GStreamer's fragmented mp4mux writes one track per fragment and can
+// start with AAC. Walk bounded box headers so a large mdat is never
+// buffered and an audio-only prefix cannot pass as a recovered video.
+#[derive(Clone, Copy)]
+struct Boxes<'a> {
+    file: &'a std::fs::File,
+    start: u64,
+    end: u64,
+}
+
+impl Boxes<'_> {
+    fn field<const N: usize>(&self, offset: u64) -> Result<[u8; N]> {
+        ensure!(
+            offset + N as u64 <= self.end - self.start,
+            "truncated MP4 field"
+        );
+        let mut bytes = [0; N];
+        self.file.read_exact_at(&mut bytes, self.start + offset)?;
+        Ok(bytes)
+    }
+
+    fn word(&self, offset: u64) -> Result<u32> {
+        Ok(u32::from_be_bytes(self.field(offset)?))
+    }
+
+    fn next(&mut self) -> Result<Option<([u8; 4], Self)>> {
+        if self.start == self.end {
+            return Ok(None);
+        }
+        let kind = self.field(4)?;
+        let (header, size) = match self.word(0)? {
+            1 => (16, u64::from_be_bytes(self.field(8)?)),
+            n => (8, u64::from(n)),
+        };
+        // This pipeline always knows the exact size of each fragment.
+        // A zero size extending to EOF cannot establish a complete tail.
+        ensure!(
+            (header..=self.end - self.start).contains(&size),
+            "invalid MP4 box size"
+        );
+        let payload = Self {
+            file: self.file,
+            start: self.start + header,
+            end: self.start + size,
+        };
+        self.start = payload.end;
+        Ok(Some((kind, payload)))
+    }
+
+    fn child(mut self, name: &[u8; 4]) -> Result<Self> {
+        while let Some((kind, payload)) = self.next()? {
+            if &kind == name {
+                return Ok(payload);
+            }
+        }
+        anyhow::bail!("missing MP4 box {}", String::from_utf8_lossy(name))
+    }
+
+    fn video_track(mut self) -> Result<u32> {
+        while let Some((kind, track)) = self.next()? {
+            if &kind != b"trak" || &track.child(b"mdia")?.child(b"hdlr")?.field(8)? != b"vide" {
+                continue;
+            }
+            let tkhd = track.child(b"tkhd")?;
+            // Version one widens both creation and modification times.
+            let id = match tkhd.field::<1>(0)?[0] {
+                0 => tkhd.word(12)?,
+                1 => tkhd.word(20)?,
+                _ => anyhow::bail!("unknown MP4 track header version"),
+            };
+            ensure!(id != 0, "invalid MP4 video track id");
+            return Ok(id);
+        }
+        anyhow::bail!("missing MP4 video track")
+    }
+
+    fn has_video(mut self, video_id: u32) -> Result<bool> {
+        let mut samples = false;
+        let mut video = false;
+        while let Some((kind, track)) = self.next()? {
+            if &kind == b"traf" && track.child(b"trun")?.word(4)? > 0 {
+                samples = true;
+                video |= track.child(b"tfhd")?.word(4)? == video_id;
+            }
+        }
+        ensure!(samples, "empty MP4 fragment");
+        Ok(video)
+    }
+}
+
+// Only advance the recovery offset after a complete moof/mdat pair.
+// Check through EOF, including any trailing movie fragment index (mfra).
+fn verify_fragments(file: &std::fs::File, media_end: &mut u64) -> Result<()> {
+    let mut boxes = Boxes {
+        file,
+        start: 0,
+        end: file.metadata()?.len(),
+    };
+    let mut ftyp = false;
+    let mut video_id = None;
+    let mut pending = None;
+    while let Some((kind, payload)) = boxes.next()? {
+        match &kind {
+            b"ftyp" => {
+                ensure!(
+                    !ftyp && payload.end - payload.start >= 8,
+                    "invalid MP4 file type"
+                );
+                ftyp = true;
+            }
+            b"moov" => {
+                ensure!(ftyp && video_id.is_none(), "invalid MP4 initialization");
+                video_id = Some(payload.video_track()?);
+            }
+            b"moof" => {
+                ensure!(pending.is_none(), "missing MP4 media data");
+                pending = Some(payload.has_video(video_id.context("missing MP4 initialization")?)?);
+            }
+            b"mdat" => {
+                let video = pending.take().context("orphan MP4 media data")?;
+                ensure!(payload.end > payload.start, "empty MP4 media data");
+                if video || *media_end > 0 {
+                    *media_end = payload.end;
+                }
+            }
+            _ => {}
+        }
+    }
+    ensure!(pending.is_none(), "missing final MP4 media data");
+    ensure!(
+        *media_end > 0,
+        "portal recording contains no video fragment"
+    );
+    Ok(())
+}
+
+fn temporary_output(parent: &Path) -> Result<NamedTempFile> {
+    Ok(tempfile::Builder::new()
+        .prefix(".shotori-part-")
+        .suffix(".mp4")
+        .tempfile_in(parent)?)
+}
+
+/// Only a synced prefix with a video track can enter CLI delivery.
+/// Keep unverified bytes out of the save and GIF conversion paths.
+#[derive(Debug)]
+pub enum Outcome {
+    Published,
+    Interrupted {
+        path: PathBuf,
+        reason: anyhow::Error,
+    },
+}
+
+fn retain(mut output: NamedTempFile, error: anyhow::Error, status: &str) -> Result<Outcome> {
+    // Keeping the same inode needs no additional space for a rename or
+    // directory entry when the volume has just run out of free blocks.
+    output.disable_cleanup(true);
+    Err(error.context(format!(
+        "{status} MP4 retained at {}",
+        output.path().display()
+    )))
+}
+
+fn finish(mut output: NamedTempFile, path: &Path, mut result: Result<()>) -> Result<Outcome> {
+    let file = output.as_file();
+    let mut media_end = 0;
+    if let Err(error) = verify_fragments(file, &mut media_end) {
+        // A failed read is not proof of a broken tail. Preserve those bytes.
+        if error.is::<std::io::Error>() {
+            return retain(output, error, "unverified");
+        }
+        let reason = match result {
+            Ok(()) => error,
+            Err(process) => process.context(error),
+        };
+        if media_end == 0 {
+            return Err(reason);
+        }
+        result = Err(reason);
+        if let Err(error) = file
+            .set_len(media_end)
+            .context("trimming incomplete MP4 fragment")
+        {
+            return retain(output, error, "unverified");
+        }
+    }
+    if let Err(error) = file.sync_all().context("syncing portal recording") {
+        return retain(output, error, "unverified");
+    }
+    if let Err(reason) = result {
+        output.disable_cleanup(true);
+        return Ok(Outcome::Interrupted {
+            path: output.path().to_owned(),
+            reason,
+        });
+    }
+    match output.persist(path) {
+        Ok(_) => Ok(Outcome::Published),
+        Err(error) => retain(error.file, error.error.into(), "complete"),
+    }
+}
+
+pub fn record(path: &Path, options: Options, mut stop: impl FnMut() -> bool) -> Result<Outcome> {
     let graph = options.pipeline(0)?;
     for name in graph.iter().filter(|arg| {
         arg.starts_with("va")
@@ -259,7 +442,7 @@ pub fn record(path: &Path, options: Options, mut stop: impl FnMut() -> bool) -> 
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let output = tempfile::NamedTempFile::new_in(parent)?;
+    let output = temporary_output(parent)?;
     // Stdio transfers the restricted remote without a globally inheritable
     // descriptor. Neither portal tokens nor filenames enter the graph.
     let mut command = Command::new("gst-launch-1.0");
@@ -284,18 +467,19 @@ pub fn record(path: &Path, options: Options, mut stop: impl FnMut() -> bool) -> 
         .spawn()
         .context("starting GStreamer")?;
     let result = wait_for_eos(&mut child, output.as_file(), options.duration, stop);
-    if result.is_err() && child.try_wait()?.is_none() {
-        child.kill()?;
-        child.wait()?;
-    }
+    let stopped = if result.is_err() {
+        stop_child(&mut child)
+    } else {
+        Ok(())
+    };
     if let Err(e) = async_io::block_on(session.close()) {
         eprintln!("[shotori] closing portal: {e}");
     }
-    result?;
-    verify_fragment(&mut output.reopen()?)?;
-    output.as_file().sync_all()?;
-    output.persist(path)?;
-    Ok(())
+    // Never scan or truncate while GStreamer could still be writing.
+    if let Err(error) = stopped {
+        return retain(output, error.into(), "unverified");
+    }
+    finish(output, path, result)
 }
 
 #[cfg(test)]
@@ -327,16 +511,129 @@ mod tests {
         assert!(graph.contains("P010_10LE,colorimetry=bt2100-pq"));
         assert!(graph.contains("mux.audio_0") && graph.contains("mux.audio_1"));
     }
-    #[test]
-    fn reject_header_only_or_truncated_output() {
-        let mut file = tempfile::tempfile().unwrap();
-        file.write_all(b"\0\0\0\x08moov").unwrap();
-        assert!(verify_fragment(&mut file).is_err());
-        file.write_all(b"\0\0\0\x08moof\0\0\0\x09mdat").unwrap();
-        assert!(verify_fragment(&mut file).is_err());
-        file.write_all(b"x").unwrap();
-        verify_fragment(&mut file).unwrap();
+
+    fn atom(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        [&((payload.len() + 8) as u32).to_be_bytes(), kind, payload].concat()
     }
+
+    fn header(version: u8) -> Vec<u8> {
+        let mut tkhd = vec![0; if version == 0 { 12 } else { 20 }];
+        tkhd[0] = version;
+        tkhd.extend(7u32.to_be_bytes());
+        let mdia = atom(b"mdia", &atom(b"hdlr", b"\0\0\0\0\0\0\0\0vide"));
+        let trak = atom(b"trak", &[atom(b"tkhd", &tkhd), mdia].concat());
+        [atom(b"ftyp", b"mp42\0\0\0\0"), atom(b"moov", &trak)].concat()
+    }
+
+    fn fragment(track: u8) -> Vec<u8> {
+        let tfhd = atom(b"tfhd", &[0, 0, 0, 0, 0, 0, 0, track]);
+        let trun = atom(b"trun", &1u64.to_be_bytes());
+        let moof = atom(b"moof", &atom(b"traf", &[tfhd, trun].concat()));
+        [moof, atom(b"mdat", b"data")].concat()
+    }
+
+    #[test]
+    fn reject_header_only_or_truncated_output() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let target = dir.path().join("target.mp4");
+        let stream = [header(0), fragment(5), fragment(7)].concat();
+        // The first fragment can be audio. Simulate a failure at every
+        // boundary through the first video sample, including partial headers.
+        for len in 0..stream.len() {
+            let mut output = temporary_output(dir.path())?;
+            output.write_all(&stream[..len])?;
+            assert!(finish(output, &target, Ok(())).is_err());
+            assert_eq!(dir.path().read_dir()?.count(), 0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn portal_retains_complete_video_prefix_without_publishing_a_failed_capture() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let target = dir.path().join("existing.mp4");
+        std::fs::write(&target, b"original")?;
+        let prefix = [header(1), fragment(5), fragment(7), fragment(7)].concat();
+        let next = fragment(7);
+        let mut empty_media = next[..next.len() - 12].to_vec();
+        empty_media.extend(atom(b"mdat", &[]));
+        for tail in [
+            empty_media.as_slice(),
+            &next[..4],
+            &next[..next.len() - 1],
+            &next[..next.len() - 12],
+            b"\0\0\0\x08moof",
+            b"\0\0\0\x09mfra",
+            b"\0\0\0\x01mdat\0\0\0\0\0\0\0\x08",
+            b"\0\0\0\x01mfra\xff\xff\xff\xff\xff\xff\xff\xff",
+            b"",
+        ] {
+            let mut output = temporary_output(dir.path())?;
+            let retained = output.path().to_owned();
+            output.write_all(&prefix)?;
+            output.write_all(tail)?;
+            let status = if tail.is_empty() {
+                Err(anyhow::anyhow!("pipeline failed"))
+            } else {
+                Ok(())
+            };
+            let Outcome::Interrupted { path, reason } = finish(output, &target, status)? else {
+                anyhow::bail!("interrupted recording published");
+            };
+            assert_eq!(path, retained);
+            if tail.is_empty() {
+                assert_eq!(reason.to_string(), "pipeline failed");
+            }
+            assert_eq!(std::fs::read(&retained)?, prefix);
+            assert_eq!(std::fs::read(&target)?, b"original");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn portal_keeps_unverified_bytes_if_repair_fails() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let target = dir.path().join("target.mp4");
+        let mut output = temporary_output(dir.path())?;
+        let bytes = [header(0), fragment(7), vec![1]].concat();
+        output.write_all(&bytes)?;
+        let temp = output.into_temp_path();
+        let retained = temp.to_path_buf();
+        let readonly = NamedTempFile::from_parts(std::fs::File::open(&temp)?, temp);
+        let error = finish(readonly, &target, Ok(())).unwrap_err().to_string();
+        assert!(error.contains("unverified MP4"));
+        assert_eq!(std::fs::read(retained)?, bytes);
+        assert!(!target.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn portal_publishes_complete_files_and_retains_them_on_rename_failure() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let target = dir.path().join("target.mp4");
+        let stream = [
+            header(1),
+            atom(b"free", &[]),
+            fragment(7),
+            b"\0\0\0\x01mfra\0\0\0\0\0\0\0\x11x".to_vec(),
+        ]
+        .concat();
+        let mut output = temporary_output(dir.path())?;
+        output.write_all(&stream)?;
+        assert!(matches!(
+            finish(output, &target, Ok(()))?,
+            Outcome::Published
+        ));
+        assert_eq!(std::fs::read(&target)?, stream);
+        let mut output = temporary_output(dir.path())?;
+        let retained = output.path().to_owned();
+        output.write_all(&stream)?;
+        let error = finish(output, dir.path(), Ok(())).unwrap_err().to_string();
+        assert!(error.contains("complete MP4"));
+        assert_eq!(std::fs::read(retained)?, stream);
+        Ok(())
+    }
+
     #[test]
     fn token_is_replaced_and_revoked() {
         let dir = tempfile::tempdir().unwrap();

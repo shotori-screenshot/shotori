@@ -263,9 +263,11 @@ off the document for the flat-color comparison.
    760 × 738 where only the compact menu fits.
 6. Remove FFmpeg from the private app's PATH for one run. For another,
    substitute a process that writes a truncated stream and exits zero.
-   Require failure, the intact previous GIF and a decodable temporary MP4.
-   A failed GIF copy must leave the previous clipboard offer readable.
-   Cancel the picker separately and require no output and no recovery file.
+   Require a failed export, an intact previous GIF and an unchanged
+   clipboard. From the returned controls choose MP4, save and decode it.
+   Cancel the picker separately and require no output or leftover source.
+   For CLI GIF export, expect a nonzero status and a playable MP4 beside
+   the requested file. Pre-create that name too and verify it survives.
 7. Check the last repaint without the HUD. Run `shotori record --fps 2
    --duration 2.2 --no-cursor clip.mp4` in the private session. After one
    second change the background twice 120 ms apart and leave it still.
@@ -305,12 +307,12 @@ unset. Seed the private clipboard with a sentinel before each run.
    first on the private child's PATH. Test a startup failure (exit 1),
    cancellation (exit with `$ZENITY_CANCEL`), an absolute path under a
    nonexistent parent and a reply delayed past 120 seconds.
-   On error expect a nonzero exit and the retained path in stderr. Check
-   that the late destination stays absent and the clipboard still holds
-   the sentinel. Decode the temporary video with the source time base.
-   A fixed-rate output can round two distinct ticks to the same timestamp.
-   Check the recovery action separately on a test notification service.
-   Never connect the private session to the live desktop bus.
+   On error expect the recording controls to return without resuming
+   capture. Check that the late destination stays absent and the clipboard
+   still holds the sentinel. Make the next save succeed and decode the
+   recording with the source time base. A fixed-rate output can round two
+   distinct ticks to the same timestamp. Only explicit cancellation
+   should discard the recording. Keep the private session off the live bus.
 4. Set `[export].filename_template` to `"Shotori_%Y-%m-%d"`. Run
    `shotori full --path DIR` twice against the same test directory with
    different backgrounds. The second file should have a `_1` suffix.

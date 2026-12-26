@@ -107,10 +107,10 @@ See [controller](../../crates/shotori-nsh/src/record.rs),
 | Point with the Wayland laser | Exchange grip input for input inside the crop. Press for a white-centered red glow of radius 22. Drag to leave a continuous trail. Clip both to the crop. Keep the dot bright while held and fade it over 850 ms on release. Switching off clears both immediately and restores pass-through. |
 | Choose MP4 or GIF | Release over the trigger to open the menu, including while paused. A drag away cancels the press. Selecting a format changes only the label and preference. Keep the choice even if this recording is discarded. Dismissing the menu or choosing the current format leaves it unchanged. |
 | Save or Copy | Freeze the chosen format at activation. Remove border, grip and laser. Replace commands with an action label and progress. Keep one finish in flight. Save directly or close the overlay before the picker. An explicit extension overrides only this save. Copy offers a file in the selected format without a picker. |
-| GIF conversion | Keep the localized saving or copying label and pending segment through both passes. A missing FFmpeg notice explains the dependency and identifies the retained MP4. Preserve the previous clipboard on conversion failure. |
-| Cancel | Cancel before finalization abandons the recording. Canceling the destination picker removes the disposable recording. |
-| Fail to save | If the picker times out, reports an error or the file transfer fails, keep the temporary recording. Include its path in the failure notice and offer View video for an MP4 on hosts with notification actions. Leave focus with the desktop. |
-| Stop early | After delivery, report the reason alongside the partial recording. Without usable footage, report the failure alone. |
+| GIF conversion | Keep the localized saving or copying label and pending segment through both passes. If FFmpeg is missing, explain the dependency and allow switching to MP4. |
+| Cancel | Cancel before finalization or on the retry row discards the recording. Canceling the destination picker also discards it. |
+| Fail to save or copy | Replace progress with a persistent error in the clock and capture-control space. Bring the action row back with the standard 160 ms entrance. Keep Format, Save, Copy and Cancel in place. Keep the frame, laser and pause hidden. After a failed automatic save let Save choose a new location. If a picker fails, restore the controls without restarting capture. |
+| Stop early | Route any usable footage through Save, including an interruption while finishing Copy. Report the early stop and actual saved file only after delivery. Keep internal paths and technical errors in diagnostics. Show a failure without a playback action if the file cannot be verified. |
 
 Finalization has no trustworthy percentage. The current 4-point progress
 track is inset 11 on each side, radius 2. Its moving segment occupies
