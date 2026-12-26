@@ -33,7 +33,10 @@ only a new command.
    transition and compare the settled result with motion disabled. Check
    the two palettes, fractional scale, clipping and output pixels where
    relevant. A control with a hover fill still needs its press, selection
-   and disclosure behavior where applicable.
+   and disclosure behavior where applicable. For recording and scrolling,
+   use [the shared live controls](../../../docs/design/overlays.md#controls-beside-a-live-sample).
+   Hold the pointer over an edge command and inspect the saved video
+   frames or stitched rows for popups escaping the panel.
 5. Update the owning design page, RFC and examples together. Run
    `cargo xtask check-design` and the checks in AGENTS.md. Include evidence
    and limitations in the handoff. If a platform cannot be tested, name the

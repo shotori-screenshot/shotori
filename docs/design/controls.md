@@ -59,9 +59,10 @@ Skip the tooltip for an empty hint or an already self-explanatory label.
 | Hint | Horizontal padding 9, vertical 4, radius 7, rim 1, type 11.5 | Use `capsule_sheet_surface()` and normal toolbar ink. Keep the hint above neighboring controls without taking their input. |
 
 **Density.** Respect each host's existing dimensions. A [collage strip](collage.md) and an annotation tool share the same
-32-point button inside different row heights. Older [scroll and recording HUDs](../../crates/shotori-nsh/src/canvas.rs)
-use their own compact targets and hover fills. Their local radii and
-instant hover are exceptions. A new floating row starts with the toolbar
+32-point button inside different row heights. The [live decks](overlays.md#controls-beside-a-live-sample)
+use the same press and hover behavior. In compact scrolling previews,
+reduce gaps before reducing the target. Never let a native tooltip
+extend into the live sample. A new floating row starts with the toolbar
 reference, with a measured reason for changing its density. Never shrink
 just the painted target while keeping an unrelated old hit rectangle.
 

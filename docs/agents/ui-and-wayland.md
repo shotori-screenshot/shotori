@@ -7,7 +7,7 @@ The default `shotori` executable via `shotori-nsh` embeds Rust NSH views in nati
 See [Native Shell capture](../rfc/src/startup.md#native-shell-capture).
 Linux workspace builds require GTK 4.14+ and gtk4-layer-shell 1.x development
 files. Keep the native input adapters in `crates/shotori-nsh/src/{linux,windows,macos}.rs`
-and the shared view in `canvas.rs`. Use NSH Base controls and style their
+and the shared views in `canvas.rs` and `canvas/`. Use NSH Base controls and style their
 parts from the active palette. Keep model geometry for the HUD and grip.
 Route control gestures through `Session::route_control` and native text
 input through `editing.rs`. Forward presses, motion and releases together.
@@ -153,9 +153,11 @@ after two seconds away. Visible controls appear in the video.
 In pointer mode the GTK recording frame takes input only on its external grip when
 `record.draggable` is enabled. The laser button toggles crop input directly.
 Keep keyboard focus on the desktop and restore grip input on toggle-off.
-Match the recording toolbar with `toolbar_bg`, `toolbar_border` and
-`toolbar_text` for the grip surface, outline and dots. Moving must preserve
-the recording phase.
+Use `canvas/live.rs` for the recording and scrolling decks. Never add a
+native tooltip to a live control. Even a button below the selection can
+cause a popup above it to enter the exported pixels. Keep guidance inline.
+Use the sheet material, rim and toolbar ink for the GTK grip. Moving must
+preserve the recording phase.
 Drive drag updates from the GTK frame clock. Never wait for the worker in
 the UI. Publish origins with compositor presentation timestamps. Use
 `model::placement::move_record_frame` and `record_deck` together.

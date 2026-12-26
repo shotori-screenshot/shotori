@@ -77,6 +77,26 @@ It computes the same border color, grip bounds, drag threshold and position.
 changing the encoded dimensions. Only the host handles native input,
 placement and presentation timing.
 
+The 248 × 38 bar in `canvas/record.rs` uses the same surface and
+controls as the scrolling preview in `canvas/live.rs`. Each 32-point
+target owns a separate press lifetime. Pausing replaces the icon and
+updates the status dot after acknowledgement. The laser uses the same
+selected treatment. Clock changes affect only the fixed time column.
+On GTK the return from a drag or bottom-edge reveal advances a generation
+carried in every recording snapshot. A later stats message can replace
+the queued update without losing the fade. Neither hiding nor teardown
+waits for animation. Keep popup hints away from these controls. A
+separate native tooltip can cross the sample boundary.
+
+Finalization removes the controls. A single native animation traverses
+the track until the worker reports a total. The controller sends state
+changes and actual progress, with no polling-driven animation messages.
+When motion is reduced, center the waiting segment and retain the text.
+Transfer percentages change the fill directly. Check both limits with
+`transfer_progress_is_bounded_and_never_simulates_a_nonzero_start`.
+Inspect saved frames while hovering over the lower bar, including pause
+and resume. A clean final frame alone would miss transient overlays.
+
 On Unix the CLI and editor elect one owner with `unix_system::ipc`. A per-display
 Wayland endpoint and a private macOS temporary directory select the socket.
 A stable file lock serializes stale socket recovery. Only the owner may

@@ -160,7 +160,9 @@ back to a plain image.
 
 The Linux documentation job also runs `cargo xtask check-design`. It
 parses the Rust syntax in `shotori-nsh` for motion decisions that belong
-in Capsule. It checks local links and images in the design guide and
+in Capsule. On the recording and scrolling surfaces it also flags
+`.tooltip()` calls because native popups can leak into a live crop.
+It checks local links and images in the design guide and
 repository skill. A missing file or a local animation duration reports the
 source and fails the job. Run `cargo test -p xtask design::` for parser
 fixtures. The checks cannot tell whether a surface stayed mounted during

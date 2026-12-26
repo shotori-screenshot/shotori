@@ -259,6 +259,25 @@ Coalesce pending frames and swap only on success. Both slots use the
 same well clip even when the fitted bitmap grows. See
 `growing_scroll_image_keeps_the_visible_frame_until_loaded`.
 
+The shell in `canvas/live.rs` enters in place. The header, image and
+toolbar have independent lifetimes. `canvas/scroll.rs` measures the
+header before publishing the well. At 264 × 400 the camera gets 236 × 308
+plus a separate 14-point rail. A narrow panel reserves two status lines
+when it has a header and room for status. Both the worker and renderer
+call `preview_size`. When the strip leaves less than 18 points of
+height for the well, publish a zero box to suppress resampling and
+center the commands. The seven command positions stay fixed through axis
+lock and manual inspection. Disable unavailable actions in place. Inline
+hints never open a native window over a region being captured. Show the
+rail only while scrolling is possible and keep dragging synchronous.
+
+Check the layout with
+`controls_fit_the_same_well_on_both_sides_of_each_breakpoint` and the
+image lifetime with
+`camera_updates_do_not_replace_the_image_or_repeat_identical_positions`.
+Compare the stitched rows with the source while hovering, pausing,
+scrubbing and returning to follow mode in a private compositor.
+
 Scrolling over the image sends 18 rows per wheel line (40 points).
 The preview slider sends normalized positions through `peek_ratio`.
 Its range is the sheet length minus the displayed rows. A window showing

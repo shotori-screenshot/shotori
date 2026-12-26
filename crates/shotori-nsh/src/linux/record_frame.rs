@@ -117,10 +117,10 @@ fn paint_grip(ctx: &Paint, b: geometry::Bounds<geometry::Pixels>) -> Result<()> 
     ctx.line_to(x + dx, y);
     let theme = ui::theme::c();
     ctx.set_line_width(h);
-    color(ctx, theme.toolbar_border);
+    color(ctx, theme.capsule_border());
     ctx.stroke_preserve()?;
     ctx.set_line_width(h - 2.);
-    color(ctx, theme.toolbar_bg);
+    color(ctx, theme.capsule_sheet_surface());
     ctx.stroke()?;
     color(ctx, theme.toolbar_text);
     for i in -3..=3 {
@@ -285,6 +285,7 @@ fn drive_drag(
                 state.publish_crop(CropUpdate::Positioned((state.rect.x, state.rect.y)));
                 refresh(win, deck.as_ref(), &state);
                 if let Some(hud) = &deck {
+                    state.reveal_hud();
                     hud.present();
                 }
             }

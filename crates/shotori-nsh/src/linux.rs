@@ -545,6 +545,7 @@ pub fn scroll(
     hud: Option<super::scroll::Hud>,
     start: impl FnOnce(),
 ) -> Result<()> {
+    install_floating_css()?;
     let win = gtk::Window::builder()
         .decorated(false)
         .default_width(1)
@@ -592,14 +593,7 @@ pub fn scroll(
     }
     // Opacity zero skips the GTK buffer commit, leaving the layer unmapped
     // and unable to receive Escape. Paint a transparent buffer instead.
-    let css = gtk::CssProvider::new();
-    css.load_from_string("window.shotori-scroll {background: transparent; box-shadow: none;}");
     win.add_css_class("shotori-scroll");
-    gtk::style_context_add_provider_for_display(
-        &gtk::prelude::WidgetExt::display(&win),
-        &css,
-        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-    );
     let keys = gtk::EventControllerKey::new();
     let input = state.clone();
     keys.connect_key_pressed(move |_, key, _, mods| {
@@ -672,6 +666,10 @@ fn install_floating_css() -> Result<()> {
          window.shotori-record.background,
          window.shotori-record .nsh-dark,
          window.shotori-record .nsh-light,
+         window.shotori-scroll,
+         window.shotori-scroll.background,
+         window.shotori-scroll .nsh-dark,
+         window.shotori-scroll .nsh-light,
          window.shotori-collage,
          window.shotori-collage.background,
          window.shotori-collage .nsh-dark,
@@ -803,6 +801,9 @@ pub(super) fn record(
             }
             let hide = last_hover.elapsed() >= std::time::Duration::from_secs(2);
             if strip.is_visible() != hide {
+                if !hide {
+                    state.borrow_mut().reveal_hud();
+                }
                 deck.set_visible(!hide);
                 strip.set_visible(hide);
             }

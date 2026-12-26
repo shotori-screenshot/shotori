@@ -61,6 +61,8 @@ pub(super) struct Controller {
     pub screen: (i32, i32),
     #[cfg(target_os = "linux")]
     pub laser: host::record_frame::Laser,
+    #[cfg(target_os = "linux")]
+    reveal: u32,
     pub local_hud: bool,
     pub moves: Option<async_channel::Sender<CropUpdate>>,
     drag: Option<Drag>,
@@ -68,7 +70,6 @@ pub(super) struct Controller {
     phase_pending: bool,
     pub finalizing: bool,
     finish_action: FinishAction,
-    pulse: u32,
     updates: async_channel::Sender<canvas::RecordHudUpdate>,
     buttons: async_channel::Receiver<canvas::RecordHudCmd>,
     controls: RecordControls,
@@ -88,6 +89,10 @@ pub(super) struct Controller {
     pub result: Option<RecordEvent>,
 }
 
+pub(super) fn phase_ink(paused: bool) -> u32 {
+    if paused { 0xf5a623ff } else { 0xe5484dff }
+}
+
 impl Controller {
     pub fn local_deck(&self) -> Option<ScrollRect> {
         if self.local_hud {
@@ -105,7 +110,7 @@ impl Controller {
     }
 
     pub fn border_color(&self) -> u32 {
-        if self.paused { 0xf5a623f2 } else { 0xe5484df2 }
+        (phase_ink(self.paused) & !255) | 242
     }
 
     // Ignore a second toggle until the worker acknowledges the first.
@@ -182,12 +187,19 @@ impl Controller {
         }
     }
 
+    // The one-slot channel may replace a reveal with the very next stats
+    // update. Keep its generation in every snapshot until the next reveal.
+    #[cfg(target_os = "linux")]
+    pub fn reveal_hud(&mut self) {
+        self.reveal = self.reveal.wrapping_add(1);
+        self.push_hud();
+    }
+
     fn push_hud(&mut self) {
         let update = if self.finalizing {
             canvas::RecordHudUpdate::Progress {
                 label: self.action_label(),
                 fraction: self.export_progress,
-                pulse: self.pulse,
             }
         } else {
             canvas::RecordHudUpdate::Recording {
@@ -195,6 +207,8 @@ impl Controller {
                 paused: self.paused,
                 #[cfg(target_os = "linux")]
                 laser: self.laser.enabled(),
+                #[cfg(target_os = "linux")]
+                reveal: self.reveal,
             }
         };
         // Bounded(1) + force_send guarantees the latest state (including 100%)
@@ -337,10 +351,6 @@ impl Controller {
             }
             if keep {
                 self.export_rx = Some(rx);
-                if self.export_progress.is_none() {
-                    self.pulse = self.pulse.wrapping_add(1);
-                    self.push_hud();
-                }
                 return (false, border_changed);
             }
             self.join_export();
@@ -397,11 +407,6 @@ impl Controller {
                     self.controls.finish();
                 }
             }
-        }
-
-        if self.finalizing {
-            self.pulse = self.pulse.wrapping_add(1);
-            self.push_hud();
         }
 
         loop {
@@ -578,6 +583,8 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
         screen: screen_size,
         #[cfg(target_os = "linux")]
         laser: Default::default(),
+        #[cfg(target_os = "linux")]
+        reveal: 0,
         local_hud: panel.is_some(),
         moves: spec.draggable.then_some(moves),
         drag: None,
@@ -585,7 +592,6 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
         phase_pending: false,
         finalizing: false,
         finish_action: FinishAction::Save,
-        pulse: 0,
         updates: tx,
         buttons: btn_rx,
         controls,
@@ -669,7 +675,6 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
                     drop(prog_tx.force_send(canvas::RecordHudUpdate::Progress {
                         label: label.clone(),
                         fraction: Some(0.),
-                        pulse: 0,
                     }));
                     let bg_src = temp_path.clone();
                     let bg_dest = dest.clone();
@@ -689,7 +694,6 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
                                     drop(bg_tx.force_send(canvas::RecordHudUpdate::Progress {
                                         label: label.clone(),
                                         fraction: Some(frac),
-                                        pulse: 0,
                                     }));
                                 },
                             );

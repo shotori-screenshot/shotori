@@ -221,6 +221,35 @@ exported PNG separately from a compositor screenshot. Resizing a canvas
 under a stationary cursor can otherwise feed duplicate samples to the
 smoothing filter even with identical Wayland motion events.
 
+## Recording deck and live pixel regression
+
+On a host with a working Vulkan H.264 encoder, use the private compositor
+above with a solid `#d6dce1` output at **1280 × 800 logical**. Use the
+same logical size for `vptr keep`. In its isolated settings disable cursor
+capture and notifications, set a short maximum duration, and point direct
+auto-save at a fresh directory under the isolated home. Keep the laser
+off the document for the flat-color comparison.
+
+1. Launch `capture`, send `drag 200 100 910 500 15`, wait for the selection
+   and send `key ctrl-r`. Record a burst around (410, 495), 290 × 74,
+   starting before the command. The deck should enter once at (431, 510).
+   A new second on the clock must leave button positions and opacity alone.
+2. Press Pause at (517, 529), drag out to (340, 570), and release. Expect
+   continued recording. Click Pause and Resume and hold the pointer on
+   the button long enough to trigger any delayed native tooltip. Toggle
+   the laser twice at (551, 529) without pressing inside the crop. Save
+   at (587, 529). Check the real MP4 dimensions with `ffprobe`.
+3. Inspect every encoded frame, especially the bottom edge above the bar.
+   For a flat desktop, use FFmpeg's `signalstats,metadata=print` filter
+   to flag frames whose luma range exceeds compression noise. A tooltip
+   can appear in just a few frames. Inspect flagged frames visually.
+   Repeat at 1.25× with a 1600 × 1000 physical output.
+4. In separate sessions drag the external grip and test a nearly full-screen
+   crop. The local deck unmaps during motion. In the overlapping fallback,
+   leave the bar for two seconds, then move to (636, 799) to reveal it.
+   With either reduced-motion setting the fade should disappear. A visible
+   overlapping fallback on Wayland can itself enter the recording.
+
 ## Scroll frame and preview regression
 
 In the isolated compositor above, use a 1600 × 1000 test document with
@@ -237,6 +266,14 @@ rows against the source. Also test a wide selection, a full output with
 and without a secondary display, and switching axis before the first fold.
 
 See [measured canvas scenarios](canvas-performance.md) for a repeatable drag sequence and the Wayland trace parser.
+
+For the compact cases use a 1280 × 800 logical output. A crop from
+(90, 100) to (1108, 500) leaves exactly a 160-point side panel. A crop
+from (40, 48) to (1240, 726) leaves the minimum 48-point bottom strip.
+Check that all seven targets fit, the latter has no hairline preview,
+and Pause and Escape work. A crop from (2, 2) to (1278, 798) on a single
+output leaves no panel. Repeat the keyboard test and confirm Escape
+leaves the original clipboard contents unchanged.
 
 ### Collecting a collage on Wayland
 

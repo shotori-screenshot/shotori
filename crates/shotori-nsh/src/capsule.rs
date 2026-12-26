@@ -175,6 +175,19 @@ fn pending(travel: f32) -> MotionSpec {
     )
 }
 
+/// Native frames leave no spare space for a rise beyond the lower rim.
+pub(crate) fn enter_in_place() -> MotionSpec {
+    MotionSpec::new(KeyframeTiming::new(ENTER_MS))
+        .track(
+            MotionChannel::Opacity,
+            [Keyframe::new(0.35), Keyframe::new(1.)],
+        )
+        .track(
+            MotionChannel::Scale,
+            [Keyframe::new(0.97), Keyframe::new(1.)],
+        )
+}
+
 pub(crate) fn enter() -> MotionSpec {
     MotionSpec::new(KeyframeTiming::new(ENTER_MS))
         .track(
@@ -356,6 +369,8 @@ mod tests {
     #[test]
     fn entrance_and_marker_have_intermediate_frames_and_reach_rest() {
         for reduced in [false, true] {
+            play(enter_in_place(), MotionChannel::Scale, 0.97, 1., reduced);
+            play(enter_in_place(), MotionChannel::Opacity, 0.35, 1., reduced);
             play(enter(), MotionChannel::Opacity, 0.35, 1., reduced);
             play(enter(), MotionChannel::TranslateY, 4., 0., reduced);
             for dx in [-42.5, 42.5] {

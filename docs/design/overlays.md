@@ -29,10 +29,35 @@ outside it with 2 points of clear space before the sample. Clip the
 strokes to that output. A frame at the screen edge may lose a stroke.
 Never shrink the sample or move a stroke inward to recover it.
 
+## Controls beside a live sample
+
+[Shared live controls](../../crates/shotori-nsh/src/canvas/live.rs) use
+the toolbar material, rim, radius 14, shadow and 8-point command radius.
+Keep the assigned native rectangle intact. A 4-point rise could crop the
+lower edge. Instead the whole panel enters once at 97% scale and 35%
+opacity, reaching 100% of both over 160 ms. Never reserve extra sampling
+space for a shadow. GTK clears the embedded dark and light AppView fills
+so the four corners show the desktop. AppKit keeps its glass treatment
+and Win32 its configured backdrop.
+
+Use the [shared press response](motion.md) for all commands. Swap the
+glyph inside a toggle on acknowledgement with the 160 ms rise and fade.
+The hit target stays mounted. Pair its selected semantics and solid
+accent with contrasting ink even if the pointer rests on the control.
+With either motion preference reduced, enter at rest, change ink and
+icon immediately, and preserve pressed opacity and disabled state.
+
+**Keep every hint inside the deck.** NSH can map a tooltip above the
+trigger even when the trigger sits entirely outside the sample. A pause
+tooltip below a crop was visible in the last rows of an encoded frame.
+Provide an accessible action name everywhere. Use only inline hints
+where space allows. Inspect the exported pixels while a pointer rests
+on the first and last controls.
+
 ## Recording
 
 See [controller](../../crates/shotori-nsh/src/record.rs),
-[recording bar](../../crates/shotori-nsh/src/canvas.rs),
+[recording bar](../../crates/shotori-nsh/src/canvas/record.rs),
 [GTK frame](../../crates/shotori-nsh/src/linux/record_frame.rs) and
 [platform differences](../rfc/src/record.md).
 
@@ -46,11 +71,14 @@ See [controller](../../crates/shotori-nsh/src/record.rs),
 - A movable region has a 54 × 18 grip, 6 away from the sample. Prefer
   above, below, then either side. Shift it clear of the bar. Hide it when
   movement is disabled, while finalizing or if no exterior location fits.
-  The GTK dotted grip uses toolbar background, border and text colors.
+  The GTK dots use toolbar ink over the sheet material and rim.
 - Keep the elapsed time on the left, minutes and seconds separated by a
   colon with at least two digits per field. Use an 8-point status dot,
-  6 points to the clock, 10 horizontal inset and a group of 28-square
-  controls with 3-point gaps, radius 6 and glyphs of 15. Order the actions
+  4 points to the 12-point clock, 5 horizontal padding inside the rim
+  and a group of 32-square controls with 3-point gaps and 18-point
+  glyphs. The time column takes the remaining width. At 38 high the row
+  leaves 2 clear vertical points inside the rim and retains the original
+  placement threshold. Order the actions
   Pause or Resume, Laser where available, Save, Copy, Cancel.
 - Recording uses red `#E5484D`, paused uses amber `#F5A623`. The dot is
   opaque and the frame uses 242/255 alpha. Pair this color change with
@@ -70,24 +98,31 @@ See [controller](../../crates/shotori-nsh/src/record.rs),
 
 Finalization has no trustworthy percentage. The current 4-point progress
 track is inset 11 on each side, radius 2. Its moving segment occupies
-30% of the track with a 24-point minimum, bounded to the track. For a
+25% of the track with a 24-point minimum, bounded to the track. For a
 known transfer show the actual rounded percentage. At zero the fill is
 empty. A positive fill gets at least 6 points and never exceeds the track.
 A 248-point bar has a 226-point track and at 50% fills 113 points.
 
-**Existing differences.** The bar uses a 12-point radius, `toolbar_bg`
-and `toolbar_border`. Several commands implement hover alone. The
-indeterminate segment uses a 32-step pulse. New work should provide full
-Capsule press and cancellation feedback, a static busy label under reduced
-motion and real progress updates whenever known. The laser is intentional
-recorded content. Its fade is separate from control feedback. On GTK the
-fallback bar itself can appear in the recording while visible. Test the
-actual video before promising a clean frame.
+Replace the row once when finalization starts. Show the action text,
+then a [pending segment](motion.md) until the transfer size is known.
+An unknown total under reduced motion uses a centered segment. A known
+transfer updates the existing fill and percentage directly. A fast export
+can finish before the next painted frame. Never prolong it for feedback.
+
+On GTK, hide immediately on drag and when the fallback times out. On
+return, fade the existing deck from 35% over 160 ms. An elapsed time
+report cannot replay that fade. The laser is intentional recorded content
+and its fade is independent of chrome preferences. On GTK the overlapping
+fallback bar itself can appear in the recording while visible.
+
+[Watch pause, resume and laser feedback](record-motion.gif).
+The example combines bursts from an isolated session with holds for
+inspection. It shows the operator's view.
 
 ## Scrolling capture
 
 See [scroll controller](../../crates/shotori-nsh/src/scroll.rs),
-[preview and rail](../../crates/shotori-nsh/src/canvas.rs),
+[preview and rail](../../crates/shotori-nsh/src/canvas/scroll.rs),
 [GTK input](../../crates/shotori-nsh/src/linux/scroll_frame.rs) and
 [worker behavior](../rfc/src/scroll.md).
 
@@ -113,10 +148,10 @@ See [scroll controller](../../crates/shotori-nsh/src/scroll.rs),
 
 | Part | Current geometry | Behavior |
 | --- | --- | --- |
-| Shell and labels | Radius 12, 1-point border, padding 6, gap 4. At height 96 add an 18-high dimensions line. At 142 add an 18-high status line. | Use `toolbar_text` for dimensions and `hint_text` for status. The growing dimension follows the active axis. Pause takes priority over phase text. |
-| Image well | Width minus 28. Height minus 48 and an additional 0, 22 or 44 for the label rows. Each dimension floors at 1. | Fit from the top and clip both image slots to this same well. Keep a 1-point accent viewport outline only while it describes a smaller area. |
+| Shell and labels | Rim 1, padding 6. At height 96 add a 22-high dimensions line with a 6-point dot. At 142 reserve another 22 for status, or 36 for two lines if width is below 240. | Use 12-point dimensions, 11.5-point inline hints and status. Keep phase and correction text in toolbar ink. The growing dimension follows the active axis. Pause takes priority. Only a changed status enters. |
+| Image well | Width minus 28. Height minus 48 and the reserved label rows. Below 18 available points of height, hide the well and rail. Otherwise use radius 8 with a recessed backing. | Fit from the top and clip both image slots to this same well. Keep a 1-point accent viewport outline only while it describes a smaller area. |
 | Rail | Reserve 14 for pointer input. Draw an 8-wide accent thumb with radius 4. Keep at least 18 of thumb height within the available well. | Hide when all rows fit. Drag relative to the grab point. A track press outside the thumb centers it on the press. Map the full travel to the first through last available window. |
-| Command row | Height 30. Cell side is the smaller of 30 and (panel width − 16) / 7. Radius 6, glyph 16. | Show Pause or Resume, axis change until locked, Follow only during a manual peek, then Pin, Save, Copy and Cancel. Provide localized names and hints. |
+| Command row | Height 32. Leave 2 above. Center vertically in a command-only strip 48–65 high. Use seven fixed targets. | Pause or Resume, axis change, Follow, Pin, Save, Copy, Cancel. Disable axis after growth and Follow outside a manual peek. Preserve positions across both changes. |
 
 For a 264 × 400 deck the preview is **236 × 308**, with a separate
 14-point rail. The old 254-wide illustrative strip in the long-capture
@@ -143,10 +178,17 @@ On an image load failure leave the last valid image visible.
   with a usable partial sheet copies it and reports the reason. Without a
   sheet report failure.
 
-**Existing differences.** The deck uses the toolbar palette, NSH glass
-on macOS and a native backdrop on Windows. Its compact controls have
-local hover styles. Apply shared motion to new commands while preserving
-the visible sample, grip and rail positions during every feedback frame.
+Allow 14 total horizontal inset. Use 32-square cells and reduce the six
+gaps from 3 to 1 before shrinking any target. When necessary, divide
+the space left after the minimum gaps by seven and round down. Center
+the row. At width 160 this leaves seven 20-point targets and six gaps
+of 1. Each 18-point glyph can shrink to leave at least 3 on either
+side. Expose action hints beside the dimensions without covering errors.
+
+Fade in the rail over 95 ms only when the sheet becomes scrollable.
+The viewport, thumb and bitmap follow real data directly. Never ease
+the actual sheet or replay the shell entrance on a new frame.
+[Watch the live preview mount and pause](scroll-motion.gif).
 
 ## Floating pins
 

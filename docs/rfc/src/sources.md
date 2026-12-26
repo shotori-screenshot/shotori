@@ -141,6 +141,9 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/shotori-nsh/src/canvas/loupe.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/canvas/pin_board.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/shotori-nsh/src/canvas/preview.rs` | [Painting and editing marks](marks.md) |
+| `crates/shotori-nsh/src/canvas/live.rs` | [Stitching a scrolling page](scroll.md) |
+| `crates/shotori-nsh/src/canvas/record.rs` | [Recording a region to H.264](record.md) |
+| `crates/shotori-nsh/src/canvas/scroll.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/shotori-nsh/src/collage.rs` | [Combining separate captures](collage.md) |
 | `crates/shotori-nsh/src/collage/view.rs` | [Combining separate captures](collage.md) |
 | `crates/shotori-nsh/src/editing.rs` | [Painting and editing marks](marks.md) |

@@ -18,6 +18,7 @@ following decisions trigger a diagnostic.
 | --- | --- |
 | A nonzero numeric duration in `.duration(ms)`, `KeyframeTiming::new(ms)`, `Timing::new(ms, …)` or `.timing(target, ms, …)` | Reuse a [motion role](motion.md) such as `capsule::HOVER_MS`. If a distinct interaction needs a new role, define its value, consumer, ending state and tests together. |
 | A custom curve via `.ease_bezier(…)` or `Easing::Bezier(…)` | Use the shared control or move the reusable response into Capsule. Check the behavior on press, release and cancellation. |
+| A `.tooltip(…)` call in the live, recording or scrolling canvas modules | Keep guidance in the panel. A separate popup can cross the recording or stitching boundary even if the button never does. Verify with [a saved sample](overlays.md#controls-beside-a-live-sample). |
 | A direct `reduce_motion()` call | Read the combined policy through Capsule. Preferences must include the unsaved selection when previewing a change. |
 
 The duration check follows the result of closures, blocks, conditionals

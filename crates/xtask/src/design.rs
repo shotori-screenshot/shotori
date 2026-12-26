@@ -124,6 +124,15 @@ impl Motion<'_> {
 impl<'ast> Visit<'ast> for Motion<'_> {
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         let name = &call.method;
+        // NSH tooltips can be mapped above their owner. An out-of-crop
+        // control can then paint text straight into a video or a sheet.
+        if name == "tooltip"
+            && ["canvas/live.rs", "canvas/record.rs", "canvas/scroll.rs"]
+                .iter()
+                .any(|file| self.path.ends_with(file))
+        {
+            self.report(name.span(), "keep live capture hints inside the panel");
+        }
         if name == "ease_bezier" {
             self.report(name.span(), "define custom easing in capsule.rs");
         }
@@ -167,13 +176,28 @@ mod tests {
     use super::*;
 
     fn diagnostics(source: &str) -> Vec<String> {
+        diagnostics_at("page.rs", source)
+    }
+
+    fn diagnostics_at(path: &str, source: &str) -> Vec<String> {
         let mut errors = Vec::new();
         Motion {
-            path: Path::new("page.rs"),
+            path: Path::new(path),
             errors: &mut errors,
         }
         .visit_file(&syn::parse_file(source).unwrap());
         errors
+    }
+
+    #[test]
+    fn live_capture_blocks_external_tooltips_without_affecting_the_editor() {
+        let source = "fn panel() { button.tooltip(capsule::hint(label)); }";
+        for file in ["live", "record", "scroll"] {
+            let errors = diagnostics_at(&format!("src/canvas/{file}.rs"), source);
+            assert_eq!(errors.len(), 1);
+            assert!(errors[0].contains("inside the panel"));
+        }
+        assert!(diagnostics_at("src/bar/render.rs", source).is_empty());
     }
 
     #[test]
