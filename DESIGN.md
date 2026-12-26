@@ -139,5 +139,9 @@ in progress, the settled state and the reduced-motion result. Report
 what was exercised and which platforms still need review. A still
 image can establish spacing. It cannot establish timing.
 
+Review [save and recovery](docs/design/overlays.md#notifications-file-pickers-and-tray)
+with separate cancellation, timeout and failed-write cases. Inspect both
+the recovery action and the actual files left behind.
+
 [Repository skill](.agents/skills/shotori-capsule/SKILL.md) ·
 [Contributing](CONTRIBUTING.md) · [Origins of the approach](docs/design/review.md#design-system-references)

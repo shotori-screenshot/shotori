@@ -87,25 +87,26 @@ impl Picker {
         }
     }
 
-    pub fn choose(&self, dir: Option<&Path>, name: &str) -> Option<PathBuf> {
-        let result = System::pick(self.request(dir, name), TIMEOUT);
-        match result {
-            Ok(path) => path,
-            Err(error) => {
-                eprintln!("[shotori] file picker failed: {error:#}");
-                let body = if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|e| e.kind() == std::io::ErrorKind::TimedOut)
-                {
-                    i18n::t!("save.picker_timeout")
-                } else {
-                    i18n::t!("save.picker_failed")
-                };
-                notification::send(i18n::t!("save.picker_title").as_ref(), body.as_ref());
-                None
-            }
-        }
+    /// Only cancellation may discard a finished recording. The caller owns
+    /// error feedback because a video can offer a recovery path.
+    pub fn choose(&self, dir: Option<&Path>, name: &str) -> anyhow::Result<Option<PathBuf>> {
+        System::pick(self.request(dir, name), TIMEOUT)
     }
+}
+
+pub(super) fn report_error(error: &anyhow::Error) {
+    let body = if error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|e| e.kind() == std::io::ErrorKind::TimedOut)
+        || matches!(
+            error.downcast_ref::<std::sync::mpsc::RecvTimeoutError>(),
+            Some(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ) {
+        i18n::t!("save.picker_timeout")
+    } else {
+        i18n::t!("save.picker_failed")
+    };
+    notification::send(i18n::t!("save.picker_title").as_ref(), body.as_ref());
 }
 
 #[cfg(test)]

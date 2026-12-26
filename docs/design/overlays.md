@@ -94,7 +94,9 @@ See [controller](../../crates/shotori-nsh/src/record.rs),
 | Expose overlapping controls | The [GTK host](../../crates/shotori-nsh/src/linux.rs) hides the fallback bar after 2 seconds away. Leave a centered 248 × 2 target along the bottom edge to reveal it. Hover, pause or finalization keeps it visible. AppKit and Win32 use capture exclusion. |
 | Point with the Wayland laser | Exchange grip input for input inside the crop. Clip the 22-radius red glow with a white center to the crop. Hold steady during press and track drag directly. Fade linearly for 850 ms after release. Stop redrawing on expiry. Switching off clears the dot immediately and restores pass-through. |
 | Save or Copy | Remove border, grip and laser. Replace commands with an action label and progress. Keep one finish in flight. Save directly or remove the overlay before a native video picker. Copy hands off the video file. |
-| Cancel or fail | Cancel before finalization abandons the recording. Canceling the destination picker removes the disposable recording. Distinguish a partial recording and its reason from a failure with no usable file. Never announce success before delivery. |
+| Cancel | Cancel before finalization abandons the recording. Canceling the destination picker removes the disposable recording. |
+| Fail to save | If the picker times out, reports an error or the file transfer fails, keep the temporary recording. Include its path in the failure notice and offer View video for an MP4 on hosts with notification actions. Leave focus with the desktop. |
+| Stop early | After delivery, report the reason alongside the partial recording. Without usable footage, report the failure alone. |
 
 Finalization has no trustworthy percentage. The current 4-point progress
 track is inset 11 on each side, radius 2. Its moving segment occupies

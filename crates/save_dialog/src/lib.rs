@@ -107,7 +107,7 @@ pub fn save_interactive(w: u32, h: u32, rgba: &[u8]) -> anyhow::Result<bool> {
         anyhow::ensure!(save_direct_and_notify(w, h, rgba), "direct save failed");
         return Ok(true);
     }
-    let Some(path) = image_path(w, h) else {
+    let Some(path) = image_path(w, h)? else {
         return Ok(false);
     };
     anyhow::ensure!(write_and_notify(&path, w, h, rgba, true), "save failed");
@@ -190,25 +190,33 @@ pub fn save_video_direct_with_progress(
         '_',
         on_progress,
     )?;
+    video_saved(&dest);
+    Ok(dest)
+}
+
+/// Publish a successful move exactly once, whether it used rename or a copy.
+pub fn video_saved(dest: &std::path::Path) {
     println!("[shotori] saved recording → {}", dest.display());
     if model::settings::current().export().copy_on_save
-        && let Err(err) = clipboard::copy_file(&dest)
+        && let Err(err) = clipboard::copy_file(dest)
     {
         eprintln!("[shotori] video copy_on_save failed: {err:#}");
     }
-    notification::video_saved(&dest);
-    Ok(dest)
+    notification::video_saved(dest);
 }
 
 /// Open the native save picker (or return `FIXED_PATH` in headless tests),
 /// appending `.mp4` when omitted and remembering the last chosen directory.
-pub fn choose_video_destination() -> Option<PathBuf> {
+pub fn choose_video_destination() -> anyhow::Result<Option<PathBuf>> {
     if let Some(path) = FIXED_PATH.get() {
-        return Some(path.clone());
+        return Ok(Some(path.clone()));
     }
     let settings = model::settings::current();
     let export_cfg = settings.export();
-    let mut chosen = Picker::Video.choose(Some(&picker_dir()), &suggested_video_name())?;
+    let Some(mut chosen) = Picker::Video.choose(Some(&picker_dir()), &suggested_video_name())?
+    else {
+        return Ok(None);
+    };
     if chosen.extension().is_none() {
         chosen.set_extension("mp4");
     }
@@ -218,7 +226,7 @@ pub fn choose_video_destination() -> Option<PathBuf> {
     {
         model::settings::write_last_save_dir(parent);
     }
-    Some(chosen)
+    Ok(Some(chosen))
 }
 
 /// Move a finished temporary recording to `dest` with progress reporting,
@@ -229,19 +237,13 @@ pub fn finish_video_save_to(
     on_progress: impl FnMut(u64, u64),
 ) -> anyhow::Result<PathBuf> {
     system::clipboard_files::move_file_with_progress(&temp_path, &dest, on_progress)?;
-    println!("[shotori] saved recording → {}", dest.display());
-    if model::settings::current().export().copy_on_save
-        && let Err(err) = clipboard::copy_file(&dest)
-    {
-        eprintln!("[shotori] video copy_on_save failed: {err:#}");
-    }
-    notification::video_saved(&dest);
+    video_saved(&dest);
     Ok(dest)
 }
 
-fn image_path(w: u32, h: u32) -> Option<PathBuf> {
+fn image_path(w: u32, h: u32) -> anyhow::Result<Option<PathBuf>> {
     if let Some(path) = FIXED_PATH.get() {
-        return Some(path.clone());
+        return Ok(Some(path.clone()));
     }
     let settings = model::settings::current();
     let export_cfg = settings.export();
@@ -250,7 +252,12 @@ fn image_path(w: u32, h: u32) -> Option<PathBuf> {
         width: w,
         height: h,
     };
-    let mut path = picker.choose(Some(&picker_dir()), &suggested_name_for(w, h))?;
+    let Some(mut path) = picker
+        .choose(Some(&picker_dir()), &suggested_name_for(w, h))
+        .inspect_err(picker::report_error)?
+    else {
+        return Ok(None);
+    };
     // A renamed, extensionless file must match the original suggestion.
     if path.extension().is_none() {
         path.set_extension(export_cfg.format.for_dimensions(w, h).extension());
@@ -261,7 +268,7 @@ fn image_path(w: u32, h: u32) -> Option<PathBuf> {
     {
         model::settings::write_last_save_dir(parent);
     }
-    Some(path)
+    Ok(Some(path))
 }
 
 /// Pins share the save picker but keep the clipboard intact on manual save.
@@ -269,13 +276,20 @@ pub fn save_pin(w: u32, h: u32, rgba: &[u8]) -> bool {
     if auto_save() {
         return save_direct_and_notify(w, h, rgba);
     }
-    image_path(w, h).is_some_and(|path| write_and_notify(&path, w, h, rgba, false))
+    save_as(w, h, rgba)
 }
 
 /// Always open the native save picker so cached history captures can be saved
 /// to a user-chosen location without altering the clipboard.
 pub fn save_as(w: u32, h: u32, rgba: &[u8]) -> bool {
-    image_path(w, h).is_some_and(|path| write_and_notify(&path, w, h, rgba, false))
+    match image_path(w, h) {
+        Ok(Some(path)) => write_and_notify(&path, w, h, rgba, false),
+        Ok(None) => false,
+        Err(error) => {
+            eprintln!("[shotori] file picker failed: {error:#}");
+            false
+        }
+    }
 }
 
 /// Direct save to `[export].save_dir` without opening a dialog (issue #42),
@@ -398,7 +412,7 @@ enabled = false
         stash(1, 2, vec![140; 8]);
         complete_pending()?;
         assert!(fixed.is_file());
-        assert_eq!(choose_video_destination(), Some(fixed));
+        assert_eq!(choose_video_destination()?, Some(fixed));
         assert_eq!(picker_dir(), remembered);
         Ok(())
     }

@@ -406,6 +406,19 @@ a short synthetic clip and a corrupt input.
   `max_fps` with an 85% interval tolerance, and `session.rs` enforces
   `max_duration` on active wall time so static screens still finalize promptly.
 
+The progress channel keeps only the latest fraction. The controller joins
+the export worker for the actual delivery result, even if the progress
+window cannot open. Only successful delivery can announce a partial save.
+`finish_with_picker` deletes the temporary file only on a cancellation
+reply. A reported picker error, a timeout or a failed transfer returns an
+error and gives the retained path in stderr and in the failure notice.
+Notification activation opens the MP4 on supported hosts. The path is
+temporary. When allocating a new recording, Shotori removes abandoned
+temporary files older than 24 hours. Move recovered files before cleanup.
+
+Check `only_picker_cancellation_discards_a_finished_recording` and the
+[picker transport](exits.md#file-and-notification-lifetimes).
+
 ## Checks
 
 - `cargo test -p platform` covers `region_fits_respects_edges_and_overflow`,

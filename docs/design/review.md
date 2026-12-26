@@ -96,6 +96,9 @@ test session and state which host it was.
    against the independently cropped source at the correct physical
    resolution. For a recording, inspect the relevant video frames. Do
    not infer export behavior from the overlay.
+6. For a [save handoff](../headless-e2e.md#save-and-recovery), check that
+   a late dialog cannot publish a file. Exercise recovery with notifications
+   enabled and disabled. The native desktop owns any notification motion.
 
 The [collage burst](collage-motion.gif) came from a local eleven-screen
 page. At 1×, crops of 780 × 222 separated by eight white rows produced

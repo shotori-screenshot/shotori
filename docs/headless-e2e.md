@@ -250,6 +250,38 @@ off the document for the flat-color comparison.
    With either reduced-motion setting the fade should disappear. A visible
    overlapping fallback on Wayland can itself enter the recording.
 
+## Save and recovery
+
+Use the private compositor above with a fresh configuration and a synthetic
+desktop. Set `[export]` to `auto_save = true`, `remember_last_dir = true`
+and `copy_on_save = false`. Choose two existing, distinct directories inside
+the test root. Set `save_dir` to the first and write the second path into
+`$XDG_STATE_HOME/shotori/last-save-dir`. Leave `SHOTORI_DEBUG_SAVE_PATH`
+unset. Seed the private clipboard with a sentinel before each run.
+
+1. Save a recording and a scroll sheet. The first directory should contain
+   the MP4 and image. Check the decoded files, unchanged clipboard, empty
+   second directory and absence of a dialog. Repeat with the debug path
+   set to a different file of the correct type. Only that file should appear.
+2. Disable automatic saving. A picker should start in the second directory.
+   Cancel it and verify the disposable recording is gone. Choose an
+   extensionless video destination in another round and check for one MP4.
+3. To exercise the fallback without a portal, point the private session bus
+   at an unused socket under the test root. Put a test `zenity` executable
+   first on the private child's PATH. Test a startup failure (exit 1),
+   cancellation (exit with `$ZENITY_CANCEL`), an absolute path under a
+   nonexistent parent and a reply delayed past 120 seconds.
+   On error expect a nonzero exit and the retained path in stderr. Check
+   that the late destination stays absent and the clipboard still holds
+   the sentinel. Decode the temporary video with the source time base.
+   A fixed-rate output can round two distinct ticks to the same timestamp.
+   Check the recovery action separately on a test notification service.
+   Never connect the private session to the live desktop bus.
+
+```sh
+ffmpeg -nostdin -v error -xerror -i "$file" -fps_mode passthrough -enc_time_base demux -f null -
+```
+
 ## Scroll frame and preview regression
 
 In the isolated compositor above, use a 1600 × 1000 test document with

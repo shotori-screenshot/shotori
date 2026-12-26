@@ -227,9 +227,10 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
 
 - **Portal dialog path** (`auto_save = false`):
   1. Return the selected crop from `shotori_nsh::edit` after closing all native windows.
-  2. The command runner starts a `--file-dialog` child
-     after the loop returns. The child runs rfd (portal or zenity) and
-     returns only a path. The parent encodes PNG/JPEG/WebP, notifies
+  2. On Unix the command runner starts a `--file-dialog` child
+     after the loop returns. Linux saves use the portal through ashpd
+     with a Zenity fallback. A successful selection returns only a path.
+     The parent encodes PNG/JPEG/WebP, notifies
      and optionally copies the result.
 - Screenshots, pins, history and settings share `crates/save_dialog/src/picker.rs`.
   On macOS `shotori_close` flushes the CoreAnimation transaction after
@@ -241,7 +242,9 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
   including cancellation and worker startup failure. Path bytes travel
   through an anonymous file so neither UTF-8 nor pipe capacity is assumed.
   The UI supplies a localized `DialogRequest` with the preferred filter first.
-  Only `crates/unix_system/src/dialog.rs` handles rfd and child transport.
+  Keep Unix native picker code and child transport in `crates/unix_system/src/dialog.rs`.
+  Preserve the distinction between `Ok(None)` and a picker error all the
+  way through delivery. Only cancellation permits discarding a recording.
 - `crates/unix_system/src/process.rs` also owns process-group cleanup for custom actions
   and compositor hooks. Desktop openers may exec a user's viewer directly.
   Wait up to 5 s for launch errors and hand longer lifetimes to a reaper.

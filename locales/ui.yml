@@ -8170,6 +8170,17 @@ record:
         de: "Aufnahme konnte nicht gespeichert werden"
         pt: "Erro ao salvar a gravação"
         ru: "Не удалось сохранить запись"
+      recovery:
+        en: "Move this temporary recording before the cache is cleared.\n%{path}"
+        zh-CN: "请在清理缓存前将临时录屏移到其他位置。\n%{path}"
+        zh-TW: "請在清理快取前將暫存錄影移到其他位置。\n%{path}"
+        ja: "キャッシュが消去される前に一時録画ファイルを移動してください。\n%{path}"
+        ko: "캐시가 삭제되기 전에 임시 녹화 파일을 옮기세요.\n%{path}"
+        es: "Mueve la grabación temporal antes de que se borre la caché.\n%{path}"
+        fr: "Déplacez la vidéo temporaire avant que le cache soit vidé.\n%{path}"
+        de: "Verschiebe die temporäre Aufnahme, bevor der Cache geleert wird.\n%{path}"
+        pt: "Mova a gravação temporária antes que o cache seja limpo.\n%{path}"
+        ru: "Переместите временную запись до очистки кеша.\n%{path}"
 
 history:
   title:

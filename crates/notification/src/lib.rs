@@ -256,6 +256,22 @@ pub fn video_saved(path: &std::path::Path) {
     );
 }
 
+/// Recovery is an error notice, independent of the successful-save switch.
+pub fn video_save_failed(path: &std::path::Path) {
+    if !settings::current().notify().enabled {
+        return;
+    }
+    spawn_child(
+        &i18n::t!("record.notify.save_failed.title"),
+        &i18n::t!(
+            "record.notify.save_failed.recovery",
+            path = path.to_string_lossy()
+        ),
+        None,
+        is_video_target(path).then_some(path),
+    );
+}
+
 /// Notify that a recorded video file URI was placed on the clipboard.
 pub fn video_copied(path: &std::path::Path) {
     let settings = settings::current();
