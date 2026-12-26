@@ -273,6 +273,16 @@ off the document for the flat-color comparison.
    `clip.gif` and a 1.3-second stop before the next pacing interval.
    A previously dropped repaint left the final second on an intermediate
    background, sometimes the black frame between two Sway backgrounds.
+8. Check the [Wayland laser](design/overlays.md#recording) separately on
+   a solid `#15233b` desktop. Select `drag 320 152 960 552 16`, start
+   recording and enable the laser at (608, 581). Send
+   `drag 409 305 839 305 68 6`, `sleep 65` and `drag 409 457 839 457 68 6`.
+   Wait one second and save at (700, 581). Decode both MP4 at 1× and
+   GIF at 1.25× with reduced motion. Look for two continuous red strokes
+   with a clean gap, decreasing brightness 60 logical pixels behind the
+   endpoint and a final frame matching the background. Repeat with a
+   one-second hold before release. Only the dot should remain. Turn off
+   the laser mid-fade and re-enable it. No ink should return.
 
 ## Save and recovery
 

@@ -118,6 +118,9 @@ test session and state which host it was.
     dismiss it, then switch between MP4 and GIF. Inspect the chevron,
     checkmark and label. Copy a GIF and reopen the editor to verify the
     same choice on Save. Check the pending segment and decoded pixels.
+    On Wayland, check the laser in MP4 and GIF. Hold still until the
+    trail fades to a dot, draw two strokes in quick succession, then
+    toggle off during a fade. Inspect the gap and the final clear frame.
 
 In private Sway the 1× dark dropdown showed nine distinct press frames
 and ten release frames. The 1.25× light deck with reduced motion showed

@@ -152,7 +152,9 @@ For [recording](docs/headless-e2e.md#recording-deck-and-live-pixel-regression),
 use a single format dropdown. Verify the checkmark and label agree
 without moving the commands. Reopen the editor and exercise both
 Save and Copy with the restored choice. Decode the actual files and
-verify the last repaint and the pending state during conversion.
+verify the last repaint and the pending state during conversion. On
+Wayland, draw two separate laser strokes. Check that both formats show
+the fading trail and preserve the gap between strokes.
 
 For [scroll capture](docs/headless-e2e.md#scroll-frame-and-preview-regression),
 check the last rows after an immediate finish. A repeated rejected frame

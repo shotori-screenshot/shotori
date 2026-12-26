@@ -104,7 +104,7 @@ See [controller](../../crates/shotori-nsh/src/record.rs),
 | Start, pause, resume | Draw the outline promptly. A second pause toggle must wait for the worker to acknowledge the first. Change the phase color and icon together. Keep the clock stable during pause. Ordinary elapsed-time reports are throttled to at most one per 200 ms. |
 | Move the frame | Begin when either axis reaches 2 points of motion. A grip click has no recording effect. Preserve the recording phase, output and track dimensions. Follow the latest pointer on the frame clock. On GTK hide a moving local bar and restore it after 65 ms of stillness. A bar on another display stays visible. |
 | Expose overlapping controls | The [GTK host](../../crates/shotori-nsh/src/linux.rs) hides the fallback bar after 2 seconds away. Leave a centered 305 × 2 target along the bottom edge to reveal it. Hover, pause, an open menu or finalization keeps it visible. AppKit and Win32 use capture exclusion. |
-| Point with the Wayland laser | Exchange grip input for input inside the crop. Clip the 22-radius red glow with a white center to the crop. Hold steady during press and track drag directly. Fade linearly for 850 ms after release. Stop redrawing on expiry. Switching off clears the dot immediately and restores pass-through. |
+| Point with the Wayland laser | Exchange grip input for input inside the crop. Press for a white-centered red glow of radius 22. Drag to leave a continuous trail. Clip both to the crop. Keep the dot bright while held and fade it over 850 ms on release. Switching off clears both immediately and restores pass-through. |
 | Choose MP4 or GIF | Release over the trigger to open the menu, including while paused. A drag away cancels the press. Selecting a format changes only the label and preference. Keep the choice even if this recording is discarded. Dismissing the menu or choosing the current format leaves it unchanged. |
 | Save or Copy | Freeze the chosen format at activation. Remove border, grip and laser. Replace commands with an action label and progress. Keep one finish in flight. Save directly or close the overlay before the picker. An explicit extension overrides only this save. Copy offers a file in the selected format without a picker. |
 | GIF conversion | Keep the localized saving or copying label and pending segment through both passes. A missing FFmpeg notice explains the dependency and identifies the retained MP4. Preserve the previous clipboard on conversion failure. |
@@ -132,9 +132,19 @@ report cannot replay that fade. The laser is intentional recorded content
 and its fade is independent of chrome preferences. On GTK the overlapping
 fallback bar itself can appear in the recording while visible.
 
+Draw the laser trail with round ends. From outside in, use red bands
+14, 8 and 4 points wide at 10%, 32% and 95% opacity, then a 1.5-point
+warm core at full opacity. Each segment fades linearly over 850 ms from
+the moment the pointer crosses it. Scale its width from 100% to 35% in
+that time. A stationary press retains only the dot once the trail expires.
+Start a fresh path on each press, including during a fade. Stop repainting
+after clearing the last segment or released dot.
+
 [Watch pause, resume and laser feedback](record-motion.gif).
 The example combines bursts from an isolated session with holds for
-inspection. It shows the operator's view.
+inspection. It shows the operator's view. [Watch two recorded laser
+strokes](laser-trail.gif) in a direct GIF export at 1.25× with reduced
+motion enabled.
 
 ## Scrolling capture
 
