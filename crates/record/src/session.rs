@@ -2,12 +2,12 @@
 //! max-duration limits, crash-safe `.part` files, and atomic final rename.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::BufWriter;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, bail};
+use anyhow::{Context, bail, ensure};
 use async_channel::{Receiver, Sender};
 
 use crate::clock::VfrClock;
@@ -32,7 +32,8 @@ fn open_part_file(output_path: &Path) -> anyhow::Result<(PathBuf, File)> {
 
     for _ in 0..16 {
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(".{stem}.shotori-part-{pid}-{seq}"));
+        // A failed publication may leave this as the only playable file.
+        let candidate = parent.join(format!(".{stem}.shotori-part-{pid}-{seq}.mp4"));
         let mut opts = OpenOptions::new();
         opts.write(true).create_new(true);
         #[cfg(unix)]
@@ -61,6 +62,119 @@ fn remove_quietly(path: &Path) {
             "[shotori] failed to remove temp recording {}: {err}",
             path.display()
         );
+    }
+}
+
+// A partial capture must never replace a successful recording, including
+// when another writer claims the destination during this session. Linking
+// the sibling does not need enough free space for a second copy.
+fn publish_partial(part: PathBuf, output: &Path) -> PathBuf {
+    for candidate in [output.to_path_buf(), output.with_extension("recovered.mp4")] {
+        match fs::hard_link(&part, &candidate) {
+            Ok(()) => {
+                remove_quietly(&part);
+                return candidate;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                eprintln!(
+                    "[shotori] publishing partial recording {}: {err}",
+                    candidate.display()
+                );
+                break;
+            }
+        }
+    }
+    part
+}
+
+fn seal(file: &File, checkpoint: u64) -> anyhow::Result<()> {
+    let size = file.metadata().context("checking recording size")?.len();
+    ensure!(
+        size >= checkpoint,
+        "recording truncated to {size} bytes before the last complete fragment at {checkpoint}"
+    );
+    if size > checkpoint {
+        file.set_len(checkpoint)
+            .context("trimming incomplete recording fragment")?;
+    }
+    file.sync_all().context("syncing recording file")
+}
+
+fn finalize(
+    mut muxer: Fmp4Muxer<BufWriter<impl Write + Into<File>>>,
+    part: PathBuf,
+    output: &Path,
+    active: anyhow::Result<Duration>,
+) -> RecordEvent {
+    let result = match active {
+        Ok(duration) => {
+            let end = (duration.as_nanos() * u128::from(crate::clock::TIMESCALE) / 1_000_000_000)
+                .min(u128::from(u64::MAX)) as u64;
+            muxer.finish_at(Some(end))
+        }
+        Err(error) => {
+            // A disconnected capture source can still leave a valid pending
+            // GOP. Retrying a failed file write could duplicate a partial box.
+            if !muxer.is_poisoned()
+                && let Err(flush) = muxer.flush_partial()
+            {
+                Err(error.context(format!("flushing interrupted recording failed: {flush:#}")))
+            } else {
+                Err(error)
+            }
+        }
+    };
+    let checkpoint = muxer.flushed_bytes();
+    // A normal BufWriter drop retries a failed flush, potentially appending
+    // the incomplete tail after we trim it. Detach the file without retrying.
+    let (writer, _) = muxer.into_inner().into_parts();
+    let file = writer.into();
+    if let Err(error) = &result
+        && checkpoint == 0
+    {
+        drop(file);
+        remove_quietly(&part);
+        return RecordEvent::Failed {
+            reason: format!("{error:#}"),
+            partial_path: None,
+        };
+    }
+
+    let sealed = seal(&file, checkpoint);
+    drop(file);
+    if let Err(error) = sealed {
+        // Preserve the only copy for manual recovery. A partial_path would
+        // let the editor auto-export or consume unverified bytes as a GIF.
+        let reason = match result {
+            Ok(_) => format!("{error:#}"),
+            Err(cause) => format!("{cause:#}. {error:#}"),
+        };
+        return RecordEvent::Unverified { reason, path: part };
+    }
+    let summary = match result {
+        Ok(summary) => summary,
+        Err(error) => {
+            return RecordEvent::Failed {
+                reason: format!("{error:#}"),
+                partial_path: Some(publish_partial(part, output)),
+            };
+        }
+    };
+    if let Err(err) = fs::rename(&part, output) {
+        return RecordEvent::Failed {
+            reason: format!("moving recording to {}: {err}", output.display()),
+            partial_path: Some(part),
+        };
+    }
+    RecordEvent::Finished {
+        path: output.to_path_buf(),
+        frames_written: summary.frames_written,
+        bytes_written: summary.bytes_written,
+        duration: Duration::from_nanos(
+            (u128::from(summary.duration_ticks) * 1_000_000_000
+                / u128::from(crate::clock::TIMESCALE)) as u64,
+        ),
     }
 }
 
@@ -133,100 +247,6 @@ pub(crate) fn run<S: PacketSource>(
         })));
     };
 
-    let finalize_to_output = |mut muxer: Fmp4Muxer<BufWriter<File>>,
-                              part_path: PathBuf,
-                              output_path: &Path,
-                              active: Duration|
-     -> RecordEvent {
-        let end = (active.as_nanos() * u128::from(crate::clock::TIMESCALE) / 1_000_000_000)
-            .min(u128::from(u64::MAX)) as u64;
-        let summary = match muxer.finish_at(Some(end)) {
-            Ok(s) => s,
-            Err(err) => {
-                drop(muxer);
-                remove_quietly(&part_path);
-                return RecordEvent::Failed {
-                    reason: format!("{err:#}"),
-                    partial_path: None,
-                };
-            }
-        };
-        let file = match muxer.into_inner().into_inner() {
-            Ok(f) => f,
-            Err(err) => {
-                let msg = err.error().to_string();
-                remove_quietly(&part_path);
-                return RecordEvent::Failed {
-                    reason: msg,
-                    partial_path: None,
-                };
-            }
-        };
-        if let Err(err) = file.sync_all() {
-            drop(file);
-            remove_quietly(&part_path);
-            return RecordEvent::Failed {
-                reason: format!("syncing recording file: {err}"),
-                partial_path: None,
-            };
-        }
-        drop(file);
-        if let Err(err) = fs::rename(&part_path, output_path) {
-            return RecordEvent::Failed {
-                reason: format!("moving recording to {}: {err}", output_path.display()),
-                partial_path: Some(part_path),
-            };
-        }
-        RecordEvent::Finished {
-            path: output_path.to_path_buf(),
-            frames_written: summary.frames_written,
-            bytes_written: summary.bytes_written,
-            duration: Duration::from_nanos(
-                (u128::from(summary.duration_ticks) * 1_000_000_000
-                    / u128::from(crate::clock::TIMESCALE)) as u64,
-            ),
-        }
-    };
-
-    let fail_preserving_partial = |mut muxer: Fmp4Muxer<BufWriter<File>>,
-                                   part_path: PathBuf,
-                                   output_path: &Path,
-                                   reason: String|
-     -> RecordEvent {
-        if muxer.frames_written() == 0 {
-            drop(muxer);
-            remove_quietly(&part_path);
-            return RecordEvent::Failed {
-                reason,
-                partial_path: None,
-            };
-        }
-        let flush_ok = muxer.flush_partial().is_ok();
-        let sync_ok = muxer
-            .into_inner()
-            .into_inner()
-            .ok()
-            .and_then(|f| f.sync_all().ok())
-            .is_some();
-        if flush_ok && sync_ok {
-            let saved_path = if fs::rename(&part_path, output_path).is_ok() {
-                output_path.to_path_buf()
-            } else {
-                part_path
-            };
-            RecordEvent::Failed {
-                reason,
-                partial_path: Some(saved_path),
-            }
-        } else {
-            remove_quietly(&part_path);
-            RecordEvent::Failed {
-                reason,
-                partial_path: None,
-            }
-        }
-    };
-
     loop {
         if ev_tx.is_closed() {
             drop(muxer);
@@ -288,7 +308,7 @@ pub(crate) fn run<S: PacketSource>(
         };
         let packet = match next {
             Ok(None) if draining => {
-                return finalize_to_output(muxer, part_path, &spec.output_path, recording_wall);
+                return finalize(muxer, part_path, &spec.output_path, Ok(recording_wall));
             }
             Ok(Some(pkt)) => pkt,
             Ok(None) => {
@@ -310,12 +330,7 @@ pub(crate) fn run<S: PacketSource>(
                 continue;
             }
             Err(err) => {
-                return fail_preserving_partial(
-                    muxer,
-                    part_path,
-                    &spec.output_path,
-                    format!("{err:#}"),
-                );
+                return finalize(muxer, part_path, &spec.output_path, Err(err));
             }
         };
 
@@ -367,12 +382,7 @@ pub(crate) fn run<S: PacketSource>(
         last_raw_pts_ns = Some(last_raw_pts_ns.map_or(packet.pts_ns, |p| p.max(packet.pts_ns)));
 
         if let Err(err) = muxer.write_sample(&packet.data, pts_ticks) {
-            return fail_preserving_partial(
-                muxer,
-                part_path,
-                &spec.output_path,
-                format!("{err:#}"),
-            );
+            return finalize(muxer, part_path, &spec.output_path, Err(err));
         }
 
         if last_stats_emit.elapsed() >= STATS_INTERVAL {
@@ -525,6 +535,138 @@ mod tests {
             .unwrap()
             .filter_map(Result::ok)
             .all(|e| !e.file_name().to_string_lossy().contains("shotori-part"))
+    }
+
+    #[test]
+    fn write_and_finish_failures_keep_only_complete_recording_fragments() {
+        // Inject a short write followed by ENOSPC precisely inside a moof or
+        // an mdat without changing the process-wide file limit for other tests.
+        struct Quota {
+            file: File,
+            left: usize,
+        }
+
+        impl Write for Quota {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                if self.left == 0 {
+                    return Err(std::io::ErrorKind::StorageFull.into());
+                }
+                let n = self.file.write(&bytes[..self.left.min(bytes.len())])?;
+                self.left -= n;
+                Ok(n)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                self.file.flush()
+            }
+        }
+
+        impl From<Quota> for File {
+            fn from(value: Quota) -> File {
+                value.file
+            }
+        }
+
+        let config = MuxConfig::new(64, 64, 30);
+        let packet = idr(0);
+        let mut reference = Fmp4Muxer::new(Vec::new(), config).unwrap();
+        reference.write_sample(&packet.data, 0).unwrap();
+        reference.write_sample(&packet.data, 3000).unwrap();
+        let first = reference.flushed_bytes() as usize;
+        reference.finish().unwrap();
+        let bytes = reference.into_inner();
+        assert!(first > 0 && first + 8 < bytes.len());
+
+        // Capacity 1 fails during write_all, 8192 during BufWriter::flush.
+        for capacity in [1, 8192] {
+            for left in [first - 1, first, first + 4, bytes.len() - 1] {
+                for finish in [true, false] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let output = dir.path().join("clip.mp4");
+                    let (part, file) = open_part_file(&output).unwrap();
+                    let sink = BufWriter::with_capacity(capacity, Quota { file, left });
+                    let mut muxer = Fmp4Muxer::new(sink, config).unwrap();
+                    muxer.write_sample(&packet.data, 0).unwrap();
+                    let stop = muxer.write_sample(&packet.data, 3000).and_then(|()| {
+                        if !finish {
+                            muxer.write_sample(&packet.data, 6000)?;
+                        }
+                        Ok(Duration::from_millis(67))
+                    });
+                    let event = finalize(muxer, part, &output, stop);
+                    let RecordEvent::Failed { partial_path, .. } = event else {
+                        panic!("a short write reported success: {event:?}");
+                    };
+                    if left < first {
+                        assert_eq!(partial_path, None);
+                        assert!(!output.exists());
+                    } else {
+                        assert_eq!(partial_path.as_ref(), Some(&output));
+                        assert_eq!(fs::read(output).unwrap(), &bytes[..first]);
+                    }
+                    assert!(no_leftover_parts(dir.path()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn interrupted_capture_never_replaces_previous_recordings() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("clip.mp4");
+        let recovered = dir.path().join("clip.recovered.mp4");
+        fs::write(&output, b"original").unwrap();
+        for collision in [false, true] {
+            let (part, file) = open_part_file(&output).unwrap();
+            let mut muxer =
+                Fmp4Muxer::new(BufWriter::new(file), MuxConfig::new(64, 64, 30)).unwrap();
+            muxer.write_sample(&idr(0).data, 0).unwrap();
+            let event = finalize(
+                muxer,
+                part.clone(),
+                &output,
+                Err(anyhow::anyhow!("capture stopped")),
+            );
+            let RecordEvent::Failed {
+                partial_path: Some(path),
+                ..
+            } = event
+            else {
+                panic!("missing partial recording: {event:?}");
+            };
+            assert_eq!(path.extension().unwrap(), "mp4");
+            assert!(fs::read(&path).unwrap().windows(4).any(|w| w == b"mdat"));
+            assert_eq!(fs::read(&output).unwrap(), b"original");
+            if collision {
+                assert_eq!(path, part);
+                assert_eq!(fs::read(&recovered).unwrap(), b"previous recovery");
+            } else {
+                assert_eq!(path, recovered);
+                fs::write(&recovered, b"previous recovery").unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_shortened_recording_is_never_zero_filled_or_offered_for_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("clip.mp4");
+        let (part, file) = open_part_file(&output).unwrap();
+        let handle = file.try_clone().unwrap();
+        let mut muxer = Fmp4Muxer::new(BufWriter::new(file), MuxConfig::new(64, 64, 30)).unwrap();
+        muxer.write_sample(&idr(0).data, 0).unwrap();
+        muxer.flush_partial().unwrap();
+        let shortened = muxer.flushed_bytes() - 1;
+        handle.set_len(shortened).unwrap();
+        drop(handle);
+
+        let event = finalize(muxer, part.clone(), &output, Ok(Duration::from_secs(1)));
+        let RecordEvent::Unverified { path, reason } = event else {
+            panic!("unverified recording offered for export: {event:?}");
+        };
+        assert_eq!(path, part);
+        assert!(reason.contains("truncated"));
+        assert_eq!(fs::metadata(&part).unwrap().len(), shortened);
+        assert!(!output.exists());
     }
 
     #[test]
@@ -896,6 +1038,7 @@ mod tests {
                 match events.recv_blocking().expect("terminal event") {
                     ev @ (RecordEvent::Finished { .. }
                     | RecordEvent::Failed { .. }
+                    | RecordEvent::Unverified { .. }
                     | RecordEvent::Cancelled) => break ev,
                     RecordEvent::Phase(_) | RecordEvent::Stats(_) => {}
                 }

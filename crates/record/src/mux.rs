@@ -66,6 +66,7 @@ pub struct Fmp4Muxer<W: Write> {
     frames_written: u64,
     fragments_written: u32,
     bytes_written: u64,
+    flushed_bytes: u64,
     duration_ticks: u64,
 }
 
@@ -110,6 +111,7 @@ impl<W: Write> Fmp4Muxer<W> {
             frames_written: 0,
             fragments_written: 0,
             bytes_written,
+            flushed_bytes: 0,
             duration_ticks: 0,
         })
     }
@@ -135,6 +137,16 @@ impl<W: Write> Fmp4Muxer<W> {
     /// Total bytes written to the underlying writer so far.
     pub fn bytes_written(&self) -> u64 {
         self.bytes_written
+    }
+
+    /// End of the last complete fragment flushed through the writer. The
+    /// header alone is unusable, and a failed write may leave a torn box.
+    pub(crate) fn flushed_bytes(&self) -> u64 {
+        self.flushed_bytes
+    }
+
+    pub(crate) fn is_poisoned(&self) -> bool {
+        self.poisoned
     }
 
     /// Append one H.264 Annex-B access unit stamped at `pts_ticks` (90 kHz timescale).
@@ -219,7 +231,6 @@ impl<W: Write> Fmp4Muxer<W> {
         if let Some(last) = self.pending.last() {
             self.flush_pending(end.filter(|&tick| tick > last.pts_ticks))?;
         }
-        self.writer.flush().context("flushing fMP4 output")?;
         Ok(MuxSummary {
             frames_written: self.frames_written,
             fragments_written: self.fragments_written,
@@ -232,15 +243,7 @@ impl<W: Write> Fmp4Muxer<W> {
     /// frames are buffered (used on graceful shutdown or mid-stream error recovery).
     pub fn flush_partial(&mut self) -> anyhow::Result<()> {
         ensure!(!self.poisoned, "fMP4 muxer is poisoned after a write error");
-        if !self.pending.is_empty() {
-            self.flush_pending(None)?;
-        }
-        if self.moov_written {
-            self.writer
-                .flush()
-                .context("flushing partial fMP4 output")?;
-        }
-        Ok(())
+        self.flush_pending(None)
     }
 
     /// Consume the muxer and return the inner writer.
@@ -298,6 +301,15 @@ impl<W: Write> Fmp4Muxer<W> {
             self.write_bytes(&sample.data)
                 .context("writing MP4 mdat payload")?;
         }
+
+        // A BufWriter can accept even an entire small GOP without a single
+        // file write. Advance recovery only after all these bytes reach the
+        // file. The session pays the sync_all cost just once at the end.
+        self.writer
+            .flush()
+            .inspect_err(|_| self.poisoned = true)
+            .context("flushing fMP4 fragment")?;
+        self.flushed_bytes = self.bytes_written;
 
         let last_dur = u64::from(*durations.last().unwrap_or(&self.default_duration_ticks));
         let frag_end = base_decode_time

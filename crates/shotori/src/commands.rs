@@ -1283,6 +1283,13 @@ pub fn run_record(args: &RecordArgs) -> i32 {
                     }
                     break 1;
                 }
+                Ok(record::RecordEvent::Unverified { reason, path }) => {
+                    eprintln!(
+                        "[shotori] record failed: {reason}. Unverified MP4 retained at {}",
+                        path.display()
+                    );
+                    break 1;
+                }
                 Ok(record::RecordEvent::Cancelled) => break 0,
                 Ok(record::RecordEvent::Phase(_) | record::RecordEvent::Stats(_)) => {}
                 Err(err) if err.is_empty() => {

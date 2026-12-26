@@ -237,6 +237,10 @@ constant-memory per-GOP flushing:
   `max_fragment_ticks` (default 2 s), computing exact per-sample durations from
   the incoming frame's timestamp and patching `trun.data_offset` relative to
   the start of `moof` (`default-base-is-moof`).
+- Advance `flushed_bytes` only after both boxes and a writer flush succeed.
+  A failed write poisons the muxer. Retrying could append a second copy
+  after half a box. Flushing empties the Rust buffer, with one disk sync
+  at finalization. This does not guarantee durability on power loss.
 - On normal shutdown, `finish_at` extends the last sample to the active
   session time when it exceeds the last PTS. A single static frame can
   span a full recording without encoding repeated pixels.
@@ -250,11 +254,25 @@ constant-memory per-GOP flushing:
 
 | Event / failure | File outcome |
 | --- | --- |
-| Normal `Finish` or `max_duration` | Flushes final fragment, calls `sync_all`, atomically renames sibling `.part` file to `output_path` |
-| `Cancel` | Closes writer and removes sibling `.part` file |
+| Normal `Finish` or `max_duration` | Flushes final fragment, calls `sync_all`, atomically renames the sibling MP4 to `output_path` |
+| `Cancel` or disconnected event receiver | Closes writer and removes the temporary file |
 | `Pause` → `Resume` | Drops frames while paused, calls `source.request_keyframe()`, drops non-IDR frames until the resumed IDR arrives |
-| Mid-stream error with frames written | Flushes buffered samples into a playable partial fMP4 and reports `partial_path: Some(...)` |
-| Error before first frame | Removes sibling `.part` file and reports `partial_path: None` |
+| Source or encoder failure | Attempts to flush pending samples while the writer is healthy |
+| Write or flush failure, including during `Finish` | Discards the incomplete tail and recovers through the last fully flushed fragment |
+| No complete fragment after failure | Removes the temporary file and reports `partial_path: None` |
+| File too short, size check, truncation or sync failure | `RecordEvent::Unverified` carries a diagnostic path. No playback or automatic export |
+| Final rename failure | Reports the sealed sibling as `partial_path` |
+
+`finalize` detaches the file with `BufWriter::into_parts` so dropping the
+buffer cannot retry the failed write. Check the actual file length before
+trimming. Extending a short file would replace missing media with zeros.
+After a successful sync, publish a recovered prefix with a no-clobber
+hard link at the requested path or `<stem>.recovered.mp4`. If neither
+works, keep `.<filename>.shotori-part-<pid>-<seq>.mp4` in place. Report
+the actual path in `RecordEvent::Failed` even when the link succeeds.
+Check `write_and_finish_failures_keep_only_complete_recording_fragments`,
+`a_shortened_recording_is_never_zero_filled_or_offered_for_export` and
+`interrupted_capture_never_replaces_previous_recordings`.
 
 ## Wayland DMA-BUF capture and Vulkan Video pipeline
 

@@ -59,6 +59,12 @@ pub enum RecordEvent {
         reason: String,
         partial_path: Option<PathBuf>,
     },
+    /// Retain the bytes for diagnostics, but never export a file we could
+    /// not seal or present the internal path as a playable recording.
+    Unverified {
+        reason: String,
+        path: PathBuf,
+    },
     Cancelled,
 }
 
