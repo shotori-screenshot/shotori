@@ -1166,6 +1166,102 @@ mod tests {
     }
 
     #[test]
+    fn select_screen_cycles_from_pre_capture_focus_despite_another_key_recipient() -> Result<()> {
+        let (mut s, _screens) = prepare(vec![screen(0, 10), screen(-16, 90)])?;
+        s.seed_focus(&CompositorSnapshot {
+            focused_output: Some("display--16".into()),
+            ..Default::default()
+        });
+        // GTK maps an overlay under the stationary mouse on the other
+        // display and may replay its coordinates during the first layout.
+        s.hover(0, 1., 2., true)?;
+        s.input(0, Input::Motion, 1., 2.)?;
+        assert_eq!(s.editor.active_output_name(), None);
+        for width in [16, 32, 16] {
+            assert!(!s.key_on(0, "a", true, false, false)?);
+            assert!(s.editor.active_on("display--16"));
+            let crop = s.editor.crop_for_pin("display--16").unwrap();
+            assert_eq!((crop.width, crop.height), (width, 16));
+            assert_eq!(crop.rgba[0], 90);
+            assert_eq!(
+                crop.rgba[4 * (width as usize - 1)],
+                if width == 32 { 10 } else { 90 }
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn select_screen_tracks_deliberate_pointer_input_before_selection() -> Result<()> {
+        for crossing in [false, true] {
+            let (mut s, _screens) = prepare(vec![screen(0, 10), screen(16, 90)])?;
+            s.seed_focus(&CompositorSnapshot {
+                focused_output: Some("display-0".into()),
+                ..Default::default()
+            });
+            if crossing {
+                // A single fast crossing can deliver only an enter.
+                s.hover(1, 0., 2., false)?;
+            } else {
+                s.hover(1, 1., 2., true)?;
+                s.input(1, Input::Motion, 2., 2.)?;
+            }
+            s.key_on(0, "a", true, false, false)?;
+            assert!(s.editor.active_on("display-16"));
+            let crop = s.editor.crop_for_pin("display-16").unwrap();
+            assert_eq!(crop.rgba, [90, 20, 30, 255].repeat(256));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn select_screen_falls_back_to_window_pointer_then_keyboard() -> Result<()> {
+        for source in ["window", "pointer", "keyboard"] {
+            let (mut s, _screens) = prepare(vec![screen(0, 10), screen(16, 90)])?;
+            let mut snapshot = CompositorSnapshot {
+                focused_output: Some("unplugged".into()),
+                ..Default::default()
+            };
+            if source == "window" {
+                snapshot
+                    .rects
+                    .push(platform::windowsnap::SnapRect::from_xywh(
+                        14.,
+                        1.,
+                        12.,
+                        10.,
+                        "fixture".into(),
+                        true,
+                        0,
+                    ));
+            }
+            s.seed_focus(&snapshot);
+            if source == "pointer" {
+                s.hover(1, 2., 3., true)?;
+            }
+            s.key_on(usize::from(source == "keyboard"), "a", true, false, false)?;
+            assert!(s.editor.active_on("display-16"), "{source}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn select_screen_respects_an_existing_crop_on_another_display() -> Result<()> {
+        let (mut s, _screens) = prepare(vec![screen(0, 10), screen(16, 90)])?;
+        s.seed_focus(&CompositorSnapshot {
+            focused_output: Some("display-0".into()),
+            ..Default::default()
+        });
+        s.editor.begin("display-16", point(px(1.), px(1.)));
+        s.editor.end("display-16", point(px(7.), px(7.)));
+        s.input(0, Input::Motion, 1., 2.)?;
+        s.key_on(0, "a", true, false, false)?;
+        assert!(s.editor.active_on("display-16"));
+        assert_eq!(s.editor.crop_for_pin("display-16").unwrap().width, 16);
+        Ok(())
+    }
+
+    #[test]
     fn release_on_press_window_copies_both_sides_of_negative_seam() -> Result<()> {
         let (mut session, _screens) = prepare(vec![screen(-16, 10), screen(0, 90)])?;
         session.input(1, Input::Press, 5., 10.)?;

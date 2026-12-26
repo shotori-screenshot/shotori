@@ -173,6 +173,23 @@ sidebar clicks, or wheel scrolling, drive `vptr keep`.
 Run `cargo test -p shotori-nsh` for event routing and crop assertions.
 Use private Sway for window stacking, grabs, pixel output and keyboard focus.
 
+### Keyboard focus across displays
+
+Use two headless outputs with different solid colors, one at 1× and one
+at 1.25×. Set `mouse_warping none` and `focus_follows_mouse no`. Save a
+reference with `grim -o` for each output. Park the virtual pointer on one,
+then use `swaymsg focus output HEADLESS-2` to focus the other. Confirm
+the focused name with `shotori outputs --json`.
+
+1. Start capture with `SHOTORI_DEBUG_SAVE_PATH` set to a fresh PNG. Without
+   moving the pointer, send `key ctrl-a` and `key ctrl-s`. Compare dimensions
+   and every pixel with the focused output. Swap the displays and repeat.
+2. Repeat with two and three presses before saving. Check the desktop
+   union, then the original display. The toolbar stays on the same screen.
+3. In a new session move once to the other display before selecting.
+   Verify that display wins even on a single jump. Repeat with window
+   snapping and accessibility regions off and with no application windows.
+
 ## Gotchas
 
 - **Never `pkill -f <pattern>` when the pattern appears in your own command
