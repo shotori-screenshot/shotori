@@ -42,8 +42,8 @@ pub fn surfaces() -> SettingsSurfaces {
             well_bg: card.blend(fg.opacity(0.045)),
             hairline: line,
             divider: line.opacity(0.7),
-            pill_bg: card,
-            pill_hover: card.blend(fg.opacity(0.08)),
+            pill_bg: card.blend(fg.opacity(0.05)),
+            pill_hover: card.blend(fg.opacity(0.10)),
             card_shadow: Vec::new(),
         };
     }
@@ -109,16 +109,10 @@ pub fn surfaces() -> SettingsSurfaces {
 
     let hairline = border.opacity(if dark { 0.42 } else { 0.55 });
     let divider = border.opacity(if dark { 0.24 } else { 0.34 });
-    let pill_bg = if dark {
-        background.blend(white.opacity(0.06))
-    } else {
-        card_bg
-    };
-    let pill_hover = if dark {
-        hover.blend(white.opacity(0.06))
-    } else {
-        hover
-    };
+    // Controls sit directly on cards. Deriving the resting fill from the
+    // canvas made fields disappear on light cards and almost vanish on dark.
+    let pill_bg = card_bg.blend(foreground.opacity(if dark { 0.07 } else { 0.05 }));
+    let pill_hover = hover.blend(foreground.opacity(if dark { 0.12 } else { 0.04 }));
 
     let card_shadow = if dark {
         vec![shadow(1., 2., 0., 0x28), shadow(4., 7., -1., 0x30)]

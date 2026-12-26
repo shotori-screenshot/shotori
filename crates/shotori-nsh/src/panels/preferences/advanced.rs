@@ -110,16 +110,9 @@ fn action(
     enabled: bool,
     run: impl Fn() + 'static,
 ) -> impl IntoElement {
-    let hover = p.pill_hover;
-    nsh_base::button()
+    pill(text(tr(label)).text_sm().text_color(p.sidebar_text))
+        .accessibility_label(tr(label))
         .disabled(!enabled)
-        .rounded(px(8.))
-        .px_3()
-        .py_2()
-        .bg(p.pill_bg)
-        .hover(move |s| s.bg(hover))
-        .opacity(if enabled { 1_f32 } else { 0.45_f32 })
-        .child(text(tr(label)).text_sm().text_color(p.sidebar_text))
         .on_press(run)
 }
 
@@ -175,6 +168,16 @@ fn files(e: &Editor, doc: &Document, p: &SettingsSurfaces) -> impl IntoElement {
                         .child(text(tr(name)).text_sm().text_color(p.sidebar_text))
                         .child(
                             nsh_base::button()
+                                .group()
+                                .active(|s| s.opacity(0.72))
+                                .rounded(px(capsule::CONTROL_RADIUS))
+                                .hover({
+                                    let hover = p.pill_hover;
+                                    move |s| s.bg(hover)
+                                })
+                                .when(panel_motion(), |b| {
+                                    b.transition_colors().duration(capsule::HOVER_MS).ease_out()
+                                })
                                 .w_full()
                                 .flex_row()
                                 .items_center()
@@ -188,7 +191,11 @@ fn files(e: &Editor, doc: &Document, p: &SettingsSurfaces) -> impl IntoElement {
                                         .flex_shrink(1_f32)
                                         .text_color(p.muted),
                                 )
-                                .child(icon("copy", 12.))
+                                .child(
+                                    view()
+                                        .when(panel_motion(), capsule::press_child)
+                                        .child(icon("copy", 12.)),
+                                )
                                 .on_press(move || copy_text(status, notice, full.clone())),
                         ),
                 )
@@ -410,6 +417,17 @@ fn diagnostics_panel(e: &Editor, p: &SettingsSurfaces, animate: bool) -> impl In
     }
     let open = signal(false);
     let toggle = nsh_base::button()
+        .expanded(move || Some(open.get()))
+        .group()
+        .active(|s| s.opacity(0.72))
+        .rounded(px(capsule::CONTROL_RADIUS))
+        .hover({
+            let hover = p.pill_hover;
+            move |s| s.bg(hover)
+        })
+        .when(animate, |b| {
+            b.transition_colors().duration(capsule::HOVER_MS).ease_out()
+        })
         .flex_1()
         .flex_row()
         .items_center()
@@ -419,7 +437,7 @@ fn diagnostics_panel(e: &Editor, p: &SettingsSurfaces, animate: bool) -> impl In
             view()
                 .when(animate, |v| {
                     v.transition_transform()
-                        .duration(crate::capsule::SLIDE_MS)
+                        .duration(capsule::ENTER_MS)
                         .ease_out()
                 })
                 .rotate(move || {
@@ -429,7 +447,11 @@ fn diagnostics_panel(e: &Editor, p: &SettingsSurfaces, animate: bool) -> impl In
                         0.
                     })
                 })
-                .child(icon("chevron-right", 16.)),
+                .child(
+                    view()
+                        .when(animate, capsule::press_child)
+                        .child(icon("chevron-right", 16.)),
+                ),
         )
         .child(
             view()
@@ -446,6 +468,7 @@ fn diagnostics_panel(e: &Editor, p: &SettingsSurfaces, animate: bool) -> impl In
         nsh_base::collapsible()
             .open(open)
             .reveal(animate)
+            .reveal_spring(Some(nsh_core::element::Spring::new(capsule::ENTER_MS)))
             .content(info)
             .child(row().child(toggle).child(action(
                 p,
@@ -482,34 +505,31 @@ fn reset_panel(e: &Editor, p: &SettingsSurfaces) -> impl IntoElement {
                     ),
             )
             .child(
-                nsh_base::button()
-                    .rounded(px(8.))
-                    .px_3()
-                    .py_2()
-                    .bg(red.opacity(0.10))
-                    .hover(move |s| s.bg(red.opacity(0.17)))
-                    .child(
-                        text(tr("settings.advanced.factory_reset.arm"))
-                            .text_sm()
-                            .text_color(red),
-                    )
-                    .on_press(move || {
-                        let ed = editor.clone();
-                        confirm_action(
-                            tr("settings.advanced.factory_reset.title"),
-                            tr("settings.advanced.factory_reset.desc"),
-                            tr("settings.advanced.factory_reset.confirm"),
-                            move || {
-                                ed.commit(Document::reset, false);
-                                if ed.status.get().is_empty() {
-                                    if let Err(err) = restore_environment(&ed.doc.borrow()) {
-                                        ed.status.set(err.to_string())
-                                    }
-                                    ed.revision.update(|v| *v += 1);
+                pill(
+                    text(tr("settings.advanced.factory_reset.arm"))
+                        .text_sm()
+                        .text_color(red),
+                )
+                .accessibility_label(tr("settings.advanced.factory_reset.arm"))
+                .bg(red.opacity(0.10))
+                .hover(move |s| s.bg(red.opacity(0.17)))
+                .on_press(move || {
+                    let ed = editor.clone();
+                    confirm_action(
+                        tr("settings.advanced.factory_reset.title"),
+                        tr("settings.advanced.factory_reset.desc"),
+                        tr("settings.advanced.factory_reset.confirm"),
+                        move || {
+                            ed.commit(Document::reset, false);
+                            if ed.status.get().is_empty() {
+                                if let Err(err) = restore_environment(&ed.doc.borrow()) {
+                                    ed.status.set(err.to_string())
                                 }
-                            },
-                        );
-                    }),
+                                ed.revision.update(|v| *v += 1);
+                            }
+                        },
+                    );
+                }),
             ),
     )
 }

@@ -62,6 +62,8 @@ pub(super) fn navigation(
     let revision = e.revision;
     dynamic(move || {
         revision.get();
+        let animate_controls = e.motion_enabled();
+        nsh_core::element::provide_context(PanelMotion(animate_controls));
         let p = surfaces();
         let collapsed = toml::from_str::<toml::Table>(&e.doc.borrow().sections[PAGE_GENERAL])
             .ok()
@@ -130,11 +132,9 @@ pub(super) fn navigation(
             })
             .child(
                 brand.child(
-                    nsh_base::button()
+                    icon_button("panel-left", tr("settings.preferences.toggle_sidebar"))
+                        .expanded(move || Some(!target.get()))
                         .size(px(34.))
-                        .items_center()
-                        .justify_center()
-                        .child(icon("panel-left", 16.))
                         .on_press(move || toggle(&editor, target, progress)),
                 ),
             );
@@ -161,6 +161,7 @@ pub(super) fn navigation(
                                     .flex_1()
                                     .h(px(28.))
                                     .text_color(p.sidebar_text)
+                                    .label(tr("settings.preferences.search"))
                                     .placeholder(tr("settings.preferences.search"))
                                     .default_value(query.get_untracked())
                                     .on_change(move |s: &str| query.set(s.to_owned())),
@@ -209,6 +210,14 @@ pub(super) fn navigation(
                 let hover = side.pill_hover;
                 let owner = editor.clone();
                 let b = nsh_base::button()
+                    .selected(move || current.get() == j)
+                    .accessibility_label(tr(key))
+                    .group()
+                    .active(|s| s.opacity(0.72))
+                    .focus_visible(move |s| s.outline(px(2.)).outline_color(side.primary))
+                    .when(animate_controls, |b| {
+                        b.transition_colors().duration(capsule::HOVER_MS).ease_out()
+                    })
                     .h(px(36.))
                     .rounded(px(10.))
                     .px(px(10.))
@@ -241,7 +250,13 @@ pub(super) fn navigation(
                             current.set(j);
                         }
                     })
-                    .child(view().size(px(16.)).flex_shrink_0().child(icon(glyph, 16.)));
+                    .child(
+                        view()
+                            .size(px(16.))
+                            .flex_shrink_0()
+                            .when(animate_controls, capsule::press_child)
+                            .child(icon(glyph, 16.)),
+                    );
                 let b = b.overflow_hidden().child(
                     text(tr(key))
                         .whitespace_nowrap()

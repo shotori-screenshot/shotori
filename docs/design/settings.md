@@ -95,11 +95,38 @@ A collapsed sidebar leaves more room, but the page stops growing at 840.
 Use the measured viewport when wrapping. Title controls, scrollbars and
 font scale can reduce usable space.
 
-**Legacy.** Standard rows have fixed heights. Some custom text inputs
-carry a placeholder or a nearby label without an explicit accessible
-name. Check narrow widths, text scaling and focus when extending these
-rows. Fix collisions at the layout level. Do not reduce the font size to
+**Legacy.** Standard rows have fixed heights. Keep explicit accessible
+names on custom inputs, including when the value replaces a placeholder.
+Check narrow widths, text scaling and focus when extending these rows. Fix collisions at the layout level. Do not reduce the font size to
 make a translation fit.
+
+## Commands and editable controls
+
+- Use the shared `panels::button` for a text action, `icon_button` for
+  a compact command and `pill` for changing content. Each delegates to
+  `capsule::pressable`. Give plain actions an 8-point radius and a
+  stationary focus outline 2 points wide. Text commands use 12 points of
+  horizontal padding and 8 vertical. A filled primary action uses the
+  accent with its contrasting ink. Avoid filling more than one primary
+  action in a row.
+- Derive resting fields from the **card**. Blend in 7% foreground for
+  dark and 5% for light. At hover blend 12% or 4% respectively into the
+  theme hover color. Native cards use 5% and 10% foreground. Preserve
+  separate track, check, selected tile and keyboard focus indicators.
+- Hover changes color over 95 ms. Hold dims to 72% and compresses the
+  content to 91% with the 120 ms pressure curve. A long row moves only
+  the glyph or preview. The drag responder keeps control of toolbar
+  tiles. Release outside restores the content without activation. Keep
+  the immediate dimming, disabled state and checks under reduced motion.
+- Use the same 36 × 20 switch for ordinary settings and custom action
+  options. The 16-point thumb travels 16 points in 120 ms. A menu keeps
+  its native popup and compresses its chevron. Swatch checks fade in
+  place for 95 ms so transitioning between duplicate colors still marks
+  the accepted slot. Open a custom action form with the 160 ms entrance.
+  Cancel immediately. Validation failures preserve the draft.
+- The diagnostics disclosure uses a 160 ms chevron and NSH's clipped
+  reveal with a 160 ms spring response for the variable-height rows.
+  The disclosure reports its expanded state even with motion reduced.
 
 ## Navigation and feedback
 
@@ -125,7 +152,8 @@ make a translation fit.
    a palette, reset or reload replaces its contents. The motion preference
    itself always changes immediately.
 6. **Report a result.** A small confirmation uses one accessible toast
-   centered 24 points above the bottom of the content pane. Repeating
+   centered 24 points above the bottom of the content pane. It settles
+   from 97% scale in 85 ms. Repeating
    the same message restarts its two-second lifetime. A page change
    cannot make an old timeout dismiss a newer message. Use persistent
    status for failures. Keep the page and controls in place.
@@ -203,9 +231,10 @@ change the field again, save and reopen the page.
 **Current.** The document validates all sections and the theme, then
 checks both originals. It writes settings before a separately changed
 theme. A theme write can fail after the settings write succeeds. Inspect
-both files on recovery. **Legacy.** Invalid recording numbers currently
-use a short notice. New validation that requires correction should stay
-readable beside the draft until the value changes.
+both files on recovery. Invalid video fields retain the typed number.
+Reveal a correction below the row and mark the field with a one-point
+edge. Keep the error through subsequent invalid edits. Clear it when a
+valid draft replaces the bad value. Saving is still explicit.
 
 ## History
 
@@ -238,7 +267,7 @@ and displays the new tab's count. Preserve the native drag area.
 - **Card actions.** Screenshot cards offer annotate, copy, save, pin and
   remove. Pin cards offer restore, copy, save and remove. The context menu
   reveals the backing file. Current icon actions use 30-point squares,
-  radius 7 and 16-point glyphs. Removing a single item acts immediately.
+  radius 8 and 16-point glyphs. Removing a single item acts immediately.
   Preserve a logical focus destination after deletion and reload.
 - **Empty and failed.** Distinguish disabled screenshot retention from
   enabled but empty history. Offer the settings route when disabled.
@@ -246,11 +275,12 @@ and displays the new tab's count. Preserve the native drag area.
   leaves the heading and an error. A failed thumbnail leaves its well
   and reports an error while other entries continue loading.
 
-**Legacy.** The current tab and icon buttons use local fills and hover
-styles. When extending them, expose the selected state semantically,
-maintain visible keyboard focus and use shared command feedback. Keep
-a tab indicator behind labels. Do not animate each decoded image as if
-the user had opened another tab.
+The active tab exposes its selected state. One measured marker slides
+behind the labels over 150 ms. Resizing or an unknown origin settles the
+marker immediately. The incoming grid shares the settings page transition.
+Reselecting a tab, refreshing the grid, deleting an item and receiving
+thumbnails do not replay it. Focus, hover and press feedback stay on
+the actual buttons.
 
 ## OCR setup and interrupted work
 
@@ -267,6 +297,14 @@ the trailing edge. Allow long status messages to scroll.
 | Running | Disable another start, keep Cancel reachable, show a 5-point progress track and component status. | Replace Download with Cancel. Show a 4-point track for the active job. |
 | Failure | Restore the ability to start, keep the error readable. | Keep the row, show the error and allow retry. |
 | Completion | Close after verified success. Cancel requests cancellation and exits without marking success. | Mark the installed component ready and disable redundant download. |
+
+Both windows use the same progress track. Reveal it once per job with
+the 160 ms entrance. Use the NSH 0–100 percentage range and full track
+height. For unknown totals, show one quarter-width segment travelling
+out and back over 1200 ms. Under reduced motion, keep it centered.
+Remove that segment when a known size arrives or the job ends. A retry
+starts with an unknown total. The model choice retains its check apart
+from the button reporting download status.
 
 Current polling intervals are 120 ms for setup and 180 ms for the model
 list. These are worker sampling intervals. Keep them separate from

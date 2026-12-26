@@ -139,6 +139,7 @@ fn form(
     let field = |key: &str, raw: String| {
         input()
             .default_value(raw)
+            .label(tr(key))
             .placeholder(tr(key))
             .flex_1()
             .p_2()
@@ -183,6 +184,7 @@ fn form(
         row(key)
             .child(
                 input()
+                    .label(tr(key))
                     .value(move || draft.get().icon)
                     .on_change(move |v: &str| draft.update(|a| a.icon = v.trim().to_owned()))
                     .flex_1()
@@ -263,41 +265,23 @@ fn form(
             continue;
         }
         let active = signal(initial);
-        let (primary, fg) = (p.primary, p.sidebar_text);
-        fields = fields.child(
-            row(key).child(
-                nsh_base::switch()
-                    .accessibility_label(tr(key))
-                    .checked(move || active.get())
-                    .track_style(move |s| {
-                        s.w(px(36.))
-                            .h(px(20.))
-                            .p(px(2.))
-                            .rounded(px(10.))
-                            .bg(if active.get() {
-                                primary
-                            } else {
-                                fg.opacity(0.18)
-                            })
-                    })
-                    .thumb_style(move |s| {
-                        s.size(px(16.))
-                            .rounded(px(8.))
-                            .bg(fg)
-                            .ml(px(if active.get() { 16. } else { 0. }))
-                    })
-                    .on_change(move |v: &bool| {
-                        active.set(*v);
-                        if bar {
-                            add.set(*v)
-                        } else {
-                            draft.update(|d| d.close_overlay = *v)
-                        }
-                    }),
+        fields = fields.child(row(key).child(
+            settings_switch(p, tr(key), move || active.get(), panel_motion()).on_change(
+                move |v: &bool| {
+                    active.set(*v);
+                    if bar {
+                        add.set(*v)
+                    } else {
+                        draft.update(|d| d.close_overlay = *v)
+                    }
+                },
             ),
-        );
+        ));
     }
     fields
+        .when(panel_motion(), |v| {
+            v.bind_motion(&motion().entering(capsule::enter()))
+        })
         .child(
             view()
                 .flex_row()

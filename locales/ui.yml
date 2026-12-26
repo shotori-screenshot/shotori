@@ -306,6 +306,17 @@ settings:
       pt: "atalhos teclas"
       ru: "сочетания клавиш горячие клавиши"
   preferences:
+    toggle_sidebar:
+      en: Toggle sidebar
+      zh-CN: 展开或折叠侧边栏
+      zh-TW: 展開或收合側邊欄
+      ja: サイドバーの表示切り替え
+      ko: 사이드바 전환
+      es: Mostrar u ocultar la barra lateral
+      fr: Afficher ou masquer la barre latérale
+      de: Seitenleiste ein- oder ausblenden
+      pt: Alternar barra lateral
+      ru: Показать или скрыть боковую панель
     video:
       en: Video
       zh-CN: 视频

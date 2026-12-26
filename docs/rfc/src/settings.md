@@ -31,7 +31,12 @@ and `search_routes_language_startup_and_palette_to_their_pages`.
 
 The Video page (`shotori settings video`, alias `record`) owns `[record]`.
 Frame rate and duration accept exact integers on Save. Invalid values leave
-the file unchanged. Cursor capture and grip visibility apply on toggle.
+the file unchanged. Keep the draft, mark its field and add a persistent
+localized correction below it. Clear only that row's correction on a
+valid edit. The editor still checks the on-disk original at Save.
+`recording_drafts_keep_zero_duration_but_reject_zero_fps_and_bad_numbers`
+checks both ranges and malformed drafts.
+Cursor capture and grip visibility apply on toggle.
 Resetting Capture preserves these preferences. Resetting Video restores
 60 FPS, unlimited duration, visible cursor and an external drag handle.
 See [recording](record.md) for the drag and pause lifecycle.
@@ -120,6 +125,32 @@ same signal. Track colors ease over 95 ms and the thumb translates over
 immediately. Either system or app reduced motion skips both transitions.
 Search filters the navigation rows without remounting its
 input or the page.
+
+The current page and sidebar provide a scoped `PanelMotion` value from
+the settings draft. After a successful change to `capture.reduce_motion`
+the revision refreshes mounted controls. A failed write keeps the old
+policy. Standalone History and OCR setup use the process preference.
+`panels::command` shares Capsule pressure and cancellation while keeping
+the standalone palette and target size. Custom actions reuse the same
+switch as the main form. The interaction tables live in `docs/design/settings.md`.
+
+Settings and History both call `page_frame` with the previous and
+current destinations. Equal destinations suppress the entrance on first
+mount and data refreshes. Each history tab reports its bounds to a
+stationary tab strip. Only a change between measured tabs enables
+horizontal travel. Refreshes, decoder responses and counts leave the
+strip in place.
+
+The OCR setup and model list share `download_track`. The polling task
+publishes an optional percentage, with `None` before the worker knows
+the file size. NSH takes 0–100 and a full-height indicator. Only the
+indeterminate segment repeats, and it stays still with reduced motion.
+The worker decides success. Neither reaching 100% nor cancelling a
+request installs a component. A running row retains the Cancel action
+even if another job finishes installing the shared runtime. Exercise
+the unknown-size and cancellation paths in a private profile by holding
+the cache lock before starting a transfer. The `panels::tests` cases
+check unknown and oversized byte counts and both page directions.
 
 Standalone settings and history windows on macOS install Capture and Dock
 commands through NSH. Standard application, editing and window roles

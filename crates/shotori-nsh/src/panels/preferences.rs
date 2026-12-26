@@ -76,7 +76,7 @@ impl Editor {
             if path.starts_with("tray_keys.") {
                 self.tray_draft.set(None);
             }
-            if lang.is_some() || path.starts_with("tray_keys.") {
+            if lang.is_some() || path.starts_with("tray_keys.") || path == "capture.reduce_motion" {
                 self.revision.update(|n| *n += 1);
             }
         }
@@ -196,6 +196,56 @@ fn motion_enabled(all: &toml::Table) -> bool {
     )
 }
 
+fn settings_switch(
+    p: &SettingsSurfaces,
+    label: String,
+    checked: impl Fn() -> bool + Copy + 'static,
+    animate: bool,
+) -> nsh_base::SwitchElement {
+    let (primary, fg) = (p.primary, p.sidebar_text);
+    let native = theme::uses_native();
+    let thumb = if native { rgba(0xffffffff).into() } else { fg };
+    let track = if native {
+        rgba(theme::c().accent).into()
+    } else {
+        primary
+    };
+    nsh_base::switch()
+        .accessibility_label(label)
+        .checked(checked)
+        .hover(|s| s.opacity(0.90))
+        .active(|s| s.opacity(0.72))
+        .focus_visible(move |s| s.outline(px(2.)).outline_color(primary))
+        .track_style(move |s| {
+            let s = if animate {
+                s.transition_colors()
+                    .duration(crate::capsule::HOVER_MS)
+                    .ease_out()
+            } else {
+                s
+            };
+            s.w(px(36.))
+                .h(px(20.))
+                .p(px(2.))
+                .rounded(px(10.))
+                .bg(move || if checked() { track } else { fg.opacity(0.18) })
+        })
+        .thumb_style(move |s| {
+            let s = if animate {
+                s.transition_transform()
+                    .duration(crate::capsule::RESPONSE_MS)
+                    .ease_out()
+            } else {
+                s
+            };
+            let s = if native { s.shadow_sm() } else { s };
+            s.size(px(16.))
+                .rounded(px(8.))
+                .bg(thumb)
+                .translate_x(move || px(if checked() { 16. } else { 0. }))
+        })
+}
+
 fn control(
     e: Editor,
     path: &'static str,
@@ -219,44 +269,7 @@ fn control(
             }
         };
         let animate = animate && path != "capture.reduce_motion";
-        let native = theme::uses_native();
-        let thumb = if native { rgba(0xffffffff).into() } else { fg };
-        let track = if native {
-            rgba(theme::c().accent).into()
-        } else {
-            primary
-        };
-        return nsh_base::switch()
-            .accessibility_label(label)
-            .checked(checked)
-            .track_style(move |s| {
-                let s = if animate {
-                    s.transition_colors()
-                        .duration(crate::capsule::HOVER_MS)
-                        .ease_out()
-                } else {
-                    s
-                };
-                s.w(px(36.))
-                    .h(px(20.))
-                    .p(px(2.))
-                    .rounded(px(10.))
-                    .bg(move || if checked() { track } else { fg.opacity(0.18) })
-            })
-            .thumb_style(move |s| {
-                let s = if animate {
-                    s.transition_transform()
-                        .duration(crate::capsule::RESPONSE_MS)
-                        .ease_out()
-                } else {
-                    s
-                };
-                let s = if native { s.shadow_sm() } else { s };
-                s.size(px(16.))
-                    .rounded(px(8.))
-                    .bg(thumb)
-                    .translate_x(move || px(if checked() { 16. } else { 0. }))
-            })
+        return settings_switch(p, label, checked, animate)
             .on_change(move |v: &bool| {
                 if path == "follow_system" {
                     e.theme(|t| t.follow_system = *v)
@@ -288,34 +301,6 @@ fn control(
     }
     if let Some(n) = v.as_integer() {
         let (min, max) = range(path);
-        if path.starts_with("record.") {
-            // A short slider cannot select exact frame rates or a limit up to 24 hours.
-            let draft = signal(n.to_string());
-            return view()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(
-                    input()
-                        .default_value(n.to_string())
-                        .placeholder(label)
-                        .w(px(90.))
-                        .p_2()
-                        .bg(bg)
-                        .rounded(px(8.))
-                        .text_color(fg)
-                        .on_change(move |v: &str| draft.set(v.to_owned())),
-                )
-                .child(button(tr("common.save"), move || {
-                    match draft.get().trim().parse::<i32>() {
-                        Ok(value) if (min..=max).contains(&value) => e.set(path, i64::from(value)),
-                        _ => e.notice.set(Some(
-                            i18n::t!("settings.record.invalid", min = min, max = max).into_owned(),
-                        )),
-                    }
-                }))
-                .into_element();
-        }
         let val = signal(n);
         return view()
             .flex_row()
@@ -363,6 +348,7 @@ fn control(
         .child(
             input()
                 .default_value(raw)
+                .label(label)
                 .w(px(230.))
                 .p_2()
                 .bg(bg)
@@ -399,13 +385,18 @@ fn color_button(value: u32, change: impl Fn(String) + 'static) -> impl IntoEleme
         .child(
             popover()
                 .trigger(
-                    view().pointer_events(PointerEvents::BoxOnly).child(
-                        nsh_base::color_swatch()
-                            .size(px(26.))
-                            .border_1()
-                            .border_color(rgba(t.toolbar_border))
-                            .rounded(px(13.)),
-                    ),
+                    view()
+                        .pointer_events(PointerEvents::BoxOnly)
+                        .group()
+                        .active(|s| s.opacity(0.72))
+                        .child(
+                            nsh_base::color_swatch()
+                                .when(panel_motion(), capsule::press_child)
+                                .size(px(26.))
+                                .border_1()
+                                .border_color(rgba(t.toolbar_border))
+                                .rounded(px(13.)),
+                        ),
                 )
                 .popup_style(move |s| s.p_3().bg(rgba(t.toolbar_bg)).rounded(px(12.)))
                 .child(color_area().w(px(220.)).h(px(130.)).thumb_style(|s| {
@@ -499,6 +490,14 @@ fn gallery(e: &Editor, t: &load::ThemeFile, p: &SettingsSurfaces) -> impl IntoEl
             let hover = p.pill_hover;
             let over = signal(false);
             let mut card = nsh_base::button()
+                .accessibility_label(display.clone())
+                .selected(active)
+                .focus_visible({
+                    let primary = p.primary;
+                    move |s| s.outline(px(2.)).outline_color(primary)
+                })
+                .active(|s| s.opacity(0.72))
+                .group()
                 .flex_1()
                 .flex_row()
                 .items_center()
@@ -529,7 +528,11 @@ fn gallery(e: &Editor, t: &load::ThemeFile, p: &SettingsSurfaces) -> impl IntoEl
                         }
                     })
                 })
-                .child(theme_preview(&t, p, over, animate))
+                .child(
+                    view()
+                        .when(animate, capsule::press_child)
+                        .child(theme_preview(&t, p, over, animate)),
+                )
                 .child(text(display).text_color(p.sidebar_text).text_sm().flex_1());
             if active {
                 card = card.child(
@@ -572,9 +575,15 @@ fn gallery(e: &Editor, t: &load::ThemeFile, p: &SettingsSurfaces) -> impl IntoEl
                     editor.theme(|t| t.set_color(key, Some(s)))
                 }))
                 .child(
-                    nsh_base::button()
-                        .child(icon("rotate-ccw", 16.))
-                        .on_press(move || reset.theme(|t| t.set_color(key, None))),
+                    icon_button(
+                        "rotate-ccw",
+                        format!(
+                            "{} · {}",
+                            tr("settings.appearance.reset_colors"),
+                            key.label()
+                        ),
+                    )
+                    .on_press(move || reset.theme(|t| t.set_color(key, None))),
                 ),
         );
     }
@@ -839,6 +848,14 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
                     },
                 ));
             }
+            if path.starts_with("record.")
+                && let Some(number) = value.as_integer()
+            {
+                let (field, error) =
+                    controls::record_number(e.clone(), path, label, number, p, animate);
+                card = card.child(row.child(field)).child(error);
+                continue;
+            }
             if index == PAGE_KEYS {
                 row = row.child(controls::shortcut(
                     e.clone(),
@@ -855,31 +872,47 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
                         let color = Hsla::from(rgba(swatch_color(c)?));
                         let editor = e.clone();
                         let index = n as i64;
+                        let checked = move || selected.get() == Some(index);
+                        let check = image(ImageSrc::svg_markup(
+                            &ui::toolbar::glyph("check")
+                                .replace("currentColor", &color.readable_text().to_hex()),
+                        ))
+                        .size(px(16.))
+                        .when(animate, |v| {
+                            v.transition_opacity()
+                                .duration(capsule::HOVER_MS)
+                                .ease_out()
+                        })
+                        .opacity(move || if checked() { 1_f32 } else { 0. });
+                        let swatch = view()
+                            .size(px(26.))
+                            .rounded(px(13.))
+                            .border_1()
+                            .border_color(p.hairline)
+                            .bg(color)
+                            .items_center()
+                            .justify_center()
+                            .child(check);
+                        let primary = p.primary;
                         colors = colors.child(
-                            nsh_base::color_swatch()
-                                .color(Some(color))
+                            capsule::pressable(animate, swatch)
+                                .accessibility_label(format!(
+                                    "{} {} · {}",
+                                    label,
+                                    n + 1,
+                                    color.to_hex()
+                                ))
+                                .selected(checked)
+                                .focus_visible(move |s| s.outline(px(2.)).outline_color(primary))
+                                .hover(move |s| s.outline(px(1.)).outline_color(primary))
                                 .size(px(26.))
                                 .rounded(px(13.))
-                                .items_center()
-                                .justify_center()
-                                .on_press(move |_: &Hsla| {
+                                .on_press(move || {
                                     editor.set(path, index);
                                     if editor.status.get().is_empty() {
                                         selected.set(Some(index));
                                     }
-                                })
-                                .child(when(
-                                    move || selected.get() == Some(index),
-                                    move || {
-                                        image(ImageSrc::svg_markup(
-                                            &ui::toolbar::glyph("check").replace(
-                                                "currentColor",
-                                                &color.readable_text().to_hex(),
-                                            ),
-                                        ))
-                                        .size(px(16.))
-                                    },
-                                )),
+                                }),
                         );
                     }
                 }
@@ -1032,6 +1065,7 @@ pub(super) fn body() -> impl IntoElement {
     });
     let previous = std::cell::Cell::new(current.get_untracked());
     let page_editor = e.clone();
+    let notice_editor = e.clone();
     let nav = sidebar::navigation(e, current, query);
     let palette = nsh_core::element::computed(move || {
         revision.get();
@@ -1067,27 +1101,12 @@ pub(super) fn body() -> impl IntoElement {
                     let from = previous.replace(i);
                     editor.palette_hover.set(false);
                     let height = signal(0_f32);
-                    view()
+                    page_frame(from, i, editor.motion_enabled())
                         .flex_1()
                         .when(i == PAGE_ABOUT, |v| {
                             v.on_layout(move |frame: &Bounds<Points>| {
                                 height.set(frame.size.height.0)
                             })
-                        })
-                        .when(from != i && editor.motion_enabled(), |v| {
-                            let offset = if i > from { 8. } else { -8. };
-                            let enter = motion().entering(
-                                MotionSpec::new(KeyframeTiming::new(crate::capsule::SLIDE_MS))
-                                    .track(
-                                        MotionChannel::TranslateY,
-                                        [Keyframe::new(offset), Keyframe::new(0.)],
-                                    )
-                                    .track(
-                                        MotionChannel::Opacity,
-                                        [Keyframe::new(0.65), Keyframe::new(1.)],
-                                    ),
-                            );
-                            v.bind_motion(&enter)
                         })
                         .child(
                             scroll()
@@ -1095,6 +1114,9 @@ pub(super) fn body() -> impl IntoElement {
                                 .child(view().items_center().px(px(32.)).child(dynamic(
                                     move || {
                                         revision.get();
+                                        nsh_core::element::provide_context(PanelMotion(
+                                            editor.motion_enabled(),
+                                        ));
                                         let p = surfaces();
                                         if i == PAGE_ABOUT {
                                             return about::page(&editor, &p, height).into_element();
@@ -1122,6 +1144,14 @@ pub(super) fn body() -> impl IntoElement {
                             .right_0()
                             .bottom(px(24.))
                             .items_center()
+                            .when(notice_editor.motion_enabled(), |v| {
+                                let spec = MotionSpec::new(KeyframeTiming::new(capsule::NOTICE_MS))
+                                    .track(
+                                        MotionChannel::Scale,
+                                        [Keyframe::new(0.97), Keyframe::new(1.)],
+                                    );
+                                v.bind_motion(&motion().entering(spec))
+                            })
                             .child(
                                 nsh_base::toast()
                                     .transition_status(nsh_base::ToastTransitionStatus::Present)
@@ -1167,6 +1197,15 @@ fn selection(
         .h(px(32.))
         .rounded(px(8.))
         .bg(bg)
+        .group()
+        .when(panel_motion(), |v| {
+            v.transition_colors().duration(capsule::HOVER_MS).ease_out()
+        })
+        .active(|s| s.opacity(0.72))
+        .focus_visible({
+            let primary = p.primary;
+            move |s| s.outline(px(2.)).outline_color(primary)
+        })
         .hover(move |s| s.bg(hover))
         .px_3()
         .flex_row()
@@ -1183,7 +1222,11 @@ fn selection(
             .text_color(fg)
             .flex_1(),
         )
-        .child(icon("chevron-down", 14.))
+        .child(
+            view()
+                .when(panel_motion(), capsule::press_child)
+                .child(icon("chevron-down", 14.)),
+        )
         .on_select(move |id: &SharedString| {
             if options.iter().any(|it| it.value == *id && !it.disabled) && change(id.to_string()) {
                 selected.set(id.to_string());

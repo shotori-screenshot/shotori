@@ -4,6 +4,88 @@ use nsh_core::{KeyCapture, KeyEvent, element::file_dialog};
 use std::sync::{Arc, atomic::Ordering};
 use ui::labels::OcrLabels;
 
+fn recording_value(path: &str, input: &str) -> Option<i32> {
+    let (min, max) = range(path);
+    input
+        .trim()
+        .parse()
+        .ok()
+        .filter(|n| (min..=max).contains(n))
+}
+
+// A short slider cannot select exact frame rates or a limit up to 24 hours.
+// Keep a correction next to its draft even after the toast lifetime expires.
+pub(super) fn record_number(
+    editor: Editor,
+    path: &'static str,
+    label: String,
+    value: i64,
+    p: &SettingsSurfaces,
+    animate: bool,
+) -> (impl IntoElement, impl IntoElement) {
+    let draft = signal(value.to_string());
+    let invalid = signal(false);
+    let (ink, primary) = (p.sidebar_text, p.primary);
+    let field = view()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(
+            input()
+                .default_value(value.to_string())
+                .label(label.clone())
+                .placeholder(label)
+                .w(px(90.))
+                .p_2()
+                .bg(p.pill_bg)
+                .rounded(px(capsule::CONTROL_RADIUS))
+                .text_color(ink)
+                .border_1()
+                .border_color(move || {
+                    if invalid.get() {
+                        primary
+                    } else {
+                        primary.opacity(0.)
+                    }
+                })
+                .when(animate, |v| {
+                    v.transition_colors().duration(capsule::HOVER_MS).ease_out()
+                })
+                .on_change(move |v: &str| {
+                    draft.set(v.to_owned());
+                    if invalid.get() && recording_value(path, v).is_some() {
+                        invalid.set(false);
+                    }
+                }),
+        )
+        .child(button(tr("common.save"), move || {
+            if let Some(value) = recording_value(path, &draft.get()) {
+                invalid.set(false);
+                editor.set(path, i64::from(value));
+            } else {
+                invalid.set(true);
+            }
+        }));
+    let error = when(
+        move || invalid.get(),
+        move || {
+            let (min, max) = range(path);
+            view()
+                .pb_2()
+                .items_end()
+                .when(animate, |v| {
+                    v.bind_motion(&motion().entering(capsule::enter()))
+                })
+                .child(
+                    text(i18n::t!("settings.record.invalid", min = min, max = max).into_owned())
+                        .text_color(ink)
+                        .text_sm(),
+                )
+        },
+    );
+    (field, error)
+}
+
 fn chord(event: &KeyEvent, global: bool) -> Option<String> {
     let m = event.modifiers;
     let key = match event.key.as_ref() {
@@ -57,6 +139,7 @@ pub(super) fn shortcut(
     let focus = element_ref();
     let primary = p.primary;
     let bg = p.pill_bg;
+    let hover = p.pill_hover;
     let reset = e.clone();
     let global = path.starts_with("tray_keys.");
     let initial_empty = initial.is_empty();
@@ -68,6 +151,20 @@ pub(super) fn shortcut(
         .child(
             view()
                 .focusable(true)
+                .focus_visible(move |s| s.outline(px(2.)).outline_color(primary))
+                .when(panel_motion(), |v| {
+                    v.transition_colors().duration(capsule::HOVER_MS).ease_out()
+                })
+                .hover(move |s| {
+                    s.bg(move || {
+                        if record.get() {
+                            primary.opacity(0.22)
+                        } else {
+                            hover
+                        }
+                    })
+                })
+                .active(|s| s.opacity(0.72))
                 .element_ref(&focus)
                 .capture_keys(move || {
                     if record.get() {
@@ -193,28 +290,29 @@ pub(super) fn shortcut(
                 ),
         )
         .child(
-            nsh_base::button()
-                .child(icon(if global { "trash" } else { "rotate-ccw" }, 16.))
-                .accessibility_label(tr(if global {
+            icon_button(
+                if global { "trash" } else { "rotate-ccw" },
+                tr(if global {
                     "settings.keys_page.remove_global"
                 } else {
                     "settings.keys_page.reset_single"
-                }))
-                .on_press(move || {
-                    if global {
-                        if initial_empty {
-                            reset.tray_draft.set(None);
-                        } else {
-                            reset.set(path, "");
-                        }
-                    } else if let Some(value) = actions::default_keys().get(key) {
-                        reset.set(path, value.clone());
-                        if reset.status.get().is_empty() {
-                            record.set(false);
-                            label.set(shortcut_label(value));
-                        }
-                    }
                 }),
+            )
+            .on_press(move || {
+                if global {
+                    if initial_empty {
+                        reset.tray_draft.set(None);
+                    } else {
+                        reset.set(path, "");
+                    }
+                } else if let Some(value) = actions::default_keys().get(key) {
+                    reset.set(path, value.clone());
+                    if reset.status.get().is_empty() {
+                        record.set(false);
+                        label.set(shortcut_label(value));
+                    }
+                }
+            }),
         )
 }
 
@@ -294,15 +392,17 @@ pub(super) fn models(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -> i
         let job = Rc::new(RefCell::new(None::<Arc<ocr_service::DownloadProgress>>));
         let polling = job.clone();
         let running = signal(false);
-        let fraction = signal(0_f32);
+        let percent = signal(None);
         let status = e.status;
         nsh_core::element::set_interval(std::time::Duration::from_millis(180), move || {
             let mut job = polling.borrow_mut();
             let Some(progress) = job.as_ref() else { return };
             if progress.is_running() {
-                let total = progress.total.load(Ordering::Relaxed).max(1);
-                fraction
-                    .set((progress.bytes.load(Ordering::Relaxed) as f32 / total as f32).min(1.));
+                let total = progress.total.load(Ordering::Relaxed);
+                percent.set(download_percent(
+                    progress.bytes.load(Ordering::Relaxed),
+                    total,
+                ));
             } else {
                 if progress.finished_ok() {
                     runtime.set(true);
@@ -323,6 +423,9 @@ pub(super) fn models(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -> i
             .gap_2()
             .rounded(px(14.))
             .border_1()
+            .when(panel_motion(), |v| {
+                v.transition_colors().duration(capsule::HOVER_MS).ease_out()
+            })
             .bg(move || if current.get() == id { selected } else { base })
             .border_color(move || if current.get() == id { accent } else { border });
         row = row.child(
@@ -332,6 +435,15 @@ pub(super) fn models(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -> i
                 .items_center()
                 .child(if let Some(model) = model {
                     nsh_base::button()
+                        .selected(move || current.get() == id)
+                        .group()
+                        .active(|s| s.opacity(0.72))
+                        .rounded(px(capsule::CONTROL_RADIUS))
+                        .hover(move |s| s.bg(accent.opacity(0.08)))
+                        .focus_visible(move |s| s.outline(px(2.)).outline_color(accent))
+                        .when(panel_motion(), |b| {
+                            b.transition_colors().duration(capsule::HOVER_MS).ease_out()
+                        })
                         .flex_1()
                         .on_press(move || {
                             editor.set("ocr.model", id);
@@ -339,7 +451,26 @@ pub(super) fn models(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -> i
                                 current.set(id.to_owned())
                             }
                         })
-                        .child(text(model.label()).text_sm().text_color(p.sidebar_text))
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(text(model.label()).text_sm().text_color(p.sidebar_text))
+                                .child(
+                                    view()
+                                        .when(panel_motion(), capsule::press_child)
+                                        .when(panel_motion(), |v| {
+                                            v.transition_opacity()
+                                                .duration(capsule::HOVER_MS)
+                                                .ease_out()
+                                        })
+                                        .opacity(
+                                            move || if current.get() == id { 1_f32 } else { 0. },
+                                        )
+                                        .child(icon("check", 14.)),
+                                ),
+                        )
                         .child(
                             text(format!("{} · {}", model.languages(), model.tier()))
                                 .text_xs()
@@ -354,48 +485,46 @@ pub(super) fn models(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -> i
                         .into_element()
                 })
                 .child(
-                    nsh_base::button()
-                        .px_3()
-                        .py_2()
-                        .rounded(px(8.))
-                        .bg(p.pill_bg)
-                        .disabled(ready)
-                        .child(
-                            text(move || {
-                                tr(if ready() {
-                                    "settings.ocr_page.ready"
-                                } else if running.get() {
-                                    "settings.ocr_page.cancel_download"
-                                } else {
-                                    "settings.ocr_page.download_btn"
-                                })
-                            })
-                            .text_sm()
-                            .text_color(p.sidebar_text),
-                        )
-                        .on_press(move || {
-                            if let Some(j) = job.borrow().as_ref() {
-                                j.cancel.store(true, Ordering::Relaxed);
-                                return;
-                            }
-                            let progress = Arc::new(ocr_service::DownloadProgress::default());
-                            status.set(String::new());
-                            if let Some(model) = model {
-                                ocr_service::spawn_download_for(model, upright, progress.clone());
+                    pill(
+                        text(move || {
+                            tr(if running.get() {
+                                "settings.ocr_page.cancel_download"
+                            } else if ready() {
+                                "settings.ocr_page.ready"
                             } else {
-                                ocr_service::spawn_runtime_download(progress.clone());
-                            }
-                            job.replace(Some(progress));
-                            running.set(true);
-                        }),
+                                "settings.ocr_page.download_btn"
+                            })
+                        })
+                        .text_sm()
+                        .text_color(p.sidebar_text),
+                    )
+                    .busy(running)
+                    .disabled(move || !running.get() && ready())
+                    .on_press(move || {
+                        if let Some(j) = job.borrow().as_ref() {
+                            j.cancel.store(true, Ordering::Relaxed);
+                            return;
+                        }
+                        let progress = Arc::new(ocr_service::DownloadProgress::default());
+                        status.set(String::new());
+                        if let Some(model) = model {
+                            ocr_service::spawn_download_for(model, upright, progress.clone());
+                        } else {
+                            ocr_service::spawn_runtime_download(progress.clone());
+                        }
+                        job.replace(Some(progress));
+                        percent.set(None);
+                        running.set(true);
+                    }),
                 ),
         );
         list = list.child(row.child(dynamic(move || {
             running.get().then(|| {
-                nsh_base::progress()
-                    .value(move || fraction.get())
-                    .track_style(move |s| s.h(px(4.)).bg(border))
-                    .indicator_style(move |s| s.bg(accent))
+                download_track(
+                    percent,
+                    4.,
+                    model.map_or_else(|| tr("settings.ocr_page.runtime"), Label::label),
+                )
             })
         })));
     }
@@ -435,6 +564,7 @@ pub(super) fn filename(
                 .gap_2()
                 .child(
                     input()
+                        .label(tr("settings.export.filename_template.title"))
                         .flex_1()
                         .value(move || draft.get())
                         .on_change(move |s: &str| draft.set(s.into()))
@@ -570,4 +700,25 @@ pub(super) fn ocr_config(e: &Editor, cfg: &Settings, p: &SettingsSurfaces) -> im
         .child(text(status).text_sm().text_color(p.muted))
         .child(actions)
         .child(cache)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::recording_value;
+
+    #[test]
+    fn recording_drafts_keep_zero_duration_but_reject_zero_fps_and_bad_numbers() {
+        for (key, lo, hi) in [
+            ("record.fps", 1, 240),
+            ("record.max_duration_secs", 0, 86400),
+        ] {
+            assert_eq!(recording_value(key, &format!(" {lo} ")), Some(lo));
+            assert_eq!(recording_value(key, &hi.to_string()), Some(hi));
+            assert_eq!(recording_value(key, &(lo - 1).to_string()), None);
+            assert_eq!(recording_value(key, &(hi + 1).to_string()), None);
+            for invalid in ["", "60.0", "99999999999999999", "1s"] {
+                assert_eq!(recording_value(key, invalid), None);
+            }
+        }
+    }
 }

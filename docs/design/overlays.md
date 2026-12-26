@@ -242,15 +242,14 @@ See [setup window](../../crates/shotori-nsh/src/panels.rs),
 | --- | --- |
 | Ready | Read original capture pixels for desktop OCR and QR. Pin recognition operates on its own frame. QR needs no installation prompt. Keep the result a text operation. |
 | Missing components | Open the 540 × 280 setup window only when needed. Use the panel header at 56 high with semibold title. Identify the missing engine, selected model or both. Keep privacy information visible before consent. |
-| Decision | Right-align Cancel and Download in that order with equal padding and radius 7. Current NSH spacing uses `px_4`, `pb_4`, `gap_3` for the body and `gap_2` between actions. Never download on hover or initial display. |
-| Running | Disable duplicate starts. Show a 5-point track, accent fill, file name, file index and count, and decimal MB to one place. Poll at 120 ms. A missing byte total leaves the fraction at zero. Keep the status area scrollable and Cancel reachable. |
+| Decision | Right-align Cancel and Download in that order with equal padding and radius 8. Current NSH spacing uses `px_4`, `pb_4`, `gap_3` for the body and `gap_2` between actions. Never download on hover or initial display. |
+| Running | Disable duplicate starts. Show a 5-point track, accent fill, file name, file index and count, and decimal MB to one place. Poll at 120 ms. For an unknown total use the shared pending segment. For known bytes pass 0–100 to NSH. Keep the status area scrollable and Cancel reachable. |
 | Failure or cancellation | Show a download error in place and enable retry. Cancel requests a stop and closes the setup window. A requesting pin temporarily yields input and restores its presentation afterwards. Only successful setup resumes OCR. |
 | Success | Normalize OCR lines according to the configured option. For QR, group by row, order left to right, deduplicate payloads and join with newlines. Copy once. Show success only after the clipboard accepts the text. |
 | Empty or failed | Empty results must leave the clipboard untouched. Distinguish no content from recognition failure and clipboard failure. OCR uses the first line of the error, capped at 120 characters plus an ellipsis when truncated. |
 
-**Existing differences.** The setup screen uses local toolbar colors and
-button styles. Future changes should add shared press and focus states,
-keep progress truthful and preserve the status text during reduced motion.
+The [setup and settings tracks](settings.md#ocr-setup-and-interrupted-work)
+share pending motion and keep status text in both motion modes.
 Some QR error paths, including the pin worker, log the failure. When
 changing those paths add localized failure feedback. The desktop path
 does not currently mount a separate OCR spinner or a results editor.

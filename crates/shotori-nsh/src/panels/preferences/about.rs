@@ -8,22 +8,27 @@ fn action(
 ) -> impl IntoElement {
     let label = tr(key);
     let hover = p.pill_hover;
-    nsh_base::button()
-        .accessibility_label(label.clone())
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .gap(px(6.))
-        .h(px(34.))
-        .px(px(10.))
-        .rounded(px(17.))
-        .border_1()
-        .border_color(p.hairline)
-        .bg(p.card_bg)
-        .hover(move |b| b.bg(hover))
-        .child(icon(glyph, 14.))
-        .child(text(label).text_size(px(13.)).text_color(p.sidebar_text))
-        .on_press(run)
+    command(
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(6.))
+            .child(icon(glyph, 14.))
+            .child(
+                text(label.clone())
+                    .text_size(px(13.))
+                    .text_color(p.sidebar_text),
+            ),
+    )
+    .accessibility_label(label)
+    .h(px(34.))
+    .px(px(10.))
+    .rounded(px(17.))
+    .border_1()
+    .border_color(p.hairline)
+    .bg(p.card_bg)
+    .hover(move |b| b.bg(hover))
+    .on_press(run)
 }
 
 fn links(p: &SettingsSurfaces) -> impl IntoElement {

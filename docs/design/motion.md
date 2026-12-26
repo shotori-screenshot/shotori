@@ -15,6 +15,7 @@ The example loops for review. Runtime motion plays once per change.
 | Event | Owner and role | Start → end | Time and easing |
 | --- | --- | --- | --- |
 | Reveal a new floating panel or toolbar row | `enter()`, `ENTER_MS` | Opacity 0.35 → 1, y +4 → 0 pt | 160 ms ease |
+| Wait for encoder finalization or a download of unknown size | `pending_segment()`, `PENDING_MS` | Quarter-width segment, 24 pt minimum capped to the track. Travel to the far edge and back. Center under reduced motion. | 1200 ms round trip, ease-in-out (0.42, 0, 0.58, 1) per leg |
 | Open or fold a detail anchored to a stable row | One progress value for the detail and chevron | Opacity 0 → 1, y +4 → 0 pt, right chevron 0 → 90° clockwise. Reverse to close. | 160 ms ease, retargetable |
 | Cross an enabled command boundary | `HOVER_MS` | Rest fill ↔ `capsule_hover()` | 95 ms ease-out |
 | Press, release or cancel a command | `RESPONSE_MS`, `PRESS_SCALE` | Centered child 1 ↔ 0.91. Button bounds stay fixed. | 120 ms cubic Bézier (0.2, 0.8, 0.3, 1.35) |

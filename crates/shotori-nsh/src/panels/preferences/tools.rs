@@ -231,7 +231,9 @@ pub(super) fn layout(e: &Editor, all: &toml::Table, p: &SettingsSurfaces) -> Res
             let begin = next_frame().await;
             loop {
                 let now = next_frame().await;
-                let t = (now.saturating_duration_since(begin).as_secs_f32() / 0.16).min(1.);
+                let t = (now.saturating_duration_since(begin).as_secs_f32() * 1000.
+                    / capsule::ENTER_MS)
+                    .min(1.);
                 progress.set(end + (start - end) * (1. - t).powi(3));
                 if t >= 1. {
                     break;
@@ -256,6 +258,12 @@ pub(super) fn layout(e: &Editor, all: &toml::Table, p: &SettingsSurfaces) -> Res
         };
         view()
             .h(px(PITCH))
+            .group()
+            .when(animate, |v| {
+                v.transition_colors().duration(capsule::HOVER_MS).ease_out()
+            })
+            .active(|s| s.opacity(0.72))
+            .label(label(item))
             .flex_row()
             .items_center()
             .rounded(px(8.))
@@ -349,6 +357,7 @@ pub(super) fn layout(e: &Editor, all: &toml::Table, p: &SettingsSurfaces) -> Res
                         })
                         .child(
                             view()
+                                .when(animate, capsule::press_child)
                                 .opacity(move || {
                                     if drag.get().is_some_and(|d| d.from == i) {
                                         0_f32
@@ -418,7 +427,11 @@ pub(super) fn layout(e: &Editor, all: &toml::Table, p: &SettingsSurfaces) -> Res
         more.push(item.clone());
         palette = palette.child(
             source(&item, None)
-                .child(tile(&item, p))
+                .child(
+                    view()
+                        .when(animate, capsule::press_child)
+                        .child(tile(&item, p)),
+                )
                 .child(
                     view()
                         .overflow_hidden()

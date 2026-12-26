@@ -48,6 +48,9 @@ motion:
   press:
     duration: 120ms
     timingFunction: cubic-bezier(0.2, 0.8, 0.3, 1.35)
+  pending:
+    duration: 1200ms
+    timingFunction: ease-in-out
   enter:
     duration: 160ms
     timingFunction: ease

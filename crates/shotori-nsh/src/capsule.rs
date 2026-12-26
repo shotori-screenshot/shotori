@@ -15,6 +15,7 @@ pub(crate) const RESPONSE_MS: f32 = 120.;
 pub(crate) const PRESS_SCALE: f32 = 0.91;
 
 pub(crate) const ENTER_MS: f32 = 160.;
+pub(crate) const PENDING_MS: f32 = 1200.;
 pub(crate) const SLIDE_MS: f32 = 150.;
 pub(crate) const HOVER_MS: f32 = 95.;
 
@@ -145,6 +146,35 @@ pub(crate) fn pressable(animate: bool, content: impl IntoElement) -> nsh_base::B
         .child(content)
 }
 
+/// A static, centered segment distinguishes unknown work from a 0% transfer.
+pub(crate) fn pending_segment(
+    bar: nsh_core::element::View,
+    track: f32,
+    animate: bool,
+) -> nsh_core::element::View {
+    let width = (track * 0.25).max(24.).min(track);
+    let travel = track - width;
+    let bar = bar.w(px(width));
+    if animate && travel > 0. {
+        bar.bind_motion(&motion().entering(pending(travel)))
+    } else {
+        bar.translate_x(px(travel * 0.5))
+    }
+}
+
+/// One traversal in each direction. Mount only while the total is unknown.
+fn pending(travel: f32) -> MotionSpec {
+    MotionSpec::new(
+        KeyframeTiming::new(PENDING_MS)
+            .easing(Easing::Bezier(0.42, 0., 0.58, 1.))
+            .iterations(None),
+    )
+    .track(
+        MotionChannel::TranslateX,
+        [Keyframe::new(0.), Keyframe::new(travel), Keyframe::new(0.)],
+    )
+}
+
 pub(crate) fn enter() -> MotionSpec {
     MotionSpec::new(KeyframeTiming::new(ENTER_MS))
         .track(
@@ -247,6 +277,7 @@ mod tests {
             ("hover", HOVER_MS),
             ("press", RESPONSE_MS),
             ("enter", ENTER_MS),
+            ("pending", PENDING_MS),
             ("slide", SLIDE_MS),
             ("notice", NOTICE_MS),
             ("popup", POPUP_MS),
@@ -306,6 +337,20 @@ mod tests {
             }
         }
         assert!(!graph.is_animating());
+    }
+
+    #[test]
+    fn pending_reports_a_repeating_round_trip_instead_of_a_percentage() {
+        let spec = pending(150.);
+        assert_eq!(spec.timing.iterations, None);
+        assert_eq!(spec.timing.duration_ms, PENDING_MS);
+        assert_eq!(
+            spec.tracks,
+            vec![(
+                MotionChannel::TranslateX,
+                vec![Keyframe::new(0.), Keyframe::new(150.), Keyframe::new(0.)]
+            )]
+        );
     }
 
     #[test]

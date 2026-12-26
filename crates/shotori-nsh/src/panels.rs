@@ -1,4 +1,5 @@
 //! Standalone NSH windows share the application's settings codecs and pin store.
+use crate::capsule;
 use anyhow::{Context, Result, ensure};
 use cli::{HistoryTab, SettingsPage};
 use model::{
@@ -117,16 +118,121 @@ fn open_error(detail: String) {
     );
 }
 
-fn button(label: String, action: impl Fn() + 'static) -> impl IntoElement {
-    let c = theme::c();
-    nsh_base::button()
+// The settings draft can differ from the process snapshot. Scope the
+// policy to the same owner as the controls, including dynamic subforms.
+#[derive(Clone, Copy)]
+struct PanelMotion(bool);
+
+fn panel_motion() -> bool {
+    nsh_core::element::use_context::<PanelMotion>().map_or_else(capsule::enabled, |policy| policy.0)
+}
+
+fn command(content: impl IntoElement) -> nsh_base::ButtonElement {
+    let p = palette::surfaces();
+    capsule::pressable(panel_motion(), content)
+        .rounded(px(capsule::CONTROL_RADIUS))
+        .hover(move |s| s.bg(p.pill_hover))
+        .focus_visible(move |s| s.outline(px(2.)).outline_color(p.primary))
+}
+
+fn pill(content: impl IntoElement) -> nsh_base::ButtonElement {
+    command(content)
         .px_3()
         .py_2()
-        .rounded(px(7.))
-        .bg(rgba(c.toolbar_hover))
-        .items_center()
-        .child(text(label).text_sm().text_color(rgba(c.toolbar_text)))
-        .on_press(action)
+        .bg(palette::surfaces().pill_bg)
+}
+
+fn button(label: String, action: impl Fn() + 'static) -> impl IntoElement {
+    pill(
+        text(label.clone())
+            .text_sm()
+            .text_color(palette::surfaces().sidebar_text),
+    )
+    .accessibility_label(label)
+    .on_press(action)
+}
+
+fn icon_button(glyph: &str, label: String) -> nsh_base::ButtonElement {
+    command(preferences::icon(glyph, 16.))
+        .size(px(30.))
+        .accessibility_label(label.clone())
+        .tooltip(capsule::hint(label))
+}
+
+fn page_transition(from: usize, to: usize, animate: bool) -> Option<MotionSpec> {
+    if !animate || from == to {
+        return None;
+    }
+    let offset = if to > from { 8. } else { -8. };
+    Some(
+        MotionSpec::new(KeyframeTiming::new(capsule::SLIDE_MS))
+            .track(
+                MotionChannel::TranslateY,
+                [Keyframe::new(offset), Keyframe::new(0.)],
+            )
+            .track(
+                MotionChannel::Opacity,
+                [Keyframe::new(0.65), Keyframe::new(1.)],
+            ),
+    )
+}
+
+fn page_frame(from: usize, to: usize, animate: bool) -> nsh_core::element::View {
+    match page_transition(from, to, animate) {
+        Some(spec) => view().bind_motion(&motion().entering(spec)),
+        None => view(),
+    }
+}
+
+// NSH Progress expects percentages. No Content-Length means that no
+// percentage is known, even when the worker already received some bytes.
+fn download_percent(bytes: u64, total: u64) -> Option<f32> {
+    (total != 0).then(|| 100. * (bytes.min(total) as f32 / total as f32))
+}
+
+fn download_track(percent: Signal<Option<f32>>, height: f32, label: String) -> impl IntoElement {
+    let p = palette::surfaces();
+    let animate = panel_motion();
+    let width = signal(0_f32);
+    let radius = px(height / 2.);
+    view()
+        .when(animate, |v| {
+            v.bind_motion(&motion().entering(capsule::enter()))
+        })
+        .on_layout(move |bounds: &Bounds<Points>| width.set(bounds.size.width.0))
+        .child(
+            nsh_base::progress()
+                .accessibility_label(label)
+                .value(move || percent.get().unwrap_or_default())
+                .indeterminate(move || percent.get().is_none())
+                .track_style(move |s| s.h(px(height)).rounded(radius).bg(p.divider))
+                .indicator_style(move |s| {
+                    s.h_full().rounded(radius).bg(move || {
+                        if percent.get().is_some() {
+                            p.primary
+                        } else {
+                            p.primary.opacity(0.)
+                        }
+                    })
+                }),
+        )
+        .child(when(
+            move || percent.get().is_none(),
+            move || {
+                dynamic(move || {
+                    let w = width.get();
+                    let segment = view()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .pointer_events(PointerEvents::None)
+                        .h(px(height))
+                        .rounded(radius)
+                        .bg(p.primary);
+                    capsule::pending_segment(segment, w, animate)
+                })
+            },
+        ))
 }
 
 fn read(path: &Path) -> Result<Option<String>> {
@@ -401,9 +507,9 @@ fn Setup() -> impl IntoElement {
         .title(i18n::t!("ocr.setup.title").into_owned())
         .default_size(nsh_core::Size::new(px(540.), px(280.)))
         .content(|| {
-            let c = theme::c();
+            let p = palette::surfaces();
             let status = signal(String::new());
-            let fraction = signal(0_f32);
+            let percent = signal(None);
             let running = signal(false);
             let model = settings::current().ocr_model().label();
             let prompt = if !ocr_service::models_missing() {
@@ -428,11 +534,7 @@ fn Setup() -> impl IntoElement {
                     }
                     let bytes = progress.bytes.load(Ordering::Relaxed);
                     let total = progress.total.load(Ordering::Relaxed);
-                    fraction.set(if total == 0 {
-                        0.
-                    } else {
-                        (bytes as f32 / total as f32).min(1.)
-                    });
+                    percent.set(download_percent(bytes, total));
                     status.set(
                         i18n::t!(
                             "ocr.setup.overall",
@@ -457,32 +559,29 @@ fn Setup() -> impl IntoElement {
                 .px_4()
                 .pb_4()
                 .gap_3()
-                .bg(rgba(c.toolbar_bg))
+                .bg(p.canvas_bg)
                 .child(header(
                     text(i18n::t!("ocr.setup.title").into_owned())
                         .text_xl()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgba(c.toolbar_text)),
+                        .text_color(p.sidebar_text),
                 ))
-                .child(text(prompt).text_color(rgba(c.toolbar_text)))
+                .child(text(prompt).text_color(p.sidebar_text))
                 .child(
                     text(i18n::t!("ocr.setup.privacy").into_owned())
                         .text_sm()
-                        .text_color(rgba(c.toolbar_text)),
+                        .text_color(p.muted),
                 )
                 .child(dynamic(move || {
                     running.get().then(|| {
-                        nsh_base::progress()
-                            .value(move || fraction.get())
-                            .track_style(move |s| s.h(px(5.)).bg(rgba(c.toolbar_border)))
-                            .indicator_style(move |s| s.bg(rgba(c.accent)))
+                        download_track(percent, 5., i18n::t!("ocr.setup.downloading").into_owned())
                     })
                 }))
                 .child(
                     scroll().flex_1().child(
                         text(move || status.get())
                             .text_sm()
-                            .text_color(rgba(c.toolbar_text)),
+                            .text_color(p.sidebar_text),
                     ),
                 )
                 .child(
@@ -500,28 +599,28 @@ fn Setup() -> impl IntoElement {
                             },
                         ))
                         .child(
-                            nsh_base::button()
-                                .px_3()
-                                .py_2()
-                                .rounded(px(7.))
-                                .bg(rgba(c.toolbar_selected))
-                                .disabled(move || running.get())
-                                .child(
-                                    text(i18n::t!("ocr.setup.download").into_owned())
-                                        .text_sm()
-                                        .text_color(rgba(c.toolbar_text)),
-                                )
-                                .on_press(move || {
-                                    if job.borrow().is_none() {
-                                        let progress =
-                                            Arc::new(ocr_service::DownloadProgress::default());
-                                        running.set(true);
-                                        fraction.set(0.);
-                                        ocr_service::spawn_download(progress.clone());
-                                        job.replace(Some(progress));
-                                        status.set(i18n::t!("ocr.setup.downloading").into_owned());
-                                    }
-                                }),
+                            capsule::button(
+                                i18n::t!("ocr.setup.download").into_owned(),
+                                capsule::ButtonStyle::Solid { selected: false },
+                                text(i18n::t!("ocr.setup.download").into_owned())
+                                    .text_sm()
+                                    .text_color(rgba(theme::c().capsule_on_accent())),
+                            )
+                            .px_3()
+                            .py_2()
+                            .busy(running)
+                            .disabled(running)
+                            .on_press(move || {
+                                if job.borrow().is_none() {
+                                    let progress =
+                                        Arc::new(ocr_service::DownloadProgress::default());
+                                    running.set(true);
+                                    percent.set(None);
+                                    ocr_service::spawn_download(progress.clone());
+                                    job.replace(Some(progress));
+                                    status.set(i18n::t!("ocr.setup.downloading").into_owned());
+                                }
+                            }),
                         ),
                 )
         })
@@ -530,6 +629,30 @@ fn Setup() -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn page_motion_only_follows_a_change_of_destination() {
+        for (from, to, y) in [(0, 1, 8.), (1, 0, -8.)] {
+            let spec = page_transition(from, to, true).unwrap();
+            let mut starts = spec.start_values();
+            assert!(starts.any(|pair| pair == (MotionChannel::TranslateY, y)));
+            assert!(
+                spec.start_values()
+                    .any(|pair| pair == (MotionChannel::Opacity, 0.65))
+            );
+            assert!(page_transition(from, to, false).is_none());
+            assert!(page_transition(to, to, true).is_none());
+        }
+    }
+
+    #[test]
+    fn ocr_progress_uses_percentages_and_unknown_totals_stay_unknown() {
+        assert_eq!(download_percent(0, 0), None);
+        assert_eq!(download_percent(20, 0), None);
+        assert_eq!(download_percent(0, 400), Some(0.));
+        assert_eq!(download_percent(128, 512), Some(25.));
+        assert_eq!(download_percent(u64::MAX, 512), Some(100.));
+    }
+
     #[test]
     fn settings_shortcut_is_valid_for_the_appkit_menu() {
         assert!(nsh_core::desktop::Shortcut::parse(SETTINGS_SHORTCUT, true).is_ok());
