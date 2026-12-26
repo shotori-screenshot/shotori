@@ -326,6 +326,20 @@ Test placement with `scroll_deck_tracks_edges_and_stays_clear_during_drag`,
 release ordering with `save_queued_during_frame_drag_uses_the_released_region`
 and column recovery with `document_step_requires_exact_and_distinctive_column_overlap`.
 
+### Recovering a failed copy
+
+The worker in `crates/scroll_capture/src/session/frozen.rs` shares the
+output buffer and reuses the live camera, wheel, Follow and seek protocol.
+It never reopens a native source. A last accepted repaint updates the
+viewport before delivery. For horizontal output, sample a range of columns
+using the original stride. Transposing the entire finished document again
+would double peak memory. Closing the camera wakes both queues and joins
+the worker before Pin can take sole ownership.
+
+Check `frozen_navigation_matches_live_slices_and_follows_the_last_viewport`,
+`closing_a_backlogged_preview_releases_the_only_full_image` and
+`final_repaint_updates_the_follow_target_without_resampling_a_bitmap`.
+
 ### Finishing during a repaint
 
 Copy, Save and Pin can reach the worker before the compositor presents

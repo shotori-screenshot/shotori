@@ -22,6 +22,9 @@ use model::scroll_sheet::{
     preview_scale_for, preview_window,
 };
 
+mod frozen;
+pub use frozen::{FrozenPreview, frozen_preview};
+
 /// Polling cadence. One capture interval is the largest scroll step the
 /// matcher ever has to bridge, and it is also the preview's refresh
 /// period. We sleep only the REMAINDER of this budget after capture +
@@ -211,6 +214,64 @@ struct Preview {
     phase: Option<Phase>,
 }
 
+/// Both the live sheet and a finished image use sheet-space camera
+/// coordinates. Only the final read of the pixels depends on orientation.
+#[derive(Clone, Copy)]
+struct Window {
+    sheet_len: u32,
+    top: u32,
+    rows: u32,
+    sample_w: u32,
+    viewport: (u32, u32),
+    peeking: bool,
+}
+
+impl Window {
+    fn bitmap(
+        self,
+        axis: Axis,
+        seek_id: u64,
+        (width, height, rgba): (u32, u32, Vec<u8>),
+    ) -> ScrollEvent {
+        let along = match axis {
+            Axis::Vertical => height,
+            Axis::Horizontal => width,
+        };
+        let (viewport_top, viewport_height) =
+            Preview::mapping(self.viewport, self.top, self.rows, along);
+        ScrollEvent::Preview {
+            seek_id,
+            width,
+            height,
+            rgba: Arc::new(rgba),
+            viewport_top,
+            viewport_height,
+            sheet_len: self.sheet_len,
+            window_top: self.top,
+            window_rows: self.rows,
+            sheet_viewport_top: self.viewport.0,
+            sheet_viewport_len: self.viewport.1,
+            peeking: self.peeking,
+        }
+    }
+
+    fn outline(self, width: u32) -> Option<ScrollEvent> {
+        let (_, pw) = preview_scale_for(width, self.sample_w);
+        let along = (u64::from(self.rows) * u64::from(pw)).div_ceil(u64::from(width)) as u32;
+        let (top, height) = Preview::mapping(self.viewport, self.top, self.rows, along);
+        Some(ScrollEvent::Viewport {
+            top: top?,
+            height,
+            sheet_len: self.sheet_len,
+            window_top: self.top,
+            window_rows: self.rows,
+            sheet_viewport_top: self.viewport.0,
+            sheet_viewport_len: self.viewport.1,
+            peeking: self.peeking,
+        })
+    }
+}
+
 impl Preview {
     fn new(geom: PreviewGeometry) -> Self {
         Self {
@@ -229,15 +290,23 @@ impl Preview {
         self.geom.get_box().is_none()
     }
 
-    /// `(window_rows_in_sheet, sample_w)` for `width`, or `None` when
-    /// there is no panel (or it has not sized itself yet).
-    fn window(&self, width: u32) -> Option<(u32, u32)> {
+    fn window(&self, (width, sheet_len): (u32, u32), viewport: (u32, u32)) -> Option<Window> {
         let (well_along, well_cross, sample_w) = self.geom.get_box()?;
         if width == 0 {
             return None;
         }
-        let rows = PreviewGeometry::window_rows_for(width, well_along, well_cross);
-        Some((rows, sample_w))
+        let window = PreviewGeometry::window_rows_for(width, well_along, well_cross);
+        let (vt, vh) = viewport;
+        let aimed = self.peek_end.map_or(vt, |end| end.saturating_sub(vh));
+        let (top, rows) = preview_window(sheet_len, aimed, vh, window);
+        Some(Window {
+            sheet_len,
+            top,
+            rows,
+            sample_w,
+            viewport,
+            peeking: self.peek_end.is_some(),
+        })
     }
 
     /// Snap back to live-edge following when new page scroll movement folds in.
@@ -282,16 +351,16 @@ impl Preview {
     /// rebuilds even when nothing moved (axis switch, peek, first frame).
     fn push(&mut self, sheet: &ScrollSheet, events: &Sender<ScrollEvent>, force: bool) {
         let (w, h) = sheet.dimensions();
-        let Some((win_rows, sample_w)) = self.window(w) else {
+        let Some(window) = self.window((w, h), sheet.viewport_span()) else {
             return;
         };
-        let (vt, vh) = sheet.viewport_span();
-        let peeking = self.peek_end.is_some();
-        let aimed = match self.peek_end {
-            Some(end) => end.saturating_sub(vh),
-            None => vt,
-        };
-        let (top, rows) = preview_window(h, aimed, vh, win_rows);
+        let Window {
+            top,
+            rows,
+            sample_w,
+            peeking,
+            ..
+        } = window;
         let axis = sheet.axis();
         let identity = (
             top,
@@ -308,63 +377,31 @@ impl Preview {
                 self.shown = None;
                 return;
             }
-            let (out_w, out_h, rgba) =
+            let pixels =
                 PreviewGeometry::slice_oriented(sheet.canvas(), w, h, top, rows, sample_w, axis);
-            let preview_along = match axis {
-                Axis::Vertical => out_h,
-                Axis::Horizontal => out_w,
-            };
-            let (v_top, v_h) = self.mapping(sheet, top, rows, preview_along);
             if events
-                .try_send(ScrollEvent::Preview {
-                    seek_id: self.seek_id,
-                    width: out_w,
-                    height: out_h,
-                    rgba: Arc::new(rgba),
-                    viewport_top: v_top,
-                    viewport_height: v_h,
-                    sheet_len: h,
-                    window_top: top,
-                    window_rows: rows,
-                    sheet_viewport_top: vt,
-                    sheet_viewport_len: vh,
-                    peeking,
-                })
+                .try_send(window.bitmap(axis, self.seek_id, pixels))
                 .is_ok()
             {
                 self.shown = Some(identity);
             }
-        } else if events.len() < MAX_QUEUED_EVENTS {
-            let (_, pw) = preview_scale_for(w, sample_w);
-            let preview_along =
-                ((u64::from(rows) * u64::from(pw)).div_ceil(u64::from(w.max(1)))).max(1) as u32;
-            if let (Some(v_top), v_h) = self.mapping(sheet, top, rows, preview_along) {
-                drop(events.try_send(ScrollEvent::Viewport {
-                    top: v_top,
-                    height: v_h,
-                    sheet_len: h,
-                    window_top: top,
-                    window_rows: rows,
-                    sheet_viewport_top: vt,
-                    sheet_viewport_len: vh,
-                    peeking,
-                }));
-            }
+        } else if events.len() < MAX_QUEUED_EVENTS
+            && let Some(event) = window.outline(w)
+        {
+            drop(events.try_send(event));
         }
     }
 
     /// Where the viewport sits inside `[top, top + rows)` in preview
     /// along-axis pixels (`0..preview_along`).
     fn mapping(
-        &self,
-        sheet: &ScrollSheet,
+        (vt, vh): (u32, u32),
         top: u32,
         rows: u32,
         preview_along: u32,
     ) -> (Option<u32>, u32) {
         let preview_along = preview_along.max(1);
         let rows = rows.max(1);
-        let (vt, vh) = sheet.viewport_span();
         // Map the visible intersection, otherwise a sliver at the
         // boundary jumps back to full height when a drag settles.
         let start = vt.saturating_sub(top);
@@ -379,11 +416,14 @@ impl Preview {
     }
 
     fn peek(&mut self, request: PreviewRequest, sheet: &ScrollSheet, events: &Sender<ScrollEvent>) {
-        let (w, h) = sheet.dimensions();
+        self.aim(request, sheet.dimensions(), sheet.viewport_span());
+        self.push(sheet, events, true);
+    }
+
+    fn aim(&mut self, request: PreviewRequest, (w, h): (u32, u32), (vt, vh): (u32, u32)) {
         let Some((along, cross, _)) = self.geom.get_box() else {
             return;
         };
-        let (vt, vh) = sheet.viewport_span();
         let window = PreviewGeometry::window_rows_for(w, along, cross);
         let (_, rows) = preview_window(h, vt, vh, window);
         self.seek_id = self.seek_id.max(request.seek_id);
@@ -412,7 +452,6 @@ impl Preview {
             self.peek_end =
                 Some((i64::from(base) - step).clamp(i64::from(rows), i64::from(h)) as u32);
         }
-        self.push(sheet, events, true);
     }
 
     /// First paint once the panel publishes its dimensions.
@@ -482,7 +521,20 @@ fn run_session(
             }
             Ok(Cmd::Finish) => {
                 if !paused && !matches!(streak, Some((_, Refusal::TooTall))) {
+                    let accepted = sheet.stats().1;
                     settle_before_finish(&mut sheet, geometry, capturer, events, timings.poll);
+                    // A final repaint can move the viewport in either
+                    // direction. The editor needs the new Follow target
+                    // only if delivery fails. Skip another bitmap here.
+                    if sheet.stats().1 != accepted {
+                        preview.resume_follow();
+                        if let Some(window) =
+                            preview.window(sheet.dimensions(), sheet.viewport_span())
+                            && let Some(outline) = window.outline(sheet.dimensions().0)
+                        {
+                            drop(events.try_send(outline));
+                        }
+                    }
                 }
                 deliver(events, sheet);
                 return;
@@ -1347,6 +1399,46 @@ mod tests {
     }
 
     #[test]
+    fn final_repaint_updates_the_follow_target_without_resampling_a_bitmap() {
+        let sheet = ScrollSheet::new(W, H, &frame_at(0), SheetLimits::default()).unwrap();
+        let mut frames = ScriptedFrames::new([frame_at(24)]);
+        let geom = PreviewGeometry::new();
+        geom.set_box(H, W, W);
+        let (tx, events) = async_channel::unbounded();
+        let (input, commands) = async_channel::bounded(1);
+        input.try_send(Cmd::Finish).unwrap();
+        run_session(
+            sheet,
+            GEOMETRY,
+            &mut frames,
+            &tx,
+            &commands,
+            &mut Preview::new(geom),
+            SessionTimings {
+                poll: Duration::ZERO,
+                ..SessionTimings::default()
+            },
+        );
+        assert!(matches!(
+            events.try_recv(),
+            Ok(ScrollEvent::Preview { window_top: 0, .. })
+        ));
+        assert!(matches!(
+            events.try_recv(),
+            Ok(ScrollEvent::Viewport {
+                sheet_viewport_top: 24,
+                sheet_viewport_len: H,
+                peeking: false,
+                ..
+            })
+        ));
+        assert!(matches!(
+            events.try_recv(),
+            Ok(ScrollEvent::Finished { .. })
+        ));
+    }
+
+    #[test]
     fn finish_limits_continuous_motion_and_ignores_rejected_pixels() {
         let mut src = ScriptedFrames::new((1..=10).map(|i| frame_at(8 * i)));
         let events = run_queued(&mut src, [Cmd::Finish]);
@@ -1515,12 +1607,23 @@ mod tests {
         for position in [40, 80, 120, 160, 200] {
             sheet.push(&frame_at(position));
         }
-        let preview = Preview::new(PreviewGeometry::new());
-        assert_eq!(preview.mapping(&sheet, 0, 160, 80), (None, 0));
-        assert_eq!(preview.mapping(&sheet, 60, 160, 80), (Some(70), 10));
-        assert_eq!(preview.mapping(&sheet, 200, 160, 80), (Some(0), 80));
+        assert_eq!(
+            Preview::mapping(sheet.viewport_span(), 0, 160, 80),
+            (None, 0)
+        );
+        assert_eq!(
+            Preview::mapping(sheet.viewport_span(), 60, 160, 80),
+            (Some(70), 10)
+        );
+        assert_eq!(
+            Preview::mapping(sheet.viewport_span(), 200, 160, 80),
+            (Some(0), 80)
+        );
         sheet.push(&frame_at(160));
-        assert_eq!(preview.mapping(&sheet, 200, 160, 80), (Some(0), 60));
+        assert_eq!(
+            Preview::mapping(sheet.viewport_span(), 200, 160, 80),
+            (Some(0), 60)
+        );
     }
 
     #[test]

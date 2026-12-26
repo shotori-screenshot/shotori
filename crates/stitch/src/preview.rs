@@ -103,9 +103,33 @@ impl PreviewGeometry {
     /// sheet must not allocate another sheet or scan all 512 MiB on a poll.
     /// The settled window always goes through the exact area filter.
     pub fn scrub_overview(sheet: &super::ScrollSheet, sample_w: u32) -> (u32, u32, Vec<u8>) {
+        // A live sheet always grows down in memory. Only its bounded
+        // preview needs to be turned back to display orientation.
+        let (pw, ph, pixels) =
+            Self::output_overview(sheet.canvas(), sheet.dimensions(), sample_w, Axis::Vertical);
+        match sheet.axis() {
+            Axis::Vertical => (pw, ph, pixels),
+            Axis::Horizontal => (ph, pw, transpose_rgba(&pixels, pw, ph)),
+        }
+    }
+
+    /// The same bounded texture from a finished, display-oriented image.
+    /// Budget along the growth axis but sample the pixels in storage order.
+    pub fn output_overview(
+        rgba: &[u8],
+        size: (u32, u32),
+        sample_w: u32,
+        axis: Axis,
+    ) -> (u32, u32, Vec<u8>) {
         const MAX_ALONG: u32 = 4096;
         const MAX_PIXELS: u32 = 1024 * 1024;
-        let (w, h) = sheet.dimensions();
+        if rgba.is_empty() || !super::frame_matches(rgba, size) {
+            return (1, 1, vec![0; 4]);
+        }
+        let (w, h) = match axis {
+            Axis::Vertical => size,
+            Axis::Horizontal => (size.1, size.0),
+        };
         // Keep HiDPI detail on short strips. Once the long axis hits
         // its texture limit, spend the remaining budget across the strip.
         let budget_cross = (u64::from(MAX_PIXELS) * u64::from(w) / u64::from(h))
@@ -114,10 +138,14 @@ impl PreviewGeometry {
         let pw = sample_w.max(1).min(w).min(budget_cross);
         let scaled_rows = (u64::from(h) * u64::from(pw)).div_ceil(u64::from(w));
         let ph = scaled_rows.min(u64::from(MAX_ALONG.min(MAX_PIXELS / pw))) as u32;
-        let rgba = sheet.canvas();
         if u64::from(w) * u64::from(h) <= u64::from(MAX_PIXELS) && scaled_rows == u64::from(ph) {
-            return Self::slice_oriented(rgba, w, h, 0, h, pw, sheet.axis());
+            return Self::output_slice(rgba, size, 0, h, pw, axis);
         }
+        let (w, h) = size;
+        let (pw, ph) = match axis {
+            Axis::Vertical => (pw, ph),
+            Axis::Horizontal => (ph, pw),
+        };
 
         // Sample the centers of four quadrants in each output footprint.
         // This bounds work even for a narrow selection many screens long.
@@ -140,10 +168,30 @@ impl PreviewGeometry {
                 }
             }
         }
-        match sheet.axis() {
-            Axis::Vertical => (pw, ph, pixels),
-            Axis::Horizontal => (ph, pw, transpose_rgba(&pixels, pw, ph)),
+        (pw, ph, pixels)
+    }
+
+    /// Sample a finished image without transposing it back into a live
+    /// sheet. A horizontal window occupies a run of columns on each row.
+    pub fn output_slice(
+        rgba: &[u8],
+        (width, height): (u32, u32),
+        top: u32,
+        rows: u32,
+        target_w: u32,
+        axis: Axis,
+    ) -> (u32, u32, Vec<u8>) {
+        if axis == Axis::Vertical {
+            return preview_slice(rgba, width, height, top, rows, target_w);
         }
+        if rgba.is_empty() || !super::frame_matches(rgba, (width, height)) {
+            return (1, 1, vec![0; 4]);
+        }
+        let left = top.min(width - 1);
+        let cols = rows.clamp(1, width - left);
+        let (_, ph) = preview_scale_for(height, target_w);
+        let pw = (u64::from(cols) * u64::from(ph)).div_ceil(u64::from(height)) as u32;
+        sample_box(&rgba[left as usize * 4..], width, cols, height, pw, ph)
     }
 
     /// Area-box downscaled slice oriented in screen coordinates: vertical
@@ -247,11 +295,32 @@ pub fn preview_slice(
     let rows = rows.min(height.saturating_sub(y0)).max(1);
     let ph = ((u64::from(rows) * u64::from(pw)).div_ceil(u64::from(width))).max(1) as u32;
 
+    let start = y0 as usize * width as usize * 4;
+    sample_box(&rgba[start..], width, width, rows, pw, ph)
+}
+
+// The caller offsets the slice to the first pixel in the requested box.
+// Keep the original stride for column windows in a horizontal output.
+fn sample_box(
+    rgba: &[u8],
+    stride: u32,
+    width: u32,
+    rows: u32,
+    pw: u32,
+    ph: u32,
+) -> (u32, u32, Vec<u8>) {
+    let stride = stride as usize * 4;
     if pw == width && ph == rows {
-        let row_bytes = (width as usize) * 4;
-        let start = (y0 as usize) * row_bytes;
-        let end = start + (rows as usize) * row_bytes;
-        return (pw, ph, rgba[start..end].to_vec());
+        let row_bytes = width as usize * 4;
+        let len = rows as usize * row_bytes;
+        if stride == row_bytes {
+            return (pw, ph, rgba[..len].to_vec());
+        }
+        let mut out = Vec::with_capacity(len);
+        for row in rgba.chunks(stride).take(rows as usize) {
+            out.extend_from_slice(&row[..row_bytes]);
+        }
+        return (pw, ph, out);
     }
 
     let x_spans: Vec<(u32, u32, u64, u64)> = (0..pw)
@@ -265,7 +334,6 @@ pub fn preview_slice(
         .collect();
 
     let mut out = vec![0u8; (pw as usize) * (ph as usize) * 4];
-    let stride = (width as usize) * 4;
 
     for py in 0..ph {
         let sy0 = (u64::from(py) * u64::from(rows) * 256) / u64::from(ph);
@@ -284,7 +352,7 @@ pub fn preview_slice(
                 if wy == 0 {
                     continue;
                 }
-                let row_base = ((y0 + ry) as usize) * stride;
+                let row_base = ry as usize * stride;
                 for rx in x_first..=x_last {
                     let rx_left = u64::from(rx) * 256;
                     let rx_right = rx_left + 256;
@@ -448,6 +516,26 @@ mod tests {
         let bot_right = &oriented[((out_h - 1) * out_w + (out_w - 1)) as usize * 4..][..4];
         assert!(top_left[0] > 200 && top_left[1] < 40 && top_left[3] == 200);
         assert!(bot_right[0] < 40 && bot_right[1] > 200 && bot_right[3] == 255);
+        for sample in [23, screen_h] {
+            let slice = PreviewGeometry::output_slice(
+                &screen,
+                (screen_w, screen_h),
+                39,
+                81,
+                sample,
+                Axis::Horizontal,
+            );
+            let live = PreviewGeometry::slice_oriented(
+                &internal,
+                screen_h,
+                screen_w,
+                39,
+                81,
+                sample,
+                Axis::Horizontal,
+            );
+            assert_eq!(slice, live);
+        }
     }
 
     #[test]

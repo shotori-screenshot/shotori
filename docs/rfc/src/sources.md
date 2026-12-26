@@ -120,6 +120,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/save_dialog/src/video.rs` | [Recording a region to H.264](record.md) |
 | `crates/scroll_capture/src/lib.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/scroll_capture/src/session.rs` | [Stitching a scrolling page](scroll.md) |
+| `crates/scroll_capture/src/session/frozen.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/scrollprobe/src/main.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/settings/src/annotation.rs` | [Settings, themes and input](settings.md) |
 | `crates/settings/src/capture.rs` | [Settings, themes and input](settings.md) |

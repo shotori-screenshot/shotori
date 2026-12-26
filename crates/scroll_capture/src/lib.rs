@@ -23,6 +23,7 @@ use model::session::ScrollRect;
 use model::settings::{ScrollSettings, ScrollTransparencyMode};
 
 mod session;
+pub use session::{FrozenPreview, frozen_preview};
 
 pub use desktop::effects::detected_builtin_compositor;
 
