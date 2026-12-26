@@ -81,6 +81,10 @@ new sample. Keep the sampling hold until the shared rectangle is updated.
 Keep the grip available during vertical growth. The worker verifies overlap
 after release. Use the fixed preview well as the clip for both NSH image
 slots so a taller incoming frame cannot clear the visible image.
+Keep rail motion local to the NSH responder. Use the same normalized
+position for the thumb and clipped overview. Route releases, wheel
+steps and Follow through `PreviewRequest` in input order. See the
+[preview hand-off](../rfc/src/scroll.md#limits-and-preview).
 
 On one Linux output, `linux/effects.rs` overlays a non-targetable GTK picture
 for supported live effects. Keep all pointer dispatch at window level.

@@ -1,7 +1,7 @@
 //! Keep the preview outside the sampled pixels and pass the wheel through.
 use super::*;
 use model::scroll_sheet::{Axis, Phase};
-use scroll_capture::{ScrollControls, ScrollEvent, ScrollSpec};
+use scroll_capture::{PreviewRequest, ScrollControls, ScrollEvent, ScrollSpec};
 
 pub struct Hud {
     pub output: String,
@@ -138,6 +138,9 @@ pub struct Controller {
     update: canvas::Update,
     buttons: async_channel::Receiver<canvas::PreviewCommand>,
     phase: Phase,
+    pending: PreviewRequest,
+    #[cfg(target_os = "linux")]
+    input: async_channel::Sender<canvas::PreviewCommand>,
 
     controls: ScrollControls,
     events: async_channel::Receiver<ScrollEvent>,
@@ -147,9 +150,14 @@ pub struct Controller {
 }
 
 impl Controller {
+    // Linux delivers wheel events straight to the shell. Queue them
+    // alongside NSH releases so they cannot overtake the last seek.
+    #[cfg(target_os = "linux")]
     pub fn preview_wheel(&self, step: i32) {
-        if step != 0 && self.update.scrollable() {
-            self.controls.peek(Some(step));
+        if step != 0
+            && let Err(err) = self.input.try_send(canvas::PreviewCommand::Wheel(step))
+        {
+            eprintln!("[shotori] preview wheel: {err}");
         }
     }
     pub fn begin_drag(&mut self) {
@@ -190,7 +198,7 @@ impl Controller {
                 });
             }
             ("follow", _) => {
-                self.controls.peek(None);
+                self.pending.follow();
             }
             ("enter", _) | ("c", true) | ("s", true) | ("p", true) => {
                 self.action = match key {
@@ -229,10 +237,15 @@ impl Controller {
         while let Ok(key) = self.buttons.try_recv() {
             match key {
                 canvas::PreviewCommand::Key(key) => self.key(key, true),
-                canvas::PreviewCommand::Seek(ratio) => self.controls.peek_ratio(ratio),
-                canvas::PreviewCommand::Wheel(step) => self.preview_wheel(step),
+                canvas::PreviewCommand::Seek(ratio, id) => self.pending.seek(ratio, id),
+                canvas::PreviewCommand::Wheel(step) => {
+                    if self.update.scrollable() {
+                        self.pending.wheel(step);
+                    }
+                }
             }
         }
+        self.controls.flush_preview(&mut self.pending);
         loop {
             match self.events.try_recv() {
                 Ok(
@@ -248,6 +261,7 @@ impl Controller {
                     self.update.label = format!("{width} × {height}")
                 }
                 Ok(ScrollEvent::Progress { total, .. }) => {
+                    self.update.overview = None;
                     let (w, h) = self.seed;
                     self.update.label = if self.update.horizontal {
                         format!("{total} × {h}")
@@ -255,7 +269,23 @@ impl Controller {
                         format!("{w} × {total}")
                     }
                 }
+                Ok(ScrollEvent::Overview {
+                    width,
+                    height,
+                    rgba,
+                    viewport,
+                    sheet_len,
+                    window_rows,
+                }) => {
+                    self.update.overview = Some(canvas::Overview {
+                        image: (width, height, rgba),
+                        viewport,
+                        sheet_len,
+                        window_rows,
+                    });
+                }
                 Ok(ScrollEvent::Preview {
+                    seek_id,
                     width,
                     height,
                     rgba,
@@ -267,6 +297,7 @@ impl Controller {
                     viewport_height,
                     ..
                 }) => {
+                    self.update.seek_id = seek_id;
                     self.update.image = Some((width, height, rgba));
                     self.update.viewport(
                         peeking,
@@ -372,7 +403,7 @@ pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
         #[cfg(windows)]
         scale: display.display_scale,
         rect: (p.x, p.y, p.width, p.height),
-        root: canvas::progress(rx, buttons, p.width, p.height),
+        root: canvas::progress(rx, buttons.clone(), p.width, p.height),
     });
     let config = settings::current();
     let (controls, events, start) = scroll_capture::prepare(
@@ -388,6 +419,9 @@ pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
         seed: (0, 0),
         updates: tx,
         phase: Phase::Waiting,
+        pending: PreviewRequest::default(),
+        #[cfg(target_os = "linux")]
+        input: buttons,
         buttons: commands,
         update: Default::default(),
         controls,

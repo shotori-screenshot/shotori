@@ -310,10 +310,12 @@ image lifetime with
 Compare the stitched rows with the source while hovering, pausing,
 scrubbing and returning to follow mode in a private compositor.
 
-Scrolling over the image sends 18 rows per wheel line (40 points).
-The preview slider sends normalized positions through `peek_ratio`.
-Its range is the sheet length minus the displayed rows. A window showing
-the entire sheet has no slider. Follow clears the manual position.
+Scrolling over the image sends 18 logical preview points per wheel
+line (40 points). Map them to sheet rows using the logical cross-axis
+size, or the along-axis fit if the whole live viewport requires more
+rows. Texture resolution is independent of both. The thumb spans the
+sheet length minus the displayed rows. A window showing the entire
+sheet has no slider. Follow clears the manual position.
 
 Space pauses or resumes. Enter and Ctrl+C copy, Ctrl+S saves, Ctrl+P pins,
 and Escape cancels. On partial failure the host copies the partial image
@@ -356,12 +358,46 @@ growth budgets four bytes per body pixel and nine per detected sidebar
 pixel. The 512 MiB ceiling covers growing sheet buffers. Process memory
 also includes viewports, temporary work and encoders.
 
-`preview.rs` box-filters a slice for the deck. A 1270-unit page fitted
-to 254 units moves through the strip at one fifth of document speed.
-The preview geometry publishes sample width and visible row count
+`preview.rs` box-filters the visible slice. A 1180-point page fitted
+to 236 points moves through the strip at one fifth of document speed.
+The panel publishes logical well dimensions and physical sample width
 together. Backpressure can skip preview images while control and terminal
 events still need delivery. Accepted folds and resume reset the ten-minute
 idle clock. Resume still requires overlap.
+
+### Dragging the preview rail
+
+After 84 ms without an accepted movement, or while paused, the worker
+can prepare one full-length overview for a scrollable sheet. An accepted
+movement invalidates it even when the sheet length stays constant.
+Recheck the content revision for in-place repairs. Skip work when the
+event queue is busy. Budget 4 MiB of RGBA per overview and at most 4096
+pixels along the growth axis. Small inputs use the regular area filter.
+Large inputs sample four points per output pixel to bound the work.
+Transpose horizontal previews back to display orientation. This temporary
+image never enters the stitcher or export.
+
+The NSH responder preserves the grab offset and moves the thumb and
+clipped overview from a single ratio. No worker round trip is needed
+for motion once the overview is ready. If it is missing or fails to
+load, keep the visible slice and request interim positions at most every
+50 ms. Release always requests an exact slice and assigns a serial.
+Keep the local position until the returning slice acknowledges at least
+that serial and the mounted texture has finished loading. A new press
+takes ownership immediately. Clip the viewport to the intersection with
+the window so a partial outline stays at the edge on release.
+
+`PreviewRequest` retains the last absolute target and subsequent wheel
+motion, including when a full control queue delays delivery. Follow
+supersedes an earlier position while preserving its acknowledgement.
+Terminal controls retain their priority. Check
+`scrub_preserves_the_grab_point_and_reverses_without_easing`,
+`scrub_waits_for_the_latest_release_and_its_texture`,
+`overview_is_lazy_and_reused_until_the_live_sheet_moves`,
+`scrub_overview_keeps_small_sheets_sharp_and_bounds_long_textures_on_both_axes`,
+`scrub_clips_a_full_window_viewport_on_either_axis`,
+`viewport_outline_remains_clipped_when_a_drag_settles` and
+`preview_release_preserves_later_input_even_if_the_queue_was_full`.
 
 Run `cargo test -p stitch` and `cargo test -p scroll_capture`.
 The scene tests cover stationary panes, sticky edges and recovery. See

@@ -13,7 +13,7 @@ use async_channel::{Receiver, Sender};
 use super::Sampler;
 #[cfg(test)]
 use super::ScrollRect;
-use super::{Cmd, ScrollEvent, ScrollSpec, StartupError};
+use super::{CameraTarget, Cmd, PreviewRequest, ScrollEvent, ScrollSpec, StartupError};
 use ::platform::scroll::Geometry;
 #[cfg(test)]
 use ::platform::scroll::RegionFrame;
@@ -205,6 +205,8 @@ struct Preview {
     /// The panel stepped off the live edge: the sheet row the window
     /// should end at. `None` = follow the viewport.
     peek_end: Option<u32>,
+    seek_id: u64,
+    overview_revision: Option<u32>,
     /// Last delivered phase, recorded only after `try_send` succeeds.
     phase: Option<Phase>,
 }
@@ -215,6 +217,8 @@ impl Preview {
             geom,
             shown: None,
             peek_end: None,
+            seek_id: 0,
+            overview_revision: None,
             phase: None,
         }
     }
@@ -239,6 +243,39 @@ impl Preview {
     /// Snap back to live-edge following when new page scroll movement folds in.
     fn resume_follow(&mut self) {
         self.peek_end = None;
+        self.overview_revision = None;
+    }
+
+    /// Wait for a quiet poll. Rebuilding a full-length thumbnail on each
+    /// accepted scroll would compete with capture and waste texture uploads.
+    fn prepare_overview(&mut self, sheet: &ScrollSheet, events: &Sender<ScrollEvent>) {
+        if self.overview_revision == Some(sheet.top_revision())
+            || events.is_closed()
+            || events.len() >= MAX_QUEUED_EVENTS
+        {
+            return;
+        }
+        let Some((_, rows, sample_w, ..)) = self.shown else {
+            return;
+        };
+        let sheet_len = sheet.dimensions().1;
+        if rows >= sheet_len {
+            return;
+        }
+        let (width, height, rgba) = PreviewGeometry::scrub_overview(sheet, sample_w);
+        if events
+            .try_send(ScrollEvent::Overview {
+                width,
+                height,
+                rgba: Arc::new(rgba),
+                viewport: sheet.viewport_span(),
+                sheet_len,
+                window_rows: rows,
+            })
+            .is_ok()
+        {
+            self.overview_revision = Some(sheet.top_revision());
+        }
     }
 
     /// Aim, then repaint the panel if its bitmap is out of date. `force`
@@ -280,6 +317,7 @@ impl Preview {
             let (v_top, v_h) = self.mapping(sheet, top, rows, preview_along);
             if events
                 .try_send(ScrollEvent::Preview {
+                    seek_id: self.seek_id,
                     width: out_w,
                     height: out_h,
                     rgba: Arc::new(rgba),
@@ -327,59 +365,53 @@ impl Preview {
         let preview_along = preview_along.max(1);
         let rows = rows.max(1);
         let (vt, vh) = sheet.viewport_span();
-        let v_h = ((u64::from(vh) * u64::from(preview_along)).div_ceil(u64::from(rows)))
-            .max(1)
-            .min(u64::from(preview_along)) as u32;
-        if vt.saturating_add(vh) <= top || vt >= top.saturating_add(rows) {
-            return (None, v_h);
+        // Map the visible intersection, otherwise a sliver at the
+        // boundary jumps back to full height when a drag settles.
+        let start = vt.saturating_sub(top);
+        let end = vt.saturating_add(vh).saturating_sub(top).min(rows);
+        if start >= end {
+            return (None, 0);
         }
-        let v_top = ((u64::from(vt.saturating_sub(top)) * u64::from(preview_along))
-            / u64::from(rows)) as u32;
-        (Some(v_top.min(preview_along - v_h)), v_h)
+        let scaled = |v| u64::from(v) * u64::from(preview_along);
+        let first = scaled(start) / u64::from(rows);
+        let last = scaled(end).div_ceil(u64::from(rows));
+        (Some(first as u32), (last - first) as u32)
     }
 
-    /// Wheel in the strip: move the camera by `delta` preview pixels
-    /// (positive = wheel up / back toward sheet start), or return to
-    /// the live edge with `None`.
-    fn peek(&mut self, delta: Option<i32>, sheet: &ScrollSheet, events: &Sender<ScrollEvent>) {
+    fn peek(&mut self, request: PreviewRequest, sheet: &ScrollSheet, events: &Sender<ScrollEvent>) {
         let (w, h) = sheet.dimensions();
-        let Some((win_rows, sample_w)) = self.window(w) else {
+        let Some((along, cross, _)) = self.geom.get_box() else {
             return;
         };
-        let (_, vh) = sheet.viewport_span();
-        let rows = win_rows.max(vh.min(h)).min(h).max(1);
-        match delta {
-            None => self.peek_end = None,
-            Some(delta) => {
-                let (vt, vh) = sheet.viewport_span();
-                let (_, pw) = preview_scale_for(w, sample_w);
-                let base = self.peek_end.unwrap_or((vt + vh).min(h)) as i64;
-                let step = (i64::from(delta) * i64::from(w.max(1))) / i64::from(pw.max(1));
-                let step = if step == 0 {
-                    i64::from(delta.signum())
-                } else {
-                    step
-                };
-                let lowest = rows.min(h) as i64;
-                self.peek_end = Some((base - step).clamp(lowest, i64::from(h)) as u32);
+        let (vt, vh) = sheet.viewport_span();
+        let window = PreviewGeometry::window_rows_for(w, along, cross);
+        let (_, rows) = preview_window(h, vt, vh, window);
+        self.seek_id = self.seek_id.max(request.seek_id);
+        self.peek_end = match request.target {
+            CameraTarget::Current => self.peek_end,
+            CameraTarget::Follow => None,
+            CameraTarget::Ratio(ratio) => {
+                let span = h.saturating_sub(rows);
+                Some(rows + (f64::from(span) * f64::from(ratio)).round() as u32)
             }
-        }
-        self.push(sheet, events, true);
-    }
-
-    /// Scrub the preview window along `[0.0, 1.0]` of the captured sheet.
-    fn peek_ratio(&mut self, ratio: f32, sheet: &ScrollSheet, events: &Sender<ScrollEvent>) {
-        let (w, h) = sheet.dimensions();
-        let Some((win_rows, _)) = self.window(w) else {
-            return;
         };
-        let (_, vh) = sheet.viewport_span();
-        let rows = win_rows.max(vh.min(h)).min(h).max(1);
-        let lowest = rows.min(h);
-        let span = h.saturating_sub(lowest);
-        let end = lowest
-            + ((f64::from(span) * f64::from(ratio.clamp(0.0, 1.0))).round() as u32).min(span);
-        self.peek_end = Some(end.clamp(lowest, h));
+        if request.delta != 0 {
+            // Wheel steps are in logical preview points. Near the start
+            // the camera can extend beyond the live viewport's bottom.
+            let base = self
+                .peek_end
+                .unwrap_or_else(|| vt.saturating_add(vh))
+                .max(rows);
+            let delta = i64::from(request.delta);
+            let step = if rows > window {
+                delta * i64::from(rows) / i64::from(along)
+            } else {
+                delta * i64::from(w) / i64::from(cross)
+            };
+            let step = if step == 0 { delta.signum() } else { step };
+            self.peek_end =
+                Some((i64::from(base) - step).clamp(i64::from(rows), i64::from(h)) as u32);
+        }
         self.push(sheet, events, true);
     }
 
@@ -483,12 +515,8 @@ fn run_session(
                 }));
                 continue;
             }
-            Ok(Cmd::Peek(delta)) => {
-                preview.peek(delta, &sheet, events);
-                continue;
-            }
-            Ok(Cmd::PeekRatio(ratio)) => {
-                preview.peek_ratio(ratio, &sheet, events);
+            Ok(Cmd::Peek(request)) => {
+                preview.peek(request, &sheet, events);
                 continue;
             }
             Err(async_channel::TryRecvError::Empty) => {}
@@ -500,6 +528,9 @@ fn run_session(
             }
         }
         preview.ensure_first(&sheet, events);
+        if paused || last_accept.elapsed() >= MANUAL_POLL * 3 {
+            preview.prepare_overview(&sheet, events);
+        }
         if paused {
             std::thread::sleep(timings.poll);
             continue;
@@ -951,14 +982,17 @@ mod tests {
         for finish in [false, true] {
             let (tx, rx) = async_channel::bounded(2);
             let controls = super::super::ScrollControls { tx };
-            controls.peek_ratio(0.2);
-            controls.peek_ratio(0.6);
+            let mut input = PreviewRequest::default();
+            for (id, ratio) in [(1, 0.2), (2, 0.6)] {
+                input.seek(ratio, id);
+                controls.flush_preview(&mut input);
+            }
             if finish {
                 controls.finish()
             } else {
                 controls.cancel()
             }
-            assert!(matches!(rx.try_recv(), Ok(Cmd::PeekRatio(_))));
+            assert!(matches!(rx.try_recv(), Ok(Cmd::Peek(..))));
             assert!(matches!(
                 (finish, rx.try_recv()),
                 (true, Ok(Cmd::Finish)) | (false, Ok(Cmd::Cancel))
@@ -1389,6 +1423,107 @@ mod tests {
     }
 
     #[test]
+    fn overview_is_lazy_and_reused_until_the_live_sheet_moves() {
+        let mut sheet = ScrollSheet::new(W, H, &frame_at(0), SheetLimits::default()).unwrap();
+        let geom = PreviewGeometry::new();
+        geom.set_box(160, 160, 160);
+        let mut preview = Preview::new(geom);
+        let (tx, rx) = async_channel::unbounded();
+        preview.push(&sheet, &tx, false);
+        assert!(matches!(rx.try_recv(), Ok(ScrollEvent::Preview { .. })));
+        preview.prepare_overview(&sheet, &tx);
+        assert!(rx.is_empty());
+
+        for (position, length) in [(40, 200), (80, 240), (40, 240)] {
+            assert!(matches!(
+                sheet.push(&frame_at(position)),
+                Fold::GrewBottom { .. } | Fold::Shifted { .. }
+            ));
+            preview.resume_follow();
+            preview.push(&sheet, &tx, false);
+            assert!(matches!(rx.try_recv(), Ok(ScrollEvent::Preview { .. })));
+            preview.prepare_overview(&sheet, &tx);
+            assert!(matches!(rx.try_recv(), Ok(ScrollEvent::Overview {
+                width: W, height, rgba, viewport, sheet_len, window_rows: H,
+            }) if height == length && sheet_len == length && viewport == (position, H)
+                && rgba.as_slice() == sheet.canvas()));
+            let mut request = PreviewRequest::default();
+            request.seek(0., 1);
+            preview.peek(request, &sheet, &tx);
+            assert!(matches!(rx.try_recv(), Ok(ScrollEvent::Preview { .. })));
+            preview.prepare_overview(&sheet, &tx);
+            assert!(rx.is_empty());
+        }
+    }
+
+    #[test]
+    fn preview_release_preserves_later_input_even_if_the_queue_was_full() {
+        let mut sheet = ScrollSheet::new(W, H, &frame_at(0), SheetLimits::default()).unwrap();
+        sheet.push(&frame_at(40));
+        let geom = PreviewGeometry::new();
+        geom.set_box(80, 80, 160);
+        let mut preview = Preview::new(geom);
+        let (tx, rx) = async_channel::bounded(1);
+        let controls = super::super::ScrollControls { tx };
+        let (events, frames) = async_channel::unbounded();
+        controls.set_paused(true);
+        let mut request = PreviewRequest::default();
+        request.seek(0.75, 1);
+        controls.flush_preview(&mut request);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Pause)));
+        request.wheel(5);
+        controls.flush_preview(&mut request);
+        let Cmd::Peek(input) = rx.try_recv().unwrap() else {
+            panic!("missing seek")
+        };
+        preview.peek(input, &sheet, &events);
+        assert!(matches!(
+            frames.try_recv(),
+            Ok(ScrollEvent::Preview {
+                seek_id: 1,
+                window_top: 20,
+                peeking: true,
+                ..
+            })
+        ));
+
+        request.seek(0., 2);
+        request.wheel(-5);
+        request.follow();
+        controls.flush_preview(&mut request);
+        controls.flush_preview(&mut request);
+        let Cmd::Peek(input) = rx.try_recv().unwrap() else {
+            panic!("missing follow")
+        };
+        preview.peek(input, &sheet, &events);
+        assert!(matches!(
+            frames.try_recv(),
+            Ok(ScrollEvent::Preview {
+                seek_id: 2,
+                window_top: 40,
+                peeking: false,
+                ..
+            })
+        ));
+        controls.flush_preview(&mut request);
+        assert!(rx.is_empty());
+    }
+
+    #[test]
+    fn viewport_outline_remains_clipped_when_a_drag_settles() {
+        let mut sheet = ScrollSheet::new(W, H, &frame_at(0), SheetLimits::default()).unwrap();
+        for position in [40, 80, 120, 160, 200] {
+            sheet.push(&frame_at(position));
+        }
+        let preview = Preview::new(PreviewGeometry::new());
+        assert_eq!(preview.mapping(&sheet, 0, 160, 80), (None, 0));
+        assert_eq!(preview.mapping(&sheet, 60, 160, 80), (Some(70), 10));
+        assert_eq!(preview.mapping(&sheet, 200, 160, 80), (Some(0), 80));
+        sheet.push(&frame_at(160));
+        assert_eq!(preview.mapping(&sheet, 200, 160, 80), (Some(0), 60));
+    }
+
+    #[test]
     fn forced_scrubs_are_bounded_and_retry_the_latest_position() {
         let mut sheet = ScrollSheet::new(W, H, &frame_at(0), SheetLimits::default()).unwrap();
         sheet.push(&frame_at(40));
@@ -1396,16 +1531,23 @@ mod tests {
         geom.set_box(160, 160, 160);
         let mut preview = Preview::new(geom);
         let (tx, rx) = async_channel::unbounded();
-        for _ in 0..20 {
-            preview.peek_ratio(0., &sheet, &tx);
+        let mut request = PreviewRequest::default();
+        for id in 1..=20 {
+            request.seek(0., id);
+            preview.peek(request, &sheet, &tx);
         }
-        preview.peek_ratio(1., &sheet, &tx);
+        request.seek(1., 21);
+        preview.peek(request, &sheet, &tx);
         assert_eq!(tx.len(), MAX_QUEUED_EVENTS);
         while rx.try_recv().is_ok() {}
         preview.ensure_first(&sheet, &tx);
         assert!(matches!(
             rx.try_recv(),
-            Ok(ScrollEvent::Preview { window_top: 40, .. })
+            Ok(ScrollEvent::Preview {
+                window_top: 40,
+                seek_id: 21,
+                ..
+            })
         ));
     }
 
@@ -1424,8 +1566,9 @@ mod tests {
         let mut preview = Preview::new(geom);
         let (ev_tx, ev_rx) = async_channel::unbounded();
 
-        // Scrub to the very top of the sheet via PeekRatio(0.0).
-        preview.peek_ratio(0.0, &sheet, &ev_tx);
+        let mut request = PreviewRequest::default();
+        request.seek(0., 1);
+        preview.peek(request, &sheet, &ev_tx);
         let mut last_preview = None;
         while let Ok(ev) = ev_rx.try_recv() {
             if let ScrollEvent::Preview {

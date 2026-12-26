@@ -116,6 +116,16 @@ pub enum ScrollEvent {
         sheet_viewport_len: u32,
         peeking: bool,
     },
+    /// A bounded, display-oriented texture for moving the preview locally.
+    /// Invalidate it when the live sheet advances, even without growth.
+    Overview {
+        width: u32,
+        height: u32,
+        rgba: Arc<Vec<u8>>,
+        viewport: (u32, u32),
+        sheet_len: u32,
+        window_rows: u32,
+    },
     /// A downscaled WINDOW of the sheet for the live preview panel:
     /// area-box filtered and oriented in screen coordinates by
     /// [`PreviewGeometry::slice_oriented`], cut at the window
@@ -124,6 +134,8 @@ pub enum ScrollEvent {
     /// window (preview pixels along the growth axis; `None` when the
     /// viewport lies outside the shown window).
     Preview {
+        /// Last released thumb position reflected in this exact slice.
+        seek_id: u64,
         width: u32,
         height: u32,
         rgba: Arc<Vec<u8>>,
@@ -174,12 +186,41 @@ enum Cmd {
     Resume,
     /// Switch growth direction (ignored once locked).
     SetAxis(ScrollAxis),
-    /// Step the preview away from the live edge (`Some(preview rows)`,
-    /// negative = look further up) or return to it (`None`).
-    Peek(Option<i32>),
-    /// Scrub the preview window to a normalized position `[0.0, 1.0]`
-    /// along the captured sheet (`0.0` = start, `1.0` = end).
-    PeekRatio(f32),
+    Peek(PreviewRequest),
+}
+
+/// Coalesce camera input without reordering a release and a subsequent
+/// wheel or Follow. Only motion after the last absolute target survives.
+#[derive(Default, Clone, Copy)]
+pub struct PreviewRequest {
+    target: CameraTarget,
+    delta: i32,
+    seek_id: u64,
+}
+
+#[derive(Default, Clone, Copy)]
+enum CameraTarget {
+    #[default]
+    Current,
+    Follow,
+    Ratio(f32),
+}
+
+impl PreviewRequest {
+    pub fn wheel(&mut self, delta: i32) {
+        self.delta = self.delta.saturating_add(delta);
+    }
+
+    pub fn follow(&mut self) {
+        self.target = CameraTarget::Follow;
+        self.delta = 0;
+    }
+
+    pub fn seek(&mut self, ratio: f32, seek_id: u64) {
+        self.target = CameraTarget::Ratio(ratio.clamp(0., 1.));
+        self.delta = 0;
+        self.seek_id = self.seek_id.max(seek_id);
+    }
 }
 
 /// The UI's handle onto a running engine. Cheap to clone; dropping it
@@ -223,15 +264,14 @@ impl ScrollControls {
         drop(self.tx.try_send(Cmd::SetAxis(axis)));
     }
 
-    /// Aim the preview at history (`Some(preview-row delta)`, negative =
-    /// up) or back at the live edge (`None`).
-    pub fn peek(&self, delta: Option<i32>) {
-        drop(self.tx.try_send(Cmd::Peek(delta)));
-    }
-
-    /// Scrub the preview window to `[0.0, 1.0]` along the captured sheet.
-    pub fn peek_ratio(&self, ratio: f32) {
-        drop(self.tx.try_send(Cmd::PeekRatio(ratio.clamp(0.0, 1.0))));
+    /// Leave a busy worker's input intact for the next UI tick. A new
+    /// gesture can supersede the target while the channel is full.
+    pub fn flush_preview(&self, input: &mut PreviewRequest) {
+        if (!matches!(input.target, CameraTarget::Current) || input.delta != 0)
+            && self.tx.try_send(Cmd::Peek(*input)).is_ok()
+        {
+            *input = PreviewRequest::default();
+        }
     }
 
     /// Inert fallback for a panel that has already released its controls.

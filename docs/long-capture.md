@@ -44,23 +44,12 @@ Pausing or locking a horizontal sheet hides the grip. Verify sparse numeric
 columns by comparing the entire export with the source, including the
 newly exposed rows past the original viewport.
 
-## Open design question: what the preview strip *is*
-
-The panel is 254 logical px wide, so fitting the selection's full width
-means shrinking it. One strip row covers about `254 / logical_width`
-logical px — so a 1 200 logical-px selection advances at ~21 % of the
-page's speed and a 1 000 logical-px one at ~25 %, independent of display
-scale. That is geometry, not a bug: a thumbnail cannot move at the speed
-of the thing it is a thumbnail of. Options if full-width thumbnailing ever
-feels sluggish:
-
-- **keep the whole-width thumbnail** (current) — you see the layout, the
-  strip moves at a consistent fraction of the scroll rate;
-- **crop at 1:1** (`k = 1`, sample width = `254 × scale`, centred) —
-  pixel-identical to the page, so it moves *exactly* with the scroll, but
-  only a slice of the width is visible;
-- **widen the panel** into the free side strip (`plan_scroll_panel` already
-  knows how much room there is) — halves the shrink, still not 1:1.
+The panel fits the width of the document. Dragging the thumb moves a
+clipped thumbnail locally, including when paused. Use the
+[rail regression](headless-e2e.md#scroll-frame-and-preview-regression)
+to distinguish normal thumbnail scaling from a delayed pointer response.
+The [preview protocol](rfc/src/scroll.md#limits-and-preview) covers the
+hand-off to an exact slice.
 
 ## Tradeoffs already documented in code
 

@@ -80,6 +80,35 @@ fn striped(w: u32, h: u32, color: impl Fn(u32) -> [u8; 4]) -> Vec<u8> {
 }
 
 #[test]
+fn scrub_overview_keeps_small_sheets_sharp_and_bounds_long_textures_on_both_axes() {
+    let small = sheet();
+    assert_eq!(
+        PreviewGeometry::scrub_overview(&small, W / 2),
+        preview_slice(small.canvas(), W, H, 0, H, W / 2)
+    );
+    let (w, h) = (260, 5000);
+    let mut stripes = [11, 35, 52, 255].repeat((w * h / 2) as usize);
+    stripes.extend([244, 170, 96, 255].repeat((w * h / 2) as usize));
+    let tall = ScrollSheet::new(w, h, &stripes, SheetLimits::default()).unwrap();
+    let (pw, ph, pixels) = PreviewGeometry::scrub_overview(&tall, 512);
+    assert_eq!((pw, ph), (256, 4096));
+    assert_eq!(pixels.len(), 4 * 1024 * 1024);
+    assert!(pixels.starts_with(&[11, 35, 52, 255]));
+    assert!(pixels.ends_with(&[244, 170, 96, 255]));
+    let wide = ScrollSheet::new_with_axis(
+        h,
+        w,
+        &transpose_rgba(&stripes, w, h),
+        SheetLimits::default(),
+        Axis::Horizontal,
+    )
+    .unwrap();
+    let (x, y, rotated) = PreviewGeometry::scrub_overview(&wide, 512);
+    assert_eq!((x, y), (ph, pw));
+    assert!(rotated == transpose_rgba(&pixels, pw, ph));
+}
+
+#[test]
 fn preview_slice_downscales_the_requested_window() {
     // 8×8 canvas: rows 0..4 red, rows 4..8 blue. target 2 → k = 4 →
     // 2 preview columns; the slice [4, 8) is all blue, [0, 8) mixes.

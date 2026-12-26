@@ -3,7 +3,8 @@ use super::{Native, live, preview};
 use crate::capsule;
 use model::placement::{BTN_GAP, BTN_SIZE};
 use nsh_core::{
-    element::{NoEvent, Root},
+    element::{ImageSrc, NoEvent, Root},
+    geometry::{DevicePixels, Size},
     prelude::*,
 };
 use std::sync::Arc;
@@ -11,6 +12,8 @@ use std::sync::Arc;
 #[derive(Clone, Default)]
 pub struct Update {
     camera: Camera,
+    pub overview: Option<Overview>,
+    pub seek_id: u64,
     pub paused: bool,
     pub horizontal: bool,
     pub locked: bool,
@@ -86,10 +89,141 @@ pub(crate) fn preview_size(w: i32, h: i32) -> (u32, u32) {
     ((w - 2 * INSET - RAIL) as u32, body as u32)
 }
 
+/// A responder owns the thumb from press through release. The exact
+/// replacement slice may take several frames. Never let an older reply
+/// move the thumb back while that image loads.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Scrub {
+    grab: f32,
+    ratio: f32,
+    released: Option<u64>,
+}
+
+impl Scrub {
+    fn start(y: f32, height: f32, thumb: f32, ratio: f32) -> Option<Self> {
+        if height <= thumb {
+            return None;
+        }
+        let off = y - ratio * (height - thumb);
+        let grab = if (0.0..=thumb).contains(&off) {
+            off
+        } else {
+            thumb / 2.
+        };
+        Some(
+            Self {
+                grab,
+                ratio,
+                released: None,
+            }
+            .at(y, height - thumb),
+        )
+    }
+
+    fn at(mut self, y: f32, travel: f32) -> Self {
+        if travel > 0. {
+            self.ratio = ((y - self.grab) / travel).clamp(0., 1.);
+        }
+        self
+    }
+
+    fn settled(self, applied: u64, loading: bool) -> bool {
+        self.released.is_some_and(|id| id <= applied) && !loading
+    }
+}
+
+#[derive(Clone)]
+pub struct Overview {
+    pub image: (u32, u32, Arc<Vec<u8>>),
+    pub viewport: (u32, u32),
+    pub sheet_len: u32,
+    pub window_rows: u32,
+}
+
+impl PartialEq for Overview {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.image.2, &other.image.2)
+    }
+}
+
+impl Overview {
+    fn scale_and_travel(&self, along: f32) -> (f32, f32) {
+        let scale = along / self.window_rows.max(1) as f32;
+        (
+            scale,
+            self.sheet_len.saturating_sub(self.window_rows) as f32 * scale,
+        )
+    }
+
+    fn outline(&self, ratio: f32, along: f32) -> Option<(f32, f32)> {
+        let (scale, travel) = self.scale_and_travel(along);
+        let start = self.viewport.0 as f32 * scale - ratio * travel;
+        let end = (start + self.viewport.1 as f32 * scale).min(along);
+        let offset = start.max(0.);
+        (end > offset).then_some((offset, end - offset))
+    }
+
+    fn render(
+        self,
+        fit: (f32, f32, f32),
+        horizontal: bool,
+        well_width: f32,
+        drag: Signal<Option<Scrub>>,
+        ready: Signal<bool>,
+    ) -> impl IntoElement {
+        let (sw, sh, _) = fit;
+        let along = if horizontal { sw } else { sh };
+        let (_, travel) = self.scale_and_travel(along);
+        let length = along + travel;
+        let shift = move || px(-drag.get().map_or(0., |d| d.ratio * travel));
+        let (width, height, bytes) = self.image;
+        let (w, h) = if horizontal {
+            (length, sh)
+        } else {
+            (sw, length)
+        };
+        let strip = view()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(px(w))
+            .h(px(h))
+            .when(horizontal, |v| v.translate_x(shift))
+            .when(!horizontal, |v| v.translate_y(shift))
+            .child(
+                image(ImageSrc::rgba(width, height, preview::Buffer(bytes)))
+                    .w_full()
+                    .h_full()
+                    .object_fit(ResizeMode::Stretch)
+                    .on_load(move |_: &Size<DevicePixels>| ready.set(true))
+                    .on_error(move |err: &str| {
+                        eprintln!("[shotori] scroll overview: {err}");
+                        ready.set(false);
+                    }),
+            );
+        view()
+            .absolute()
+            .pointer_events(PointerEvents::None)
+            .left(px((well_width - sw) / 2.))
+            .top_0()
+            .w(px(sw))
+            .h(px(sh))
+            .overflow_hidden()
+            .opacity(move || {
+                if ready.get() && drag.get().is_some() {
+                    1_f32
+                } else {
+                    0.
+                }
+            })
+            .child(strip)
+    }
+}
+
 pub enum PreviewCommand {
     Key(&'static str),
     Wheel(i32),
-    Seek(f32),
+    Seek(f32, u64),
 }
 #[derive(Clone, Default)]
 struct Subscriber(
@@ -133,6 +267,18 @@ impl Component for Progress {
         let sample = preview::Mounted::new();
         let fit = signal((0f32, 0f32, 0f32));
         let camera = signal(Camera::default());
+        let drag = signal(None::<Scrub>);
+        let issued = signal(0u64);
+        let applied = signal(0u64);
+        let overview = signal(None::<Overview>);
+        let ready = signal(false);
+        effect(move || {
+            if let Some(scrub) = drag.get()
+                && scrub.settled(applied.get(), sample.loading())
+            {
+                drag.set(None);
+            }
+        });
         let (iw, ih) = preview_size(w, h);
         let (iw, ih) = (iw as f32, ih as f32);
         if let Some(rx) = rx {
@@ -141,6 +287,13 @@ impl Component for Progress {
                 // bitmap mounted across viewport and status-only updates.
                 let mut previous = None;
                 while let Ok(update) = rx.recv().await {
+                    if !update.scrollable() {
+                        drag.set(None);
+                    }
+                    if overview.get_untracked() != update.overview {
+                        ready.set(false);
+                        overview.set(update.overview);
+                    }
                     camera.set(update.camera);
                     label.set(update.label);
                     status.set(update.status);
@@ -165,6 +318,7 @@ impl Component for Progress {
                         sample.update(layers);
                         fit.set(layout);
                     }
+                    applied.set(update.seek_id);
                 }
             });
         }
@@ -229,20 +383,29 @@ impl Component for Progress {
         }
         let wheel = tx.clone();
         let scrub = tx.clone();
-        let grab = signal(0f32);
         let thumb = move || (ih * camera.get().fraction).clamp(ih.min(MIN_THUMB as f32), ih);
-        let seek = move |y: f32| {
-            let travel = ih - thumb();
-            if travel > 0.
-                && let Some(tx) = &scrub
-                && let Err(err) = tx.try_send(PreviewCommand::Seek(
-                    ((y - grab.get()) / travel).clamp(0., 1.),
-                ))
-            {
-                eprintln!("[shotori] scroll seek: {err}");
+        let ratio = move || drag.get().map_or_else(|| camera.get().ratio, |d| d.ratio);
+        // A drag can start during a live fold or after a texture error.
+        // Keep offering the worker a position until local sampling is ready.
+        let fallback = tx.clone();
+        let last_request = signal(None::<std::time::Instant>);
+        let move_to = move |y: f32| {
+            if let Some(d) = drag.get_untracked() {
+                let d = d.at(y, ih - thumb());
+                drag.set(Some(d));
+                if !ready.get_untracked()
+                    && last_request
+                        .get_untracked()
+                        .is_none_or(|t| t.elapsed().as_millis() >= 50)
+                    && let Some(tx) = &fallback
+                {
+                    last_request.set(Some(std::time::Instant::now()));
+                    if let Err(err) = tx.try_send(PreviewCommand::Seek(d.ratio, 0)) {
+                        eprintln!("[shotori] scroll seek: {err}");
+                    }
+                }
             }
         };
-        let press = seek.clone();
         panel
             .child(
                 view()
@@ -276,6 +439,17 @@ impl Component for Progress {
                             .bg(rgba(c.capsule_hover()))
                             .overflow_hidden()
                             .child(sample.render())
+                            .child(dynamic(move || {
+                                overview.get().map(|strip| {
+                                    strip.render(
+                                        fit.get_untracked(),
+                                        horizontal.get_untracked(),
+                                        iw,
+                                        drag,
+                                        ready,
+                                    )
+                                })
+                            }))
                             .child(
                                 view()
                                     .w(move || px(fit.get().0))
@@ -283,16 +457,29 @@ impl Component for Progress {
                                     .overflow_hidden()
                                     .child(dynamic(move || {
                                         let (sw, sh, scale) = fit.get();
-                                        let (o, n) = camera.get().viewport?;
                                         let horizontal = horizontal.get();
-                                        let (o, n) = (o as f32 * scale, n as f32 * scale);
-                                        if n + 1. >= if horizontal { sw } else { sh } {
+                                        let along = if horizontal { sw } else { sh };
+                                        let (o, n) = if let Some(d) = drag.get()
+                                            && ready.get()
+                                        {
+                                            overview.get()?.outline(d.ratio, along)?
+                                        } else {
+                                            let (o, n) = camera.get().viewport?;
+                                            (o as f32 * scale, n as f32 * scale)
+                                        };
+                                        if n + 1. >= along {
                                             return None;
                                         }
+                                        // On a cold horizontal drag the first clipped border
+                                        // stalled presentation (91 ms to submit on headless
+                                        // Sway, versus 33 ms with four solid edges).
+                                        let edge = || view().absolute().bg(rgba(c.accent));
                                         let mark = view()
                                             .absolute()
-                                            .border_1()
-                                            .border_color(rgba(c.accent));
+                                            .child(edge().top_0().w_full().h(px(1.)))
+                                            .child(edge().bottom_0().w_full().h(px(1.)))
+                                            .child(edge().left_0().h_full().w(px(1.)))
+                                            .child(edge().right_0().h_full().w(px(1.)));
                                         Some(if horizontal {
                                             mark.left(px(o)).w(px(n)).h_full()
                                         } else {
@@ -304,8 +491,8 @@ impl Component for Progress {
                     .child(when(
                         move || camera.get().fraction > 0. && camera.get().fraction < 1.,
                         move || {
-                            let press = press.clone();
-                            let seek = seek.clone();
+                            let send = scrub.clone();
+                            let move_to = move_to.clone();
                             view()
                                 .w(px(RAIL as f32))
                                 .h(px(ih))
@@ -329,16 +516,29 @@ impl Component for Progress {
                                 )
                                 .keep_touches(true)
                                 .on_responder_grant(move |e: &ResponderEvent| {
-                                    let y = e.location.y.0;
-                                    let off = y - camera.get().ratio * (ih - thumb());
-                                    grab.set(if (0.0..=thumb()).contains(&off) {
-                                        off
-                                    } else {
-                                        thumb() / 2.
-                                    });
-                                    press(y);
+                                    drag.set(Scrub::start(e.location.y.0, ih, thumb(), ratio()));
                                 })
-                                .on_responder_move(move |e: &ResponderEvent| seek(e.location.y.0))
+                                .on_responder_move(move |e: &ResponderEvent| {
+                                    move_to(e.location.y.0)
+                                })
+                                .on_responder_terminate(move |_: &ResponderEvent| drag.set(None))
+                                .on_responder_release(move |e: &ResponderEvent| {
+                                    let Some(d) = drag.get_untracked() else {
+                                        return;
+                                    };
+                                    let mut d = d.at(e.location.y.0, ih - thumb());
+                                    let id = issued.get_untracked().saturating_add(1);
+                                    issued.set(id);
+                                    d.released = Some(id);
+                                    drag.set(Some(d));
+                                    if let Some(tx) = &send
+                                        && let Err(error) =
+                                            tx.try_send(PreviewCommand::Seek(d.ratio, id))
+                                    {
+                                        eprintln!("[shotori] scroll seek: {error}");
+                                        drag.set(None);
+                                    }
+                                })
                                 .child(
                                     view()
                                         .pointer_events(PointerEvents::None)
@@ -353,7 +553,7 @@ impl Component for Progress {
                                         .pointer_events(PointerEvents::None)
                                         .w(px(8.))
                                         .h(move || px(thumb()))
-                                        .top(move || px(camera.get().ratio * (ih - thumb())))
+                                        .top(move || px(ratio() * (ih - thumb())))
                                         .rounded(px(4.))
                                         .bg(rgba(c.accent)),
                                 )
@@ -427,6 +627,47 @@ fn cells(width: i32) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scrub_preserves_the_grab_point_and_reverses_without_easing() {
+        assert_eq!(Scrub::start(4., 18., 18., 0.), None);
+        let pressed = Scrub::start(114.25, 218., 18., 0.5).unwrap();
+        assert_eq!((pressed.grab, pressed.ratio), (14.25, 0.5));
+        let end = pressed.at(300., 200.);
+        assert_eq!(end.ratio, 1.);
+        assert_eq!(end.at(64.25, 200.).ratio, 0.25);
+        assert_eq!(end.at(-10., 200.).ratio, 0.);
+        let track = Scrub::start(59., 218., 18., 1.).unwrap();
+        assert_eq!((track.grab, track.ratio), (9., 0.25));
+    }
+
+    #[test]
+    fn scrub_clips_a_full_window_viewport_on_either_axis() {
+        let mut overview = Overview {
+            image: (1, 1, Arc::new(vec![0; 4])),
+            viewport: (600, 400),
+            sheet_len: 1000,
+            window_rows: 400,
+        };
+        assert_eq!(overview.outline(0., 200.), None);
+        assert_eq!(overview.outline(0.5, 200.), Some((150., 50.)));
+        assert_eq!(overview.outline(1., 200.), Some((0., 200.)));
+        overview.viewport = (0, 400);
+        assert_eq!(overview.outline(0.5, 200.), Some((0., 50.)));
+        assert_eq!(overview.outline(1., 200.), None);
+    }
+
+    #[test]
+    fn scrub_waits_for_the_latest_release_and_its_texture() {
+        let mut d = Scrub::start(80., 140., 40., 0.5).unwrap();
+        assert!(!d.settled(1, false));
+        d.released = Some(2);
+        assert!(!d.settled(1, false));
+        assert!(!d.settled(2, true));
+        assert!(d.settled(2, false));
+        let next = Scrub::start(80., 140., 40., d.ratio).unwrap();
+        assert!(!next.settled(2, false));
+    }
 
     #[test]
     fn controls_fit_the_same_well_on_both_sides_of_each_breakpoint() {

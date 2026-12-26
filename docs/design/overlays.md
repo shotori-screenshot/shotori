@@ -156,10 +156,9 @@ See [scroll controller](../../crates/shotori-nsh/src/scroll.rs),
 | Command row | Height 32. Leave 2 above. Center vertically in a command-only strip 48–65 high. Use seven fixed targets. | Pause or Resume, axis change, Follow, Pin, Save, Copy, Cancel. Disable axis after growth and Follow outside a manual peek. Preserve positions across both changes. |
 
 For a 264 × 400 deck the preview is **236 × 308**, with a separate
-14-point rail. The old 254-wide illustrative strip in the long-capture
-notes is not this well's geometry. Publish the well's dimensions and
-display scale together. A status change must retain the current texture.
-On an image load failure leave the last valid image visible.
+14-point rail. Publish the well's dimensions and display scale together.
+A status change must retain the current texture. On an image load
+failure leave the last valid image visible.
 
 - While waiting, show the current size and allow the axis to change.
   On the first accepted growth, lock the axis. During following, update
@@ -192,8 +191,11 @@ of 1. Each 18-point glyph can shrink to leave at least 3 on either
 side. Expose action hints beside the dimensions without covering errors.
 
 Fade in the rail over 95 ms only when the sheet becomes scrollable.
-The viewport, thumb and bitmap follow real data directly. Never ease
-the actual sheet or replay the shell entrance on a new frame.
+While pressed, the thumb, sheet and viewport outline move together
+with zero easing, including with reduced motion. Retain the grab point
+through reversals. Clip a partially visible outline at the well edge.
+Keep the release position visible until its exact image loads. Never
+animate the correction or replay the shell entrance on a new frame.
 [Watch the live preview mount and pause](scroll-motion.gif).
 
 ## Floating pins

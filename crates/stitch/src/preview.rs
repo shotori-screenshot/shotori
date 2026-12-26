@@ -98,6 +98,54 @@ impl PreviewGeometry {
         (numer / cross).clamp(16, u64::from(u32::MAX)) as u32
     }
 
+    /// A temporary full-length texture for direct manipulation. Generate
+    /// it once while the page is at rest. Scrubbing an arbitrarily long
+    /// sheet must not allocate another sheet or scan all 512 MiB on a poll.
+    /// The settled window always goes through the exact area filter.
+    pub fn scrub_overview(sheet: &super::ScrollSheet, sample_w: u32) -> (u32, u32, Vec<u8>) {
+        const MAX_ALONG: u32 = 4096;
+        const MAX_PIXELS: u32 = 1024 * 1024;
+        let (w, h) = sheet.dimensions();
+        // Keep HiDPI detail on short strips. Once the long axis hits
+        // its texture limit, spend the remaining budget across the strip.
+        let budget_cross = (u64::from(MAX_PIXELS) * u64::from(w) / u64::from(h))
+            .isqrt()
+            .clamp(u64::from(MAX_PIXELS / MAX_ALONG), 1024) as u32;
+        let pw = sample_w.max(1).min(w).min(budget_cross);
+        let scaled_rows = (u64::from(h) * u64::from(pw)).div_ceil(u64::from(w));
+        let ph = scaled_rows.min(u64::from(MAX_ALONG.min(MAX_PIXELS / pw))) as u32;
+        let rgba = sheet.canvas();
+        if u64::from(w) * u64::from(h) <= u64::from(MAX_PIXELS) && scaled_rows == u64::from(ph) {
+            return Self::slice_oriented(rgba, w, h, 0, h, pw, sheet.axis());
+        }
+
+        // Sample the centers of four quadrants in each output footprint.
+        // This bounds work even for a narrow selection many screens long.
+        let taps = |i: u32, src: u32, dst: u32| {
+            [1, 3]
+                .map(|q| ((4 * u64::from(i) + q) * u64::from(src) / (4 * u64::from(dst))) as usize)
+        };
+        let columns: Vec<_> = (0..pw).map(|x| taps(x, w, pw)).collect();
+        let mut pixels = Vec::with_capacity((pw * ph * 4) as usize);
+        let source = rgba.as_chunks::<4>().0;
+        for y in 0..ph {
+            let [a, b] = taps(y, h, ph).map(|row| row * w as usize);
+            for &[l, r] in &columns {
+                for c in 0..4 {
+                    let sum = u16::from(source[a + l][c])
+                        + u16::from(source[a + r][c])
+                        + u16::from(source[b + l][c])
+                        + u16::from(source[b + r][c]);
+                    pixels.push(((sum + 2) / 4) as u8);
+                }
+            }
+        }
+        match sheet.axis() {
+            Axis::Vertical => (pw, ph, pixels),
+            Axis::Horizontal => (ph, pw, transpose_rgba(&pixels, pw, ph)),
+        }
+    }
+
     /// Area-box downscaled slice oriented in screen coordinates: vertical
     /// sessions keep `(pw, ph)` directly; horizontal sessions transpose
     /// the downscaled `(pw, ph)` buffer back to `(ph, pw)` so the live

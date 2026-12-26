@@ -163,7 +163,7 @@ impl Layer {
     }
 }
 
-struct Buffer(Arc<Vec<u8>>);
+pub(super) struct Buffer(pub(super) Arc<Vec<u8>>);
 impl AsRef<[u8]> for Buffer {
     fn as_ref(&self) -> &[u8] {
         self.0.as_slice()
@@ -875,6 +875,11 @@ impl Mounted {
         self.slots[3].set(draft);
         self.slots[4].set(badge);
         self.slots[5].set(above);
+    }
+
+    pub(super) fn loading(self) -> bool {
+        let state = self.backdrops.get();
+        state.slots[1 - state.front].is_some()
     }
 
     pub(super) fn render(self) -> impl IntoElement {

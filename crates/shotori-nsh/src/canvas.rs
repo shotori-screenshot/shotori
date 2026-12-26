@@ -6,7 +6,7 @@ mod loupe;
 mod record;
 mod scroll;
 pub(super) use record::{RecordHudCmd, RecordHudUpdate, record_bar, record_progress_bar};
-pub(super) use scroll::{PreviewCommand, Update, preview_size, progress};
+pub(super) use scroll::{Overview, PreviewCommand, Update, preview_size, progress};
 #[cfg(target_os = "linux")]
 pub(super) mod pin_board;
 pub(super) mod preview;

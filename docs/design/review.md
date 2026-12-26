@@ -102,7 +102,9 @@ test session and state which host it was.
 7. For a [scroll capture](../headless-e2e.md#scroll-frame-and-preview-regression),
    hold a rejected frame through the idle hint. The warning enters once
    and the bitmap stays mounted. Recover with an overlapping frame and
-   compare the full export after finishing immediately.
+   compare the full export after finishing immediately. Drag the rail
+   in both directions while paused. Check the grab offset during motion
+   and the viewport outline just before and after release.
 
 The [collage burst](collage-motion.gif) came from a local eleven-screen
 page. At 1×, crops of 780 × 222 separated by eight white rows produced

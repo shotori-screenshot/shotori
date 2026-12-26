@@ -297,6 +297,26 @@ The document must only move during the first step. Compare all exported
 rows against the source. Also test a wide selection, a full output with
 and without a secondary display, and switching axis before the first fold.
 
+For drag latency, select a 710 × 400 region at (200, 100) on a 1280 × 800
+output at scale 1. Grow the sheet to 1408 rows as described below.
+The right panel should have a 236 × 308 image well. Use the persistent
+pointer to send `drag 1172 357 1172 252 110 5` and the reverse. Sample
+`grim -c -g '922,151 264x308'` throughout. Measure the distance from the
+cursor to the top of the accent thumb against its value at rest. Check
+that the document moves with the thumb, including the first reversal.
+Stop midway with part of the viewport outline visible. After release
+the text can sharpen but the location must hold. Repeat while paused,
+at fractional scale with adjusted coordinates and with reduced motion.
+Check the first and last rows with Follow, then compare the export.
+
+Also start a fresh process with a 400 × 710 region at (200, 40).
+Switch to horizontal growth before the first displacement. With 1408
+columns captured, drag from (862, 621) to (862, 180) over 64 steps at
+4 ms intervals. Check the first movement separately. The first partial
+viewport outline should appear as the thumb starts moving. A warm
+second drag alone can hide a first-draw stall. Reverse and release
+at (862, 555). The outline must stay clipped to the same columns.
+
 For the last-step regression, use a 710 × 400 physical crop of a static
 page with 194-pixel cards, small changing labels and repeated text.
 Advance by 112 physical pixels per wheel event. Finish on the third,

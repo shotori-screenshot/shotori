@@ -197,6 +197,8 @@ Further motion replaces only the queued request. A successful load swaps
 the visible slot, and a failed load leaves the previous image visible.
 Clearing the effect or changing the clip or output origin drops both
 slots. A late callback must match the pending group before it can swap.
+The [scroll preview](scroll.md#dragging-the-preview-rail) also reads
+the pending slot to keep its drag image visible during the swap.
 Check `spotlight_drag_keeps_loaded_frame_and_coalesces_motion` and
 sample a point outside all cutouts throughout a second drag.
 
