@@ -161,8 +161,12 @@ capability list. The following are acceptance criteria for each family.
   curve edits take priority. The editor pairs presses less than 400 ms
   apart within 4 points.
 - Use the [configured bindings](../settings.example.toml). By default,
-  Ctrl+A cycles current screen and desktop union. Arrows nudge the selected
-  marks or crop by 1, Shift by 10. Ctrl+arrow expands the named edge by
+  Ctrl+A selects the display that held focus when capture began. A parked
+  pointer on another display leaves that choice intact. Moving the pointer
+  while aiming changes the target. With a crop, use its toolbar display.
+  Repeat to select the whole desktop and again to return to that display.
+  Arrows nudge the selected marks or crop by 1, Shift by 10.
+  Ctrl+arrow expands the named edge by
   1 and Ctrl+Shift+arrow shrinks it. Ctrl+Z and Ctrl+Y travel through
   shared edit history. Use the platform primary modifier on macOS.
 - Wheel priority is visible precision loupe with Ctrl, editable tool or

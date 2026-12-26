@@ -155,7 +155,7 @@ panel needs the full matrix.
 | Input | Pointer, key equivalent, double activation, release outside, Escape, interrupted drag | Stale pressure, duplicate commits, lost focus or an invalid command. |
 | Time | Normal, rapid reversal, zero motion via app, zero motion via OS, idle | Missing midpoint, delayed action, re-entry, residual animation. |
 | Data | Empty, one, many, long label, changed content, disabled, error and retry | Stale selection, jump to another page, loss of a draft, duplicate output. |
-| Displays | First and last target, output change, mixed DPI where applicable | Invalid local coordinates, stale native identity, old input masks. |
+| Displays | First and last target, keyboard focus and pointer on different screens, mixed DPI, output change | Wrong screen on Ctrl+A, invalid local coordinates, stale native identity, old input masks. |
 
 ### Changing an existing rule
 

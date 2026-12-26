@@ -66,7 +66,9 @@ thumbnail sources. A page change or recovery from a notice refreshes
 them. Tests cover texture identity, the input gap, top-edge clamp and
 thumbnail endpoints.
 
-On Wayland the strip keeps keyboard focus in the underlying app. Bare
+On Wayland the strip keeps keyboard focus in the underlying app. Each
+capture or replacement samples [screen focus](selection.md#choosing-a-screen-from-the-keyboard)
+again so Ctrl+A can follow a display change between rounds. Bare
 `shotori`, `shotori capture` and `shotori gui` check for the display's
 private `collage` endpoint before freezing any screens. Explicit targets,
 tools and nonzero delays keep their own behavior. The launcher sends

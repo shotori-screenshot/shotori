@@ -131,9 +131,13 @@ so validation uses the same layout without copying pixels. An unknown output or 
 A missing focused window warns and falls back to interactive selection.
 Noninteractive callers cannot rely on a later drag to repair a target.
 
-A capture with window snapping disabled may still need IPC to satisfy an
-explicit window target. The pending query therefore depends on both settings
-and command arguments. A missing snapshot should leave manual selection usable.
+Interactive capture starts discovery alongside the screen freeze, before
+any overlay can take focus. Collect the result within the existing deadline
+for multiple displays, window snapping, semantic regions or an explicit
+target that uses IPC. Otherwise skip the wait. Pass the snapshot to NSH
+for [screen selection](selection.md#choosing-a-screen-from-the-keyboard)
+even when snapping is disabled. Only enabled snap targets enter the
+editor's candidate list. Missing discovery still allows manual selection.
 
 ## Which window gets the keyboard?
 

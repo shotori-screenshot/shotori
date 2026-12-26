@@ -36,6 +36,28 @@ Moves and resizes use the displayed bounds so shortcut modifiers cannot
 change the last pointer sample. The normal release helpers update the
 toolbar host and record the selection change once.
 
+## Choosing a screen from the keyboard
+
+An idle editor has no toolbar host. For `select_screen` (Ctrl+A by
+default), `Session::seed_focus` in `crates/shotori-nsh/src/lib.rs` matches
+the pre-overlay output name against the frozen displays. A missing or
+stale name falls back to the display containing the largest part of the
+focused window, then the pointer, then the window receiving the key.
+The compositor may grant exclusive input to the last overlay it maps.
+
+During startup a stationary pointer seeds hover without displacing known
+focus. GTK drains initial enters after all surfaces reach their monitors.
+A later crossing may deliver only an enter. Win32 compares the first
+mouse move with the physical cursor position before opening the overlays.
+Layout replays at the same coordinates preserve the target. Aiming on
+another display updates it. An existing crop keeps its host through the
+screen, desktop and screen cycle.
+
+The `select_screen_` session tests check the key recipient, a disconnected
+output, pointer movement, an existing crop and the pixels on both sides of
+a negative-origin seam. The two-display check in `docs/headless-e2e.md`
+exercises native grabs and compares saved pixels.
+
 ## Keeping controls reachable
 
 In a Linux [collage round](collage.md), `toolbar_row_width` measures the

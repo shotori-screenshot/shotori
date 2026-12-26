@@ -139,6 +139,11 @@ in progress, the settled state and the reduced-motion result. Report
 what was exercised and which platforms still need review. A still
 image can establish spacing. It cannot establish timing.
 
+For [capture on multiple displays](docs/headless-e2e.md#keyboard-focus-across-displays),
+park the pointer away from the focused display. Press Ctrl+A three times
+and check the crop and toolbar on each step. Repeat after moving the
+pointer to another display while aiming.
+
 Review [save and recovery](docs/design/overlays.md#notifications-file-pickers-and-tray)
 with separate cancellation, timeout, failed-write and rejected clipboard
 cases. Keep the user's work available for retry in scroll and recording
