@@ -25,6 +25,37 @@ impl ScreenshotSession {
     // One source of truth: render, the cursor hit-test and the drag
     // clamp all read THIS, so the three cannot drift apart.
 
+    /// This round contributes one marked crop, including when replacing
+    /// an existing item. The host owns all previously captured pixels.
+    pub fn start_collage_round(&mut self, other_items: usize) {
+        self.collage_count = Some(other_items.saturating_add(1));
+    }
+
+    pub fn collage_count(&self) -> Option<usize> {
+        self.collage_count
+    }
+
+    fn toolbar_row_width(&self) -> f32 {
+        let settings = crate::settings::current();
+        if self.pin_anchor.is_some() {
+            crate::placement::pin_row1_basis(&settings)
+        } else if self.image_source.is_some() {
+            crate::placement::image_row1_basis(&settings)
+        } else if self.collage_count.is_some() {
+            crate::placement::editor_row_basis(&settings.collage_editor_row())
+        } else {
+            crate::placement::row1_basis(&settings)
+        }
+    }
+
+    fn toolbar_size(&self) -> (f32, f32) {
+        // The select tool has no second row until a shape is selected.
+        crate::placement::toolbar_size_for_row(
+            self.toolbar_row_width(),
+            self.annotations.edit_kind().is_some(),
+        )
+    }
+
     /// The toolbar's rect in this output's LOCAL coordinates — the
     /// placement anchor, or wherever the user last dragged it (clamped
     /// inside the window). None when this output hosts no toolbar.
@@ -37,22 +68,7 @@ impl ScreenshotSession {
             .pin_anchor
             .or_else(|| self.local_bounds(name))
             .map(crate::placement::round_px)?;
-        let measure = if self.pin_anchor.is_some() {
-            crate::placement::pin_toolbar_size
-        } else if self.image_source.is_some() {
-            crate::placement::image_toolbar_size
-        } else {
-            crate::placement::toolbar_size
-        };
-        let (width, height) = measure(
-            // the placement basis must match the settings row's own
-            // visibility gate (edit_kind), not "a tool is lit": the
-            // select tool shows no settings row until a shape is
-            // selected, so keying on the lit tool would under- or
-            // over-reserve the toolbar's height
-            self.annotations.edit_kind().is_some(),
-            &crate::settings::current(),
-        );
+        let (width, height) = self.toolbar_size();
         let mut b = crate::placement::toolbar_bounds(&sel, ws, width, height);
         if self.pin_anchor.is_some() && b.top() < sel.bottom() {
             let above = f32::from(sel.top()) - height - crate::placement::TOOLBAR_GAP;
@@ -100,8 +116,7 @@ impl ScreenshotSession {
         let b = self.toolbar_bounds(name)?;
         let (w, h) = (px(crate::placement::GRIP_W), px(crate::placement::ROW_H));
         let pad = px(crate::placement::BAR_PAD);
-        let row1_w =
-            crate::placement::row1_basis(&crate::settings::current()).min(f32::from(b.size.width));
+        let row1_w = self.toolbar_row_width().min(f32::from(b.size.width));
         let inset = (f32::from(b.size.width) - row1_w).max(0.) * 0.5;
         let bar_left = b.left() + px(inset);
         let bar_right = b.left() + px(inset + row1_w);
@@ -176,10 +191,7 @@ impl ScreenshotSession {
             return false;
         };
         self.pointer_global = Some(self.to_global(name, local));
-        let (base_w, height) = crate::placement::toolbar_size(
-            self.annotations.edit_kind().is_some(),
-            &crate::settings::current(),
-        );
+        let (base_w, height) = self.toolbar_size();
         let w = base_w.min((f32::from(ws.width) - 16.).max(1.));
         let next = point(
             px((f32::from(local.x) - f32::from(grab.x))

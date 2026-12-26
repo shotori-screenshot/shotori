@@ -6,6 +6,7 @@
 //! - [`session`]: state shared by every per-output overlay (multi-monitor
 //!   selections, hover tracking, click-snapping, cropping)
 //! - [`export`]: logical bounds → physical crop → PNG
+//! - [`collage`]: ordered rendered crops and lossless multi-capture composition
 //! - [`placement`]: the two-zone chrome layout contract (label on top,
 //!   toolbar at the bottom — disjoint by construction)
 //! - [`regiondetect`]: pixel-based smart-selection candidates (hover /
@@ -15,6 +16,7 @@
 //! - [`settings`]: persistent user settings (toolbar layout) in
 //!   `~/.config/shotori/settings.toml`
 
+pub mod collage;
 pub mod export;
 pub mod geometry;
 pub mod input {

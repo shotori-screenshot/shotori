@@ -14,6 +14,8 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 mod bar;
 mod canvas;
 mod capsule;
+#[cfg(target_os = "linux")]
+pub mod collage;
 mod editing;
 mod pins;
 mod record;
@@ -21,6 +23,8 @@ mod record;
 mod regions;
 mod scroll;
 pub use pins::pin;
+#[cfg(target_os = "linux")]
+pub use pins::pin_with_ready;
 pub mod panels;
 pub use record::{RecordLaunchSpec, record};
 pub use scroll::scroll;
@@ -39,8 +43,28 @@ pub enum Exit {
         crop: RasterSelection,
         annotated: bool,
     },
+    #[cfg(target_os = "linux")]
+    Collage {
+        output: String,
+        crop: RasterSelection,
+        finish: Option<collage::Finish>,
+    },
     Scroll(scroll_capture::ScrollSpec),
     Record(RecordLaunchSpec),
+}
+
+/// Take one new selection for a collection. For a replacement, `count`
+/// excludes the item that will be replaced. Closing the editor without a
+/// crop leaves the caller's committed collection intact.
+#[cfg(target_os = "linux")]
+pub fn edit_collage(
+    frames: Vec<Arc<Capture>>,
+    mut editor: ScreenshotSession,
+    anchors: Vec<platform::windowsnap::SnapRect>,
+    count: usize,
+) -> Result<Option<Exit>> {
+    editor.start_collage_round(count);
+    edit(frames, editor, anchors)
 }
 
 pub fn edit(
@@ -344,6 +368,7 @@ impl Session {
                             [size.width.into(), size.height.into()],
                             out.scale,
                             editor.annotations(),
+                            editor.collage_count(),
                             &self.controls,
                             self.dispatch.clone(),
                         ))
@@ -355,12 +380,20 @@ impl Session {
                 .bounds()
                 .filter(|_| editor.active_on(name))
                 .and_then(|b| {
-                    ui::hud::format_size_label(
+                    let size = ui::hud::format_size_label(
                         settings::current().capture().size_label,
                         b.size,
                         b.origin,
                         export_scale,
-                    )
+                    )?;
+                    Some(if let Some(count) = editor.collage_count() {
+                        format!(
+                            "{} · {size}",
+                            i18n::t!("toolbar.collage_count", count = count)
+                        )
+                    } else {
+                        size
+                    })
                 });
             let scene = canvas::Scene {
                 #[cfg(any(not(target_os = "linux"), test))]
@@ -740,10 +773,27 @@ impl Session {
         Ok(false)
     }
 
+    fn command_allowed(&self, id: &str) -> bool {
+        if id == "collage" {
+            return cfg!(target_os = "linux")
+                && !self.controls.pin
+                && !self.controls.image_only
+                && !self.editor.is_image_editor();
+        }
+        self.editor.collage_count().is_none()
+            || (!id.starts_with("custom:")
+                && settings::ToolbarButton::from_id(id)
+                    .is_none_or(settings::ToolbarButton::allowed_in_collage))
+    }
+
     fn shortcut(&mut self, id: &str) -> Result<bool> {
+        // Reject unavailable commands before confirming a drag or hover.
+        if !self.command_allowed(id) {
+            return Ok(false);
+        }
         let capture = matches!(
             id,
-            "copy" | "save" | "pin" | "ocr" | "qr" | "scroll" | "record"
+            "copy" | "save" | "pin" | "ocr" | "qr" | "scroll" | "record" | "collage"
         );
         let export = capture || id.starts_with("custom:");
         let drag = (export || bar::kind(id).is_some()) && self.editor.confirm_selection_drag();
@@ -773,6 +823,9 @@ impl Session {
     }
 
     fn act(&mut self, id: &str) -> Result<bool> {
+        if !self.command_allowed(id) {
+            return Ok(false);
+        }
         let editor = &mut self.editor;
         let output = self
             .outputs
@@ -814,6 +867,36 @@ impl Session {
                 editor.step_selection_edges(l, r, t, b);
             }
             _ if !editor.selection().is_selected() => return Ok(false),
+            #[cfg(target_os = "linux")]
+            "collage" | "copy" | "save" | "pin"
+                if id == "collage" || editor.collage_count().is_some() =>
+            {
+                // A draft redaction may still be moving under the pointer.
+                // Wait for release before materializing this round's pixels.
+                if self.pressed.is_some() || editor.blocked() {
+                    return Ok(false);
+                }
+                let finish = match id {
+                    "copy" => Some(collage::Finish::Copy),
+                    "save" => Some(collage::Finish::Save),
+                    "pin" => Some(collage::Finish::Pin),
+                    _ => None,
+                };
+                if editor.annotations().is_drawing_polyline() {
+                    editor.edit_annotations(|a| {
+                        a.finish_polyline();
+                    });
+                }
+                let crop = editor
+                    .crop_for_pin(&output)
+                    .context("could not crop collage selection")?;
+                self.exit.replace(Some(Exit::Collage {
+                    output,
+                    crop,
+                    finish,
+                }));
+                return Ok(true);
+            }
             "scroll" => {
                 if self.controls.image_only {
                     return Ok(false);
@@ -1088,6 +1171,153 @@ mod tests {
         }
         assert!(s.outputs[0].bar.is_some());
         Ok((s, _screens))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn collage_add_requires_a_desktop_crop_and_retains_marks() -> Result<()> {
+        let (mut s, _screens) = selected_session()?;
+        let plain = s.editor.crop("display-0").unwrap();
+        s.act("rectangle")?;
+        s.input(0, Input::Press, 90., 90.)?;
+        s.input(0, Input::Motion, 200., 200.)?;
+        assert!(!s.key("j", true, false, false)?);
+        assert!(s.exit.take().is_none());
+        s.input(0, Input::Release, 200., 200.)?;
+        let marked = s.editor.crop("display-0").unwrap();
+        assert!(plain != marked);
+
+        for (pin, image_only) in [(true, false), (false, true)] {
+            s.controls.pin = pin;
+            s.controls.image_only = image_only;
+            assert!(!s.key("j", true, false, false)?);
+            assert!(!s.execute(bar::Action::Command("collage".into()))?);
+            assert!(s.exit.take().is_none());
+        }
+        s.controls.image_only = false;
+        assert!(s.key("j", true, false, false)?);
+        let Some(Exit::Collage {
+            output,
+            crop,
+            finish,
+        }) = s.exit.take()
+        else {
+            panic!("expected a marked crop for the collection");
+        };
+        assert_eq!(output, "display-0");
+        assert_eq!(finish, None);
+        assert!((crop.width, crop.height, crop.rgba) == marked);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn collage_round_routes_exports_and_cancels_without_a_crop() -> Result<()> {
+        use collage::Finish;
+        let (mut s, _screens) = selected_session()?;
+        s.editor.start_collage_round(2);
+        assert_eq!(s.editor.collage_count(), Some(3));
+        for id in ["ocr", "qr", "scroll", "record", "custom:raw", "settings"] {
+            assert!(!s.shortcut(id)?);
+            assert!(!s.execute(bar::Action::Command(id.into()))?);
+            assert!(s.exit.take().is_none());
+        }
+        for (key, finish) in [
+            ("enter", Some(Finish::Copy)),
+            ("c", Some(Finish::Copy)),
+            ("s", Some(Finish::Save)),
+            ("p", Some(Finish::Pin)),
+            ("j", None),
+        ] {
+            assert!(s.key(key, key != "enter", false, false)?);
+            let Some(Exit::Collage { finish: actual, .. }) = s.exit.take() else {
+                panic!("{key} bypassed the collection");
+            };
+            assert_eq!(actual, finish);
+        }
+        assert!(s.key("escape", false, false, false)?);
+        assert!(s.exit.take().is_none());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn collage_shortcuts_during_selection_respect_the_hover_and_drag() -> Result<()> {
+        let (mut s, _scenes) = smart_hover()?;
+        s.editor.start_collage_round(0);
+        assert!(!s.key("o", true, false, false)?);
+        assert!(!s.editor.selection().is_selected());
+        s.input(0, Input::Press, 70., 60.)?;
+        s.input(0, Input::Motion, 100., 61.)?;
+        assert!(!s.key("j", true, false, false)?);
+        s.input(0, Input::Motion, 100., 80.)?;
+        assert!(!s.key("r", true, false, false)?);
+        assert!(s.editor.selection().is_dragging());
+        assert!(s.key("j", true, false, false)?);
+        let Some(Exit::Collage {
+            crop, finish: None, ..
+        }) = s.exit.take()
+        else {
+            panic!("missing crop from selection drag");
+        };
+        assert_eq!((crop.width, crop.height), (30, 20));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn collage_double_click_and_rebound_shortcuts_use_the_collection() -> Result<()> {
+        // Settings are process-global. Exercise the enabled mouse path
+        // without publishing test settings to sibling sessions.
+        const CHILD: &str = "SHOTORI_TEST_COLLAGE_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let dir = tempfile::tempdir()?;
+            let config = dir.path().join(platform::APP_ID);
+            std::fs::create_dir_all(&config)?;
+            std::fs::write(
+                config.join(settings::FILE_NAME),
+                "[capture]\ndouble_click_copy = true\n[keys]\ncopy = 'ctrl-b'\ncollage = 'ctrl-i'\n",
+            )?;
+            let status = std::process::Command::new(std::env::current_exe()?)
+                .arg("--exact")
+                .arg("tests::collage_double_click_and_rebound_shortcuts_use_the_collection")
+                .env("XDG_CONFIG_HOME", dir.path())
+                .env("XDG_RUNTIME_DIR", dir.path())
+                .env_remove("WAYLAND_DISPLAY")
+                .env_remove("DISPLAY")
+                .env(CHILD, "1")
+                .status()?;
+            assert!(status.success());
+            return Ok(());
+        }
+        settings::init(false);
+        let (mut s, _screens) = selected_session()?;
+        s.editor.start_collage_round(1);
+        assert!(!s.key("j", true, false, false)?);
+        assert!(s.key("i", true, false, false)?);
+        assert!(matches!(
+            s.exit.take(),
+            Some(Exit::Collage { finish: None, .. })
+        ));
+        assert!(s.key("b", true, false, false)?);
+        assert!(matches!(
+            s.exit.take(),
+            Some(Exit::Collage {
+                finish: Some(collage::Finish::Copy),
+                ..
+            })
+        ));
+        s.input(0, Input::Press, 200., 140.)?;
+        s.input(0, Input::Release, 200., 140.)?;
+        assert!(s.input(0, Input::Press, 200., 140.)?);
+        assert!(matches!(
+            s.exit.take(),
+            Some(Exit::Collage {
+                finish: Some(collage::Finish::Copy),
+                ..
+            })
+        ));
+        Ok(())
     }
 
     #[test]

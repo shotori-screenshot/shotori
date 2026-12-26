@@ -236,6 +236,7 @@ pub struct ScreenshotSession {
     /// current selection keeps it (the user put it there deliberately).
     pin_anchor: Option<Bounds<Pixels>>,
     image_source: Option<image_layer::ImageSource>,
+    collage_count: Option<usize>,
     toolbar_pos: Option<Point<Pixels>>,
     /// Set while the toolbar is being dragged by an edge grip.
     toolbar_drag: Option<ToolbarDrag>,
@@ -312,6 +313,7 @@ impl ScreenshotSession {
             blocked: false,
             pin_anchor: None,
             image_source: None,
+            collage_count: None,
             toolbar_pos: None,
             toolbar_drag: None,
             toolbar_grips_reported: None,

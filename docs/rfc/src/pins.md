@@ -9,6 +9,9 @@ owner's badge on that output. Dragging or nudging dismisses the moving
 pin's feedback without waiting for the expiry timer. Test ownership with
 `only_the_current_pin_owns_feedback_on_each_output`.
 The Linux board polls for additions, restore, visibility and close requests.
+For a [collage](collage.md), `pin_with_ready` releases the source buffers
+and undo history once the existing owner accepts the pin or the new
+board adds it successfully. Setup errors leave the draft available.
 Replacing the executable leaves the existing board in charge of new
 images until it exits. Close all pins before comparing installed builds.
 Windows opens a topmost popup per process. At full opacity NSH presents

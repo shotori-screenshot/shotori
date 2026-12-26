@@ -593,12 +593,27 @@ impl Settings {
 
     /// The toolbar row used when annotating a standalone cached image (no live
     /// desktop): preserves the user's configured tools, exports and custom
-    /// actions while omitting live-screen-only exits (`scroll`, `record`).
+    /// actions while omitting live-screen-only exits.
     pub fn image_editor_row(&self) -> Vec<ToolbarItem> {
+        self.editor_row(|item| match item {
+            ToolbarItem::Button(ToolbarButton::Scroll | ToolbarButton::Record) => false,
+            #[cfg(target_os = "linux")]
+            ToolbarItem::Button(ToolbarButton::Collage) => false,
+            ToolbarItem::Custom(id) => self.custom_action(id).is_some(),
+            _ => true,
+        })
+    }
+
+    /// Preserve toolbar order while excluding actions that export a single
+    /// crop, including custom commands that may request unmarked pixels.
+    pub fn collage_editor_row(&self) -> Vec<ToolbarItem> {
+        self.editor_row(|item| matches!(item, ToolbarItem::Button(b) if b.allowed_in_collage()))
+    }
+
+    fn editor_row(&self, include: impl Fn(&ToolbarItem) -> bool) -> Vec<ToolbarItem> {
         let mut filtered: Vec<ToolbarItem> = Vec::with_capacity(self.row.len());
         for item in &self.row {
             match item {
-                ToolbarItem::Button(ToolbarButton::Scroll | ToolbarButton::Record) => {}
                 ToolbarItem::Separator => {
                     if !filtered.is_empty()
                         && !matches!(filtered.last(), Some(ToolbarItem::Separator))
@@ -606,11 +621,8 @@ impl Settings {
                         filtered.push(ToolbarItem::Separator);
                     }
                 }
-                ToolbarItem::Button(_) => filtered.push(item.clone()),
-                ToolbarItem::Custom(id) if self.custom_action(id).is_some() => {
-                    filtered.push(item.clone());
-                }
-                ToolbarItem::Custom(_) => {}
+                _ if include(item) => filtered.push(item.clone()),
+                _ => {}
             }
         }
         if matches!(filtered.last(), Some(ToolbarItem::Separator)) {
@@ -778,7 +790,10 @@ mod tests {
         assert!(!s.toolbar_visible(ToolbarButton::Scroll));
         assert!(s.toolbar_visible(ToolbarButton::Copy));
         // factory order otherwise, both separators intact
-        assert_eq!(s.row1_button_count(), 20);
+        assert_eq!(
+            s.row1_button_count(),
+            Settings::default().row1_button_count() - 2
+        );
         assert_eq!(s.row1_separator_count(), 2);
         assert_eq!(errors.len(), 1, "unknown hidden id reported");
     }

@@ -54,6 +54,9 @@ Test pending consent, partial writes, rollback and XDG quoting with
 
 All overlays share one session. [Recognition](recognition.md) requests the original pixels. Copy and save
 normally include the user's marks.
+The Linux [collage controller](collage.md) delivers only the completed
+image. It calls `save_interactive` after teardown so picker cancellation
+can return to its strip without draining the one-shot pending-save slot.
 
 When `[history].enabled` is turned on (off by default), successful interactive
 image copies persist the already-encoded final cropped PNG into a private

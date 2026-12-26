@@ -548,6 +548,8 @@ pub(super) const GROUPS: &[Group] = &[
         heading: "settings.keys_page.group.custom",
         rows: &[
             ("keys.clear", "settings.keys_page.clear", ""),
+            #[cfg(target_os = "linux")]
+            ("keys.collage", "toolbar.collage", ""),
             ("keys.copy", "settings.keys_page.copy", ""),
             ("keys.delete", "settings.keys_page.delete", ""),
             ("keys.expand_bottom", "settings.keys_page.expand_bottom", ""),

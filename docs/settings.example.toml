@@ -145,23 +145,24 @@ text_outline = false
 # are hidden (their keyboard shortcuts keep working). "separator" is
 # the thin vertical group break; any number may appear.
 #
-# Known button ids (all 24):
+# Known button ids:
 #   select, rectangle, ellipse, line, polyline, arrow, number,
 #   pencil, highlighter, mosaic, magnifier, spotlight, eraser, text,
 #   clear, ocr, qr, pin, scroll, record, save, copy, settings, cancel
+# Linux also supports collage (add the marked selection to a collection).
 #
 # Custom actions are referenced as "custom:<id>" (defined below under
 # `[[custom_actions]]` or discovered from `~/.config/shotori/actions/`).
 #
-# The value below is the factory layout (`select` and `spotlight` live
-# in the add-buttons palette by default).
-items = [
-  "rectangle", "ellipse", "line", "polyline", "arrow",
-  "number", "pencil", "highlighter", "mosaic", "magnifier",
-  "eraser", "text", "clear", "separator",
-  "ocr", "qr", "pin", "scroll", "record", "save", "copy", "separator",
-  "settings", "cancel",
-]
+# Omit items to use the platform defaults. The Linux layout is shown here.
+# On macOS and Windows omit "collage" when customizing this example.
+# items = [
+#   "rectangle", "ellipse", "line", "polyline", "arrow",
+#   "number", "pencil", "highlighter", "mosaic", "magnifier",
+#   "eraser", "text", "clear", "separator",
+#   "ocr", "qr", "pin", "scroll", "record", "collage", "save", "copy", "separator",
+#   "settings", "cancel",
+# ]
 
 # The 7 opaque annotation palette swatches (#RRGGBB or #RRGGBBAA with FF alpha).
 colors = [
@@ -278,6 +279,10 @@ ocr = "ctrl-o"
 qr = "ctrl-q"
 scroll = "ctrl-l"
 record = "ctrl-r"
+# Linux only. Add this selection to a collage without copying it.
+# When omitted, keep existing shortcuts and try Ctrl+J with Shift, Alt,
+# then Alt+Shift if Ctrl+J is taken. An empty binding disables the key.
+# collage = "ctrl-j"
 select_screen = "ctrl-a"
 # Selection fine-tuning: Ctrl+<arrow> grows the matching edge by 1 px,
 # Ctrl+Shift+<arrow> shrinks it. Plain/Shift+<arrow> (nudge the whole

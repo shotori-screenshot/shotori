@@ -104,7 +104,10 @@ pub fn toolbar_bounds(
 /// Reserve both rows while editing. The configured tool row can be wider than
 /// the options row; neither may extend beyond the shared drag/placement bounds.
 pub fn toolbar_size(annotating: bool, settings: &Settings) -> (f32, f32) {
-    let row1 = row1_basis(settings);
+    toolbar_size_for_row(row1_basis(settings), annotating)
+}
+
+pub(super) fn toolbar_size_for_row(row1: f32, annotating: bool) -> (f32, f32) {
     if annotating {
         (TB_W.max(row1), TB_H)
     } else {
@@ -145,36 +148,26 @@ pub fn pin_row1_basis(settings: &Settings) -> f32 {
 }
 
 pub fn pin_toolbar_size(has_options: bool, settings: &Settings) -> (f32, f32) {
-    let row1 = pin_row1_basis(settings);
-    if has_options {
-        (TB_W.max(row1), TB_H)
-    } else {
-        (row1, ROW_H)
-    }
+    toolbar_size_for_row(pin_row1_basis(settings), has_options)
 }
 
-/// Single-row width basis for the standalone image editor toolbar (matches
-/// `row1_basis` but omits live-screen-only exits `scroll` and `record`).
-pub fn image_row1_basis(settings: &Settings) -> f32 {
-    let row = settings.image_editor_row();
-    let buttons = row
-        .iter()
-        .filter(|i| !matches!(i, crate::settings::ToolbarItem::Separator))
-        .count() as f32;
+/// Standalone image and collage editors omit unavailable exits. Measure
+/// their filtered rows so the grip clamps stay aligned at the screen edge.
+pub(super) fn editor_row_basis(row: &[crate::settings::ToolbarItem]) -> f32 {
     let separators = row
         .iter()
         .filter(|i| matches!(i, crate::settings::ToolbarItem::Separator))
-        .count() as f32;
-    (45. + BTN_PITCH * buttons + SEP_PITCH * separators).max(ROW1_W_MIN)
+        .count();
+    let buttons = row.len() - separators;
+    (45. + BTN_PITCH * buttons as f32 + SEP_PITCH * separators as f32).max(ROW1_W_MIN)
+}
+
+pub fn image_row1_basis(settings: &Settings) -> f32 {
+    editor_row_basis(&settings.image_editor_row())
 }
 
 pub fn image_toolbar_size(annotating: bool, settings: &Settings) -> (f32, f32) {
-    let row1 = image_row1_basis(settings);
-    if annotating {
-        (TB_W.max(row1), TB_H)
-    } else {
-        (row1, ROW_H)
-    }
+    toolbar_size_for_row(image_row1_basis(settings), annotating)
 }
 
 /// Snap a bounds to whole pixels for DISPLAY (dim strips, chrome,

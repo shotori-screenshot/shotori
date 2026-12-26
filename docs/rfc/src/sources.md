@@ -56,6 +56,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/macos/build.rs` | [Freezing the desktop](capture.md) |
 | `crates/macos/src/lib.rs` | [Freezing the desktop](capture.md) |
 | `crates/macos/src/record.rs` | [Recording a region to H.264](record.md) |
+| `crates/model/src/collage.rs` | [Combining separate captures](collage.md) |
 | `crates/model/src/export.rs` | [Composing the final pixels](export.md) |
 | `crates/model/src/geometry.rs` | [Selection across displays](selection.md) |
 | `crates/model/src/lib.rs` | [Building and verifying Shotori](engineering.md) |
@@ -140,9 +141,12 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/shotori-nsh/src/canvas/loupe.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/canvas/pin_board.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/shotori-nsh/src/canvas/preview.rs` | [Painting and editing marks](marks.md) |
+| `crates/shotori-nsh/src/collage.rs` | [Combining separate captures](collage.md) |
+| `crates/shotori-nsh/src/collage/view.rs` | [Combining separate captures](collage.md) |
 | `crates/shotori-nsh/src/editing.rs` | [Painting and editing marks](marks.md) |
 | `crates/shotori-nsh/src/lib.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/linux.rs` | [From command to window](startup.md) |
+| `crates/shotori-nsh/src/linux/collage.rs` | [Combining separate captures](collage.md) |
 | `crates/shotori-nsh/src/linux/effects.rs` | [Painting and editing marks](marks.md) |
 | `crates/shotori-nsh/src/linux/fps.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/linux/pin_edit.rs` | [Keeping a pin on screen](pins.md) |
@@ -176,6 +180,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/shotori/src/bench.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/shotori/src/bench/stitch.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/shotori/src/commands.rs` | [From command to window](startup.md) |
+| `crates/shotori/src/commands/collage.rs` | [Combining separate captures](collage.md) |
 | `crates/shotori/src/commands/gif.rs` | [Recording a region to H.264](record.md) |
 | `crates/shotori/src/lib.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/shotori/src/main.rs` | [From command to window](startup.md) |

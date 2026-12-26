@@ -237,3 +237,35 @@ rows against the source. Also test a wide selection, a full output with
 and without a secondary display, and switching axis before the first fold.
 
 See [measured canvas scenarios](canvas-performance.md) for a repeatable drag sequence and the Wayland trace parser.
+
+### Collecting a collage on Wayland
+
+Use the private seat above with a 1280 × 800 logical output. Set
+`SHOTORI_DEBUG_SAVE_PATH` inside the private directory and enable
+screenshot history in its settings. Set a text sentinel with `wl-copy`.
+
+1. Put distinct solid colors in two full-screen windows on separate Sway
+   workspaces. Drag from (320, 570) to (960, 760) on the first and send
+   `key ctrl-j`. Check the thumbnail and count, then change workspaces.
+   The floating strip must remain accessible. Check `wl-paste` and the
+   history directory before finishing.
+2. Choose Capture next and cancel with Escape. Repeat and capture the
+   same coordinates in reverse. The crop includes the previous location
+   of the strip. Add again, expand the preview and drag the second item
+   before the first. Undo, recapture and cancel. Verify the first two
+   images remain in order.
+3. Save the result. At 1× expect 640 × 388 with exactly 121,600 pixels
+   of each color and 5,120 white pixels. At 1.25× compare each crop with
+   its independently rounded source edges. The gap stays eight physical
+   pixels. Repeat with Enter in the second editor and decode the
+   clipboard PNG. Expect one history entry. Compare the pin history
+   raster with the same reference after a separate Ctrl+P run.
+4. On a local page eleven screens tall, capture the first paragraph.
+   With the strip visible, send End and capture the last paragraph.
+   Compare the two exported sections with the corresponding source
+   pixels. A contrasting intervening section must leave no trace.
+5. Use a directory as the fixed save path to force a write failure.
+   Remove that empty test directory and retry from the strip. Check
+   that the final crop appears once. Also disable the strip's original
+   output after connecting a second private output. Finish on the new
+   screen and check that the first crop retained its resolution.

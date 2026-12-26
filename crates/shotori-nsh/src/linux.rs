@@ -11,6 +11,7 @@ use std::{
     rc::Rc,
 };
 
+pub(super) mod collage;
 mod effects;
 pub(super) use effects::Effects;
 mod fps;
@@ -652,16 +653,16 @@ pub fn scroll(
 }
 
 pub(super) mod record_frame;
-fn install_record_css() -> Result<()> {
+fn install_floating_css() -> Result<()> {
     init_gtk()?;
     ensure!(
         gtk4_layer_shell::is_supported(),
         "Wayland layer shell unavailable"
     );
     thread_local! {
-        static RECORD_CSS_INSTALLED: Cell<bool> = const { Cell::new(false) };
+        static FLOATING_CSS_INSTALLED: Cell<bool> = const { Cell::new(false) };
     }
-    if RECORD_CSS_INSTALLED.with(|installed| installed.get()) {
+    if FLOATING_CSS_INSTALLED.with(|installed| installed.get()) {
         return Ok(());
     }
     let css = gtk::CssProvider::new();
@@ -670,7 +671,11 @@ fn install_record_css() -> Result<()> {
         "window.shotori-record,
          window.shotori-record.background,
          window.shotori-record .nsh-dark,
-         window.shotori-record .nsh-light {
+         window.shotori-record .nsh-light,
+         window.shotori-collage,
+         window.shotori-collage.background,
+         window.shotori-collage .nsh-dark,
+         window.shotori-collage .nsh-light {
              background: transparent;
              background-color: transparent;
              background-image: none;
@@ -682,7 +687,7 @@ fn install_record_css() -> Result<()> {
         &css,
         gtk::STYLE_PROVIDER_PRIORITY_USER + 1,
     );
-    RECORD_CSS_INSTALLED.with(|installed| installed.set(true));
+    FLOATING_CSS_INSTALLED.with(|installed| installed.set(true));
     Ok(())
 }
 
@@ -751,7 +756,7 @@ pub(super) fn record(
     hud: Option<super::record::RecordHud>,
     start: impl FnOnce(),
 ) -> Result<()> {
-    install_record_css()?;
+    install_floating_css()?;
     let frame = record_frame::open(state.clone())?;
     let hud = hud.context("missing recording controls")?;
     let edge = !state.borrow().local_hud && state.borrow().output == hud.output;
@@ -827,7 +832,7 @@ pub(super) fn record_progress(
     hud: super::record::RecordHud,
     mut on_tick: impl FnMut() -> bool + 'static,
 ) -> Result<()> {
-    install_record_css()?;
+    install_floating_css()?;
     let (hud_win, hud_view) = open_record_hud(hud)?;
     let main = glib::MainLoop::new(None, false);
     let stop = main.clone();

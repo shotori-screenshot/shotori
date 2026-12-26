@@ -14,6 +14,7 @@
 - [Moving ink without leaving trails](replay.md)
 - [What happens when a preview finishes late?](preview.md)
 - [Composing the final pixels](export.md)
+- [Combining separate captures](collage.md)
 - [Clipboard, files and helpers](exits.md)
 - [Reading text and QR codes](recognition.md)
 - [Keeping a pin on screen](pins.md)

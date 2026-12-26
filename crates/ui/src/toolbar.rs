@@ -188,6 +188,15 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         shortcut: "Ctrl+R",
         icon: include_str!("../../../assets/icons/record.svg"),
     },
+    #[cfg(target_os = "linux")]
+    ButtonMeta {
+        button: model::settings::ToolbarButton::Collage,
+        debug_id: "tb-collage",
+        label_key: "toolbar.collage",
+        key_id: Some("collage"),
+        shortcut: "ctrl-j",
+        icon: include_str!("../../../assets/icons/collage.svg"),
+    },
     ButtonMeta {
         button: model::settings::ToolbarButton::Save,
         debug_id: "tb-save",

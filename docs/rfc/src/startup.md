@@ -56,6 +56,8 @@ region. With a hover outline and no selection, the copy (including Enter),
 save, pin, OCR, QR, scroll and record shortcuts accept that same target before
 dispatch. If the editor stays open after copy or save, it shows the
 confirmed selection. Annotation shortcuts leave the hover preview alone.
+On Linux [Add to collage](collage.md) also accepts the hovered target.
+Its controller can open another editor after a fresh desktop snapshot.
 
 While drawing, moving or resizing a crop, those capture shortcuts, custom
 actions and annotation tool keys confirm the current crop immediately.
@@ -190,7 +192,7 @@ Hover changes only the fill or swatch outline. A
 press compresses it inside a fixed cell. Release or cancellation restores
 the glyph. System or capture reduced motion shows the final state directly.
 The Capsule values and shared surface, button and hint builders live in
-`capsule.rs`. The toolbar uses the shared Base button. Its inert
+`capsule.rs`. The toolbar and collage use the same Base button. Its inert
 child compresses on press and recovers on release or cancellation. The
 parent retains the hit area and provides immediate opacity feedback even
 with motion off. Preferences supply the draft value to the shared policy.

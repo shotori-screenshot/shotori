@@ -211,6 +211,14 @@ their order. The NSH session gives active text input first refusal, then
 resolves configured shortcuts and custom actions before canvas fallbacks.
 Toolbar and keyboard commands share `Session::act`.
 
+Linux adds the [collage](collage.md) button between Record and Save in
+the factory row. Explicit toolbar lists keep their order. When
+`keys.collage` is absent, `resolve_keys_with_custom` checks overrides,
+inline actions and drop-in commands before claiming Ctrl+J. If occupied,
+try Ctrl+Shift+J, Ctrl+Alt+J and Ctrl+Alt+Shift+J in order. If all are
+taken, preserve an empty binding through save and reload. Explicit
+duplicate assignments follow the existing warning and fallback rules.
+
 The Windows and macOS shortcut page also edits [resident tray commands](exits.md)
 in `[tray_keys]`. No chord is registered by default. Choosing an unbound
 command creates a draft row until the user records a chord. Removing it

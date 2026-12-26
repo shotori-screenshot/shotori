@@ -5,6 +5,10 @@ use image::{ImageDecoder, ImageReader, Limits};
 use std::io::Cursor;
 
 pub use ::platform::MAX_IMAGE_BYTES;
+/// Long captures may span 20k logical pixels at up to 4x. Generated
+/// collages must also be readable when reopened from history.
+pub const MAX_IMAGE_SIDE: u32 = 80_000;
+
 pub fn decode(bytes: &[u8]) -> anyhow::Result<DynamicImage> {
     anyhow::ensure!(
         bytes.len() as u64 <= MAX_IMAGE_BYTES,
@@ -24,9 +28,8 @@ fn decode_with_budget(bytes: &[u8], budget: u64, png: bool) -> anyhow::Result<Dy
         "expected a PNG history image"
     );
     let mut limits = Limits::default();
-    // Long captures may span 20k logical pixels at up to 4x.
-    limits.max_image_width = Some(80_000);
-    limits.max_image_height = Some(80_000);
+    limits.max_image_width = Some(MAX_IMAGE_SIDE);
+    limits.max_image_height = Some(MAX_IMAGE_SIDE);
     limits.max_alloc = Some(budget);
     reader.limits(limits);
     let decoder = reader.into_decoder()?;

@@ -25,6 +25,9 @@ use desktop::capture::{self, Capture, DisplayGeometry, OutputInfo};
 use desktop::windowsnap::{self, CompositorSnapshot};
 use model::session::ScreenshotSession;
 
+#[cfg(target_os = "linux")]
+mod collage;
+
 /// Sleep before screen capture when `--delay` was requested.
 /// Values are already validated as finite and `>= 0` by clap; capped at one
 /// hour because `--delay` settles transient menus/popups, not cron jobs.
@@ -1311,6 +1314,14 @@ pub fn deliver(exit: shotori_nsh::Exit) -> anyhow::Result<()> {
         Ok(())
     };
     let (action, output, crop, annotated) = match exit {
+        #[cfg(target_os = "linux")]
+        shotori_nsh::Exit::Collage {
+            output,
+            crop,
+            finish,
+        } => {
+            return collage::run(output, crop, finish);
+        }
         shotori_nsh::Exit::Scroll(spec) => {
             if let Some(pin) = shotori_nsh::scroll(spec)? {
                 open_pin(pin)?;

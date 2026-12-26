@@ -6982,6 +6982,28 @@ toolbar:
     de: "Scrollaufnahme"
     pt: "Captura com rolagem"
     ru: "Снимок с прокруткой"
+  collage:
+    en: Add to collage
+    zh-CN: 添加到拼图
+    zh-TW: 加入拼貼
+    ja: "コラージュに追加"
+    ko: "콜라주에 추가"
+    es: "Añadir al collage"
+    fr: "Ajouter au collage"
+    de: "Zur Collage hinzufügen"
+    pt: "Adicionar à colagem"
+    ru: "Добавить в коллаж"
+  collage_count:
+    en: "Collage (%{count})"
+    zh-CN: "拼图（%{count} 张）"
+    zh-TW: "拼貼（%{count} 張）"
+    ja: "コラージュ（%{count} 枚）"
+    ko: "콜라주 (%{count}장)"
+    es: "Collage (%{count})"
+    fr: "Collage (%{count})"
+    de: "Collage (%{count})"
+    pt: "Colagem (%{count})"
+    ru: "Коллаж (%{count})"
   record:
     en: Record video
     zh-CN: 录制视频
@@ -8240,3 +8262,268 @@ history:
       de: "Aktiviere den lokalen Screenshot-Verlauf in den Einstellungen, um kürzlich kopierte Aufnahmen privat lokal zu behalten."
       pt: "Ative o histórico local nas Configurações para manter capturas copiadas recentemente de forma privada neste dispositivo."
       ru: "Включите локальную историю в настройках, чтобы приватно хранить недавно скопированные снимки на этом устройстве."
+collage:
+  next:
+    en: Capture next
+    zh-CN: 继续截图
+    zh-TW: 繼續截圖
+    ja: "次を撮影"
+    ko: "계속 캡처"
+    es: "Capturar otra"
+    fr: "Nouvelle capture"
+    de: "Weitere Aufnahme"
+    pt: "Capturar outra"
+    ru: "Ещё снимок"
+  preview:
+    en: Preview
+    zh-CN: 预览
+    zh-TW: 預覽
+    ja: "プレビュー"
+    ko: "미리 보기"
+    es: "Vista previa"
+    fr: "Aperçu"
+    de: "Vorschau"
+    pt: "Prévia"
+    ru: "Предпросмотр"
+  recapture:
+    en: Recapture
+    zh-CN: 重新截图
+    zh-TW: 重新截圖
+    ja: "撮り直す"
+    ko: "다시 캡처"
+    es: "Repetir captura"
+    fr: "Refaire la capture"
+    de: "Erneut aufnehmen"
+    pt: "Refazer captura"
+    ru: "Переснять"
+  earlier:
+    en: Move earlier
+    zh-CN: 前移一位
+    zh-TW: 前移一位
+    ja: "前に移動"
+    ko: "앞으로 이동"
+    es: "Adelantar"
+    fr: "Avancer d’un rang"
+    de: "Nach vorn"
+    pt: "Mover para antes"
+    ru: "На позицию раньше"
+  later:
+    en: Move later
+    zh-CN: 后移一位
+    zh-TW: 後移一位
+    ja: "後ろに移動"
+    ko: "뒤로 이동"
+    es: "Retrasar"
+    fr: "Reculer d’un rang"
+    de: "Nach hinten"
+    pt: "Mover para depois"
+    ru: "На позицию позже"
+  previous:
+    en: Previous image
+    zh-CN: 上一张
+    zh-TW: 上一張
+    ja: "前の画像"
+    ko: "이전 이미지"
+    es: "Imagen anterior"
+    fr: "Image précédente"
+    de: "Vorheriges Bild"
+    pt: "Imagem anterior"
+    ru: "Предыдущее изображение"
+  following:
+    en: Next image
+    zh-CN: 下一张
+    zh-TW: 下一張
+    ja: "次の画像"
+    ko: "다음 이미지"
+    es: "Imagen siguiente"
+    fr: "Image suivante"
+    de: "Nächstes Bild"
+    pt: "Próxima imagem"
+    ru: "Следующее изображение"
+  gap:
+    en: Gap
+    zh-CN: 间距
+    zh-TW: 間距
+    ja: "間隔"
+    ko: "간격"
+    es: "Espacio"
+    fr: "Espacement"
+    de: "Abstand"
+    pt: "Espaçamento"
+    ru: "Интервал"
+  start:
+    en: Align to start
+    zh-CN: 起始端对齐
+    zh-TW: 起始端對齊
+    ja: "先頭揃え"
+    ko: "시작점에 맞춤"
+    es: "Alinear al inicio"
+    fr: "Aligner au début"
+    de: "Am Anfang ausrichten"
+    pt: "Alinhar ao início"
+    ru: "Выровнять по началу"
+  center:
+    en: Center
+    zh-CN: 居中对齐
+    zh-TW: 置中對齊
+    ja: "中央揃え"
+    ko: "가운데 맞춤"
+    es: "Centrar"
+    fr: "Centrer"
+    de: "Zentrieren"
+    pt: "Centralizar"
+    ru: "По центру"
+  end:
+    en: Align to end
+    zh-CN: 末端对齐
+    zh-TW: 末端對齊
+    ja: "末尾揃え"
+    ko: "끝점에 맞춤"
+    es: "Alinear al final"
+    fr: "Aligner à la fin"
+    de: "Am Ende ausrichten"
+    pt: "Alinhar ao fim"
+    ru: "Выровнять по концу"
+  discard:
+    en: Discard collage
+    zh-CN: 放弃拼图
+    zh-TW: 捨棄拼圖
+    ja: "コラージュを破棄"
+    ko: "콜라주 버리기"
+    es: "Descartar collage"
+    fr: "Abandonner le montage"
+    de: "Collage verwerfen"
+    pt: "Descartar colagem"
+    ru: "Отменить коллаж"
+  confirm:
+    en: Discard all images?
+    zh-CN: 放弃所有图片？
+    zh-TW: 捨棄所有圖片？
+    ja: "すべての画像を破棄しますか？"
+    ko: "모든 이미지를 버릴까요?"
+    es: "¿Descartar todas las imágenes?"
+    fr: "Abandonner toutes les images ?"
+    de: "Alle Bilder verwerfen?"
+    pt: "Descartar todas as imagens?"
+    ru: "Убрать все изображения?"
+  too_large:
+    en: Image too large. Change layout or remove an image.
+    zh-CN: 拼图过大，请更改布局或移除一张图片。
+    zh-TW: 拼圖過大，請變更版面配置或移除一張圖片。
+    ja: "画像が大きすぎます。配置を変えるか、画像を 1 枚外してください。"
+    ko: "이미지가 너무 큽니다. 배치를 바꾸거나 이미지 한 장을 빼세요."
+    es: "La imagen es demasiado grande. Cambia la disposición o quita una imagen."
+    fr: "Image trop grande. Modifiez la disposition ou retirez une image."
+    de: "Bild zu groß. Layout ändern oder ein Bild entfernen."
+    pt: "Imagem muito grande. Altere o layout ou remova uma imagem."
+    ru: "Изображение слишком большое. Измените раскладку или уберите одно изображение."
+  limit:
+    en: Cannot add image. Limit of 32 images and 256 MiB.
+    zh-CN: 无法添加图片。最多 32 张，总计不超过 256 MiB。
+    zh-TW: 無法新增圖片。最多 32 張，總計不超過 256 MiB。
+    ja: "画像を追加できません。上限は 32 枚、合計 256 MiB です。"
+    ko: "이미지를 추가할 수 없습니다. 최대 32장, 총 256 MiB까지 가능합니다."
+    es: "No se puede añadir la imagen. Máximo de 32 imágenes y 256 MiB en total."
+    fr: "Ajout impossible. Maximum de 32 images et 256 Mio au total."
+    de: "Bild kann nicht hinzugefügt werden. Maximal 32 Bilder und insgesamt 256 MiB."
+    pt: "Não é possível adicionar a imagem. Máximo de 32 imagens e 256 MiB no total."
+    ru: "Не удалось добавить изображение. Максимум 32 изображения и 256 МиБ суммарно."
+  capture_failed:
+    en: Capture failed. Try again.
+    zh-CN: 截图失败，请重试。
+    zh-TW: 截圖失敗，請重試。
+    ja: "撮影に失敗しました。もう一度お試しください。"
+    ko: "캡처에 실패했습니다. 다시 시도하세요."
+    es: "Error de captura. Inténtalo de nuevo."
+    fr: "Échec de la capture. Réessayez."
+    de: "Aufnahme fehlgeschlagen. Erneut versuchen."
+    pt: "Falha na captura. Tente novamente."
+    ru: "Не удалось сделать снимок. Повторите попытку."
+  export_failed:
+    en: Export failed. Try again.
+    zh-CN: 导出失败，请重试。
+    zh-TW: 匯出失敗，請重試。
+    ja: "書き出しに失敗しました。もう一度お試しください。"
+    ko: "내보내기에 실패했습니다. 다시 시도하세요."
+    es: "Error al exportar. Inténtalo de nuevo."
+    fr: "Échec de l’exportation. Réessayez."
+    de: "Export fehlgeschlagen. Erneut versuchen."
+    pt: "Falha na exportação. Tente novamente."
+    ru: "Не удалось экспортировать. Повторите попытку."
+  empty:
+    en: No images
+    zh-CN: 暂无图片
+    zh-TW: 尚無圖片
+    ja: "画像なし"
+    ko: "이미지 없음"
+    es: "Sin imágenes"
+    fr: "Aucune image"
+    de: "Keine Bilder"
+    pt: "Nenhuma imagem"
+    ru: "Нет изображений"
+  decrease:
+    en: Decrease gap
+    zh-CN: 减小间距
+    zh-TW: 縮小間距
+    ja: "間隔を狭める"
+    ko: "간격 줄이기"
+    es: "Reducir espacio"
+    fr: "Réduire l’espacement"
+    de: "Abstand verringern"
+    pt: "Diminuir espaçamento"
+    ru: "Уменьшить интервал"
+  increase:
+    en: Increase gap
+    zh-CN: 增大间距
+    zh-TW: 加大間距
+    ja: "間隔を広げる"
+    ko: "간격 늘리기"
+    es: "Aumentar espacio"
+    fr: "Augmenter l’espacement"
+    de: "Abstand vergrößern"
+    pt: "Aumentar espaçamento"
+    ru: "Увеличить интервал"
+  undo:
+    en: Undo
+    zh-CN: 撤销
+    zh-TW: 復原
+    ja: 元に戻す
+    ko: 실행 취소
+    es: Deshacer
+    fr: Annuler
+    de: Rückgängig
+    pt: Desfazer
+    ru: Отменить
+  redo:
+    en: Redo
+    zh-CN: 重做
+    zh-TW: 重做
+    ja: やり直す
+    ko: 다시 실행
+    es: Rehacer
+    fr: Rétablir
+    de: Wiederholen
+    pt: Refazer
+    ru: Повторить
+  vertical:
+    en: Stack vertically
+    zh-CN: 纵向拼接
+    zh-TW: 垂直拼接
+    ja: 縦に並べる
+    ko: 세로로 배치
+    es: Apilar en vertical
+    fr: Empiler verticalement
+    de: Untereinander
+    pt: Empilhar na vertical
+    ru: По вертикали
+  horizontal:
+    en: Arrange horizontally
+    zh-CN: 横向拼接
+    zh-TW: 水平拼接
+    ja: 横に並べる
+    ko: 가로로 배치
+    es: Alinear en horizontal
+    fr: Disposer horizontalement
+    de: Nebeneinander
+    pt: Alinhar na horizontal
+    ru: По горизонтали

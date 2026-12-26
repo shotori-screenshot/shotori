@@ -123,6 +123,13 @@ Services. Embedded capture views must leave those menus to their host.
 
 ## Floating controls
 
+The Linux [collage strip](../rfc/src/collage.md) must release keyboard
+focus to the underlying desktop. Destroy it and synchronize GTK before
+the next capture. Recreate it on monitor changes without discarding
+the collection. Restrict surface input to the visible control. Keep grip
+coordinates in the stationary output layer and thumbnail gestures local
+to the NSH preview.
+
 Follow the [Capsule design language](../design/capsule.md) for surface roles,
 control states and motion. Keep hit rectangles in the existing model.
 Check hover, press, release, cancellation and reduced motion in a private

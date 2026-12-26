@@ -38,6 +38,11 @@ toolbar host and record the selection change once.
 
 ## Keeping controls reachable
 
+In a Linux [collage round](collage.md), `toolbar_row_width` measures the
+same filtered row that the NSH editor renders. Both the grip hit tests
+and drag limits use that measurement. The editor owns one selection and
+only receives a count of the other crops.
+
 `crates/model/src/placement.rs::toolbar_anchor` centers the bar and tries a 10-unit
 gap below. With a selection ending at y=760 on an 800-high screen and a
 44-high bar, 760 + 44 + 10 + 12 exceeds 800. Place the bar inside at

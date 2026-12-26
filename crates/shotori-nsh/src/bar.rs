@@ -183,6 +183,7 @@ impl Bar {
         screen: [f32; 2],
         scale: f32,
         a: &annotation::Annotations,
+        collage_count: Option<usize>,
         state: &State,
         sender: async_channel::Sender<Action>,
     ) -> Self {
@@ -207,6 +208,9 @@ impl Bar {
         } else if state.image_only {
             tools = config.image_editor_row();
             tools.as_slice()
+        } else if collage_count.is_some() {
+            tools = config.collage_editor_row();
+            tools.as_slice()
         } else {
             config.row()
         };
@@ -217,8 +221,22 @@ impl Bar {
                     let Some(meta) = toolbar::meta_for(*b) else {
                         continue;
                     };
+                    let mut hint = meta.tooltip_for(config.keys());
+                    if let Some(count) = collage_count
+                        && matches!(
+                            b,
+                            settings::ToolbarButton::Copy
+                                | settings::ToolbarButton::Save
+                                | settings::ToolbarButton::Pin
+                        )
+                    {
+                        hint = format!(
+                            "{} · {hint}",
+                            i18n::t!("toolbar.collage_count", count = count)
+                        );
+                    }
                     Item {
-                        hint: meta.tooltip_for(config.keys()),
+                        hint,
                         active: toolbar::selected_state(*b, a),
                         ..Item::new(
                             BTN_SIZE,
@@ -496,6 +514,7 @@ impl super::Session {
         let picker = self.controls.picker.take();
         let last_menu = self.controls.menu.take();
         match action {
+            Action::Pin(..) if self.editor.collage_count().is_some() => return Ok(false),
             Action::Pin(bounds, w, h, bytes) => {
                 let spec = desktop::pin::PinSpec::new(
                     w,
@@ -612,6 +631,32 @@ mod tests {
         assert!(!nested.is_menu_entry());
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn collage_row_and_grips_match_the_filtered_geometry() -> anyhow::Result<()> {
+        let (mut s, _screens) = crate::tests::selected_session()?;
+        s.editor.start_collage_round(2);
+        s.paint()?;
+        let bar = s.outputs[0].bar.as_ref().unwrap();
+        let rect = s.editor.toolbar_bounds("display-0").unwrap();
+        assert_eq!(bar.content.sizes[0][0], f32::from(rect.size.width));
+        assert_eq!(bar.origins[0][0], f32::from(rect.left()));
+        let (left, right) = s.editor.toolbar_grips("display-0").unwrap();
+        for grip in [left, right] {
+            assert!(bar.grip(grip.center().x.into(), grip.center().y.into()));
+        }
+        for id in ["copy", "save", "pin"] {
+            let index = bar
+                .content
+                .actions
+                .iter()
+                .position(|a| a == &Action::Command(id.into()))
+                .unwrap();
+            assert!(bar.content.cells[index].hint.contains('3'));
+        }
+        Ok(())
+    }
+
     #[test]
     fn moving_rows_preserves_content_and_moves_hit_targets() {
         use geometry::{point, px, size};
@@ -624,6 +669,7 @@ mod tests {
                 [1600., 1000.],
                 1.25,
                 &marks,
+                None,
                 &State::default(),
                 tx.clone(),
             )

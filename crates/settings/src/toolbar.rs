@@ -31,6 +31,8 @@ pub enum ToolbarButton {
     Pin,
     Scroll,
     Record,
+    #[cfg(target_os = "linux")]
+    Collage,
     Cancel,
     Copy,
     Settings,
@@ -50,7 +52,7 @@ impl ToolbarButton {
     /// Every button, in factory/display order. The settings palette
     /// lists and the factory row both iterate this — one order
     /// everywhere.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 24 + cfg!(target_os = "linux") as usize] = [
         Self::Select,
         Self::Rectangle,
         Self::Ellipse,
@@ -71,6 +73,8 @@ impl ToolbarButton {
         Self::Pin,
         Self::Scroll,
         Self::Record,
+        #[cfg(target_os = "linux")]
+        Self::Collage,
         Self::Save,
         Self::Copy,
         Self::Settings,
@@ -101,6 +105,8 @@ impl ToolbarButton {
             Self::Pin => "pin",
             Self::Scroll => "scroll",
             Self::Record => "record",
+            #[cfg(target_os = "linux")]
+            Self::Collage => "collage",
             Self::Cancel => "cancel",
             Self::Copy => "copy",
             Self::Settings => "settings",
@@ -109,6 +115,17 @@ impl ToolbarButton {
 
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|b| b.id() == id)
+    }
+
+    /// Only commands that can return a marked crop to the collection may
+    /// leave a round. Settings would silently abandon the current capture.
+    pub fn allowed_in_collage(self) -> bool {
+        match self {
+            Self::Copy | Self::Save | Self::Pin | Self::Cancel => true,
+            #[cfg(target_os = "linux")]
+            Self::Collage => true,
+            _ => self.cluster() == ToolbarCluster::Tools,
+        }
     }
 
     /// Which palette group the button lists under.
@@ -132,6 +149,8 @@ impl ToolbarButton {
             Self::Ocr | Self::Qr | Self::Save | Self::Pin | Self::Scroll | Self::Record => {
                 ToolbarCluster::Actions
             }
+            #[cfg(target_os = "linux")]
+            Self::Collage => ToolbarCluster::Actions,
             Self::Cancel | Self::Copy => ToolbarCluster::Confirm,
             // app-level, not selection-level — groups with the confirm
             // end of the bar and the palette's Actions section
@@ -193,7 +212,7 @@ impl ToolbarItem {
 /// group ending in Copy, then a group break before the gear-and-
 /// cancel pair. A fresh install, "Reset to defaults" and legacy
 /// `hidden`-format migration all land here.
-pub const DEFAULT_ROW: [ToolbarItem; 24] = [
+pub const DEFAULT_ROW: [ToolbarItem; 24 + cfg!(target_os = "linux") as usize] = [
     ToolbarItem::Button(ToolbarButton::Rectangle),
     ToolbarItem::Button(ToolbarButton::Ellipse),
     ToolbarItem::Button(ToolbarButton::Line),
@@ -213,6 +232,8 @@ pub const DEFAULT_ROW: [ToolbarItem; 24] = [
     ToolbarItem::Button(ToolbarButton::Pin),
     ToolbarItem::Button(ToolbarButton::Scroll),
     ToolbarItem::Button(ToolbarButton::Record),
+    #[cfg(target_os = "linux")]
+    ToolbarItem::Button(ToolbarButton::Collage),
     ToolbarItem::Button(ToolbarButton::Save),
     ToolbarItem::Button(ToolbarButton::Copy),
     ToolbarItem::Separator,
@@ -253,13 +274,15 @@ mod tests {
     #[test]
     fn factory_row_is_the_maintainer_default() {
         let row = Settings::default().row().to_vec();
-        // tools | ocr qr pin scroll record save copy | settings cancel — two
-        // group breaks, cancel (not the gear) closes the row
-        assert_eq!(row.len(), 24);
+        // Two group breaks. The gear and cancel always end the row.
+        assert_eq!(row.len(), 24 + cfg!(target_os = "linux") as usize);
         assert_eq!(row[0], ToolbarItem::Button(ToolbarButton::Rectangle));
         assert_eq!(row[13], ToolbarItem::Separator);
-        assert_eq!(row[21], ToolbarItem::Separator);
-        assert_eq!(row[22], ToolbarItem::Button(ToolbarButton::Settings));
+        assert_eq!(row[row.len() - 3], ToolbarItem::Separator);
+        assert_eq!(
+            row[row.len() - 2],
+            ToolbarItem::Button(ToolbarButton::Settings)
+        );
         assert_eq!(
             *row.last().unwrap(),
             ToolbarItem::Button(ToolbarButton::Cancel)
@@ -271,8 +294,49 @@ mod tests {
                 !matches!(button, ToolbarButton::Select | ToolbarButton::Spotlight)
             );
         }
-        assert_eq!(Settings::default().row1_button_count(), 22);
+        assert_eq!(Settings::default().row1_button_count(), row.len() - 2);
         assert_eq!(Settings::default().row1_separator_count(), 2);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn collage_row_preserves_configured_order_and_rejects_single_crop_actions() {
+        use ToolbarButton as B;
+        use ToolbarItem::{Button as button, Separator};
+        let mut settings = Settings::default();
+        assert_eq!(settings.keys()["collage"], "ctrl-j");
+        assert!(!settings.image_editor_row().contains(&button(B::Collage)));
+        assert!(!settings.pin_tool_row().contains(&button(B::Collage)));
+        settings.set_row(vec![
+            button(B::Ocr),
+            Separator,
+            button(B::Save),
+            button(B::Qr),
+            button(B::Collage),
+            Separator,
+            button(B::Record),
+            button(B::Scroll),
+            ToolbarItem::Custom("test".into()),
+            Separator,
+            button(B::Arrow),
+            button(B::Copy),
+            button(B::Pin),
+            button(B::Cancel),
+            Separator,
+            button(B::Settings),
+        ]);
+        assert_eq!(
+            settings.collage_editor_row(),
+            vec![
+                button(B::Save),
+                button(B::Collage),
+                Separator,
+                button(B::Arrow),
+                button(B::Copy),
+                button(B::Pin),
+                button(B::Cancel),
+            ]
+        );
     }
 
     #[test]

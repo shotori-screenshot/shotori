@@ -78,34 +78,14 @@ impl Settings {
         let Some(path) = path else {
             return (Self::default(), Vec::new());
         };
-        let text = match ::fs::config_text(path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                // Even without settings.toml, discover drop-in actions from
-                // `<config_dir>/actions/` so a clean install with dropped-in
-                // action bundles picks them up immediately.
-                let mut settings = Self::default();
-                let mut errors = Vec::new();
-                if let Some(dir) = path.parent() {
-                    let drop_ins = custom_action::discover_drop_in(
-                        &custom_action::actions_dir(dir),
-                        &std::collections::BTreeSet::new(),
-                        &mut errors,
-                    );
-                    settings.custom_actions = drop_ins;
-                    custom_action::validate_shortcuts(
-                        &mut settings.custom_actions,
-                        &settings.keys,
-                        path,
-                        &mut errors,
-                    );
-                }
-                return (settings, errors);
-            }
-            Err(e) => return (Self::default(), vec![format!("{}: {e}", path.display())]),
-        };
-        let file: File = match toml::from_str(&text) {
-            Ok(file) => file,
+        let file: File = match ::fs::config_text(path) {
+            Ok(text) => match toml::from_str(&text) {
+                Ok(file) => file,
+                Err(e) => return (Self::default(), vec![format!("{}: {e}", path.display())]),
+            },
+            // Drop-in actions can be the only source of custom shortcuts.
+            // Resolve them together with the defaults even on a clean install.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => File::default(),
             Err(e) => return (Self::default(), vec![format!("{}: {e}", path.display())]),
         };
         let mut errors = Vec::new();
@@ -209,11 +189,6 @@ impl Settings {
         let pin = file.pin.resolve(path, &mut errors);
         let scroll = file.scroll.resolve(path, &mut errors);
         let record = file.record.resolve(path, &mut errors);
-        // [keys]: resolved against the registry — unknown ids,
-        // unparseable keystrokes and duplicates degrade per entry with
-        // a warning (same contract as the other fields).
-        let empty = std::collections::BTreeMap::new();
-        let keys = actions::resolve_keys(path, file.keys.as_ref().unwrap_or(&empty), &mut errors);
         let mut tray_keys = actions::default_tray_keys();
         let mut claimed = std::collections::BTreeSet::new();
         for &id in actions::TRAY_KEYS {
@@ -243,6 +218,12 @@ impl Settings {
             );
             custom_actions.extend(drop_ins);
         }
+        let keys = actions::resolve_keys_with_custom(
+            path,
+            &file.keys.unwrap_or_default(),
+            custom_actions.iter().filter_map(|a| a.shortcut.as_deref()),
+            &mut errors,
+        );
         custom_action::validate_shortcuts(&mut custom_actions, &keys, path, &mut errors);
         (
             Self {
@@ -457,4 +438,82 @@ fn parse_palette(colors: &[String]) -> Result<[u32; PALETTE], String> {
             .map_err(|e| format!("swatch {} ({:?}): {e}", i + 1, PALETTE_NAMES[i]))?;
     }
     Ok(parsed)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collage_default_preserves_legacy_shortcuts_and_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(FILE_NAME);
+        let actions = actions_dir(dir.path());
+        std::fs::create_dir_all(&actions).unwrap();
+        std::fs::write(
+            actions.join("test.toml"),
+            "command = 'true'\nshortcut = 'Control-J'\n",
+        )
+        .unwrap();
+        let (cfg, errors) = Settings::load(Some(&file));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(cfg.keys()["collage"], "ctrl-shift-j");
+        assert_eq!(
+            cfg.custom_action("test").unwrap().shortcut.as_deref(),
+            Some("ctrl-j")
+        );
+
+        std::fs::write(&file, "[keys]\nsave = 'shift-ctrl-j'\n").unwrap();
+        let (cfg, errors) = Settings::load(Some(&file));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(cfg.keys()["save"], "ctrl-shift-j");
+        assert_eq!(cfg.keys()["collage"], "ctrl-alt-j");
+        cfg.save(&file).unwrap();
+        let (loaded, errors) = Settings::load(Some(&file));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(loaded.keys(), cfg.keys());
+        assert_eq!(loaded.custom_actions(), cfg.custom_actions());
+    }
+
+    #[test]
+    fn collage_default_moves_for_explicit_keys_but_explicit_duplicates_still_warn() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(FILE_NAME);
+        std::fs::write(&file, "[keys]\ncopy = 'secondary-j'\n").unwrap();
+        let (cfg, errors) = Settings::load(Some(&file));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(cfg.keys()["copy"], "ctrl-j");
+        assert_eq!(cfg.keys()["collage"], "ctrl-shift-j");
+
+        let custom = "[[custom_actions]]\nid = 'test'\ncommand = 'true'\nshortcut = 'ctrl-j'\n";
+        std::fs::write(&file, custom).unwrap();
+        let (cfg, errors) = Settings::load(Some(&file));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(cfg.keys()["collage"], "ctrl-shift-j");
+        assert_eq!(
+            cfg.custom_action("test").unwrap().shortcut.as_deref(),
+            Some("ctrl-j")
+        );
+
+        std::fs::write(&file, format!("{custom}[keys]\ncollage = 'ctrl-j'\n")).unwrap();
+        let (cfg, errors) = Settings::load(Some(&file));
+        assert_eq!(errors.len(), 1);
+        assert_eq!(cfg.keys()["collage"], "ctrl-j");
+        assert!(cfg.custom_action("test").unwrap().shortcut.is_none());
+    }
+
+    #[test]
+    fn fully_bound_j_leaves_collage_on_the_toolbar_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(FILE_NAME);
+        std::fs::write(&file, "[keys]\ncopy = 'ctrl-j'\nsave = 'ctrl-shift-j'\npin = 'ctrl-alt-j'\nocr = 'ctrl-alt-shift-j'\n").unwrap();
+        let (cfg, errors) = Settings::load(Some(&file));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(cfg.keys()["copy"], "ctrl-j");
+        assert_eq!(cfg.keys()["collage"], "");
+        cfg.save(&file).unwrap();
+        let (loaded, errors) = Settings::load(Some(&file));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(loaded.keys(), cfg.keys());
+    }
 }

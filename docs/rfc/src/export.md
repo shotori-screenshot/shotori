@@ -6,6 +6,10 @@ through the editor channel. Only a pin result dismisses the overlay.
 Other actions run after native capture surfaces close. The original logical
 bounds carry through to pin placement.
 
+On Linux, [Add to collage](collage.md) materializes the marked pixels
+before the editor releases the frozen desktop. The final arrangement
+has its own physical extent and uses a fresh placement for pinning.
+
 The [example drag](selection.md) covers 20 logical units on each side.
 Let the left display be 1× and the right 2×. The output should preserve
 the right-hand detail whichever overlay receives the copy action.

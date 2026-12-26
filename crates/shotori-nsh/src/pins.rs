@@ -703,7 +703,18 @@ fn bounds(g: &DisplayGeometry) -> Bounds<Pixels> {
     )
 }
 pub fn pin(spec: PinSpec, layout: Vec<DisplayGeometry>) -> Result<()> {
+    pin_with_ready(spec, layout, || {})
+}
+
+/// The Linux pin owner may run indefinitely. Release any capture draft
+/// only after forwarding succeeded or the new board accepted its first pin.
+pub fn pin_with_ready(
+    spec: PinSpec,
+    layout: Vec<DisplayGeometry>,
+    ready: impl FnOnce(),
+) -> Result<()> {
     let Some(scene) = pin::prepare(spec)?.into_scene()? else {
+        ready();
         return Ok(());
     };
     #[cfg(target_os = "macos")]
@@ -714,6 +725,7 @@ pub fn pin(spec: PinSpec, layout: Vec<DisplayGeometry>) -> Result<()> {
     {
         let mut board = super::linux::Board::new()?;
         board.add(first)?;
+        ready();
         board.run(move |board| {
             if let Some(rx) = &scene.requests {
                 while let Ok(req) = rx.try_recv() {

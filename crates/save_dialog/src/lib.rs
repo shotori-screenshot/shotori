@@ -93,11 +93,21 @@ pub fn complete_pending() {
     };
     match pending {
         PendingSave::Image { w, h, rgba } => {
-            if let Some(path) = image_path(w, h) {
-                write_and_notify(&path, w, h, &rgba, true);
+            if let Err(error) = save_interactive(w, h, &rgba) {
+                eprintln!("[shotori] save: {error:#}");
             }
         }
     }
+}
+
+/// Call after releasing exclusive input. A multi-round caller needs to
+/// distinguish picker cancellation from a write failure to keep its draft.
+pub fn save_interactive(w: u32, h: u32, rgba: &[u8]) -> anyhow::Result<bool> {
+    let Some(path) = image_path(w, h) else {
+        return Ok(false);
+    };
+    anyhow::ensure!(write_and_notify(&path, w, h, rgba, true), "save failed");
+    Ok(true)
 }
 
 fn clipboard_video_dir() -> anyhow::Result<PathBuf> {

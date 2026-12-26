@@ -10,6 +10,8 @@ shares its renderer. Use these foundations when touching recording, pin
 controls, settings or history. Those surfaces still have their own layouts.
 Each gets a component page when its behavior has been tested.
 
+See the [annotation toolbar](toolbar.md) and [Linux collage strip](collage.md).
+
 ## Foundations
 
 | Decision | Source of truth | Rule |

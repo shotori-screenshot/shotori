@@ -44,6 +44,8 @@ pub const CAPTURE_KEYS: &[(&str, &str)] = &[
     // user scrolls it (plain keys are all annotation tools, hence ctrl-l)
     ("scroll", "ctrl-l"),
     ("record", "ctrl-r"),
+    #[cfg(target_os = "linux")]
+    ("collage", "ctrl-j"),
     ("select_screen", "ctrl-a"),
     // the conventional accelerator; the toolbar's gear button
     // dispatches the same action
@@ -105,6 +107,8 @@ pub const CONFIGURABLE_KEYS: &[(&str, &str)] = &[
     ("qr", "ctrl-q"),
     ("scroll", "ctrl-l"),
     ("record", "ctrl-r"),
+    #[cfg(target_os = "linux")]
+    ("collage", "ctrl-j"),
     ("select_screen", "ctrl-a"),
     ("settings", "ctrl-,"),
     ("expand_left", "ctrl-left"),
@@ -265,6 +269,17 @@ pub fn resolve_keys(
     overrides: &BTreeMap<String, String>,
     errors: &mut Vec<String>,
 ) -> BTreeMap<String, String> {
+    resolve_keys_with_custom(path, overrides, std::iter::empty(), errors)
+}
+
+/// Consider custom commands when choosing a new shortcut for older profiles.
+/// Existing explicit bindings still use the normal conflict resolution below.
+pub fn resolve_keys_with_custom<'a>(
+    path: &Path,
+    overrides: &BTreeMap<String, String>,
+    custom: impl Iterator<Item = &'a str>,
+    errors: &mut Vec<String>,
+) -> BTreeMap<String, String> {
     let mut keys = default_keys();
     let mut valid = Vec::new();
     for (id, keystroke) in overrides {
@@ -276,6 +291,12 @@ pub fn resolve_keys(
             ));
             continue;
         };
+        // If every alternative was taken during migration, a saved empty
+        // binding keeps the toolbar action available without stealing a key.
+        if static_id == "collage" && keystroke.is_empty() {
+            valid.push((static_id, String::new(), factory));
+            continue;
+        }
         let Some(keystroke) = normalized_chord(keystroke) else {
             errors.push(format!(
                 "{}: shortcut {id} = {keystroke:?} is not a valid keystroke (using {factory:?})",
@@ -291,6 +312,23 @@ pub fn resolve_keys(
             continue;
         }
         valid.push((static_id, keystroke, factory));
+    }
+    if cfg!(target_os = "linux") && !overrides.contains_key("collage") {
+        // Ctrl+J was available to both built-ins and custom commands before
+        // collage shipped. Claim only a free chord, including for drop-ins
+        // installed without a settings file.
+        let claimed: std::collections::BTreeSet<_> = valid
+            .iter()
+            .map(|(_, chord, _)| chord.clone())
+            .chain(custom.filter_map(normalized_chord))
+            .collect();
+        if claimed.contains("ctrl-j") {
+            let alternate = ["ctrl-shift-j", "ctrl-alt-j", "ctrl-alt-shift-j"]
+                .into_iter()
+                .find(|chord| !claimed.contains(*chord))
+                .unwrap_or_default();
+            valid.push(("collage", alternate.to_owned(), "ctrl-j"));
+        }
     }
     // A rejected override reclaims its factory key, which may invalidate
     // an earlier override. Recheck until stable so cycles (swaps) still work.
