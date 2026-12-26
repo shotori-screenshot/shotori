@@ -351,12 +351,29 @@ selection, restore, hardware negotiation and A/V sync on each desktop.
 
 ## CLI GIF export
 
-A `.gif` destination records to a private MP4 first. After a successful
-stop, FFmpeg reads it twice to generate a palette and encode a looping
-15 fps GIF up to 1280 pixels wide. Publish by rename before deleting
-the MP4. A failed conversion reports the retained MP4 path and leaves any
-previous GIF intact. Reject explicit audio or HDR with GIF. Tests use
-a short synthetic clip and a corrupt input.
+A `.gif` destination records to a private MP4 first. Explicit audio and
+HDR are incompatible with GIF. The shared implementation
+in `crates/save_dialog/src/gif.rs` runs FFmpeg twice, first generating a
+palette and then applying it. A single filter graph can buffer the entire
+decoded recording behind palette generation. The two passes share an
+anonymous file for the palette and the same 15 fps and Lanczos scaling
+filters. Width is limited to 1280 pixels with aspect ratio preserved.
+Each 1/15-second interval takes its latest source frame. Round source
+timestamps down and pass the final partial interval through. Rounding
+both the repaint and the end up could put them on the same tick, losing
+the last change. The completed GIF loops forever.
+
+FFmpeg only writes to temporary files. Require successful process exits,
+a GIF header with nonzero dimensions, a final block terminator and trailer,
+then sync the temporary sibling before publication. A generated name
+collision reuses the encoded file with a numeric suffix. Only successful
+publication authorizes deleting the intermediate MP4. On failure, keep both the MP4 and any
+previous destination.
+Check `gif_is_published_after_encoding`,
+`final_repaint_shorter_than_a_gif_tick_survives_resampling`,
+`short_recording_keeps_one_frame_and_protects_unconfirmed_names`,
+`truncated_encoder_output_is_not_publishable` and
+`only_a_missing_executable_needs_ffmpeg_installation`.
 
 ## GUI exit, floating HUD, and settings
 

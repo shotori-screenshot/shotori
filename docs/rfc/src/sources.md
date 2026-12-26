@@ -113,6 +113,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/region_detect/src/layout.rs` | [Finding regions under the pointer](regions.md) |
 | `crates/region_detect/src/lib.rs` | [Finding regions under the pointer](regions.md) |
 | `crates/region_detect/src/proposals.rs` | [Finding regions under the pointer](regions.md) |
+| `crates/save_dialog/src/gif.rs` | [Recording a region to H.264](record.md) |
 | `crates/save_dialog/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/save_dialog/src/picker.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/scroll_capture/src/lib.rs` | [Stitching a scrolling page](scroll.md) |
@@ -186,7 +187,6 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/shotori/src/bench/stitch.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/shotori/src/commands.rs` | [From command to window](startup.md) |
 | `crates/shotori/src/commands/collage.rs` | [Combining separate captures](collage.md) |
-| `crates/shotori/src/commands/gif.rs` | [Recording a region to H.264](record.md) |
 | `crates/shotori/src/lib.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/shotori/src/main.rs` | [From command to window](startup.md) |
 | `crates/shotori/src/perf.rs` | [Building and verifying Shotori](engineering.md) |

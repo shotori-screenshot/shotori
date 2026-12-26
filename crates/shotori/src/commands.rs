@@ -24,6 +24,7 @@ use cli::{
 use desktop::capture::{self, Capture, DisplayGeometry, OutputInfo};
 use desktop::windowsnap::{self, CompositorSnapshot};
 use model::session::ScreenshotSession;
+use save_dialog::gif;
 
 #[cfg(target_os = "linux")]
 mod collage;
@@ -980,8 +981,6 @@ fn send_record_stop(stream: &mut dyn platform::ipc::Stream) -> i32 {
     }
     0
 }
-
-mod gif;
 
 fn deliver_recording(args: &RecordArgs, source: std::path::PathBuf, destination: &Path) -> i32 {
     let path = match gif::finish(source.clone(), destination) {

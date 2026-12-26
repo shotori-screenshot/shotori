@@ -3,6 +3,7 @@
 //! and writes the image. A late reply cannot commit an abandoned save.
 
 use i18n::_rust_i18n_try_translate;
+pub mod gif;
 mod picker;
 pub use picker::Picker;
 
