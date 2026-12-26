@@ -189,10 +189,11 @@ fn range(path: &str) -> (i32, i32) {
     }
 }
 fn motion_enabled(all: &toml::Table) -> bool {
-    !reduce_motion()
-        && !field(all, "capture.reduce_motion")
+    crate::capsule::enabled_for(
+        field(all, "capture.reduce_motion")
             .and_then(toml::Value::as_bool)
-            .unwrap_or(false)
+            .unwrap_or(false),
+    )
 }
 
 fn control(
@@ -230,7 +231,9 @@ fn control(
             .checked(checked)
             .track_style(move |s| {
                 let s = if animate {
-                    s.transition_colors().duration(105_f32).ease_out()
+                    s.transition_colors()
+                        .duration(crate::capsule::HOVER_MS)
+                        .ease_out()
                 } else {
                     s
                 };
@@ -242,7 +245,9 @@ fn control(
             })
             .thumb_style(move |s| {
                 let s = if animate {
-                    s.transition_transform().duration(120_f32).ease_out()
+                    s.transition_transform()
+                        .duration(crate::capsule::RESPONSE_MS)
+                        .ease_out()
                 } else {
                     s
                 };
@@ -510,7 +515,9 @@ fn gallery(e: &Editor, t: &load::ThemeFile, p: &SettingsSurfaces) -> impl IntoEl
                 })
                 .hover(move |s| s.bg(hover))
                 .when(animate, |b| {
-                    b.transition_colors().duration(110_f32).ease_out()
+                    b.transition_colors()
+                        .duration(crate::capsule::HOVER_MS)
+                        .ease_out()
                 })
                 .on_press(move || {
                     editor.theme(|file| {
@@ -611,7 +618,7 @@ fn theme_preview(
         .overflow_hidden()
         .when(animate, |v| {
             v.transition_transform()
-                .duration(120_f32)
+                .duration(crate::capsule::RESPONSE_MS)
                 .ease_out()
                 .scale(move || if over.get() { 1.07_f32 } else { 1_f32 })
         })
@@ -1070,7 +1077,7 @@ pub(super) fn body() -> impl IntoElement {
                         .when(from != i && editor.motion_enabled(), |v| {
                             let offset = if i > from { 8. } else { -8. };
                             let enter = motion().entering(
-                                MotionSpec::new(KeyframeTiming::new(150.))
+                                MotionSpec::new(KeyframeTiming::new(crate::capsule::SLIDE_MS))
                                     .track(
                                         MotionChannel::TranslateY,
                                         [Keyframe::new(offset), Keyframe::new(0.)],

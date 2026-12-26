@@ -155,7 +155,7 @@ fn size_control(
         )
         .child(
             text(move || format!("{:.0}", display.get()))
-                .text_size(px(12.))
+                .text_size(px(capsule::LABEL))
                 .text_color(rgba(t.toolbar_text)),
         )
 }
@@ -231,7 +231,7 @@ impl Content {
                 );
                 continue;
             }
-            let panel = toolbar()
+            let panel = capsule::surface(toolbar())
                 .when(entering, |v| {
                     v.bind_motion(&motion().entering(capsule::enter()))
                 })
@@ -240,12 +240,7 @@ impl Content {
                 .left(move || px(origin()[0]))
                 .top(move || px(origin()[1]))
                 .w(px(w))
-                .h(px(h))
-                .rounded(px(capsule::PANEL_RADIUS))
-                .bg(rgba(t.capsule_surface()))
-                .border_1()
-                .border_color(rgba(t.capsule_border()))
-                .shadow(capsule::floating_shadow());
+                .h(px(h));
             let mut panel = panel.when(cfg!(target_os = "macos"), |s| {
                 let native = theme::native_material();
                 s.when(native, |v| v.border_color(rgba(0)).shadow_none())
@@ -308,11 +303,14 @@ impl Content {
                 let event = action.clone();
                 let active = cell.active;
                 let marked = is_tool(cell, action);
-                let tint = if active && !marked {
-                    t.capsule_on_accent()
+                let style = if marked {
+                    capsule::ButtonStyle::Marked
+                } else if active {
+                    capsule::ButtonStyle::Solid { selected: true }
                 } else {
-                    t.toolbar_text
+                    capsule::ButtonStyle::Plain
                 };
+                let tint = style.ink();
                 let child = match &cell.paint {
                     Paint::Separator => toolbar_separator()
                         .w(px(1.))
@@ -402,70 +400,20 @@ impl Content {
                             Paint::Svg(svg) => svg_icon(svg),
                             Paint::Custom(svg) => svg_icon(svg),
                             Paint::Label(label) => text(label.clone())
-                                .text_size(px(12.))
+                                .text_size(px(capsule::LABEL))
                                 .text_color(rgba(tint))
                                 .into_element(),
                             _ => continue,
                         };
                         let options = cell.options.clone();
-                        let down = signal(false);
-                        let content = view()
-                            .pointer_events(PointerEvents::None)
-                            .when(animate, |v| {
-                                v.transition_transform()
-                                    .duration(capsule::RESPONSE_MS)
-                                    .ease_bezier(0.2, 0.8, 0.3, 1.35)
-                                    .scale(
-                                        move || if down.get() { capsule::PRESS_SCALE } else { 1. },
-                                    )
-                            })
-                            .child(content);
-                        let b = button()
-                            .when(animate, |v| {
-                                v.transition_colors()
-                                    .duration(capsule::HOVER_MS)
-                                    .ease_out()
-                                    .on_press_down(move || down.set(true))
-                                    .on_press_up(move || down.set(false))
-                            })
-                            .accessibility_label(cell.hint.clone())
-                            .selected(active)
+                        let b = capsule::button(cell.hint.clone(), style, content)
                             .on_press(move || press(&tx, &event, &options))
                             .w_full()
-                            .h_full()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(capsule::CONTROL_RADIUS))
-                            .bg(rgba(if active && !marked { t.accent } else { 0 }))
-                            .hover(move |s| {
-                                s.bg(rgba(if marked {
-                                    0
-                                } else if active {
-                                    t.accent
-                                } else {
-                                    t.capsule_hover()
-                                }))
-                            })
-                            .child(content);
+                            .h_full();
                         if cell.hint.is_empty() {
                             b.into_element()
                         } else {
-                            b.tooltip(
-                                view()
-                                    .px(px(9.))
-                                    .py(px(4.))
-                                    .rounded(px(7.))
-                                    .bg(rgba(t.capsule_sheet_surface()))
-                                    .border_1()
-                                    .border_color(rgba(t.capsule_border()))
-                                    .shadow([shadow(3., 10., 0., 0x00000038)])
-                                    .child(
-                                        text(cell.hint.clone())
-                                            .text_size(px(11.5))
-                                            .text_color(rgba(t.toolbar_text)),
-                                    ),
-                            )
-                            .into_element()
+                            b.tooltip(capsule::hint(cell.hint.clone())).into_element()
                         }
                     }
                 };

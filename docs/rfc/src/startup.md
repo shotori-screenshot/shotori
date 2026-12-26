@@ -189,7 +189,14 @@ opens on a second press.
 Hover changes only the fill or swatch outline. A
 press compresses it inside a fixed cell. Release or cancellation restores
 the glyph. System or capture reduced motion shows the final state directly.
-The Capsule values live in `capsule.rs`. Tests in `bar/motion.rs` cover
+The Capsule values and shared surface, button and hint builders live in
+`capsule.rs`. The toolbar uses the shared Base button. Its inert
+child compresses on press and recovers on release or cancellation. The
+parent retains the hit area and provides immediate opacity feedback even
+with motion off. Preferences supply the draft value to the shared policy.
+The Capsule tests advance the NSH animation graph through normal and
+reduced samples.
+Tests in `bar/motion.rs` cover
 row replacement, first appearance and fractional tool offsets.
 
 NSH Base buttons and sliders send commands back to the session.

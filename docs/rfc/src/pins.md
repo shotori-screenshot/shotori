@@ -74,7 +74,7 @@ theme backgrounds under rounded corners. Compare all four outer pixels
 against the scene before opening at both 1x and 2x.
 
 NSH scales a newly mounted menu or badge from 97% to full size over
-110 or 85 ms respectively. Menu hover colors transition over 75 ms.
+110 or 85 ms respectively. Menu hover colors transition over 95 ms.
 System or app reduced motion bypasses these effects. Check consecutive
 frames when opening the menu and compare final bounds in both modes.
 

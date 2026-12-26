@@ -24,7 +24,9 @@ fn toggle(editor: &Editor, collapsed: Signal<bool>, progress: Signal<f32>) {
             if collapsed.get_untracked() != next {
                 break;
             }
-            let t = (now.saturating_duration_since(begin).as_secs_f32() / 0.18).min(1.);
+            let t = (now.saturating_duration_since(begin).as_secs_f32() * 1000.
+                / crate::capsule::SIDEBAR_MS)
+                .min(1.);
             progress.set(end + (start - end) * (1. - t).powi(3));
             if t >= 1. {
                 break;
@@ -188,7 +190,13 @@ pub(super) fn navigation(
                 .opacity(move || if selected().is_some() { 1_f32 } else { 0. })
                 .translate_y(move || px(selected().unwrap_or_default()))
                 .transition_transform()
-                .duration(move || if animate.get() { 175_f32 } else { 0. })
+                .duration(move || {
+                    if animate.get() {
+                        crate::capsule::NAVIGATION_MS
+                    } else {
+                        0.
+                    }
+                })
                 .ease_out();
             let mut rows = view().flex_1().gap(px(4.)).child(indicator);
             for (j, &(_, key, glyph)) in TABS.iter().enumerate() {

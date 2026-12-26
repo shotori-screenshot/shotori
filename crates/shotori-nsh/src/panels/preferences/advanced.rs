@@ -418,7 +418,9 @@ fn diagnostics_panel(e: &Editor, p: &SettingsSurfaces, animate: bool) -> impl In
         .child(
             view()
                 .when(animate, |v| {
-                    v.transition_transform().duration(150_f32).ease_out()
+                    v.transition_transform()
+                        .duration(crate::capsule::SLIDE_MS)
+                        .ease_out()
                 })
                 .rotate(move || {
                     Radians(if open.get() {

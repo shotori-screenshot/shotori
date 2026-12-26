@@ -224,7 +224,7 @@ pub(super) fn view_picker(ix: usize, color: u32, tx: Sender, w: f32, h: f32) -> 
     let mode = signal(Mode::Grid);
     let initial = Hsla::from(rgba(color));
     let draft = signal(initial);
-    let animate = !reduce_motion() && !settings::current().capture().reduce_motion;
+    let animate = crate::capsule::enabled();
     let mut list = tabs()
         .orientation(Some(nsh_core::geometry::Axis::Horizontal))
         .flex_row()

@@ -332,7 +332,7 @@ pub(super) fn layout(e: &Editor, all: &toml::Table, p: &SettingsSurfaces) -> Res
                             v.transition_transform()
                                 .duration(move || {
                                     if drag.get().is_some_and(|d| d.from != i) {
-                                        105_f32
+                                        crate::capsule::REORDER_MS
                                     } else {
                                         0.
                                     }

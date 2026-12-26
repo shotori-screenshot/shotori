@@ -93,7 +93,7 @@ impl<T: Default + PartialEq + Clone + 'static> Props for Native<T> {
 pub(super) struct Native<T>(pub T);
 // Only the displayed hole moves. The session always owns the exact snap
 // target, even when the user presses before the next frame.
-const HOVER_MS: f32 = 110.;
+use crate::capsule::SNAP_MS as HOVER_MS;
 
 fn hover_step(from: [f32; 4], to: [f32; 4], elapsed_ms: f32) -> [f32; 4] {
     if elapsed_ms >= HOVER_MS {
@@ -175,11 +175,7 @@ impl Component for Canvas {
                     }
                     target = next.rect;
                     hover.set(next.hover);
-                    if was_hover
-                        && next.hover
-                        && !reduce_motion()
-                        && !model::settings::current().capture().reduce_motion
-                    {
+                    if was_hover && next.hover && crate::capsule::enabled() {
                         motion = Some(animate_hover(rect, target));
                     } else {
                         rect.set(target);

@@ -159,10 +159,15 @@ impl Component for Popup {
         };
         #[cfg(windows)]
         let panel = panel.windows_backdrop(Some(nsh_core::WindowsBackdrop::default()));
-        let animate = !reduce_motion() && !model::settings::current().capture().reduce_motion;
+        let animate = crate::capsule::enabled();
         let panel = if animate {
             let enter = motion().entering(
-                MotionSpec::new(KeyframeTiming::new(if notice { 85. } else { 110. })).track(
+                MotionSpec::new(KeyframeTiming::new(if notice {
+                    crate::capsule::NOTICE_MS
+                } else {
+                    crate::capsule::POPUP_MS
+                }))
+                .track(
                     MotionChannel::Scale,
                     [Keyframe::new(0.97), Keyframe::new(1.)],
                 ),
@@ -231,7 +236,9 @@ fn commands(a: Actions, c: Theme, animate: bool) -> impl IntoElement {
             .items_center()
             .justify_center()
             .when(animate, |v| {
-                v.transition_colors().duration(75_f32).ease_out()
+                v.transition_colors()
+                    .duration(crate::capsule::HOVER_MS)
+                    .ease_out()
             })
             .hover(move |v| v.bg(hover))
     };
