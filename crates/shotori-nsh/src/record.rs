@@ -676,7 +676,7 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
     let source_host = desktop::record::Host::Editor { moves: origins };
     let (controls, events, start) = ::record::prepare_with(
         RecordSpec {
-            output_path: output_path.clone(),
+            output: ::record::RecordOutput::Exact(output_path.clone()),
             max_duration: spec.max_duration,
         },
         move || desktop::record::open(&out_name, region, show_cursor, fps, source_host),

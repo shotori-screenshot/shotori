@@ -92,14 +92,7 @@ pub fn move_file_with_progress(
         }
         Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
             copy_file_with_progress(src, dst, on_progress)?;
-            if let Err(rm_err) = std::fs::remove_file(src)
-                && rm_err.kind() != std::io::ErrorKind::NotFound
-            {
-                eprintln!(
-                    "[shotori] failed removing temp recording {}: {rm_err}",
-                    src.display()
-                );
-            }
+            remove_recording(src);
             Ok(())
         }
         Err(err) => Err(err.into()),
@@ -116,7 +109,7 @@ pub fn move_file_unique_with_progress(
     sep: char,
     on_progress: impl FnMut(u64, u64),
 ) -> anyhow::Result<PathBuf> {
-    deliver_file_unique_with_progress(dir, src, filename, sep, on_progress, |_| Ok(()))
+    publish_unique(dir, src, filename, sep, on_progress, Publication::Move)
 }
 
 /// Keep the source at its original path until the recipient acknowledges
@@ -126,8 +119,39 @@ pub fn deliver_file_unique_with_progress(
     src: &Path,
     filename: &str,
     sep: char,
-    mut on_progress: impl FnMut(u64, u64),
+    on_progress: impl FnMut(u64, u64),
     deliver: impl FnOnce(&Path) -> anyhow::Result<()>,
+) -> anyhow::Result<PathBuf> {
+    let candidate = publish_unique(dir, src, filename, sep, on_progress, Publication::Offer)?;
+    let result = deliver(&candidate);
+    remove_recording(if result.is_ok() { src } else { &candidate });
+    result?;
+    Ok(candidate)
+}
+
+fn remove_recording(path: &Path) {
+    if let Err(error) = std::fs::remove_file(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!(
+            "[shotori] failed removing temporary recording {}: {error}",
+            path.display()
+        );
+    }
+}
+
+enum Publication {
+    Move,
+    Offer,
+}
+
+fn publish_unique(
+    dir: &Path,
+    src: &Path,
+    filename: &str,
+    sep: char,
+    mut on_progress: impl FnMut(u64, u64),
+    publication: Publication,
 ) -> anyhow::Result<PathBuf> {
     anyhow::ensure!(
         dir.is_absolute(),
@@ -162,44 +186,51 @@ pub fn deliver_file_unique_with_progress(
         }
     }
 
+    let mut copied = None;
     for idx in 0..=100u32 {
         let candidate = if idx == 0 {
             dir.join(format!("{stem}.{ext}"))
         } else {
             dir.join(format!("{stem}{sep}{idx}.{ext}"))
         };
-        // hard_link fails atomically with AlreadyExists without following
-        // symlinks or overwriting an existing file on the same filesystem.
-        match std::fs::hard_link(src, &candidate) {
-            Ok(()) => on_progress(total, total),
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
-                if let Err(error) =
-                    copy_file_noclobber_with_progress(src, &candidate, &mut on_progress)
-                {
-                    if error
-                        .downcast_ref::<std::io::Error>()
-                        .is_some_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists)
-                    {
-                        continue;
-                    }
-                    return Err(error);
+        // Reuse one synced copy across collisions on a different volume.
+        let staged = if let Some(file) = copied.take() {
+            file
+        } else {
+            let published = match publication {
+                Publication::Offer => std::fs::hard_link(src, &candidate),
+                Publication::Move => {
+                    // Removable volumes may support exclusive rename but no
+                    // hard links. A failed move must never drop the only MP4.
+                    let mut path = tempfile::TempPath::try_from_path(src)?;
+                    path.disable_cleanup(true);
+                    path.persist_noclobber(&candidate).map_err(|err| err.error)
                 }
+            };
+            match published {
+                Ok(()) => {
+                    on_progress(total, total);
+                    return Ok(candidate);
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
+                    write_temp_copy_with_progress(src, dir, &mut on_progress)?
+                }
+                Err(err) => return Err(err.into()),
             }
-            Err(err) => return Err(err.into()),
+        };
+        match staged.persist_noclobber(&candidate) {
+            Ok(_) => {
+                if matches!(publication, Publication::Move) {
+                    remove_recording(src);
+                }
+                return Ok(candidate);
+            }
+            Err(err) if err.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                copied = Some(err.file);
+            }
+            Err(err) => return Err(err.error.into()),
         }
-        let result = deliver(&candidate);
-        let discard = if result.is_ok() { src } else { &candidate };
-        if let Err(error) = std::fs::remove_file(discard)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            eprintln!(
-                "[shotori] failed removing temporary recording {}: {error}",
-                discard.display()
-            );
-        }
-        result?;
-        return Ok(candidate);
     }
     anyhow::bail!("could not allocate unique video filename")
 }
@@ -416,6 +447,45 @@ mod tests {
             assert!(path.exists(), "newest file {stamp} must be kept");
         }
         assert!(unrelated.exists(), "unrelated file must never be deleted");
+    }
+
+    #[test]
+    fn unique_move_preserves_the_source_on_error_and_name_exhaustion() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let src = dir.path().join(".source.mp4");
+        std::fs::write(&src, b"footage")?;
+        let save = |parent: &Path| {
+            move_file_unique_with_progress(parent, &src, "clip.mp4", '_', |_, _| {})
+        };
+        assert!(save(&dir.path().join("missing")).is_err());
+        assert_eq!(std::fs::read(&src)?, b"footage");
+
+        std::fs::write(dir.path().join("clip.mp4"), b"previous")?;
+        for i in 1..=100 {
+            std::fs::write(dir.path().join(format!("clip_{i}.mp4")), [i])?;
+        }
+        assert!(save(dir.path()).is_err());
+        assert_eq!(std::fs::read(&src)?, b"footage");
+        assert_eq!(std::fs::read(dir.path().join("clip.mp4"))?, b"previous");
+        for i in 1..=100 {
+            assert_eq!(
+                std::fs::read(dir.path().join(format!("clip_{i}.mp4")))?,
+                [i]
+            );
+        }
+
+        let last = dir.path().join("clip_100.mp4");
+        std::fs::remove_file(&last)?;
+        let mut ticks = Vec::new();
+        let saved =
+            move_file_unique_with_progress(dir.path(), &src, "clip.mp4", '_', |done, total| {
+                ticks.push((done, total));
+            })?;
+        assert_eq!(ticks, [(7, 7)]);
+        assert_eq!(saved, last);
+        assert_eq!(std::fs::read(saved)?, b"footage");
+        assert!(!src.exists());
+        Ok(())
     }
 
     #[test]

@@ -387,6 +387,13 @@ unset. Seed the private clipboard with a sentinel before each run.
     pixels with the reference from step 7. In a separate run disconnect
     the original output before the retry window opens. If it cannot
     reopen, check the private recovery PNG against the same reference.
+11. Run `shotori record` with a duration and a directory. After the
+    sibling `.NAME.mp4.shotori-part-*.mp4` appears, put an old clip at
+    `NAME.mp4` and a directory at `NAME_1.mp4`. Verify that both survive
+    and that `NAME_2.mp4` decodes completely. With `--clipboard`, check
+    the URI against the reported path. Repeat with no path or clipboard
+    option. Occupy every suffix through 100 and check that the diagnostic
+    identifies a playable private file and the command fails.
 
 ```sh
 ffmpeg -nostdin -v error -xerror -i "$file" -fps_mode passthrough -enc_time_base demux -f null -

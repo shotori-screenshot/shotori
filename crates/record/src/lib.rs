@@ -8,7 +8,7 @@ pub mod h264;
 pub mod mux;
 mod session;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
@@ -21,10 +21,27 @@ pub enum CropUpdate {
     Positioned((i32, i32)),
 }
 
+/// Both backends write a private sibling on the destination volume.
+/// A generated name can be claimed while capture is in progress, so
+/// successful recordings for it stay staged until CLI delivery.
+#[derive(Debug, Clone)]
+pub enum RecordOutput {
+    Exact(PathBuf),
+    Generated(PathBuf),
+}
+
+impl RecordOutput {
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Exact(path) | Self::Generated(path) => path,
+        }
+    }
+}
+
 /// Output and limit specification for one recording session.
 #[derive(Debug, Clone)]
 pub struct RecordSpec {
-    pub output_path: PathBuf,
+    pub output: RecordOutput,
     pub max_duration: Option<Duration>,
 }
 

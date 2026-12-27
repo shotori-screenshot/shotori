@@ -58,8 +58,8 @@ fn deliver_with(
             save_mp4(&source, &destination.with_extension("mp4"))
         })
     } else if source == destination || source == destination.with_extension("recovered.mp4") {
-        // The native worker already published this file without clobbering
-        // a previous recording. No second copy is necessary.
+        // Exact MP4 targets and native partial recoveries may already
+        // be published. Both backends leave generated names for save_mp4.
         Ok(source.clone())
     } else {
         save_mp4(&source, destination)
@@ -118,11 +118,41 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn cli_generated_recordings_publish_once_without_replacing_existing_files() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let args = RecordArgs {
+            path: Some(dir.path().to_owned()),
+            no_notify: true,
+            ..Default::default()
+        };
+        let output = super::super::resolve_record_path(args.path.as_deref());
+        let target = output.path();
+        let stem = target.file_stem().unwrap().to_string_lossy();
+        let source = dir.path().join(".shotori-part-staged.mp4");
+        fs::write(target, b"previous")?;
+        for index in 1..=2 {
+            fs::write(&source, [index])?;
+            assert_eq!(deliver(&args, source.clone(), target, None), 0);
+            assert!(!source.exists());
+            assert_eq!(fs::read(target)?, b"previous");
+            let saved = dir.path().join(format!("{stem}_{index}.mp4"));
+            assert_eq!(fs::read(&saved)?, [index]);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                assert_eq!(fs::metadata(saved)?.permissions().mode() & 0o777, 0o600);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn cli_copy_failure_saves_the_recording_without_replacing_a_file() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let source = dir.path().join(".staged.mp4");
-        let destination = super::super::resolve_record_path(Some(dir.path()));
-        fs::write(&destination, b"previous")?;
+        let output = super::super::resolve_record_path(Some(dir.path()));
+        let destination = output.path();
+        fs::write(destination, b"previous")?;
         let args = RecordArgs {
             clipboard: true,
             no_notify: true,
@@ -130,14 +160,14 @@ mod tests {
         };
         for (index, reason) in [None, Some("write failed")].into_iter().enumerate() {
             fs::write(&source, b"footage")?;
-            let code = deliver_with(&args, source.clone(), &destination, reason, |path| {
+            let code = deliver_with(&args, source.clone(), destination, reason, |path| {
                 assert!(reason.is_none(), "an interruption goes straight to Save");
                 assert_eq!(path, source);
                 anyhow::bail!("cannot stage file")
             });
             assert_eq!(code, 1);
             assert!(!source.exists());
-            assert_eq!(fs::read(&destination)?, b"previous");
+            assert_eq!(fs::read(destination)?, b"previous");
             let name = destination.file_stem().unwrap().to_string_lossy();
             let file = dir.path().join(format!("{name}_{}.mp4", index + 1));
             assert_eq!(fs::read(file)?, b"footage");

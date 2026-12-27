@@ -12,7 +12,7 @@ use async_channel::{Receiver, Sender};
 
 use crate::clock::VfrClock;
 use crate::mux::{Fmp4Muxer, MuxConfig};
-use crate::{Cmd, PacketSource, RecordEvent, RecordPhase, RecordSpec, RecordStats};
+use crate::{Cmd, PacketSource, RecordEvent, RecordOutput, RecordPhase, RecordSpec, RecordStats};
 
 const POLL_TIMEOUT: Duration = Duration::from_millis(50);
 const STATS_INTERVAL: Duration = Duration::from_millis(100);
@@ -104,7 +104,7 @@ fn seal(file: &File, checkpoint: u64) -> anyhow::Result<()> {
 fn finalize(
     mut muxer: Fmp4Muxer<BufWriter<impl Write + Into<File>>>,
     part: PathBuf,
-    output: &Path,
+    output: &RecordOutput,
     active: anyhow::Result<Duration>,
 ) -> RecordEvent {
     let result = match active {
@@ -157,18 +157,24 @@ fn finalize(
         Err(error) => {
             return RecordEvent::Failed {
                 reason: format!("{error:#}"),
-                partial_path: Some(publish_partial(part, output)),
+                partial_path: Some(publish_partial(part, output.path())),
             };
         }
     };
-    if let Err(err) = fs::rename(&part, output) {
-        return RecordEvent::Failed {
-            reason: format!("moving recording to {}: {err}", output.display()),
-            partial_path: Some(part),
-        };
-    }
+    let path = match output {
+        RecordOutput::Generated(_) => part,
+        RecordOutput::Exact(path) => {
+            if let Err(err) = fs::rename(&part, path) {
+                return RecordEvent::Failed {
+                    reason: format!("moving recording to {}: {err}", path.display()),
+                    partial_path: Some(part),
+                };
+            }
+            path.clone()
+        }
+    };
     RecordEvent::Finished {
-        path: output.to_path_buf(),
+        path,
         frames_written: summary.frames_written,
         bytes_written: summary.bytes_written,
         duration: Duration::from_nanos(
@@ -186,7 +192,7 @@ pub(crate) fn run<S: PacketSource>(
 ) -> RecordEvent {
     let config = source.config();
     let mux_cfg = MuxConfig::new(config.width, config.height, config.max_fps.max(1));
-    let (part_path, file) = match open_part_file(&spec.output_path) {
+    let (part_path, file) = match open_part_file(spec.output.path()) {
         Ok(pair) => pair,
         Err(err) => {
             return RecordEvent::Failed {
@@ -308,7 +314,7 @@ pub(crate) fn run<S: PacketSource>(
         };
         let packet = match next {
             Ok(None) if draining => {
-                return finalize(muxer, part_path, &spec.output_path, Ok(recording_wall));
+                return finalize(muxer, part_path, &spec.output, Ok(recording_wall));
             }
             Ok(Some(pkt)) => pkt,
             Ok(None) => {
@@ -330,7 +336,7 @@ pub(crate) fn run<S: PacketSource>(
                 continue;
             }
             Err(err) => {
-                return finalize(muxer, part_path, &spec.output_path, Err(err));
+                return finalize(muxer, part_path, &spec.output, Err(err));
             }
         };
 
@@ -382,7 +388,7 @@ pub(crate) fn run<S: PacketSource>(
         last_raw_pts_ns = Some(last_raw_pts_ns.map_or(packet.pts_ns, |p| p.max(packet.pts_ns)));
 
         if let Err(err) = muxer.write_sample(&packet.data, pts_ticks) {
-            return finalize(muxer, part_path, &spec.output_path, Err(err));
+            return finalize(muxer, part_path, &spec.output, Err(err));
         }
 
         if last_stats_emit.elapsed() >= STATS_INTERVAL {
@@ -507,7 +513,7 @@ mod tests {
             let result = run(
                 source,
                 &RecordSpec {
-                    output_path: path.clone(),
+                    output: RecordOutput::Exact(path.clone()),
                     max_duration: None,
                 },
                 &events,
@@ -592,7 +598,7 @@ mod tests {
                         }
                         Ok(Duration::from_millis(67))
                     });
-                    let event = finalize(muxer, part, &output, stop);
+                    let event = finalize(muxer, part, &RecordOutput::Exact(output.clone()), stop);
                     let RecordEvent::Failed { partial_path, .. } = event else {
                         panic!("a short write reported success: {event:?}");
                     };
@@ -623,7 +629,7 @@ mod tests {
             let event = finalize(
                 muxer,
                 part.clone(),
-                &output,
+                &RecordOutput::Exact(output.clone()),
                 Err(anyhow::anyhow!("capture stopped")),
             );
             let RecordEvent::Failed {
@@ -659,7 +665,12 @@ mod tests {
         handle.set_len(shortened).unwrap();
         drop(handle);
 
-        let event = finalize(muxer, part.clone(), &output, Ok(Duration::from_secs(1)));
+        let event = finalize(
+            muxer,
+            part.clone(),
+            &RecordOutput::Exact(output.clone()),
+            Ok(Duration::from_secs(1)),
+        );
         let RecordEvent::Unverified { path, reason } = event else {
             panic!("unverified recording offered for export: {event:?}");
         };
@@ -667,6 +678,21 @@ mod tests {
         assert!(reason.contains("truncated"));
         assert_eq!(fs::metadata(&part).unwrap().len(), shortened);
         assert!(!output.exists());
+    }
+
+    #[test]
+    fn generated_recording_stays_staged_after_a_late_collision() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let output = RecordOutput::Generated(dir.path().join("clip.mp4"));
+        let (part, file) = open_part_file(output.path())?;
+        let mut muxer = Fmp4Muxer::new(BufWriter::new(file), MuxConfig::new(64, 64, 30))?;
+        muxer.write_sample(&idr(0).data, 0)?;
+        fs::write(output.path(), b"previous")?;
+        let event = finalize(muxer, part.clone(), &output, Ok(Duration::from_secs(1)));
+        assert!(matches!(event, RecordEvent::Finished { path, .. } if path == part));
+        assert_eq!(fs::read(output.path())?, b"previous");
+        assert!(fs::read(part)?.windows(4).any(|w| w == b"mdat"));
+        Ok(())
     }
 
     #[test]
@@ -680,7 +706,7 @@ mod tests {
         ]);
         let (controls, events, start) = prepare_with(
             RecordSpec {
-                output_path: output.clone(),
+                output: RecordOutput::Exact(output.clone()),
                 max_duration: None,
             },
             move || Ok(src),
@@ -745,7 +771,7 @@ mod tests {
 
         let (controls, events, start) = prepare_with(
             RecordSpec {
-                output_path: output.clone(),
+                output: RecordOutput::Exact(output.clone()),
                 max_duration: None,
             },
             move || {
@@ -792,7 +818,7 @@ mod tests {
         let (src, _) = ScriptedSource::new(vec![Ok(idr(0)), Ok(pframe(33_333_333))]);
         let (controls, events, start) = prepare_with(
             RecordSpec {
-                output_path: output.clone(),
+                output: RecordOutput::Exact(output.clone()),
                 max_duration: None,
             },
             move || Ok(src),
@@ -840,7 +866,7 @@ mod tests {
         let result = run(
             Delayed(source, tx),
             &RecordSpec {
-                output_path: dir.path().join("paused-tail.mp4"),
+                output: RecordOutput::Exact(dir.path().join("paused-tail.mp4")),
                 max_duration: None,
             },
             &events,
@@ -863,7 +889,7 @@ mod tests {
         src.tail.push_back(Ok(pframe(1_500_000_000)));
         let (_controls, events, start) = prepare_with(
             RecordSpec {
-                output_path: output.clone(),
+                output: RecordOutput::Exact(output.clone()),
                 max_duration: Some(Duration::from_secs(1)),
             },
             move || Ok(src),
@@ -889,7 +915,7 @@ mod tests {
         let (src, _) = ScriptedSource::new(vec![Ok(idr(0))]);
         let (_controls, events, start) = prepare_with(
             RecordSpec {
-                output_path: output.clone(),
+                output: RecordOutput::Exact(output.clone()),
                 max_duration: Some(Duration::from_millis(120)),
             },
             move || Ok(src),
@@ -929,7 +955,7 @@ mod tests {
         ]);
         let (_controls, events, start) = prepare_with(
             RecordSpec {
-                output_path: partial_out.clone(),
+                output: RecordOutput::Exact(partial_out.clone()),
                 max_duration: None,
             },
             move || Ok(src),
@@ -950,7 +976,7 @@ mod tests {
         let (empty_src, _) = ScriptedSource::new(vec![Err(anyhow::anyhow!("immediate error"))]);
         let (_controls, events, start) = prepare_with(
             RecordSpec {
-                output_path: empty_out.clone(),
+                output: RecordOutput::Exact(empty_out.clone()),
                 max_duration: None,
             },
             move || Ok(empty_src),
@@ -1018,7 +1044,7 @@ mod tests {
             let fail_immediately = action.is_none();
             let (controls, events, start) = prepare_with(
                 RecordSpec {
-                    output_path: dir.path().join(format!("{name}.mp4")),
+                    output: RecordOutput::Exact(dir.path().join(format!("{name}.mp4"))),
                     max_duration: None,
                 },
                 move || {
@@ -1081,7 +1107,7 @@ mod tests {
 
         let (controls, events, start) = prepare_with(
             RecordSpec {
-                output_path: output,
+                output: RecordOutput::Exact(output),
                 max_duration: None,
             },
             move || Ok(CountingSource { polls: polls_src }),
@@ -1110,7 +1136,7 @@ mod tests {
         let (src, _) = ScriptedSource::new(vec![Ok(idr(0))]);
         let (_controls, events, start) = prepare_with(
             RecordSpec {
-                output_path: output.clone(),
+                output: RecordOutput::Exact(output.clone()),
                 max_duration: None,
             },
             move || Ok(src),
@@ -1162,7 +1188,7 @@ mod tests {
 
         let (controls, events, start) = prepare_with(
             RecordSpec {
-                output_path: output,
+                output: RecordOutput::Exact(output),
                 max_duration: None,
             },
             move || {

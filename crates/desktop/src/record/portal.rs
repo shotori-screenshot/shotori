@@ -6,6 +6,7 @@ use ashpd::desktop::{
     PersistMode,
     screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType},
 };
+use record::RecordOutput;
 use std::{
     io::{Read, Write},
     os::unix::fs::FileExt,
@@ -300,7 +301,7 @@ fn temporary_output(parent: &Path) -> Result<NamedTempFile> {
 /// Keep unverified bytes out of the save and GIF conversion paths.
 #[derive(Debug)]
 pub enum Outcome {
-    Published,
+    Finished(PathBuf),
     Interrupted {
         path: PathBuf,
         reason: anyhow::Error,
@@ -317,7 +318,11 @@ fn retain(mut output: NamedTempFile, error: anyhow::Error, status: &str) -> Resu
     )))
 }
 
-fn finish(mut output: NamedTempFile, path: &Path, mut result: Result<()>) -> Result<Outcome> {
+fn finish(
+    mut output: NamedTempFile,
+    target: &RecordOutput,
+    mut result: Result<()>,
+) -> Result<Outcome> {
     let file = output.as_file();
     let mut media_end = 0;
     if let Err(error) = verify_fragments(file, &mut media_end) {
@@ -350,13 +355,21 @@ fn finish(mut output: NamedTempFile, path: &Path, mut result: Result<()>) -> Res
             reason,
         });
     }
+    let RecordOutput::Exact(path) = target else {
+        output.disable_cleanup(true);
+        return Ok(Outcome::Finished(output.path().to_owned()));
+    };
     match output.persist(path) {
-        Ok(_) => Ok(Outcome::Published),
+        Ok(_) => Ok(Outcome::Finished(path.clone())),
         Err(error) => retain(error.file, error.error.into(), "complete"),
     }
 }
 
-pub fn record(path: &Path, options: Options, mut stop: impl FnMut() -> bool) -> Result<Outcome> {
+pub fn record(
+    target: &RecordOutput,
+    options: Options,
+    mut stop: impl FnMut() -> bool,
+) -> Result<Outcome> {
     let graph = options.pipeline(0)?;
     for name in graph.iter().filter(|arg| {
         arg.starts_with("va")
@@ -438,7 +451,8 @@ pub fn record(path: &Path, options: Options, mut stop: impl FnMut() -> bool) -> 
         anyhow::bail!("stopped during portal selection")
     };
     let (session, remote, node) = async_io::block_on(futures_lite::future::or(open, cancellation))?;
-    let parent = path
+    let parent = target
+        .path()
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
@@ -479,7 +493,7 @@ pub fn record(path: &Path, options: Options, mut stop: impl FnMut() -> bool) -> 
     if let Err(error) = stopped {
         return retain(output, error.into(), "unverified");
     }
-    finish(output, path, result)
+    finish(output, target, result)
 }
 
 #[cfg(test)]
@@ -535,7 +549,7 @@ mod tests {
     #[test]
     fn reject_header_only_or_truncated_output() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let target = dir.path().join("target.mp4");
+        let target = RecordOutput::Exact(dir.path().join("target.mp4"));
         let stream = [header(0), fragment(5), fragment(7)].concat();
         // The first fragment can be audio. Simulate a failure at every
         // boundary through the first video sample, including partial headers.
@@ -551,8 +565,8 @@ mod tests {
     #[test]
     fn portal_retains_complete_video_prefix_without_publishing_a_failed_capture() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let target = dir.path().join("existing.mp4");
-        std::fs::write(&target, b"original")?;
+        let target = RecordOutput::Exact(dir.path().join("existing.mp4"));
+        std::fs::write(target.path(), b"original")?;
         let prefix = [header(1), fragment(5), fragment(7), fragment(7)].concat();
         let next = fragment(7);
         let mut empty_media = next[..next.len() - 12].to_vec();
@@ -585,7 +599,7 @@ mod tests {
                 assert_eq!(reason.to_string(), "pipeline failed");
             }
             assert_eq!(std::fs::read(&retained)?, prefix);
-            assert_eq!(std::fs::read(&target)?, b"original");
+            assert_eq!(std::fs::read(target.path())?, b"original");
         }
         Ok(())
     }
@@ -593,7 +607,7 @@ mod tests {
     #[test]
     fn portal_keeps_unverified_bytes_if_repair_fails() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let target = dir.path().join("target.mp4");
+        let target = RecordOutput::Exact(dir.path().join("target.mp4"));
         let mut output = temporary_output(dir.path())?;
         let bytes = [header(0), fragment(7), vec![1]].concat();
         output.write_all(&bytes)?;
@@ -603,14 +617,14 @@ mod tests {
         let error = finish(readonly, &target, Ok(())).unwrap_err().to_string();
         assert!(error.contains("unverified MP4"));
         assert_eq!(std::fs::read(retained)?, bytes);
-        assert!(!target.exists());
+        assert!(!target.path().exists());
         Ok(())
     }
 
     #[test]
     fn portal_publishes_complete_files_and_retains_them_on_rename_failure() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let target = dir.path().join("target.mp4");
+        let target = RecordOutput::Exact(dir.path().join("target.mp4"));
         let stream = [
             header(1),
             atom(b"free", &[]),
@@ -622,15 +636,35 @@ mod tests {
         output.write_all(&stream)?;
         assert!(matches!(
             finish(output, &target, Ok(()))?,
-            Outcome::Published
+            Outcome::Finished(path) if path == target.path()
         ));
-        assert_eq!(std::fs::read(&target)?, stream);
+        assert_eq!(std::fs::read(target.path())?, stream);
         let mut output = temporary_output(dir.path())?;
         let retained = output.path().to_owned();
         output.write_all(&stream)?;
-        let error = finish(output, dir.path(), Ok(())).unwrap_err().to_string();
+        let error = finish(output, &RecordOutput::Exact(dir.path().to_owned()), Ok(()))
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("complete MP4"));
         assert_eq!(std::fs::read(retained)?, stream);
+        Ok(())
+    }
+
+    #[test]
+    fn portal_defers_generated_names_until_cli_delivery() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let target = RecordOutput::Generated(dir.path().join("existing.mp4"));
+        let mut output = temporary_output(dir.path())?;
+        let staged = output.path().to_owned();
+        let stream = [header(0), fragment(7)].concat();
+        output.write_all(&stream)?;
+        std::fs::write(target.path(), b"previous")?;
+        assert!(matches!(
+            finish(output, &target, Ok(()))?,
+            Outcome::Finished(path) if path == staged
+        ));
+        assert_eq!(std::fs::read(staged)?, stream);
+        assert_eq!(std::fs::read(target.path())?, b"previous");
         Ok(())
     }
 

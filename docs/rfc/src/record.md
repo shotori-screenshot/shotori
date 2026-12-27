@@ -20,7 +20,7 @@ va -> gst: compressed video
 audio: Optional PipeWire-Pulse sources
 audio -> gst: separate AAC tracks
 gst: GStreamer fragmented MP4
-gst -> out: verify and rename
+gst -> part: verify and sync
 out -> gif: optional HUD or CLI export
 gif: FFmpeg GIF
 hud -> desktop
@@ -60,7 +60,7 @@ clock -> mux: strictly increasing ticks
 source -> h264: access unit
 h264 -> mux: length-prefixed NALs + avcC
 mux -> part: ftyp, moov, moof + mdat
-part -> out: sync + rename on finish
+part -> out: rename exact paths or claim a unique name
 part -> recover: seal complete fragments on error
 gst -> recover: check video track and trim broken tail
 recover -> save: normal save flow
@@ -259,7 +259,7 @@ constant-memory per-GOP flushing:
 
 | Event / failure | File outcome |
 | --- | --- |
-| Normal `Finish` or `max_duration` | Flushes final fragment, calls `sync_all`, atomically renames the sibling MP4 to `output_path` |
+| Normal `Finish` or `max_duration` | Flushes the final fragment and calls `sync_all`. Renames the sibling MP4 for exact paths or hands it to CLI delivery for generated names |
 | `Cancel` or disconnected event receiver | Closes writer and removes the temporary file |
 | `Pause` → `Resume` | Drops frames while paused, calls `source.request_keyframe()`, drops non-IDR frames until the resumed IDR arrives |
 | Source or encoder failure | Attempts to flush pending samples while the writer is healthy |
@@ -385,8 +385,9 @@ Advance the recovery boundary only after a complete, nonempty `mdat` paired
 with its `moof`. A broken tail, including a truncated index, can be trimmed
 back to the last such boundary once video exists.
 
-Only replace a destination with a complete, synced file after a successful
-process exit. Hand a verified prefix to CLI delivery as `Outcome::Interrupted`
+After a successful process exit, `Outcome::Finished` returns the exact
+destination or the synced sibling for a generated name.
+Hand a verified prefix to CLI delivery as `Outcome::Interrupted`
 with the original error. If writer shutdown, reading, trimming or syncing fails,
 label the file unverified. Discard structurally invalid output with no
 complete video fragment. Check
@@ -419,6 +420,20 @@ remembered directory. Automatic saves skip the picker and allocate a
 unique name. A CLI recording follows its own destination, for example
 `shotori record --duration 3 demo.gif`. Explicit audio and HDR are
 incompatible with GIF.
+
+With a directory argument or no path, `shotori record` suggests a timestamped
+MP4 name at startup. Both the native worker and the portal keep a complete
+`RecordOutput::Generated` file in its private sibling until CLI delivery.
+The CLI uses [no-clobber publication](exits.md#file-and-notification-lifetimes)
+to claim the name. If the name was taken before
+or during capture, it tries `_1.mp4` through `_100.mp4` using the same
+synced file. On success, diagnostics, notifications and any requested
+clipboard offer use the actual path. A failed publication reports the
+surviving sibling. Explicit file arguments and the private paths for GIF
+conversion and clipboard-only capture use `RecordOutput::Exact`.
+Check `generated_recording_stays_staged_after_a_late_collision`,
+`portal_defers_generated_names_until_cli_delivery` and
+`cli_generated_recordings_publish_once_without_replacing_existing_files`.
 
 `crates/shotori/src/commands/recording.rs` reports interrupted CLI
 captures as failures even when a partial file survives. Publish a verified

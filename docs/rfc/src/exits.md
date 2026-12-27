@@ -189,6 +189,16 @@ active capture files and non-regular files. Check
 `rejected_recording_offer_keeps_original_and_previous_clipboard` and
 `recording_cache_shares_one_limit_and_protects_the_current_offer`.
 
+An MP4 save with a generated name has no pending recipient.
+`move_file_unique_with_progress` uses `TempPath::persist_noclobber`
+so a volume supporting exclusive rename can accept a recording even
+without hard links. Disable cleanup on the original path before the
+first attempt. A failed write or exhausted name range must leave that
+file intact. Across volumes, both Save and Copy write and sync one
+temporary file in the destination directory. A collision retries the
+next suffix with those same bytes, keeping transfer progress monotonic.
+Check `unique_move_preserves_the_source_on_error_and_name_exhaustion`.
+
 `crates/model/src/export.rs` owns filename construction and hands pixels to `image_codec` for encoding. A direct save
 already has a destination. A portal save needs a normal interactive
 window, so `desktop::lifecycle` removes exclusive layer surfaces first.

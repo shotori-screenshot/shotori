@@ -24,6 +24,7 @@ use cli::{
 use desktop::capture::{self, Capture, DisplayGeometry, OutputInfo};
 use desktop::windowsnap::{self, CompositorSnapshot};
 use model::session::ScreenshotSession;
+use record::RecordOutput;
 use save_dialog::gif;
 
 #[cfg(target_os = "linux")]
@@ -760,14 +761,13 @@ fn default_record_filename() -> String {
         .to_string()
 }
 
-fn resolve_record_path(path: Option<&Path>) -> std::path::PathBuf {
-    match path {
-        Some(p) if p.is_dir() => p.join(default_record_filename()),
-        Some(p) => p.to_path_buf(),
-        None => std::env::current_dir()
-            .unwrap_or_else(|_| std::path::PathBuf::from("."))
-            .join(default_record_filename()),
-    }
+fn resolve_record_path(path: Option<&Path>) -> RecordOutput {
+    let dir = match path {
+        Some(p) if p.is_dir() => p.to_path_buf(),
+        Some(p) => return RecordOutput::Exact(p.to_path_buf()),
+        None => std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
+    };
+    RecordOutput::Generated(dir.join(default_record_filename()))
 }
 
 fn dominant_output(infos: &[OutputInfo], bounds: Bounds<Pixels>) -> Option<&OutputInfo> {
@@ -1024,7 +1024,8 @@ pub fn run_record(args: &RecordArgs) -> i32 {
 
         let copy_only = args.clipboard && args.path.is_none();
         // A rejected clipboard-only request still needs a regular filename.
-        let destination = resolve_record_path(args.path.as_deref());
+        let target = resolve_record_path(args.path.as_deref());
+        let destination = target.path();
         if !copy_only
             && let Some(parent) = destination.parent()
             && !parent.as_os_str().is_empty()
@@ -1052,10 +1053,10 @@ pub fn run_record(args: &RecordArgs) -> i32 {
 
         record_signal::install();
 
-        let output_path = if copy_only || gif::is_gif(&destination) {
-            save_dialog::temp_video_path()
+        let recording_output = if copy_only || gif::is_gif(destination) {
+            RecordOutput::Exact(save_dialog::temp_video_path())
         } else {
-            destination.clone()
+            target.clone()
         };
         #[cfg(target_os = "linux")]
         if args.portal {
@@ -1065,13 +1066,13 @@ pub fn run_record(args: &RecordArgs) -> i32 {
                 cli::PortalCodec::Hevc => Codec::Hevc,
                 cli::PortalCodec::Av1 => Codec::Av1,
             };
-            if gif::is_gif(&destination) && (args.system_audio || args.microphone || args.hdr) {
+            if gif::is_gif(destination) && (args.system_audio || args.microphone || args.hdr) {
                 eprintln!("[shotori] GIF cannot preserve audio or HDR");
                 return 1;
             }
             let mut peers = Vec::new();
             let result = portal::record(
-                &output_path,
+                &recording_output,
                 portal::Options {
                     fps,
                     cursor: show_cursor,
@@ -1097,11 +1098,11 @@ pub fn run_record(args: &RecordArgs) -> i32 {
                 },
             );
             return match result {
-                Ok(portal::Outcome::Published) => {
-                    recording::deliver(args, output_path, &destination, None)
+                Ok(portal::Outcome::Finished(path)) => {
+                    recording::deliver(args, path, destination, None)
                 }
                 Ok(portal::Outcome::Interrupted { path, reason }) => {
-                    recording::deliver(args, path, &destination, Some(&format!("{reason:#}")))
+                    recording::deliver(args, path, destination, Some(&format!("{reason:#}")))
                 }
                 Err(err) => {
                     eprintln!("[shotori] portal recording failed: {err:#}");
@@ -1137,7 +1138,7 @@ pub fn run_record(args: &RecordArgs) -> i32 {
 
         let (controls, events, start) = record::prepare_with(
             record::RecordSpec {
-                output_path: output_path.clone(),
+                output: recording_output,
                 max_duration,
             },
             move || {
@@ -1198,14 +1199,14 @@ pub fn run_record(args: &RecordArgs) -> i32 {
                         duration.as_secs_f32(),
                         bytes_written
                     );
-                    break recording::deliver(args, path, &destination, None);
+                    break recording::deliver(args, path, destination, None);
                 }
                 Ok(record::RecordEvent::Failed {
                     reason,
                     partial_path,
                 }) => {
                     if let Some(path) = partial_path {
-                        break recording::deliver(args, path, &destination, Some(&reason));
+                        break recording::deliver(args, path, destination, Some(&reason));
                     }
                     eprintln!("[shotori] record failed: {reason}");
                     break 1;
@@ -1867,9 +1868,17 @@ mod tests {
     fn resolve_record_path_keeps_explicit_file_and_appends_name_for_dir() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("custom.mp4");
-        assert_eq!(super::resolve_record_path(Some(&file)), file);
-        let in_dir = super::resolve_record_path(Some(dir.path()));
-        assert_eq!(in_dir.parent(), Some(dir.path()));
-        assert!(in_dir.extension().is_some_and(|e| e == "mp4"));
+        assert!(
+            matches!(super::resolve_record_path(Some(&file)), record::RecordOutput::Exact(path) if path == file)
+        );
+        let cwd = std::env::current_dir().unwrap();
+        for directory in [None, Some(dir.path())] {
+            let record::RecordOutput::Generated(path) = super::resolve_record_path(directory)
+            else {
+                panic!("expected a generated recording name");
+            };
+            assert_eq!(path.parent(), Some(directory.unwrap_or(&cwd)));
+            assert!(path.extension().is_some_and(|e| e == "mp4"));
+        }
     }
 }

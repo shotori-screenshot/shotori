@@ -255,6 +255,9 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
   the source or pruning older clipboard recordings. Both formats share
   one ten-file retention limit. Use only a sealed recording prefix for
   partial delivery. An unverified file stays in place for manual recovery.
+  Use `RecordOutput::Generated` for timestamped CLI files. Leave the
+  synced MP4 staged until the CLI can claim a unique final name and
+  report the same path to the user and the clipboard.
 - `crates/unix_system/src/process.rs` also owns process-group cleanup for custom actions
   and compositor hooks. Desktop openers may exec a user's viewer directly.
   Wait up to 5 s for launch errors and hand longer lifetimes to a reaper.
