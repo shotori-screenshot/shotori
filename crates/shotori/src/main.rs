@@ -180,7 +180,7 @@ fn main() {
     shotori::commands::sleep_delay(gui_args.delay);
 
     // Window snapping + focused-output hint: ask the compositor (niri / sway /
-    // Hyprland IPC) where every visible window is and which monitor holds focus.
+    // Hyprland / Umbriel IPC) for visible windows and the focused monitor.
     // AT-SPI needs all windows for anchoring and occlusion even when
     // the user has disabled selecting whole windows.
     let window_snap_enabled = model::settings::current().capture().window_snap;

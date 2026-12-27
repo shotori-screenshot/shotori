@@ -24,6 +24,8 @@
 //! - niri — `NIRI_SOCKET`, typed via the `niri-ipc` crate
 //! - sway — `SWAYSOCK`, i3 IPC `GET_TREE` (rect field, decade-stable)
 //! - Hyprland — `HYPRLAND_INSTANCE_SIGNATURE`, request socket `j/clients`
+//! - Umbriel — `UMBRIEL_SOCKET` or its per-display default, `outputs`,
+//!   `windows` and `focused-window`
 //!
 //! Anything else (GNOME, KDE, river, labwc) → `query()` returns None and
 //! the feature is silently off; behavior is identical to pre-snap builds.

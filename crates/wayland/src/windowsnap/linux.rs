@@ -1,13 +1,13 @@
 //! Linux has no shared window tree. Try the advertised IPC endpoints in
 //! priority order, stopping even on a successful empty snapshot.
 
-use super::{CompositorSnapshot, hyprland, niri, sway};
+use super::{CompositorSnapshot, hyprland, niri, sway, umbriel};
 use platform::BackendError;
 use std::time::Instant;
 
 type Query = fn() -> Option<CompositorSnapshot>;
 
-const PROVIDERS: [(&str, &str, Query); 3] = [
+const PROVIDERS: [(&str, &str, Query); 4] = [
     ("NIRI_SOCKET", "niri (NIRI_SOCKET)", niri::query),
     ("SWAYSOCK", "sway / i3 IPC (SWAYSOCK)", sway::query),
     (
@@ -15,17 +15,30 @@ const PROVIDERS: [(&str, &str, Query); 3] = [
         "Hyprland (HYPRLAND_INSTANCE_SIGNATURE)",
         hyprland::query,
     ),
+    ("UMBRIEL_SOCKET", "Umbriel (UMBRIEL_SOCKET)", umbriel::query),
 ];
 
-fn advertised(has: impl Fn(&str) -> bool) -> impl Iterator<Item = (&'static str, Query)> {
+fn advertised(
+    has: impl Fn(&str) -> bool,
+    on_umbriel: bool,
+) -> impl Iterator<Item = (&'static str, Query)> {
+    // Nested Umbriel inherits the host's SWAYSOCK. Even a successful
+    // GET_TREE reply there would describe the wrong desktop.
     PROVIDERS
         .into_iter()
+        .filter(move |(key, _, _)| !on_umbriel || *key == "UMBRIEL_SOCKET")
         .filter(move |(key, _, _)| has(key))
         .map(|(_, label, query)| (label, query))
 }
 
 fn available() -> impl Iterator<Item = (&'static str, Query)> {
-    advertised(|key| std::env::var_os(key).is_some())
+    advertised(
+        |key| match key {
+            "UMBRIEL_SOCKET" => crate::umbriel::socket_path().is_some(),
+            _ => std::env::var_os(key).is_some(),
+        },
+        crate::umbriel::current_desktop(),
+    )
 }
 
 pub fn advertised_backend() -> Option<&'static str> {
@@ -62,12 +75,30 @@ mod tests {
 
     #[test]
     fn diagnostics_follow_query_priority_without_connecting() {
-        assert_eq!(advertised(|_| true).next().unwrap().0, "niri (NIRI_SOCKET)");
         assert_eq!(
-            advertised(|k| k != "NIRI_SOCKET").next().unwrap().0,
+            advertised(|_| true, false).next().unwrap().0,
+            "niri (NIRI_SOCKET)"
+        );
+        assert_eq!(
+            advertised(|k| k != "NIRI_SOCKET", false).next().unwrap().0,
             "sway / i3 IPC (SWAYSOCK)"
         );
-        assert!(advertised(|_| false).next().is_none());
+        assert!(advertised(|_| false, false).next().is_none());
+        assert_eq!(
+            advertised(|k| k == "UMBRIEL_SOCKET", false)
+                .next()
+                .unwrap()
+                .0,
+            "Umbriel (UMBRIEL_SOCKET)"
+        );
+    }
+
+    #[test]
+    fn nested_umbriel_ignores_the_host_even_if_its_own_socket_is_missing() {
+        let mut providers = advertised(|_| true, true);
+        assert_eq!(providers.next().unwrap().0, "Umbriel (UMBRIEL_SOCKET)");
+        assert!(providers.next().is_none());
+        assert!(advertised(|k| k == "SWAYSOCK", true).next().is_none());
     }
 
     #[test]

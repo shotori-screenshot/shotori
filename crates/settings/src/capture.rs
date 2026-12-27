@@ -78,7 +78,7 @@ pub const LOUPE_ZOOM_MAX: u8 = 16;
 /// and motion preferences.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CaptureSettings {
-    /// Query compositor IPC (`niri`, `sway`, `Hyprland`) for window snapping.
+    /// Query compositor IPC (`niri`, `sway`, `Hyprland`, `Umbriel`) for window snapping.
     pub window_snap: bool,
     /// Use Linux accessibility bounds independently of window snapping.
     pub a11y_region: bool,
@@ -289,7 +289,7 @@ impl ScrollAxisSetting {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum ScrollTransparencyMode {
     /// Automatically disable and restore transparency/blur on supported
-    /// compositors (Hyprland IPC, niri IPC, KDE KWin D-Bus).
+    /// compositors (Hyprland IPC, niri IPC, Umbriel IPC, KDE KWin D-Bus).
     #[default]
     Auto,
     /// Execute user-configured shell commands on capture start and end.

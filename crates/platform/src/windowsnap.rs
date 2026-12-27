@@ -14,8 +14,10 @@ pub struct SnapRect {
     /// Original placement before clipping partially visible scrolling tiles.
     pub unclipped_bounds: geometry::Bounds<geometry::Pixels>,
     pub focused: bool,
+    // A focused tile can remain below a floating window on Umbriel.
+    focus_raises: bool,
     /// Stacking / focus-recency tiebreaker (millisecond focus timestamp on
-    /// niri, layer + MRU focus rank on sway and Hyprland; 0 when absent).
+    /// niri, layer + MRU focus rank on Sway, Hyprland and Umbriel, 0 when absent).
     pub recency: u64,
 }
 
@@ -60,8 +62,20 @@ impl SnapRect {
             title: String::new(),
             unclipped_bounds: Self::rect(x, y, w, h),
             focused,
+            focus_raises: true,
             recency,
         }
+    }
+
+    /// Use the compositor's layer and recency order independently of
+    /// keyboard focus. The latter still identifies the `--window` target.
+    pub fn with_independent_stacking(mut self) -> Self {
+        self.focus_raises = false;
+        self
+    }
+
+    pub fn z_rank(&self) -> (bool, u64) {
+        (self.focus_raises && self.focused, self.recency)
     }
 }
 
@@ -85,8 +99,8 @@ impl CompositorSnapshot {
     }
 }
 
-/// Which window (if any) contains a point. Focused wins, then the most
-/// recently focused, then the smallest area — for overlapping floating
+/// Which window (if any) contains a point. Stacking rank wins, then
+/// the smallest area — for overlapping floating
 /// windows the innermost rect is almost always the intended target.
 pub fn hit_test(rects: &[SnapRect], (px, py): (f32, f32)) -> Option<usize> {
     rects
@@ -94,13 +108,11 @@ pub fn hit_test(rects: &[SnapRect], (px, py): (f32, f32)) -> Option<usize> {
         .enumerate()
         .filter(|(_, r)| px >= r.x && px <= r.x + r.width && py >= r.y && py <= r.y + r.height)
         .max_by(|(_, a), (_, b)| {
-            (a.focused, a.recency)
-                .cmp(&(b.focused, b.recency))
-                .then_with(|| {
-                    area(b)
-                        .partial_cmp(&area(a))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
+            a.z_rank().cmp(&b.z_rank()).then_with(|| {
+                area(b)
+                    .partial_cmp(&area(a))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
         })
         .map(|(i, _)| i)
 }

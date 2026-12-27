@@ -12,5 +12,6 @@ pub mod ipc;
 mod notification;
 pub(crate) mod record;
 pub mod scroll;
+mod umbriel;
 mod wayland_wait;
 pub mod windowsnap;

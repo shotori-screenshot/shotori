@@ -18,6 +18,7 @@ tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 notify-rust = "4"
+toml.workspace = true
 wayland-client.workspace = true
 wayland-protocols-wlr = { workspace = true, features = ["client"] }
 wayland-protocols = { workspace = true, features = ["client", "unstable", "staging"] }

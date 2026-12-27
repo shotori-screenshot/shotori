@@ -492,7 +492,7 @@ impl RegionDetector {
 
     /// Inject AT-SPI2 semantic UI/DOM rects (already in this image's pixel
     /// space, clipped to its bounds) along with role-derived quality and the
-    /// owning window's `(focused, recency)` Z-order rank.
+    /// owning window's stacking rank.
     pub fn add_a11y_candidates(&mut self, items: &[(IntRect, f32, (bool, u64))]) {
         for &(rect, quality, z_rank) in items {
             let clipped = IntRect::new(

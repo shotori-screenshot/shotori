@@ -63,7 +63,9 @@ reflected quarter turns, swap the axes and are rejected here even though
 The UI prepares channels before opening the controls. The host defers the worker
 until the editor requests overlay teardown, so opening the controls cannot
 consume the grace period and leave a selection border in the seed.
-The effects guard spans the session, including early returns. Allow the
+The sampler owns the effects guard. Drop it before sending a finished,
+cancelled or failed event because the UI can exit the process immediately.
+A one-frame test checks that ordering for all three outcomes. Allow the
 remaining portion of a 400 ms overlay teardown interval or the active
 effects settling delay, whichever is longer. The per-frame deadline is
 two seconds. The connection, queue, reusable mapping and guard stay

@@ -3114,16 +3114,16 @@ settings:
         pt: "Desativar transparência e desfoque"
         ru: "Отключить прозрачность и размытие"
       body:
-        en: Temporarily turn off translucent or blurred window backgrounds during scroll capture so stationary wallpaper pixels do not interfere with stitching. Built-in auto mode supports Hyprland, niri and KDE KWin.
-        zh-CN: 长截图期间临时关闭窗口透明与背景模糊，避免静止壁纸像素干扰拼接。自动模式内置支持 Hyprland、niri 与 KDE KWin。
-        zh-TW: 長截圖期間臨時關閉視窗透明與背景模糊，避免靜止桌布畫素干擾拼接。自動模式內建支援 Hyprland、niri 與 KDE KWin。
-        ja: "壁紙の干渉を防ぐため撮影中は背景の透過とぼかしを停止。自動対応：Hyprland、niri、KDE KWin。"
-        ko: "배경 화면이 연결을 방해하지 않도록 캡처 중 투명 효과와 흐림을 끕니다. 자동 지원: Hyprland, niri, KDE KWin."
-        es: "Desactiva temporalmente transparencia y desenfoque para evitar que el fondo afecte a la unión. Automático en Hyprland, niri y KDE KWin."
-        fr: "Désactive temporairement transparence et flou pour éviter que le fond gêne l’assemblage. Automatique avec Hyprland, niri et KDE KWin."
-        de: "Transparenz und Unschärfe vorübergehend ausschalten, damit der Hintergrund das Zusammenfügen nicht stört. Automatisch unter Hyprland, niri und KDE KWin."
-        pt: "Desativa transparência e desfoque temporariamente para evitar interferência do fundo na montagem. Automático em Hyprland, niri e KDE KWin."
-        ru: "Временно отключать прозрачность и размытие, чтобы обои не мешали склейке. Автоматически в Hyprland, niri и KDE KWin."
+        en: Temporarily turn off translucent or blurred window backgrounds during scroll capture so stationary wallpaper pixels do not interfere with stitching. Built-in auto mode supports Hyprland, niri, Umbriel and KDE KWin.
+        zh-CN: 长截图期间临时关闭窗口透明与背景模糊，避免静止壁纸像素干扰拼接。自动模式内置支持 Hyprland、niri、Umbriel 与 KDE KWin。
+        zh-TW: 長截圖期間臨時關閉視窗透明與背景模糊，避免靜止桌布畫素干擾拼接。自動模式內建支援 Hyprland、niri、Umbriel 與 KDE KWin。
+        ja: "壁紙の干渉を防ぐため撮影中は背景の透過とぼかしを停止。自動対応：Hyprland、niri、Umbriel、KDE KWin。"
+        ko: "배경 화면이 연결을 방해하지 않도록 캡처 중 투명 효과와 흐림을 끕니다. 자동 지원: Hyprland, niri, Umbriel, KDE KWin."
+        es: "Desactiva temporalmente transparencia y desenfoque para evitar que el fondo afecte a la unión. Automático en Hyprland, niri, Umbriel y KDE KWin."
+        fr: "Désactive temporairement transparence et flou pour éviter que le fond gêne l’assemblage. Automatique avec Hyprland, niri, Umbriel et KDE KWin."
+        de: "Transparenz und Unschärfe vorübergehend ausschalten, damit der Hintergrund das Zusammenfügen nicht stört. Automatisch unter Hyprland, niri, Umbriel und KDE KWin."
+        pt: "Desativa transparência e desfoque temporariamente para evitar interferência do fundo na montagem. Automático em Hyprland, niri, Umbriel e KDE KWin."
+        ru: "Временно отключать прозрачность и размытие, чтобы обои не мешали склейке. Автоматически в Hyprland, niri, Umbriel и KDE KWin."
   annotation:
     number_format:
       decimal:

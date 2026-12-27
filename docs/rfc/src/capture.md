@@ -112,6 +112,20 @@ The worker waits for overlay dismissal and, when effects change, repaint.
 The guard restores effects when sampling ends, including cancellation and failure.
 Tests cover scroll hook coordinates and exactly-once restoration.
 
+Umbriel replaces the full [window rule](https://docs.noctalia.dev/umbriel/window-rules/)
+array on `config-set`. The worker appends a final rule matching the exact
+output name, forcing full opacity and disabling blur, client blur requests,
+popup blur and backdrop effects. This leaves global blur and the config
+file alone. Applications that draw their own alpha still need custom hooks.
+A per-display lock prevents overlapping Shotori captures from undoing
+each other's changes.
+
+On exit the worker reads the override again, even if the write reply was
+lost. If it still matches, restore the previous runtime array or use
+`config-unset` to pick up the current file rules. An unrelated replacement
+takes precedence. Tests cover both layers, missing rules and IPC failures.
+A forced process exit or lost connection can prevent restoration.
+
 KWin blur changes use a synchronous handoff. If capture times out before
 the worker reports a successful unload, the worker requests restoration
 itself. Only the receiver of an acknowledged unload owns the normal

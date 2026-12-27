@@ -153,6 +153,7 @@ typed failures in `finish_result` and manual selection fallback in `finish`.
 | **niri** | `NIRI_SOCKET` | `niri-ipc` crate. Filters `Workspace::is_active`, requires `tile_pos_in_workspace_view: Some(...)` (floating windows on all versions; tiled scrolling columns since upstream `niri#4711`), and clips rects to `output.logical` bounds — never guess tiled rects from pixel edges. |
 | **sway** | `SWAYSOCK` | i3 IPC `GET_TREE` over Unix socket, parsed tolerantly with `serde_json::Value`. |
 | **Hyprland** | `HYPRLAND_INSTANCE_SIGNATURE` | `j/clients` over Unix socket, parsed tolerantly with `serde_json::Value` (schemas drift across releases; rigid `#[derive(Deserialize)]` structs break). |
+| **Umbriel** | `UMBRIEL_SOCKET` or `$XDG_RUNTIME_DIR/umbriel-$WAYLAND_DISPLAY.sock` | Use `outputs` for focus and clipping, `windows` for visible global logical rectangles and `focused-window` for the seat ID. Each request needs a fresh connection. Workspace-local focus cannot select the CLI target. Ignore inherited host sockets on Umbriel. |
 | **Other compositors** | — | Returns `None` silently; hover/click degrades cleanly to smart-region / manual drag. |
 
 All backends return `SnapRect` in **desktop-global logical coordinates**.
@@ -186,7 +187,7 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
 
 - Ordinary screenshots freeze the desktop as displayed. They never enter the guard, run scroll hooks or wait for effects to settle.
 - Only long screenshots use `[scroll] transparency_mode` (`auto` | `custom` | `off`, default `auto`). `scroll_capture::prepare_for` passes the selected output and rectangle to `desktop::effects::enter` and keeps the guard alive until sampling ends, including cancellation and failure.
-- Built-in `auto` mode only touches compositors whose prior state can be restored cleanly: **Hyprland** (`j/getoption` + `keyword` over the shared `windowsnap::hyprland::ipc_request` socket), **niri** (`ToggleWindowRuleOpacity` on visible active-workspace windows — intersecting the scroll selection — toggled back symmetrically), and **KDE KWin** (session D-Bus `org.kde.KWin /Effects` `isEffectLoaded`/`unloadEffect`/`loadEffect("blur")`).
+- Built-in `auto` mode only touches compositors whose prior state can be restored cleanly: **Hyprland** (`j/getoption` + `keyword` over the shared `windowsnap::hyprland::ipc_request` socket), **niri** (`ToggleWindowRuleOpacity` on visible active-workspace windows — intersecting the scroll selection — toggled back symmetrically), **Umbriel** (a temporary output-specific `window_rule` via IPC, restored before posting the terminal event if the override still matches), and **KDE KWin** (session D-Bus `org.kde.KWin /Effects` `isEffectLoaded`/`unloadEffect`/`loadEffect("blur")`).
 - `custom` mode runs user hooks via `/bin/sh -c` with a 3 s timeout; scroll-capture hooks also receive `SHOTORI_SCROLL_OUTPUT` / `SHOTORI_SCROLL_{X,Y,W,H}` env vars.
 
 ## 4. Selection Exits & Resident Helpers

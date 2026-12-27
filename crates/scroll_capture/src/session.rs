@@ -107,7 +107,7 @@ pub(super) fn run(
     run_session(
         sheet,
         geometry,
-        &mut source,
+        source,
         events,
         cmds,
         &mut Preview::new(spec.preview.clone()),
@@ -116,17 +116,15 @@ pub(super) fn run(
     Ok(())
 }
 
-/// Terminal failure that PRESERVES the capture so far: send one
-/// `Failed` carrying the partial canvas, then end the loop cleanly.
-fn fail_with_partial(events: &Sender<ScrollEvent>, sheet: ScrollSheet, reason: String) {
+fn fail_with_partial(sheet: ScrollSheet, reason: String) -> ScrollEvent {
     // The partial image must be in OUTPUT orientation: a horizontal
     // session's canvas is still transposed internally.
     let (w, h, rgba) = sheet.into_output();
     eprintln!("[shotori] scroll: failing with partial canvas: {reason}");
-    drop(events.try_send(ScrollEvent::Failed {
+    ScrollEvent::Failed {
         reason,
         partial: Some((w, h, Arc::new(rgba))),
-    }));
+    }
 }
 
 /// Finish can beat the last repaint to the worker. Keep the normal poll
@@ -179,16 +177,15 @@ fn settle_before_finish(
     }
 }
 
-/// Ship the finished canvas and log the session summary.
-fn deliver(events: &Sender<ScrollEvent>, sheet: ScrollSheet) {
+fn finished(sheet: ScrollSheet) -> ScrollEvent {
     let (pushed, accepted) = sheet.stats();
     let (w, h, rgba) = sheet.into_output();
     println!("[shotori] scroll: finished {w}x{h} ({accepted}/{pushed} frames folded)");
-    drop(events.try_send(ScrollEvent::Finished {
+    ScrollEvent::Finished {
         width: w,
         height: h,
         rgba: Arc::new(rgba),
-    }));
+    }
 }
 
 /// The live preview's camera.
@@ -476,7 +473,7 @@ impl Preview {
 fn run_session(
     mut sheet: ScrollSheet,
     mut geometry: Geometry,
-    capturer: &mut impl Sampler,
+    mut capturer: impl Sampler,
     events: &Sender<ScrollEvent>,
     cmds: &Receiver<Cmd>,
     preview: &mut Preview,
@@ -487,15 +484,10 @@ fn run_session(
     let mut streak: Option<(u32, Refusal)> = None;
     let mut last_accept = Instant::now();
     let mut paused = false;
-    loop {
+    let terminal = loop {
         let tick = Instant::now();
         if !paused && last_accept.elapsed() > timings.idle_deadline {
-            fail_with_partial(
-                events,
-                sheet,
-                i18n::t!("scroll.fail.idle_timeout").into_owned(),
-            );
-            return;
+            break fail_with_partial(sheet, i18n::t!("scroll.fail.idle_timeout").into_owned());
         }
         let mut released = false;
         match cmds.try_recv() {
@@ -522,7 +514,7 @@ fn run_session(
             Ok(Cmd::Finish) => {
                 if !paused && !matches!(streak, Some((_, Refusal::TooTall))) {
                     let accepted = sheet.stats().1;
-                    settle_before_finish(&mut sheet, geometry, capturer, events, timings.poll);
+                    settle_before_finish(&mut sheet, geometry, &mut capturer, events, timings.poll);
                     // A final repaint can move the viewport in either
                     // direction. The editor needs the new Follow target
                     // only if delivery fails. Skip another bitmap here.
@@ -536,13 +528,9 @@ fn run_session(
                         }
                     }
                 }
-                deliver(events, sheet);
-                return;
+                break finished(sheet);
             }
-            Ok(Cmd::Cancel) => {
-                drop(events.try_send(ScrollEvent::Cancelled));
-                return;
-            }
+            Ok(Cmd::Cancel) => break ScrollEvent::Cancelled,
             Ok(Cmd::Pause) => {
                 paused = true;
                 println!("[shotori] scroll: paused");
@@ -575,8 +563,7 @@ fn run_session(
             Err(async_channel::TryRecvError::Closed) => {
                 // The UI dropped its command channel: deliver what we
                 // have rather than leaking a zombie capture thread.
-                deliver(events, sheet);
-                return;
+                break finished(sheet);
             }
         }
         preview.ensure_first(&sheet, events);
@@ -590,12 +577,10 @@ fn run_session(
         let (sampled, frame) = match capturer.capture_once() {
             Ok(frame) => frame.into_parts(),
             Err(e) => {
-                fail_with_partial(
-                    events,
+                break fail_with_partial(
                     sheet,
                     i18n::t!("scroll.fail.capture_lost", error = format!("{e:#}")).into_owned(),
                 );
-                return;
             }
         };
         let sheet_was_locked = sheet.axis_locked();
@@ -621,12 +606,7 @@ fn run_session(
             preview.push(&sheet, events, true);
             Fold::Still
         } else {
-            fail_with_partial(
-                events,
-                sheet,
-                i18n::t!("scroll.fail.region_moved").into_owned(),
-            );
-            return;
+            break fail_with_partial(sheet, i18n::t!("scroll.fail.region_moved").into_owned());
         };
         if !matches!(outcome, Fold::Unchanged) {
             println!(
@@ -658,12 +638,10 @@ fn run_session(
                     // No panel exists to show a truncation chip: stop
                     // now with a localized partial-delivery notice so
                     // the user knows why the image stopped growing.
-                    fail_with_partial(
-                        events,
+                    break fail_with_partial(
                         sheet,
                         i18n::t!("scroll.fail.max_length").into_owned(),
                     );
-                    return;
                 }
                 // Panel session: keep the window open and surface
                 // `Phase::MaxLength` in the chip so the truncation is
@@ -671,12 +649,10 @@ fn run_session(
                 streak = Some((1, Refusal::TooTall));
             }
             Fold::Refused(Refusal::TooSmall) => {
-                fail_with_partial(
-                    events,
+                break fail_with_partial(
                     sheet,
                     i18n::t!("scroll.fail.region_changed").into_owned(),
                 );
-                return;
             }
             Fold::Refused(reason) => {
                 streak = Some(match streak {
@@ -712,7 +688,11 @@ fn run_session(
             preview.push(&sheet, events, false);
         }
         std::thread::sleep(timings.poll.saturating_sub(tick.elapsed()));
-    }
+    };
+    // The UI can exit the process as soon as it sees a terminal event.
+    // Give the sampler's effects guard time to restore the desktop first.
+    drop(capturer);
+    drop(events.try_send(terminal));
 }
 
 #[cfg(test)]
@@ -798,6 +778,53 @@ mod tests {
             axis,
             preview: PreviewGeometry::new(),
             effects: Default::default(),
+        }
+    }
+
+    #[test]
+    fn sampler_drops_before_any_terminal_event() {
+        struct Guard(Receiver<ScrollEvent>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                while let Ok(event) = self.0.try_recv() {
+                    assert!(!matches!(
+                        event,
+                        ScrollEvent::Cancelled
+                            | ScrollEvent::Finished { .. }
+                            | ScrollEvent::Failed { .. }
+                    ));
+                }
+            }
+        }
+
+        for commands in [vec![Cmd::Cancel], vec![Cmd::Pause, Cmd::Finish], vec![]] {
+            let (events, output) = async_channel::unbounded();
+            let (input, cmds) = async_channel::unbounded();
+            for cmd in commands {
+                input.try_send(cmd).unwrap();
+            }
+            let guard = Guard(output.clone());
+            let mut stream = OneFrame(Some(
+                RegionFrame::new(GEOMETRY.rect, W, H, frame_at(0)).unwrap(),
+            ));
+            let source = move || {
+                let _keep_alive = &guard;
+                stream.capture_once()
+            };
+            run(
+                source,
+                &spec(Axis::Vertical),
+                SheetLimits::default(),
+                &events,
+                &cmds,
+            )
+            .unwrap();
+            assert!(matches!(
+                output.try_recv(),
+                Ok(ScrollEvent::Cancelled
+                    | ScrollEvent::Finished { .. }
+                    | ScrollEvent::Failed { .. })
+            ));
         }
     }
 
@@ -1082,7 +1109,7 @@ mod tests {
             run_session(
                 sheet,
                 GEOMETRY,
-                &mut ChangedRegion {
+                ChangedRegion {
                     resized,
                     captured: false,
                 },
@@ -1124,14 +1151,14 @@ mod tests {
         // all succeed because each accepted fold refreshes `last_accept`;
         // once scrolling stops, the session times out and preserves the
         // partial canvas.
-        let mut src = ScriptedFrames::new([frame_at(24), frame_at(48), frame_at(72), frame_at(96)]);
+        let src = ScriptedFrames::new([frame_at(24), frame_at(48), frame_at(72), frame_at(96)]);
         let (ev_tx, ev_rx) = async_channel::unbounded();
         let (_cmd_tx, cmd_rx) = async_channel::bounded(4);
         let mut preview = Preview::new(PreviewGeometry::new());
         run_session(
             sheet,
             GEOMETRY,
-            &mut src,
+            src,
             &ev_tx,
             &cmd_rx,
             &mut preview,
@@ -1168,7 +1195,7 @@ mod tests {
     fn pause_suspends_idle_timeout_and_resume_refreshes_budget() {
         let sheet =
             ScrollSheet::new(W, H, &frame_at(0), SheetLimits::default()).expect("valid seed");
-        let mut src = ScriptedFrames::new([frame_at(24)]);
+        let src = ScriptedFrames::new([frame_at(24)]);
         let (ev_tx, ev_rx) = async_channel::unbounded();
         let (cmd_tx, cmd_rx) = async_channel::bounded(8);
         cmd_tx.try_send(Cmd::Pause).expect("queue pause");
@@ -1178,7 +1205,7 @@ mod tests {
             run_session(
                 sheet,
                 GEOMETRY,
-                &mut src,
+                src,
                 &ev_tx,
                 &cmd_rx,
                 &mut preview,
@@ -1216,7 +1243,7 @@ mod tests {
         let sheet = ScrollSheet::new(W, H, &frame_at(0), limits).expect("valid seed");
         // First scroll reaches H + 30 (ok); second would reach H + 60
         // (`TooTall`), then stays still until user finishes.
-        let mut src = ScriptedFrames::new([frame_at(30), frame_at(60), frame_at(60)]);
+        let src = ScriptedFrames::new([frame_at(30), frame_at(60), frame_at(60)]);
         let (ev_tx, ev_rx) = async_channel::unbounded();
         let (cmd_tx, cmd_rx) = async_channel::bounded(4);
         let geom = PreviewGeometry::new();
@@ -1227,7 +1254,7 @@ mod tests {
             run_session(
                 sheet,
                 GEOMETRY,
-                &mut src,
+                src,
                 &ev_tx,
                 &cmd_rx,
                 &mut preview,
@@ -1295,7 +1322,7 @@ mod tests {
             ..SheetLimits::default()
         };
         let sheet = ScrollSheet::new(W, H, &frame_at(0), limits).expect("valid seed");
-        let mut src = ScriptedFrames::new([frame_at(30), frame_at(60)]);
+        let src = ScriptedFrames::new([frame_at(30), frame_at(60)]);
         let (ev_tx, ev_rx) = async_channel::unbounded();
         let (_cmd_tx, cmd_rx) = async_channel::bounded(4);
         // Chrome-free: `PreviewGeometry::new()` stays unset (`None`).
@@ -1303,7 +1330,7 @@ mod tests {
         run_session(
             sheet,
             GEOMETRY,
-            &mut src,
+            src,
             &ev_tx,
             &cmd_rx,
             &mut preview,
@@ -1343,7 +1370,7 @@ mod tests {
         run_session(
             sheet,
             GEOMETRY,
-            source,
+            || source.capture_once(),
             &events,
             &cmds,
             &mut Preview::new(PreviewGeometry::new()),
@@ -1401,7 +1428,7 @@ mod tests {
     #[test]
     fn final_repaint_updates_the_follow_target_without_resampling_a_bitmap() {
         let sheet = ScrollSheet::new(W, H, &frame_at(0), SheetLimits::default()).unwrap();
-        let mut frames = ScriptedFrames::new([frame_at(24)]);
+        let frames = ScriptedFrames::new([frame_at(24)]);
         let geom = PreviewGeometry::new();
         geom.set_box(H, W, W);
         let (tx, events) = async_channel::unbounded();
@@ -1410,7 +1437,7 @@ mod tests {
         run_session(
             sheet,
             GEOMETRY,
-            &mut frames,
+            frames,
             &tx,
             &commands,
             &mut Preview::new(geom),
@@ -1490,7 +1517,6 @@ mod tests {
     fn closed_command_channel_delivers_sheet_instead_of_hanging() {
         let sheet =
             ScrollSheet::new(W, H, &frame_at(0), SheetLimits::default()).expect("valid seed");
-        let mut src = ScriptedFrames::new([frame_at(0)]);
         let (ev_tx, ev_rx) = async_channel::unbounded();
         let (cmd_tx, cmd_rx) = async_channel::bounded(1);
         drop(cmd_tx);
@@ -1498,7 +1524,7 @@ mod tests {
         run_session(
             sheet,
             GEOMETRY,
-            &mut src,
+            || panic!("closed command channel should not sample again"),
             &ev_tx,
             &cmd_rx,
             &mut preview,
@@ -1511,7 +1537,6 @@ mod tests {
             }
         }
         assert!(finished);
-        assert_eq!(src.frames.len(), 1);
     }
 
     #[test]
@@ -1689,13 +1714,13 @@ mod tests {
         // Now run a live scroll step (frame_at(240)): `run_session` must
         // clear `peek_end` automatically and emit `peeking == false`
         // anchored back at the live bottom tail.
-        let mut src = ScriptedFrames::new([frame_at(240)]);
+        let src = ScriptedFrames::new([frame_at(240)]);
         let (cmd_tx, cmd_rx) = async_channel::bounded(4);
         let handle = std::thread::spawn(move || {
             run_session(
                 sheet,
                 GEOMETRY,
-                &mut src,
+                src,
                 &ev_tx,
                 &cmd_rx,
                 &mut preview,
