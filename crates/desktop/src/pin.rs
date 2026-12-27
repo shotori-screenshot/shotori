@@ -41,21 +41,23 @@ const fn from_tag(tag: u8) -> Option<ControlCommand> {
     }
 }
 
-pub fn prepare(spec: PinSpec) -> anyhow::Result<Prepared> {
+/// Borrow the image through owner election and acknowledgement. If the
+/// remote board rejects it, the sender still owns the original allocation.
+pub fn prepare(spec: &PinSpec) -> anyhow::Result<Prepared> {
     prepare_with(spec, || crate::backend().connect_or_bind("pins", TIMEOUT))
 }
 
 fn prepare_with(
-    spec: PinSpec,
+    spec: &PinSpec,
     open: impl FnOnce() -> anyhow::Result<Channel>,
 ) -> anyhow::Result<Prepared> {
-    validate(&spec)?;
+    validate(spec)?;
     match open()? {
-        Channel::LocalOnly => Ok(Prepared::Local(spec)),
+        Channel::LocalOnly => Ok(Prepared::Local),
 
-        Channel::Owner(listener) => Ok(Prepared::Owner(spec, Box::new(move || listen(listener)))),
+        Channel::Owner(listener) => Ok(Prepared::Owner(Box::new(move || listen(listener)))),
         Channel::Peer(mut stream) => {
-            write_spec(&mut stream, &spec)?;
+            write_spec(&mut stream, spec)?;
             let mut ack = [0];
             stream.read_exact(&mut ack)?;
             anyhow::ensure!(ack == [1], "pin owner could not add the image; try again");
@@ -329,15 +331,15 @@ mod tests {
     fn no_transport_keeps_the_scene_local() {
         use platform::ipc::Channel;
         assert!(matches!(
-            super::prepare_with(spec(), || Ok(Channel::LocalOnly)).unwrap(),
-            Prepared::Local(_)
+            super::prepare_with(&spec(), || Ok(Channel::LocalOnly)).unwrap(),
+            Prepared::Local
         ));
         assert!(!super::control(ControlCommand::CloseAll, None).unwrap());
-        assert!(super::prepare_with(spec(), || anyhow::bail!("disconnected")).is_err());
+        assert!(super::prepare_with(&spec(), || anyhow::bail!("disconnected")).is_err());
     }
 
     #[cfg(target_os = "linux")]
-    fn prepare_at(spec: PinSpec, socket: &std::path::Path) -> anyhow::Result<Prepared> {
+    fn prepare_at(spec: &PinSpec, socket: &std::path::Path) -> anyhow::Result<Prepared> {
         super::prepare_with(spec, || {
             wayland::ipc::bind_or_join_at(socket, super::TIMEOUT)
         })
@@ -357,7 +359,7 @@ mod tests {
         // Before an owner exists, control commands report `Ok(false)` cleanly.
         assert!(!send_control_at(ControlCommand::UnlockAll, &socket).unwrap());
 
-        let scene = prepare_at(spec(), &socket)
+        let scene = prepare_at(&spec(), &socket)
             .unwrap()
             .into_scene()
             .unwrap()
@@ -414,7 +416,7 @@ mod tests {
 
         // A failed insertion is surfaced, not reported as successful transfer.
         let destination = socket.clone();
-        let client = std::thread::spawn(move || prepare_at(spec(), &destination));
+        let client = std::thread::spawn(move || prepare_at(&spec(), &destination));
         requests
             .recv_blocking()
             .unwrap()
@@ -432,7 +434,7 @@ mod tests {
         assert!(!socket.exists(), "owner must remove its socket on shutdown");
         assert!(!send_control_at(ControlCommand::UnlockAll, &socket).unwrap());
         assert!(matches!(
-            prepare_at(spec(), &socket).unwrap(),
+            prepare_at(&spec(), &socket).unwrap(),
             Prepared::Owner(..)
         ));
     }
@@ -444,7 +446,7 @@ mod tests {
             return;
         };
         assert!(matches!(
-            prepare_at(spec(), std::path::Path::new(&socket)).unwrap(),
+            prepare_at(&spec(), std::path::Path::new(&socket)).unwrap(),
             Prepared::Forwarded
         ));
     }

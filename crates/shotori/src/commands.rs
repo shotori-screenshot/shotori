@@ -1254,12 +1254,7 @@ pub fn deliver(exit: shotori_nsh::Exit) -> anyhow::Result<()> {
         } => {
             return collage::run(output, crop, finish);
         }
-        shotori_nsh::Exit::Scroll(spec) => {
-            if let Some(pin) = shotori_nsh::scroll(spec)? {
-                open_pin(pin)?;
-            }
-            return Ok(());
-        }
+        shotori_nsh::Exit::Scroll(spec) => return shotori_nsh::scroll(spec),
         shotori_nsh::Exit::Record(spec) => {
             shotori_nsh::record(spec)?;
             return Ok(());

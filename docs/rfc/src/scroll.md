@@ -350,11 +350,12 @@ copy -> end: Accepted
 copy -> retry: Rejected or worker lost
 retry -> copy: Retry
 retry -> saved: Original pixels
-saved -> retry: Picker error
+saved -> retry: Picker or pin setup failed
+saved -> end: Saved, canceled or pin accepted
 retry -> end: Discard
 ```
 
-A failed copy writes no recovery image. The same panel offers Copy,
+A failed copy with a working preview writes no recovery image. The same panel offers Copy,
 Save, Pin and Cancel even with notifications disabled. If no panel
 could fit beside the sample, open a centered panel after sampling ends.
 The worker in `crates/scroll_capture/src/session/frozen.rs` shares the
@@ -365,10 +366,28 @@ using the original stride. Transposing the entire finished document again
 would double peak memory. Closing the camera wakes both queues and joins
 the worker before Pin can take sole ownership.
 
+Save and Pin close the native preview first. For Pin, `pin_sheet` uses
+the final sampling rectangle to place the sheet and probes the outputs
+again. It releases the controller borrow before entering the
+[pin host](pins.md#ownership-and-recovery). If setup fails before
+acceptance, put the same allocation and interruption reason back into
+the controller. Reopen the frozen preview with a localized error, just
+as for a failed picker. A user can retry, change the destination or
+discard the image. Never initiate another pin automatically.
+
+If the monitor disappears and even the retry window cannot open,
+`preview_error` tries to keep the full sheet in the same
+[private PNG cache](exits.md#file-and-notification-lifetimes) as a
+stranded one-shot save. Report its path or both errors. This last
+resort applies only while a sheet awaits retry, never on cancellation.
+
 Check `rejected_sheet_copy_keeps_the_same_pixels_for_save_pin_or_cancel`,
 `compact_copy_failure_uses_the_short_label_and_keeps_save_enabled`,
 `sheet_copy_requires_positive_acknowledgement_even_after_the_sampler_exits`,
 `keyboard_only_copy_failure_requests_a_visible_preview`,
+`rejected_pin_restores_the_frozen_sheet_for_retry_save_or_discard`,
+`keyboard_only_pin_failure_requests_a_visible_preview`,
+`lost_retry_display_preserves_the_sheet_unless_discarded`,
 `frozen_navigation_matches_live_slices_and_follows_the_last_viewport`,
 `closing_a_backlogged_preview_releases_the_only_full_image` and
 `final_repaint_updates_the_follow_target_without_resampling_a_bitmap`.

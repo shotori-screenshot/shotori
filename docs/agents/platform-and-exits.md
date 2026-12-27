@@ -265,8 +265,11 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
   After teardown use `complete_pending` for one-shot screenshots. Scroll
   and recording controllers survive a failed offer. Keep the finished
   image or MP4 until the user retries, saves or discards it. A scroll
-  sheet can still be pinned. Stop sampling before these actions. A native
-  picker error returns to the controls without restarting capture.
+  sheet can still be pinned. Stop sampling before these actions. Keep
+  the sheet until the pin host signals acceptance. A failed picker or
+  pin setup returns to the frozen controls without restarting capture.
+  If reopening those controls also fails, use `notification::recover_image`
+  and report the private PNG path with the original error.
   Use `save_interactive` for collages so the strip retains its own draft.
   A failed write allows another picker choice. Explicit cancellation ends
   the attempt. Remember a picker directory only after publication.

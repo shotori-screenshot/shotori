@@ -82,6 +82,7 @@ impl Board {
             self.outputs.push(output.clone());
             output
         };
+        pin.record_history();
         let mut local = pin.rect;
         local.origin -= point(
             px(pin.target.logical_pos.0 as f32),

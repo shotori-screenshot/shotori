@@ -204,9 +204,11 @@ failure leave the last valid image visible.
   Ctrl+S for save, Ctrl+P for pin and Escape for cancel. Format the
   primary modifier for the platform. Cancel publishes nothing. A failure
   with a usable partial sheet tries to copy it and reports the reason.
-  Keep the preview mounted until copying succeeds. If copying fails,
-  show the error in the existing status row. Use the short recording
-  toolbar error label if there is no status row. Replace the dimensions
+  Keep the preview mounted until copying succeeds. Save and Pin close
+  the preview before opening a native window. If the picker fails or
+  the pin is rejected, reopen the frozen preview with the same pixels.
+  Show the failed action in the status row for all three exits. Use
+  the short localized label if there is no status row. Replace the dimensions
   on short panels, or reuse the first three cells of a command-only
   strip. Keep Pin, Save, Copy and Cancel in their original positions.
   Disable capture changes, retain inspection of the frozen sheet and
@@ -360,6 +362,7 @@ does not currently mount a separate OCR spinner or a results editor.
   picker with a localized request for a different destination. Remember
   only a successful choice. If the picker itself fails after a one-shot
   editor closes, report the temporary PNG path when recovery succeeds.
+  Use the same fallback if a frozen scroll preview cannot reopen.
   Explicit cancellation never creates that file or reopens the picker.
 - Automatic saves of images and recordings use the configured directory.
   The remembered directory affects only the next picker. For a sheet or

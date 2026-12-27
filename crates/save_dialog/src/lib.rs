@@ -96,8 +96,8 @@ pub fn complete_pending() -> anyhow::Result<()> {
         }
         // Explicit cancellation returns Ok(false). Only a broken or timed
         // out picker can strand the sole copy of a requested save here.
-        let recovery =
-            export::encode_png_fast(w, h, &rgba).and_then(|png| notification::recover_image(&png));
+        let recovery = export::encode_png_fast(w, h, &rgba)
+            .and_then(|png| notification::recover_image(&i18n::t!("save.failed.title"), &png));
         return Err(match recovery {
             Ok(path) => error.context(format!("temporary screenshot at {}", path.display())),
             Err(failure) => {

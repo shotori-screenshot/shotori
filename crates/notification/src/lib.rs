@@ -108,12 +108,12 @@ fn cache_png(dir: &std::path::Path, prefix: &str, png: &[u8]) -> std::io::Result
     Ok(path)
 }
 
-/// A failed picker after teardown can leave no live editor to retry from.
-pub fn recover_image(png: &[u8]) -> anyhow::Result<PathBuf> {
+/// Use only when teardown left no editor or preview to retry from.
+pub fn recover_image(title: &str, png: &[u8]) -> anyhow::Result<PathBuf> {
     let path = cache_png(&open_cache_dir()?, "recovery-", png)?;
     if settings::current().notify().enabled {
         spawn_child(
-            &i18n::t!("save.failed.title"),
+            title,
             &i18n::t!("save.recovery", path = path.to_string_lossy()),
             None,
             Some(&path),

@@ -38,13 +38,12 @@ pub enum ControlCommand {
 type Listen = Box<dyn FnOnce() -> anyhow::Result<Receiver<Request>> + Send>;
 
 pub enum Prepared {
-    Local(PinSpec),
+    Local,
     Forwarded,
-    Owner(PinSpec, Listen),
+    Owner(Listen),
 }
 
 pub struct Scene {
-    pub spec: PinSpec,
     pub requests: Option<Receiver<Request>>,
 }
 
@@ -54,12 +53,8 @@ impl Prepared {
     pub fn into_scene(self) -> anyhow::Result<Option<Scene>> {
         match self {
             Self::Forwarded => Ok(None),
-            Self::Local(spec) => Ok(Some(Scene {
-                spec,
-                requests: None,
-            })),
-            Self::Owner(spec, server) => Ok(Some(Scene {
-                spec,
+            Self::Local => Ok(Some(Scene { requests: None })),
+            Self::Owner(server) => Ok(Some(Scene {
                 requests: Some(server()?),
             })),
         }
@@ -82,8 +77,7 @@ mod tests {
 
     #[test]
     fn local_scene_needs_no_transport_and_forwarding_needs_no_window() {
-        let frame = PinSpec::new(1, 1, vec![0; 4], Bounds::default());
-        let local = Prepared::Local(frame).into_scene().unwrap().unwrap();
+        let local = Prepared::Local.into_scene().unwrap().unwrap();
         assert!(local.requests.is_none());
         assert!(Prepared::Forwarded.into_scene().unwrap().is_none());
     }

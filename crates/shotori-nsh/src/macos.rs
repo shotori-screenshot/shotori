@@ -313,7 +313,7 @@ impl Window {
     }
 }
 
-pub fn pin(mut pin: pins::Pin) -> Result<()> {
+pub fn pin(mut pin: pins::Pin, ready: impl FnOnce()) -> Result<()> {
     use pins::popup::{self, Badge};
     let (root, inbox, commands) = pin.attach();
     let notices = pin.subscribe();
@@ -330,6 +330,8 @@ pub fn pin(mut pin: pins::Pin) -> Result<()> {
     let window = Window::open(Some(&pin.target.output_name), rect, 0, 1, Some(root))?;
     let mut opacity = f32::from(pin.opacity) / 100.;
     unsafe { shotori_adjust(window.handle, opacity, 1.) };
+    pin.record_history();
+    ready();
     loop {
         let e = Event::next();
         let (mut w, mut h) = (0., 0.);

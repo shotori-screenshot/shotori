@@ -62,7 +62,7 @@ impl PinManager {
             groups: Default::default(),
         }
     }
-    pub fn open(&mut self, spec: PinSpec) -> Result<Pin> {
+    pub fn open(&mut self, spec: &mut PinSpec) -> Result<Pin> {
         let mut pin = Pin::new(spec, &self.layout)?;
         let group = self
             .groups

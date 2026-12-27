@@ -22,8 +22,9 @@ Current session invariants (covered by unit tests in
 - an active finish checks for pending repaints in the same rectangle.
   A failed final read preserves both the confirmed rows and the user's
   chosen destination. Paused finish and cancel never sample;
-- after sampling ends, a failed clipboard offer keeps the full or partial
-  sheet in the [frozen preview](rfc/src/scroll.md#recovering-a-failed-copy).
+- after sampling ends, a failed clipboard offer, picker error or rejected
+  pin keeps the full or partial sheet in the
+  [frozen preview](rfc/src/scroll.md#recovering-a-failed-copy).
   Compare retries against the original while changing the desktop;
 - `SheetLimits::max_height` is scaled by the output's physical-to-logical
   ratio (bounded by a 512 MiB sheet memory ceiling) and hitting it

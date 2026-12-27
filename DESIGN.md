@@ -167,7 +167,8 @@ For [scroll capture](docs/headless-e2e.md#scroll-frame-and-preview-regression),
 check the last rows after an immediate finish. A repeated rejected frame
 keeps the alignment warning visible and the last good preview in place.
 Drag the rail while paused and check that the image follows the thumb
-without easing or jumping back on release.
+without easing or jumping back on release. Reject a pin, change the
+background and retry. Compare the pinned pixels with the original sheet.
 
 [Repository skill](.agents/skills/shotori-capsule/SKILL.md) ·
 [Contributing](CONTRIBUTING.md) · [Origins of the approach](docs/design/review.md#design-system-references)

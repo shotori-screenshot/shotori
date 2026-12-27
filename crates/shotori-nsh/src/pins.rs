@@ -62,6 +62,7 @@ pub struct Pin {
     pub collapsed: Option<model::pin::CollapsedPin>,
     pub ghost: bool,
     history_id: Option<String>,
+    label: Option<String>,
     pub editing: Option<Session>,
     pub placement: Option<Bounds<Pixels>>,
     gray: bool,
@@ -92,7 +93,7 @@ pub fn wheel(ctrl: bool, shift: bool, alt: bool) -> Option<settings::PinWheelAct
 }
 
 impl Pin {
-    pub fn new(spec: PinSpec, layout: &[DisplayGeometry]) -> Result<Self> {
+    pub fn new(spec: &mut PinSpec, layout: &[DisplayGeometry]) -> Result<Self> {
         ensure!(
             spec.w > 0 && spec.h > 0 && pixels::frame_matches(&spec.rgba, (spec.w, spec.h)),
             "invalid pin buffer"
@@ -109,25 +110,6 @@ impl Pin {
             .context("no display for pin")?;
         let mut rect = spec.rect;
         rect.origin = model::pin::clamp_to_output(rect.origin, rect.size, bounds(target));
-        let mut history_id = spec.history_id;
-        if history_id.is_none() && config.pin().max_history > 0 {
-            match PinHistoryStore::default_store().and_then(|store| {
-                store.record(
-                    NewPinRecord {
-                        width: spec.w,
-                        height: spec.h,
-                        rgba: &spec.rgba,
-                        rect,
-                        opacity,
-                        label: spec.label,
-                    },
-                    config.pin().max_history,
-                )
-            }) {
-                Ok(entry) => history_id = entry.map(|e| e.id),
-                Err(error) => eprintln!("[shotori] pin history: {error:#}"),
-            }
-        }
         let frame = Arc::new(Capture {
             output_name: target.output_name.clone(),
             logical_pos: target.logical_pos,
@@ -137,13 +119,14 @@ impl Pin {
             transform: pixels::Transform::Normal,
             width: spec.w,
             height: spec.h,
-            rgba: spec.rgba,
+            rgba: std::mem::take(&mut spec.rgba),
         });
         Ok(Self {
             menu: false,
             collapsed: None,
             ghost: false,
-            history_id,
+            history_id: spec.history_id.clone(),
+            label: spec.label.clone(),
             editing: None,
             placement: None,
             gray: false,
@@ -166,6 +149,27 @@ impl Pin {
             },
         })
     }
+    // Only publish a history entry after the native host has a surface.
+    // Otherwise a failed attempt followed by Retry creates two entries.
+    pub(super) fn record_history(&mut self) {
+        let limit = settings::current().pin().max_history;
+        if self.history_id.is_some() || limit == 0 {
+            return;
+        }
+        let record = NewPinRecord {
+            width: self.frame.width,
+            height: self.frame.height,
+            rgba: &self.frame.rgba,
+            rect: self.rect,
+            opacity: self.opacity,
+            label: self.label.take(),
+        };
+        match PinHistoryStore::default_store().and_then(|store| store.record(record, limit)) {
+            Ok(entry) => self.history_id = entry.map(|e| e.id),
+            Err(error) => eprintln!("[shotori] pin history: {error:#}"),
+        }
+    }
+
     #[cfg(target_os = "linux")]
     pub fn history_id(&self) -> Option<&str> {
         self.history_id.as_deref()
@@ -717,53 +721,92 @@ pub fn pin(spec: PinSpec, layout: Vec<DisplayGeometry>) -> Result<()> {
 /// The Linux pin owner may run indefinitely. Release any capture draft
 /// only after forwarding succeeded or the new board accepted its first pin.
 pub fn pin_with_ready(
-    spec: PinSpec,
+    mut spec: PinSpec,
     layout: Vec<DisplayGeometry>,
     ready: impl FnOnce(),
 ) -> Result<()> {
-    let Some(scene) = pin::prepare(spec)?.into_scene()? else {
+    offer(&mut spec, layout, ready)
+}
+
+pub(super) fn offer(
+    spec: &mut PinSpec,
+    layout: Vec<DisplayGeometry>,
+    ready: impl FnOnce(),
+) -> Result<()> {
+    let Some(_scene) = pin::prepare(spec)?.into_scene()? else {
         ready();
         return Ok(());
     };
     #[cfg(target_os = "macos")]
     crate::macos::refresh_appearance();
     let mut manager = PinManager::new(layout);
-    let first = manager.open(scene.spec)?;
-    #[cfg(target_os = "linux")]
-    {
-        let mut board = super::linux::Board::new()?;
-        board.add(first)?;
-        ready();
-        board.run(move |board| {
-            if let Some(rx) = &scene.requests {
-                while let Ok(req) = rx.try_recv() {
-                    let outcome = match req.incoming {
-                        pin::Incoming::Add(spec) => manager.open(spec).and_then(|p| board.add(p)),
-                        pin::Incoming::Control(pin::ControlCommand::RestoreLast) => board
-                            .restore()
-                            .and_then(|spec| manager.open(spec))
-                            .and_then(|p| board.add(p)),
-                        pin::Incoming::Control(cmd) => {
-                            board.control(cmd);
-                            Ok(())
+    let first = manager.open(spec)?;
+    present(spec, first, ready, |first, accepted| {
+        #[cfg(target_os = "linux")]
+        {
+            let mut board = super::linux::Board::new()?;
+            board.add(first)?;
+            accepted();
+            board.run(move |board| {
+                if let Some(rx) = &_scene.requests {
+                    while let Ok(req) = rx.try_recv() {
+                        let outcome = match req.incoming {
+                            pin::Incoming::Add(mut spec) => {
+                                manager.open(&mut spec).and_then(|p| board.add(p))
+                            }
+                            pin::Incoming::Control(pin::ControlCommand::RestoreLast) => board
+                                .restore()
+                                .and_then(|mut spec| manager.open(&mut spec))
+                                .and_then(|p| board.add(p)),
+                            pin::Incoming::Control(cmd) => {
+                                board.control(cmd);
+                                Ok(())
+                            }
+                        };
+                        if req.reply.send(outcome.map_err(|e| e.to_string())).is_err() {
+                            eprintln!("[shotori] pin client disconnected");
                         }
-                    };
-                    if req.reply.send(outcome.map_err(|e| e.to_string())).is_err() {
-                        eprintln!("[shotori] pin client disconnected");
                     }
                 }
-            }
-        });
-        Ok(())
+            });
+            Ok(())
+        }
+        #[cfg(windows)]
+        {
+            super::windows::pin(first, accepted)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            super::macos::pin(first, accepted)
+        }
+    })
+}
+
+// Keep a handle to the same allocation until the first pin is visible.
+// The resident event loop can outlive the entire scroll session. Once
+// accepted, a later host error must never replay a delivered pin.
+fn present(
+    spec: &mut PinSpec,
+    first: Pin,
+    ready: impl FnOnce(),
+    show: impl FnOnce(Pin, &mut dyn FnMut()) -> Result<()>,
+) -> Result<()> {
+    let mut pending = Some((first.frame.clone(), ready));
+    let result = show(first, &mut || {
+        if let Some((frame, ready)) = pending.take() {
+            drop(frame);
+            ready();
+        }
+    });
+    if let Some((frame, _)) = pending {
+        spec.rgba = match Arc::try_unwrap(frame) {
+            Ok(frame) => frame.rgba,
+            Err(frame) => frame.rgba.clone(),
+        };
+        result?;
+        anyhow::bail!("pin closed before acceptance");
     }
-    #[cfg(windows)]
-    {
-        super::windows::pin(first)
-    }
-    #[cfg(target_os = "macos")]
-    {
-        super::macos::pin(first)
-    }
+    result
 }
 
 #[cfg(target_os = "linux")]
@@ -781,6 +824,52 @@ pub fn restore(active: impl Fn(&str) -> bool) -> Result<PinSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pin_setup_returns_the_original_allocation_only_before_acceptance() -> Result<()> {
+        let display = DisplayGeometry {
+            output_name: "test".into(),
+            identity: OutputIdentity::Native,
+            logical_pos: (0, 0),
+            logical_size: (400., 300.),
+            display_scale: 1.,
+        };
+        let mut spec = PinSpec::new(2, 1, vec![7; 8], bounds(&display));
+        let pixels = spec.rgba.as_ptr();
+        let mut manager = PinManager::new(vec![display]);
+        assert!(Pin::new(&mut spec, &[]).is_err());
+        assert_eq!(spec.rgba.as_ptr(), pixels);
+        let first = manager.open(&mut spec)?;
+        let mut accepted = false;
+        let failed = present(
+            &mut spec,
+            first,
+            || accepted = true,
+            |pin, _| {
+                assert_eq!(pin.frame.rgba.as_ptr(), pixels);
+                anyhow::bail!("disconnected before showing")
+            },
+        );
+        assert!(failed.is_err() && !accepted);
+        assert_eq!(spec.rgba.as_ptr(), pixels);
+        assert_eq!(spec.rgba, [7; 8]);
+
+        let retry = manager.open(&mut spec)?;
+        let failed = present(
+            &mut spec,
+            retry,
+            || accepted = true,
+            |pin, ready| {
+                ready();
+                assert_eq!(Arc::strong_count(&pin.frame), 1);
+                anyhow::bail!("host stopped after showing")
+            },
+        );
+        assert!(failed.is_err() && accepted);
+        assert!(spec.rgba.is_empty());
+        Ok(())
+    }
+
     #[test]
     fn pin_annotations_can_be_cancelled_or_applied_without_changing_dimensions() -> Result<()> {
         let pixels = [32, 60, 92, 255].repeat(480 * 300);
@@ -792,7 +881,7 @@ mod tests {
         );
         spec.history_id = Some("test".into());
         let mut pin = Pin::new(
-            spec,
+            &mut spec,
             &[DisplayGeometry {
                 output_name: "a".into(),
                 identity: OutputIdentity::Native,
@@ -851,7 +940,7 @@ mod tests {
         );
         spec.history_id = Some("test".into());
         let mut pin = Pin::new(
-            spec,
+            &mut spec,
             &[DisplayGeometry {
                 output_name: "a".into(),
                 identity: OutputIdentity::Native,
@@ -885,7 +974,7 @@ mod tests {
         );
         spec.history_id = Some("test".into());
         let mut pin = Pin::new(
-            spec,
+            &mut spec,
             &[DisplayGeometry {
                 output_name: "a".into(),
                 identity: OutputIdentity::Native,

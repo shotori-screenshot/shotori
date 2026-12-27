@@ -229,6 +229,9 @@ history store nor the clipboard.
 [recordings](record.md#gui-exit-floating-hud-and-settings) retain
 their controls after a rejected clipboard offer. A failed native picker
 restores those controls. The user can retry without managing cache files.
+If a scroll preview cannot reopen after a failed exit, use the same PNG
+recovery path under the long screenshot failure title. Report the cache
+path on stderr even when desktop notifications are disabled.
 
 Check `failed_write_reuses_pixels_and_only_commits_the_successful_path`,
 `cancellation_and_picker_errors_end_the_attempt_even_after_a_failed_write`

@@ -6,6 +6,7 @@ use super::macos as host;
 #[cfg(windows)]
 use super::windows as host;
 use super::*;
+use desktop::pin::PinSpec;
 use model::scroll_sheet::{Axis, Phase};
 use scroll_capture::{PreviewRequest, ScrollControls, ScrollEvent, ScrollSpec};
 
@@ -148,6 +149,7 @@ enum Action {
 enum Problem {
     Copy,
     Save,
+    Pin,
 }
 
 // A terminal capture event ends sampling, not necessarily the UI session.
@@ -317,8 +319,30 @@ impl Controller {
     fn retry(&mut self, problem: Problem, error: anyhow::Error) {
         eprintln!("[shotori] long screenshot export failed: {error:#}");
         self.stage = Stage::Retry(problem);
-        self.resume_preview();
-        self.notify();
+        // Pin and Save have already closed the native window. Wait for its
+        // replacement before starting a camera or sending a status update.
+        if matches!(problem, Problem::Copy) {
+            self.resume_preview();
+            self.notify();
+        }
+    }
+
+    // A disconnected monitor can break both Pin and the attempt to reopen
+    // the preview. Never cache a sheet while a retry UI is still available.
+    fn preview_error(
+        &self,
+        error: anyhow::Error,
+        recover: impl FnOnce(&[u8]) -> Result<std::path::PathBuf>,
+    ) -> anyhow::Error {
+        let (Stage::Retry(_), Some(sheet)) = (&self.stage, &self.sheet) else {
+            return error;
+        };
+        match model::export::encode_png_fast(sheet.width, sheet.height, &sheet.rgba)
+            .and_then(|png| recover(&png))
+        {
+            Ok(path) => error.context(format!("temporary screenshot at {}", path.display())),
+            Err(failure) => error.context(format!("screenshot recovery also failed: {failure:#}")),
+        }
     }
 
     fn resume_preview(&mut self) {
@@ -413,6 +437,7 @@ impl Controller {
                 match problem {
                     Problem::Copy => i18n::t!("common.hud_copy_failed"),
                     Problem::Save => i18n::t!("common.hud_save_failed"),
+                    Problem::Pin => i18n::t!("common.hud_pin_failed"),
                 }
                 .into_owned()
             }
@@ -426,6 +451,7 @@ impl Controller {
             }
             Stage::Retry(Problem::Copy) => i18n::t!("scroll.status.copy_failed").into_owned(),
             Stage::Retry(Problem::Save) => i18n::t!("scroll.status.save_failed").into_owned(),
+            Stage::Retry(Problem::Pin) => i18n::t!("scroll.status.pin_failed").into_owned(),
             _ if self.paused => i18n::t!("scroll.status.paused").into_owned(),
             _ => match self.phase {
                 Phase::Following => i18n::t!("scroll.status.following").to_string(),
@@ -600,7 +626,56 @@ impl Controller {
     }
 }
 
-pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
+/// Native pin setup must run after teardown and can enter its own event
+/// loop. Never borrow the controller across that loop. On rejection the
+/// same allocation goes back to the frozen camera, even for partial sheets.
+fn pin_sheet(
+    controller: &RefCell<Controller>,
+    origin: (i32, i32),
+    offer: impl FnOnce(&mut PinSpec, &mut dyn FnMut()) -> Result<()>,
+) -> Result<bool> {
+    let mut state = controller.borrow_mut();
+    drop(state.frozen.take());
+    let rect = state.frame.rect;
+    let Sheet {
+        width,
+        height,
+        rgba,
+        interruption,
+    } = state.sheet.take().context("missing scroll sheet")?;
+    drop(state);
+    let scale = rect.width as f32 / width.max(1) as f32;
+    let bounds = Bounds::new(
+        point(
+            px((rect.x + origin.0) as f32),
+            px((rect.y + origin.1) as f32),
+        ),
+        geometry::size(px(width as f32 * scale), px(height as f32 * scale)),
+    );
+    let mut spec = PinSpec::new(width, height, Arc::unwrap_or_clone(rgba), bounds);
+    let mut accepted = false;
+    let result = offer(&mut spec, &mut || accepted = true);
+    if accepted {
+        result?;
+        return Ok(true);
+    }
+    let mut state = controller.borrow_mut();
+    state.sheet = Some(Sheet {
+        width,
+        height,
+        rgba: Arc::new(spec.rgba),
+        interruption,
+    });
+    state.retry(
+        Problem::Pin,
+        result
+            .err()
+            .unwrap_or_else(|| anyhow::anyhow!("pin closed before acceptance")),
+    );
+    Ok(false)
+}
+
+pub fn scroll(spec: ScrollSpec) -> Result<()> {
     #[cfg(target_os = "macos")]
     crate::macos::refresh_appearance();
     let rect = *spec.rect.lock().unwrap_or_else(|e| e.into_inner());
@@ -710,13 +785,12 @@ pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
     host::scroll(controller.clone(), hud, start)?;
     loop {
         let mut state = controller.borrow_mut();
-        let rect = state.frame.rect;
         match &state.stage {
             Stage::Failed(reason) => {
                 notification::send(&i18n::t!("scroll.notify.failed.title"), reason);
                 anyhow::bail!("{reason}");
             }
-            Stage::Closed(Action::Cancel) => return Ok(None),
+            Stage::Closed(Action::Cancel) => return Ok(()),
             Stage::Closed(Action::Copy) => {
                 if let Some(reason) = state
                     .sheet
@@ -728,30 +802,20 @@ pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
                         &i18n::t!("scroll.notify.stopped_early.partial", reason = reason),
                     );
                 }
-                return Ok(None);
+                return Ok(());
             }
             Stage::Closed(Action::Pin) => {
-                drop(state.frozen.take());
-                let Sheet {
-                    width,
-                    height,
-                    rgba,
-                    ..
-                } = state.sheet.take().context("missing scroll sheet")?;
-                let scale = rect.width as f32 / width.max(1) as f32;
-                let bounds = Bounds::new(
-                    point(
-                        px((rect.x + origin.0) as f32),
-                        px((rect.y + origin.1) as f32),
-                    ),
-                    geometry::size(px(width as f32 * scale), px(height as f32 * scale)),
-                );
-                return Ok(Some(desktop::pin::PinSpec::new(
-                    width,
-                    height,
-                    Arc::unwrap_or_clone(rgba),
-                    bounds,
-                )));
+                drop(state);
+                if pin_sheet(&controller, origin, |spec, ready| {
+                    let layout = desktop::capture::probe_outputs()?
+                        .into_iter()
+                        .map(platform::capture::DisplayGeometry::from)
+                        .collect();
+                    pins::offer(spec, layout, ready)
+                })? {
+                    return Ok(());
+                }
+                state = controller.borrow_mut();
             }
             Stage::Closed(Action::Save) => {
                 let sheet = state.sheet.as_ref().context("missing scroll sheet")?;
@@ -760,7 +824,7 @@ pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
                 // All native surfaces are closed before a blocking picker.
                 // Keep the controller alive in case the picker itself fails.
                 match save_dialog::save_sheet(w, h, &pixels) {
-                    Ok(_) => return Ok(None),
+                    Ok(_) => return Ok(()),
                     Err(error) => {
                         state = controller.borrow_mut();
                         state.retry(Problem::Save, error);
@@ -770,8 +834,8 @@ pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
             Stage::Retry(_) => {}
             _ => anyhow::bail!("scroll preview closed before delivery"),
         }
-        // Only a keyboard-only capture or a failed native picker needs a
-        // fresh host. Ordinary copy failures keep the original deck mounted.
+        // Pin and picker setup run after teardown. Ordinary copy failures
+        // keep the original deck mounted unless no panel fit during capture.
         let position = target
             .map(|(display, p)| (display, state.frame.panel.unwrap_or(p)))
             .unwrap_or_else(|| {
@@ -805,7 +869,12 @@ pub fn scroll(spec: ScrollSpec) -> Result<Option<desktop::pin::PinSpec>> {
             controller.clone(),
             Some(make_hud(position, rx, buttons)),
             || {},
-        )?;
+        )
+        .map_err(|error| {
+            controller.borrow().preview_error(error, |png| {
+                notification::recover_image(&i18n::t!("scroll.notify.failed.title"), png)
+            })
+        })?;
     }
 }
 
@@ -898,6 +967,104 @@ mod tests {
                 assert!(Arc::ptr_eq(&state.sheet.as_ref().unwrap().rgba, &original));
             }
         }
+    }
+
+    #[test]
+    fn rejected_pin_restores_the_frozen_sheet_for_retry_save_or_discard() -> Result<()> {
+        for partial in [false, true] {
+            for (height, key, action) in [
+                (48, "s", Action::Save),
+                (96, "escape", Action::Cancel),
+                (250, "p", Action::Pin),
+            ] {
+                let (mut state, tx) = pending_copy(partial);
+                let well = state.well.as_mut().unwrap();
+                well.height = height;
+                well.publish(false);
+                let original = state.sheet.as_ref().unwrap().rgba.as_ptr();
+                drop(tx);
+                assert!(!state.done());
+                state.key("p", true);
+                assert!(state.done());
+                let controller = RefCell::new(state);
+                let origin = (-640, 20);
+                assert!(!pin_sheet(&controller, origin, |spec, _| {
+                    assert_eq!(spec.rgba.as_ptr(), original);
+                    assert_eq!(spec.rect.origin, point(px(-640.), px(20.)));
+                    assert_eq!(spec.rect.size, geometry::size(px(100.), px(200.)));
+                    anyhow::bail!("pin rejected")
+                })?);
+                let mut state = controller.borrow_mut();
+                assert!(matches!(state.stage, Stage::Retry(Problem::Pin)));
+                let sheet = state.sheet.as_ref().unwrap();
+                assert_eq!(sheet.interruption.is_some(), partial);
+                assert_eq!(sheet.rgba.as_ptr(), original);
+                assert!(state.frozen.is_none());
+                let (updates, rx) = async_channel::bounded(1);
+                state.updates = updates;
+                state.resume_preview();
+                state.notify();
+                let update = rx.try_recv()?;
+                assert!(update.finished && !update.busy);
+                if height == 250 {
+                    assert!(state.frozen.is_some());
+                    assert_eq!(update.status, i18n::t!("scroll.status.pin_failed"));
+                } else {
+                    assert_eq!(update.status, i18n::t!("common.hud_pin_failed"));
+                }
+                state.key(key, true);
+                assert!(state.done());
+                assert!(matches!(state.stage, Stage::Closed(a) if a == action));
+                drop(state);
+                if action == Action::Pin {
+                    assert!(pin_sheet(&controller, origin, |spec, ready| {
+                        assert_eq!(spec.rgba.as_ptr(), original);
+                        ready();
+                        Ok(())
+                    })?);
+                    assert!(controller.borrow().sheet.is_none());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn lost_retry_display_preserves_the_sheet_unless_discarded() -> Result<()> {
+        let (mut state, _tx) = pending_copy(true);
+        state.stage = Stage::Retry(Problem::Pin);
+        let sheet = state.sheet.as_ref().unwrap();
+        let expected = model::export::encode_png_fast(sheet.width, sheet.height, &sheet.rgba)?;
+        let disconnected = || anyhow::anyhow!("monitor disconnected");
+        let error = state.preview_error(disconnected(), |png| {
+            assert_eq!(png, expected);
+            Ok("recovery-test.png".into())
+        });
+        assert!(error.to_string().contains("recovery-test.png"));
+        assert_eq!(error.root_cause().to_string(), "monitor disconnected");
+        let error = state.preview_error(disconnected(), |_| anyhow::bail!("disk full"));
+        assert!(error.to_string().contains("disk full"));
+        assert_eq!(error.root_cause().to_string(), "monitor disconnected");
+        state.stage = Stage::Closed(Action::Cancel);
+        let error = state.preview_error(disconnected(), |_| panic!("canceled sheet was cached"));
+        assert_eq!(error.to_string(), "monitor disconnected");
+        Ok(())
+    }
+
+    #[test]
+    fn keyboard_only_pin_failure_requests_a_visible_preview() -> Result<()> {
+        let (mut state, _tx) = pending_copy(false);
+        state.well = None;
+        state.stage = Stage::Closed(Action::Pin);
+        let controller = RefCell::new(state);
+        assert!(!pin_sheet(&controller, (0, 0), |_, _| anyhow::bail!(
+            "no outputs"
+        ))?);
+        let mut state = controller.borrow_mut();
+        assert!(state.done());
+        assert!(matches!(state.stage, Stage::Retry(Problem::Pin)));
+        assert!(state.sheet.is_some());
+        Ok(())
     }
 
     #[test]

@@ -311,6 +311,16 @@ uses `connect_or_bind`. A missing acknowledgement fails the request
 because the owner may already have applied it. A forwarded pin opens no window. A
 local scene can display its first pin without a transport.
 
+Preparing a scene borrows the initial `PinSpec`. A forwarded pin keeps
+its pixels until the peer acknowledges the request. For local setup,
+`pins::present` keeps a shared reference to the first capture while
+the native host opens the pin. Record history only once placement and
+window setup succeed. The ready callback releases the reference.
+On earlier failure, return the original pixel buffer to the caller so
+a [scroll sheet](scroll.md#recovering-a-failed-copy) can be retried.
+Errors after acceptance must never reopen the sending preview.
+Check `pin_setup_returns_the_original_allocation_only_before_acceptance`.
+
 The session contract in `crates/platform/src/ipc.rs` exposes streams.
 `crates/wayland/src/ipc.rs` elects a listener with a lock per display and
 channel and provides a private Unix socket. The desktop adapter retains

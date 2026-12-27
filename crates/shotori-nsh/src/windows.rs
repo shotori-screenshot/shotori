@@ -490,7 +490,7 @@ fn present_pin(hwnd: HWND, pin: &super::pins::Pin, pass: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
+pub fn pin(mut pin: super::pins::Pin, ready: impl FnOnce()) -> Result<()> {
     with_ole(|| {
         let monitor = desktop::monitor_rects()?
             .remove(&pin.target.output_name)
@@ -533,6 +533,8 @@ pub fn pin(mut pin: super::pins::Pin) -> Result<()> {
         unsafe {
             surface.view.show();
             ensure!(SetTimer(hwnd, 0x107, 30, None) != 0, "pin timer failed");
+            pin.record_history();
+            ready();
             let mut msg = MSG::default();
             loop {
                 match GetMessageW(&mut msg, null_mut(), 0, 0) {

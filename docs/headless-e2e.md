@@ -358,9 +358,11 @@ unset. Seed the private clipboard with a sentinel before each run.
    sentinel, no history or `save_on_copy` entry and no recovery PNG.
    Restore the alias and copy again. Compare the clipboard, one history
    entry and one automatic copy save with the reference. In separate runs
-   leave the alias missing and use Save, Pin or Escape. Check the saved
-   pixels or pinned image and unchanged clipboard. After a failed picker
-   try Save again. Escape should leave no output.
+   leave the alias missing and use Save, Pin or Escape. Pin should fail
+   the fresh output probe and reopen the frozen preview. Restore the
+   alias and retry. Check the saved pixels or pinned image and unchanged
+   clipboard. After a failed picker try Save again. Escape should leave
+   no output.
 8. Launch only the test recorder with SIGXFSZ ignored so a file-size
    limit returns a write error. Change the background until a complete
    fragment has flushed. Note the sibling MP4 size and use
@@ -377,6 +379,14 @@ unset. Seed the private clipboard with a sentinel before each run.
    alias and copy again. In separate runs save, change format before
    saving, fail a save then retry, or cancel. Decode the delivered files
    and verify that cancellation leaves the clipboard and destination alone.
+10. In a fresh private session, block pin ownership by creating a regular
+    file at `$XDG_RUNTIME_DIR/shotori-pins` before Ctrl+P. Check the
+    error at normal, command-only and keyboard-only sizes. Expect no
+    new history entry. Change the background, remove the blocker and
+    retry Pin. Repeat with Copy, Save and Escape. Compare the delivered
+    pixels with the reference from step 7. In a separate run disconnect
+    the original output before the retry window opens. If it cannot
+    reopen, check the private recovery PNG against the same reference.
 
 ```sh
 ffmpeg -nostdin -v error -xerror -i "$file" -fps_mode passthrough -enc_time_base demux -f null -
