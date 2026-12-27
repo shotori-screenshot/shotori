@@ -430,7 +430,7 @@ pub(super) fn query_visible_regions(
         let (frame_bus, frame_path, frame_meta) = &live_frames[frame_ix];
         matched_windows += 1;
         let owner_snap = &ordered_snaps[snap_ix];
-        let owner_z_rank = (owner_snap.focused, owner_snap.recency);
+        let owner_z_rank = owner_snap.z_rank();
         // Calibrate against the unclipped compositor window bounds so
         // partially scrolled tiles (niri) keep exact window-local origins.
         let transform = calibrate_window_transform(

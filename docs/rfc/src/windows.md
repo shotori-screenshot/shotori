@@ -18,8 +18,8 @@ visible `SnapRect` values in signed global logical coordinates. Use the
 same output keys as [capture](capture.md) for the optional focus hint.
 The query runs independently of the capture backend.
 
-On Linux, `crates/wayland/src/windowsnap/linux.rs` tries niri, Sway and
-Hyprland in order when their socket environment variables exist. A
+On Linux, `crates/wayland/src/windowsnap/linux.rs` tries the advertised
+niri, Sway, Hyprland and Umbriel providers in that order. A
 successful snapshot ends the search. The deadline is checked before
 starting each backend. Individual socket timeouts bound the helper's
 own waits.
@@ -60,6 +60,37 @@ focused rectangle. A failed query cannot silently widen it to the desktop.
 Run `cargo test --workspace windowsnap` to exercise the shared deadline,
 fallback order, negative origins and focus selection.
 
+### Umbriel output and window focus
+
+On an empty workspace, `shotori gui --screen` still needs the active
+monitor. [Umbriel IPC](https://docs.noctalia.dev/umbriel/ipc/) exposes
+this through `outputs`. Use `UMBRIEL_SOCKET` when set. Otherwise check
+for a Unix socket at `$XDG_RUNTIME_DIR/umbriel-$WAYLAND_DISPLAY.sock`.
+When `XDG_CURRENT_DESKTOP` identifies Umbriel, ignore any IPC variables
+inherited from the host compositor of a nested session.
+Window discovery and [scroll effects](capture.md) share the transport in
+`crates/wayland/src/umbriel.rs`. It opens a new connection because Umbriel 1.1
+closes it after one reply. Read one JSON line up to 1 MiB. All three
+queries share an 800 ms I/O budget within the discovery deadline.
+
+Pass the unique enabled, focused connector name to the capture session.
+Disabled outputs can appear in the list. A valid reply with no focus
+leaves the hint empty. A truncated reply or multiple focused outputs
+fail discovery. Never substitute the first captured frame. The GUI can
+still start a manual selection, while `full --screen` fails without
+writing a different display.
+
+Both monitors can report a window with `focused: true` at the same time.
+Each workspace remembers its own last focus. Match the ID returned by
+`focused-window` against the visible `windows` list for `--window`. A
+missing or stale ID leaves the window target unavailable. Pointer
+selection still works. A failed window list leaves output focus intact.
+
+Run `cargo test -p wayland windowsnap::umbriel` for the socket and reply
+cases. With two displays, switch focus and compare each `--screen`
+capture with `--output` for the corresponding connector. Compare
+`full --window` with the focused window's visible logical region.
+
 ## Windows discovery
 
 Win32 enumerates top-level windows in stacking order within the same
@@ -69,7 +100,7 @@ DWM extended bounds exclude invisible resize margins. Fall back to
 its dominant monitor and mark the foreground window and output.
 A window spanning different DPIs therefore has approximate geometry.
 
-## Three ways to recover visibility
+## Recovering visibility on Wayland
 
 ### niri · Clip a partially visible tile
 
@@ -104,13 +135,29 @@ open special workspace. Recency places special windows above floating or
 pinned windows, then tiled ones. A lower nonnegative focusHistoryID ranks
 higher within a layer. Zero marks focus.
 
+### Umbriel · Clip the scrolling strip
+
+Use `visible` and the enabled output identity. Exclude hidden tabs,
+minimized windows and inactive workspaces. Pinned windows and visible
+scratchpads can survive workspace switches. The global logical rectangle
+already includes the output origin. Clip to that output's logical size
+and keep the raw bounds for AT-SPI. A tile at −364 with width 430 on a
+display starting at zero contributes only its rightmost 66 points.
+
+On Umbriel, a floating window can cover a focused tile.
+`SnapRect::z_rank` lets the pointer, smart candidates and accessibility
+occlusion use the same stacking estimate independently of keyboard
+focus. Rank scratchpads, fullscreen windows, pinned windows, floats
+and tiles in descending order. Use list order within each layer.
+
 ## Which rectangle wins?
 
 `ScreenshotSession::hover_at` and the click path consult smart selection
 first. For the direct window fallback, `windowsnap::hit_test` keeps
 rectangles containing the desktop point, including points on the edges.
-Maximize the following tuple in order. F is the focus flag, R the
-backend's recency and A the logical area.
+Maximize the following tuple in order. F is the focus flag when focus
+raises a window and zero for independent stacking. R is the backend's
+stacking rank and A the logical area.
 
 ```math
 \operatorname{key}(W) = (F_W, R_W, -A_W)

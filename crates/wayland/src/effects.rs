@@ -11,12 +11,16 @@
 //!   active-workspace windows (intersecting the scroll region, falling back to unpositioned
 //!   active-workspace windows on niri ≤ 26.04) and toggles the exact same
 //!   window IDs back on drop.
+//! - **Umbriel**: append a temporary opacity and blur rule on the captured
+//!   output and conditionally restore the prior runtime override.
 //! - **KDE KWin** (session D-Bus `org.kde.KWin /Effects`): if `blur` is loaded,
 //!   unloads it for the capture and reloads it on drop.
 //!
 //! Compositors without a queryable/reversible IPC (e.g. SwayFX) and client-side
 //! transparency (e.g. terminal self-rendered alpha) are handled via `Custom`
 //! enter/exit shell commands.
+
+mod umbriel;
 
 use platform::effects::Restore;
 use platform::effects::{CaptureRegion, EffectsScope};
@@ -39,16 +43,37 @@ const DBUS_TIMEOUT: Duration = Duration::from_secs(1);
 /// Used by the Settings UI to tell the user whether their current desktop is
 /// handled automatically or needs `Custom` commands.
 pub fn detected_builtin_compositor() -> Option<&'static str> {
+    Some(match provider()? {
+        Provider::Umbriel => "Umbriel",
+        Provider::Hyprland => "Hyprland",
+        Provider::Niri => "niri",
+        Provider::Kwin => "KDE KWin",
+    })
+}
+
+enum Provider {
+    Umbriel,
+    Hyprland,
+    Niri,
+    Kwin,
+}
+
+fn provider() -> Option<Provider> {
+    // Nested Umbriel can inherit the host's IPC variables. Never send
+    // effect changes to a different compositor behind the active desktop.
+    if crate::umbriel::current_desktop() {
+        return crate::umbriel::socket_path().map(|_| Provider::Umbriel);
+    }
     if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-        return Some("Hyprland");
+        return Some(Provider::Hyprland);
     }
     if std::env::var_os(niri_ipc::socket::SOCKET_PATH_ENV).is_some() {
-        return Some("niri");
+        return Some(Provider::Niri);
     }
     if is_kde_session_env() {
-        return Some("KDE KWin");
+        return Some(Provider::Kwin);
     }
-    None
+    crate::umbriel::socket_path().map(|_| Provider::Umbriel)
 }
 
 fn is_kde_session_env() -> bool {
@@ -77,16 +102,12 @@ fn is_kde_session(
 // ── Auto dispatch ────────────────────────────────────────────────────
 
 pub fn enter_auto(scope: &EffectsScope) -> Option<Restore> {
-    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-        return enter_hyprland();
+    match provider()? {
+        Provider::Umbriel => umbriel::enter(scope),
+        Provider::Hyprland => enter_hyprland(),
+        Provider::Niri => enter_niri(scope),
+        Provider::Kwin => enter_kwin_blur(),
     }
-    if std::env::var_os(niri_ipc::socket::SOCKET_PATH_ENV).is_some() {
-        return enter_niri(scope);
-    }
-    if is_kde_session_env() {
-        return enter_kwin_blur();
-    }
-    None
 }
 
 // ── Hyprland ─────────────────────────────────────────────────────────

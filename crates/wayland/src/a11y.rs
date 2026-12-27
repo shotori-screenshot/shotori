@@ -375,8 +375,8 @@ fn higher_z_occluders(snaps: &[SnapRect], owner_ix: usize) -> Vec<Bounds<Pixels>
         .enumerate()
         .filter(|&(idx, other)| {
             idx != owner_ix
-                && ((other.focused, other.recency) > (owner.focused, owner.recency)
-                    || ((other.focused, other.recency) == (owner.focused, owner.recency)
+                && (other.z_rank() > owner.z_rank()
+                    || (other.z_rank() == owner.z_rank()
                         && rect_area(other.bounds()) < rect_area(owner.bounds())))
         })
         .map(|(_, other)| other.bounds())
@@ -680,6 +680,16 @@ mod tests {
         let (eff3, raw3) = next_traversal_depth(eff2, raw2, Some(sub), Some(win), win);
         assert_eq!(eff3, 2);
         assert_eq!(raw3, 25);
+    }
+
+    #[test]
+    fn floating_window_occludes_controls_on_a_focused_umbriel_tile() {
+        let snaps = [
+            snap((0., 0., 500., 400.), "tile", None, "", true, 2).with_independent_stacking(),
+            snap((50., 30., 300., 100.), "float", None, "", false, 3).with_independent_stacking(),
+        ];
+        assert_eq!(higher_z_occluders(&snaps, 0), [snaps[1].bounds()]);
+        assert!(higher_z_occluders(&snaps, 1).is_empty());
     }
 
     #[test]

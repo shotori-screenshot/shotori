@@ -132,7 +132,7 @@ physical grid. The session preserves a wheel choice across either delivery.
 
 ## From rectangles to a choice
 
-[Window discovery](windows.md) queries niri, Sway or Hyprland in global logical
+[Window discovery](windows.md) queries niri, Sway, Hyprland or Umbriel in global logical
 coordinates. For example, niri tiles lacking workspace-view positions
 cannot supply usable tile bounds. Clip visible geometry to the owning
 output. `crates/model/src/session/smart.rs` bridges the desktop and each detector's

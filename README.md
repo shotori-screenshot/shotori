@@ -126,6 +126,19 @@ bindsym $mod+Print exec shotori gui --window --tool arrow
 ```
 </details>
 
+<details>
+<summary><strong>Umbriel</strong> (<code>~/.config/umbriel/config.toml</code>)</summary>
+
+Merge these bindings into your existing `[keybinds]` table. Defining the table replaces the default bindings. For the tray, append `"shotori tray"` to `autostart` under `[general]`.
+
+```toml
+[keybinds]
+"Mod+Shift+S" = { action = "spawn shotori", repeat = false }
+"Print" = { action = "spawn shotori full --screen --clipboard", repeat = false }
+"Mod+Print" = { action = "spawn shotori gui --window --tool arrow", repeat = false }
+```
+</details>
+
 ---
 
 [Releases](https://github.com/shotori-screenshot/shotori/releases) · [Contributing](CONTRIBUTING.md) · [Architecture](docs/rfc/src/index.md) · [MIT](LICENSE)

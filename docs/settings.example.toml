@@ -29,7 +29,7 @@ annotation_auto_select = true
 sidebar_collapsed = false
 
 [capture]
-# Snap hover and click to open windows (niri, sway, Hyprland, Windows, macOS).
+# Snap hover and click to open windows (niri, sway, Hyprland, Umbriel, Windows, macOS).
 window_snap = true
 # Linux only. Read AT-SPI2 bounds for visible controls. Compositor geometry
 # still anchors controls when window snapping is off.
@@ -210,8 +210,10 @@ max_length = 20000
 
 # Temporarily disable window transparency and background blur while a long
 # screenshot is running so stationary wallpaper pixels do not disrupt
-# stitching: "auto" (built-in Hyprland IPC, niri IPC, KDE KWin D-Bus),
+# stitching: "auto" (built-in Hyprland IPC, niri IPC, Umbriel IPC, KDE KWin D-Bus),
 # "custom" (run `enter_command` / `exit_command` below), or "off".
+# Umbriel applies a temporary window rule to the selected output. For
+# apps that draw their own transparency, use custom commands instead.
 transparency_mode = "auto"
 
 # Shell commands executed via `sh -c` when `transparency_mode = "custom"`.

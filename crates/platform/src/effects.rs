@@ -4,7 +4,7 @@
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum EffectsMode {
     /// Automatically disable and restore transparency/blur on supported
-    /// compositors (Hyprland IPC, niri IPC, KDE KWin D-Bus).
+    /// compositors (Hyprland IPC, niri IPC, Umbriel IPC, KDE KWin D-Bus).
     Auto,
     /// Execute user-configured shell commands on capture start and end.
     Custom,

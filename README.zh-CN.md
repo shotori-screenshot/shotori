@@ -126,6 +126,19 @@ bindsym $mod+Print exec shotori gui --window --tool arrow
 ```
 </details>
 
+<details>
+<summary><strong>Umbriel</strong>（<code>~/.config/umbriel/config.toml</code>）</summary>
+
+把这些快捷键合并到现有的 `[keybinds]` 中。新建该表会覆盖默认快捷键。如需托盘，将 `"shotori tray"` 加入 `[general]` 的 `autostart` 列表。
+
+```toml
+[keybinds]
+"Mod+Shift+S" = { action = "spawn shotori", repeat = false }
+"Print" = { action = "spawn shotori full --screen --clipboard", repeat = false }
+"Mod+Print" = { action = "spawn shotori gui --window --tool arrow", repeat = false }
+```
+</details>
+
 ---
 
 [发行版](https://github.com/shotori-screenshot/shotori/releases) · [贡献指南](CONTRIBUTING.md) · [架构手册](docs/rfc/src/index.md) · [MIT 许可证](LICENSE)

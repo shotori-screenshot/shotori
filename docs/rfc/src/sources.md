@@ -238,17 +238,20 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/wayland/src/diagnostics.rs` | [Choosing a visible window](windows.md) |
 | `crates/wayland/src/driver.rs` | [Freezing the desktop](capture.md) |
 | `crates/wayland/src/effects.rs` | [Freezing the desktop](capture.md) |
+| `crates/wayland/src/effects/umbriel.rs` | [Freezing the desktop](capture.md) |
 | `crates/wayland/src/ipc.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/wayland/src/lib.rs` | [Freezing the desktop](capture.md) |
 | `crates/wayland/src/notification.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/wayland/src/record.rs` | [Recording a region to H.264](record.md) |
 | `crates/wayland/src/scroll.rs` | [Stitching a scrolling page](scroll.md) |
+| `crates/wayland/src/umbriel.rs` | [Choosing a visible window](windows.md) |
 | `crates/wayland/src/wayland_wait.rs` | [Freezing the desktop](capture.md) |
 | `crates/wayland/src/windowsnap/hyprland.rs` | [Choosing a visible window](windows.md) |
 | `crates/wayland/src/windowsnap/linux.rs` | [Choosing a visible window](windows.md) |
 | `crates/wayland/src/windowsnap/mod.rs` | [Choosing a visible window](windows.md) |
 | `crates/wayland/src/windowsnap/niri.rs` | [Choosing a visible window](windows.md) |
 | `crates/wayland/src/windowsnap/sway.rs` | [Choosing a visible window](windows.md) |
+| `crates/wayland/src/windowsnap/umbriel.rs` | [Choosing a visible window](windows.md) |
 | `crates/xtask/src/design.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/xtask/src/dmg.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/xtask/src/icons.rs` | [Building and verifying Shotori](engineering.md) |

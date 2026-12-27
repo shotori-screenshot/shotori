@@ -84,6 +84,7 @@ impl ScreenshotSession {
                     return None;
                 }
                 let local = b.origin - screen_bounds.origin;
+                let (raised, rank) = snap.z_rank();
                 Some((
                     crate::regiondetect::IntRect {
                         left: (f32::from(local.x) * sx).round() as i32,
@@ -92,8 +93,8 @@ impl ScreenshotSession {
                         bottom: ((f32::from(local.y) + f32::from(b.size.height)) * sy).round()
                             as i32,
                     },
-                    snap.focused,
-                    snap.recency,
+                    raised,
+                    rank,
                 ))
             })
             .collect();
