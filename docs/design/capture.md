@@ -42,9 +42,12 @@ Keep commands that require a live desktop out of image-only modes.
 | Press outside an existing crop | Keep the crop and marks until displacement exceeds 4. On a real drag, start the replacement at the original press. | An outside click, invalid replacement or cancellation restores the old selection and its toolbar placement. |
 
 Respect the independent smart region, window snap and Linux accessibility
-settings. A missing detector still permits free selection. Motion reduction
-places the candidate at its final rectangle in the first frame. A click
-or shortcut always uses the resolved target, including during interpolation.
+settings. A missing detector still permits free selection. When accessibility
+identifies a button inside a toolbar, aim at the button even if the toolbar
+has a strong outline. Wheel up selects the toolbar and wheel down returns
+to the button. Motion reduction places the candidate at its final rectangle
+in the first frame. A click or shortcut always uses the resolved target,
+including during interpolation.
 See [smart candidates](../../crates/model/src/session/smart.rs),
 [selection](../../crates/model/src/selection.rs) and
 [session transactions](../../crates/model/src/session.rs).

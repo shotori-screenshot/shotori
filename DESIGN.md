@@ -144,6 +144,10 @@ park the pointer away from the focused display. Press Ctrl+A three times
 and check the crop and toolbar on each step. Repeat after moving the
 pointer to another display while aiming.
 
+For [smart regions](docs/design/capture.md), hover a button in an
+outlined toolbar. Verify that the button is selected first and that
+the wheel can reach the toolbar and return to the button.
+
 Review [save and recovery](docs/design/overlays.md#notifications-file-pickers-and-tray)
 with separate cancellation, timeout, failed-write and rejected clipboard
 cases. Keep the user's work available for retry in scroll and recording

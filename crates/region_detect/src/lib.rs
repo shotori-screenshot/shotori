@@ -70,14 +70,17 @@ impl Sources {
     const LINES: Self = Self(1 << 3);
     pub const WINDOW: Self = Self(1 << 4);
     const SPLIT: Self = Self(1 << 5);
-    pub(crate) const A11Y: Self = Self(1 << 6);
+    const A11Y_CONTAINER: Self = Self(1 << 6);
 
     // GROUP is inferred from several runs. PART also marks contours
     // that are useful only when stepping into their visual parent.
     const GROUP: Self = Self(1 << 7);
     const PART: Self = Self(1 << 8);
 
-    fn union(self, other: Self) -> Self {
+    const A11Y_CONTROL_TIER: Self = Self(1 << 9);
+    const A11Y: Self = Self::A11Y_CONTAINER.union(Self::A11Y_CONTROL_TIER);
+
+    const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
     fn has(self, other: Self) -> bool {
@@ -506,7 +509,13 @@ impl RegionDetector {
                 RegionCandidate {
                     rect: clipped,
                     quality,
-                    sources: Sources::A11Y,
+                    // A contour can raise a toolbar's quality from 0.95 to 1.0.
+                    // Preserve the original semantic tier across that merge.
+                    sources: if quality >= 0.97 {
+                        Sources::A11Y_CONTROL_TIER
+                    } else {
+                        Sources::A11Y_CONTAINER
+                    },
                     z_rank,
                 },
                 2,
@@ -632,17 +641,12 @@ impl RegionDetector {
                 let outer = candidate.rect;
                 let h = outer.height();
                 let w = outer.width();
-                // A pure AT-SPI2 container (0.95) or document (0.93) without a
-                // visual pixel border must not swallow a centered icon or button,
-                // while a flat AT-SPI2 control (0.97) may still promote a
-                // higher-scoring centered pixel glyph. A merged glyph can
-                // carry a perfect contour score even with a 0.97 image role.
-                let valid_a11y_outer = !candidate.sources.has(Sources::A11Y)
-                    || candidate.sources.has_pixel()
-                    || candidate.quality >= 0.97;
+                // A visible border does not turn an AT-SPI toolbar into a
+                // button. Flat controls can still own higher-scoring glyphs.
                 !candidate.wheel_only()
                     && candidate.quality >= 0.9
-                    && valid_a11y_outer
+                    && (!candidate.sources.has(Sources::A11Y)
+                        || candidate.sources.has(Sources::A11Y_CONTROL_TIER))
                     && !candidate.sources.has(Sources::WINDOW)
                     && !Self::is_buried_a11y(candidate, top)
                     && outer.contains_rect(icon)
@@ -1847,10 +1851,13 @@ mod tests {
         // Overlapping point inside buried & foreground must pick foreground by Z-order.
         assert_eq!(detector.region_at(150, 150), foreground);
 
-        // Buried background window's large A11Y container extending beneath a
-        // foreground window must NOT punch through the foreground window.
+        // Neither semantic tier counts as pixel evidence for a buried window.
         let buried_container = IntRect::new(100, 100, 300, 260);
-        detector.add_a11y_candidates(&[(buried_container, 0.95, (false, 10))]);
+        let buried_button = IntRect::new(120, 120, 220, 160);
+        detector.add_a11y_candidates(&[
+            (buried_container, 0.95, (false, 10)),
+            (buried_button, 0.97, (false, 10)),
+        ]);
         assert_eq!(detector.region_at(150, 150), foreground);
         assert_eq!(detector.parent_of(foreground, 150, 150), detector.bounds());
 
@@ -1938,6 +1945,27 @@ mod tests {
         // 0.95 `Container` toolbar must not promote the 0.97 `Control` button.
         assert_eq!(cursor.hover(&detector, 183, 125), center_btn);
         assert_eq!(cursor.step(&detector, 183, 125, -1), center_btn);
+    }
+
+    #[test]
+    fn outlined_toolbar_preserves_button_hover_and_wheel_hierarchy() {
+        let toolbar = IntRect::new(100, 100, 300, 150);
+        let button = IntRect::new(182, 107, 218, 143);
+        let mut image = solid_rgba(600, 400, [240, 240, 240]);
+        fill_rect(&mut image, toolbar, [40, 40, 40]);
+        fill_rect(&mut image, button, [60, 120, 230]);
+        let mut detector = RegionDetector::analyze(&image.data, 600, 400);
+        // Pixels alone look like a centered glyph on a wide button.
+        assert_eq!(detector.region_at(200, 125), toolbar);
+        let z = (true, 1);
+        detector.add_a11y_candidates(&[(toolbar, 0.95, z), (button, 0.97, z)]);
+
+        let mut cursor = SelectionCursor::default();
+        assert_eq!(cursor.hover(&detector, 181, 125), toolbar);
+        assert_eq!(cursor.hover(&detector, 183, 125), button);
+        assert_eq!(cursor.hover(&detector, 200, 125), button);
+        assert_eq!(cursor.step(&detector, 200, 125, 1), toolbar);
+        assert_eq!(cursor.step(&detector, 200, 125, -1), button);
     }
 
     #[test]

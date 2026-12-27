@@ -165,10 +165,17 @@ S(A,q)=10\,000\,\mathbf{1}_{q<0.72}+
 
 For a 100 by 100 panel at quality 1 the score is 10. A 16 by 16 control
 at 0.8 scores 6.25. At 0.7 its tier penalty keeps it in the weak fallback tier.
-For centered square icons up to 64 physical pixels, a tight wide pixel-backed or
-control-tier semantic button can win while the wheel still reaches the icon.
-An image merged with a matching pixel outline may acquire quality 1.0.
-The semantic control threshold remains 0.97 even then.
+
+For centered square icons up to 64 physical pixels, a tight wide button
+can win while the wheel still reaches the icon. Pixels alone can suggest
+such a button. When AT-SPI2 also describes the enclosing rectangle,
+`add_a11y_candidates` records its semantic tier in the source flags before
+merging. Only the control tier (quality at least 0.97) permits promotion.
+For example, a 200 × 50 toolbar (0.95) can acquire a perfect contour
+score of 1.0. Hover still selects its centered 36 × 36 button. Wheel up
+selects the toolbar and wheel down returns to the button. See
+`outlined_toolbar_preserves_button_hover_and_wheel_hierarchy`.
+
 Wheel traversal skips near-identical border twins and stops at leaf
 controls instead of stepping into inner duplicate borders.
 `SelectionCursor::hover` descends immediately when entering a smaller non-twin
