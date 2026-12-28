@@ -566,6 +566,62 @@ impl RegionDetector {
             })
     }
 
+    /// Only actual controls can anchor a range. A desktop or window
+    /// fallback must leave Shift-drag available for free selection.
+    pub fn range_anchor(&self, rect: IntRect) -> bool {
+        rect != self.bounds()
+            && self
+                .candidates
+                .iter()
+                .any(|c| c.rect == rect && !c.sources.has(Sources::WINDOW))
+    }
+
+    /// A fast diagonal move can skip the corner cell entirely. Probe
+    /// the other two corners so the same endpoint works in either order,
+    /// including tables with unequal row heights and column widths.
+    pub fn range_peer(&self, anchor: IntRect, x: i32, y: i32) -> Option<IntRect> {
+        if anchor.contains_point(x, y) {
+            return Some(anchor);
+        }
+        if let Some(peer) = self.aligned_peer(anchor, x, y) {
+            return Some(peer);
+        }
+        if (anchor.left..anchor.right).contains(&x) || (anchor.top..anchor.bottom).contains(&y) {
+            return None;
+        }
+        let cx = anchor.left.midpoint(anchor.right);
+        let cy = anchor.top.midpoint(anchor.bottom);
+        [(x, cy), (cx, y)].into_iter().find_map(|(u, v)| {
+            let corner = self.aligned_peer(anchor, u, v)?;
+            self.aligned_peer(corner, x, y)
+        })
+    }
+
+    /// Match the press level even when the pointer crosses nested text.
+    /// Allow small outline differences, but never include a common parent
+    /// when the pointer is over the rule between two cells.
+    fn aligned_peer(&self, anchor: IntRect, x: i32, y: i32) -> Option<IntRect> {
+        let top = self.topmost_window_at(x, y);
+        let weak = !self.has_reliable_at(x, y, top);
+        let aligned = |a: i32, b: i32| a.abs_diff(b) <= 2;
+        self.candidates
+            .iter()
+            .filter(|c| {
+                let r = c.rect;
+                r.contains_point(x, y)
+                    && !c.sources.has(Sources::WINDOW)
+                    && Self::visible_in_hierarchy(c, top, weak)
+                    && (((r.right <= anchor.left + 2 || r.left >= anchor.right - 2)
+                        && aligned(r.top, anchor.top)
+                        && aligned(r.bottom, anchor.bottom))
+                        || ((r.bottom <= anchor.top + 2 || r.top >= anchor.bottom - 2)
+                            && aligned(r.left, anchor.left)
+                            && aligned(r.right, anchor.right)))
+            })
+            .min_by(|a, b| rank(a).total_cmp(&rank(b)))
+            .map(|c| c.rect)
+    }
+
     /// Best candidate covering a point (image px).
     ///
     /// Priority:

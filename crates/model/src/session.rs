@@ -270,6 +270,7 @@ pub struct ScreenshotSession {
     /// Snapshot the preview at press. Neither release jitter nor a detector
     /// arriving during the gesture may replace it, including a miss.
     press_snap: Option<Bounds<Pixels>>,
+    smart_range: Option<smart::SmartRange>,
     annotations: annotation::Annotations,
     /// Optional CLI `--tool` armed as soon as the first finalized selection lands.
     pending_tool: Option<annotation::ShapeKind>,
@@ -325,6 +326,7 @@ impl ScreenshotSession {
             loupe_enabled: cfg.capture().loupe,
             loupe_on_select_enabled: cfg.capture().loupe_on_select,
             press_snap: None,
+            smart_range: None,
             // Placement behavior (auto-select on draw) comes from the
             // persisted settings, read once per capture — the overlay
             // session is rebuilt for every screenshot, there is no
@@ -567,6 +569,7 @@ impl ScreenshotSession {
             return;
         }
         let global = local + self.screen_origin(name);
+        self.smart_range = None;
         self.press_snap = self
             .hovered
             .filter(|b| b.contains(&global))
@@ -646,6 +649,9 @@ impl ScreenshotSession {
                 self.selection_gesture = Some(editing::SelectionGesture::Reselect(before));
             }
         }
+        if self.is_dragging_smart_range() {
+            return self.drag_smart_range(global);
+        }
         self.selection.drag_to(global)
     }
 
@@ -661,7 +667,11 @@ impl ScreenshotSession {
             self.cancel_selection_gesture();
             return;
         }
-        self.selection.end(self.to_global(name, local));
+        // drag_to already resolved the release sample, including a gap
+        // between cells where the previous valid endpoint should stand.
+        if let Selection::Dragging { current, .. } = self.selection {
+            self.selection.end(current);
+        }
         if self.selection_gesture.is_some() && !self.selection.is_selected() {
             self.cancel_selection_gesture();
             return;
@@ -704,11 +714,13 @@ impl ScreenshotSession {
     fn finish_selection_edit(&mut self) {
         self.selection.end_edit();
         self.follow_selection_host();
+        self.smart_range = None;
         self.press_snap = None;
         self.commit_selection_gesture();
     }
 
     fn finish_selection(&mut self) {
+        self.smart_range = None;
         self.press_snap = None;
         // A fresh drag can finish over the seam on another output — the
         // chrome host must follow the selection there, exactly like an
@@ -795,6 +807,7 @@ impl ScreenshotSession {
         if self.cancel_selection_gesture() {
             return;
         }
+        self.smart_range = None;
         self.press_snap = None;
         self.hovered = None;
         self.smart_cursor.reset();
@@ -2053,6 +2066,132 @@ mod tests {
         let b = s.selection().bounds().unwrap();
         assert_eq!(b.origin, point(px(50.), px(50.)));
         assert_eq!(b.size, size(px(40.), px(40.)));
+    }
+
+    fn table_session() -> ScreenshotSession {
+        use crate::regiondetect::{IntRect, RegionCandidate, RegionDetector, Sources};
+        let mut s = waiting_session();
+        let cells = [
+            (10, 10, 50, 50),
+            (52, 10, 120, 50),
+            (122, 10, 190, 50),
+            (10, 52, 50, 94),
+            (10, 96, 50, 150),
+            (122, 96, 190, 150),
+            (130, 102, 180, 140),
+            (52, 96, 120, 150),
+            (0, 0, 198, 154),
+            (60, 18, 100, 40),
+        ]
+        .map(|(l, t, r, b)| {
+            RegionCandidate::synthetic(IntRect::new(l, t, r, b), 0.9, Sources::CONTOUR)
+        });
+        s.set_region_detector(
+            "right",
+            RegionDetector::from_candidates(200, 200, cells.into()),
+        );
+        s
+    }
+
+    #[test]
+    fn shift_range_turns_in_either_order_and_retracts_from_the_original_cell() {
+        let at = |x, y| point(px(x), px(y));
+        for corner in [at(80., 15.), at(15., 60.)] {
+            let mut s = table_session();
+            s.pointer_down("right", at(15., 15.), false, true);
+            s.pointer_move("right", corner, true);
+            s.pointer_move("right", at(80., 60.), true);
+            let full = Bounds::new(at(5., 5.), size(px(90.), px(70.)));
+            assert_eq!(s.selection().bounds(), Some(full));
+            // The rule between B3 and C3 keeps the previous endpoint.
+            s.pointer_move("right", at(60.5, 60.), true);
+            assert_eq!(s.selection().bounds(), Some(full));
+            s.pointer_move("right", at(40., 60.), true);
+            assert_eq!(
+                s.selection().bounds(),
+                Some(Bounds::new(at(5., 5.), size(px(55.), px(70.))))
+            );
+            s.pointer_up("right", at(40., 15.), false);
+            assert_eq!(
+                s.selection().bounds(),
+                Some(Bounds::new(at(5., 5.), size(px(55.), px(20.))))
+            );
+        }
+    }
+
+    #[test]
+    fn shift_range_diagonal_release_can_skip_the_turn_and_one_missing_corner() {
+        let mut s = table_session();
+        // Step out of the nested label to start on the whole cell.
+        let start = point(px(80.), px(60.));
+        s.pointer_move("right", start, false);
+        assert!(s.smart_step(1));
+        s.pointer_down("right", start, false, true);
+        assert_eq!(
+            s.selection().bounds().unwrap().origin,
+            point(px(61.), px(48.))
+        );
+        // C2 is missing. A3 still connects C3 to A2.
+        s.pointer_up("right", point(px(15.), px(35.)), false);
+        assert_eq!(
+            s.selection().bounds(),
+            Some(Bounds::new(point(px(5.), px(26.)), size(px(90.), px(49.))))
+        );
+    }
+
+    #[test]
+    fn shift_range_reverses_across_nested_content_and_holds_on_rules() {
+        let mut s = table_session();
+        let at = |x| point(px(x), px(15.));
+        s.pointer_down("right", at(10.), false, true);
+        assert_eq!(
+            s.selection().bounds(),
+            Some(Bounds::new(point(px(5.), px(5.)), size(px(20.), px(20.))))
+        );
+        s.set_region_detector("right", detector());
+        s.pointer_move("right", at(80.), false);
+        assert_eq!(s.selection().bounds().unwrap().right(), px(95.));
+        s.pointer_move("right", at(40.), false);
+        assert_eq!(s.selection().bounds().unwrap().right(), px(60.));
+        s.pointer_up("right", at(60.5), false);
+        assert!(s.selection().is_selected());
+        assert_eq!(
+            s.selection().bounds(),
+            Some(Bounds::new(point(px(5.), px(5.)), size(px(55.), px(20.))))
+        );
+    }
+
+    #[test]
+    fn shift_range_upward_release_shortcut_and_cancel() {
+        let mut s = table_session();
+        let at = |y| point(px(15.), px(y));
+        s.pointer_down("right", at(60.), false, true);
+        s.pointer_move("right", at(35.), true);
+        s.cancel_drag();
+        s.pointer_up("right", at(35.), false);
+        assert!(s.selection().bounds().is_none());
+        s.pointer_down("right", at(60.), false, true);
+        s.pointer_up("right", at(15.), true);
+        let column = Bounds::new(point(px(5.), px(5.)), size(px(20.), px(70.)));
+        assert_eq!(s.selection().bounds(), Some(column));
+        let mut s = table_session();
+        s.pointer_down("right", at(15.), false, true);
+        s.pointer_move("right", at(60.), true);
+        assert!(s.confirm_selection_drag());
+        assert_eq!(s.selection().bounds(), Some(column));
+    }
+
+    #[test]
+    fn shift_range_ignores_window_fallback_and_plain_drag_stays_free() {
+        for (mut s, shift) in [(waiting_session(), true), (table_session(), false)] {
+            let start = point(px(10.), px(10.));
+            s.pointer_down("right", start, false, shift);
+            s.pointer_up("right", point(px(40.), px(20.)), shift);
+            assert_eq!(
+                s.selection().bounds(),
+                Some(Bounds::new(start, size(px(30.), px(10.))))
+            );
+        }
     }
 
     #[test]

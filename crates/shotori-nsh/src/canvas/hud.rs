@@ -114,6 +114,11 @@ pub(super) struct CropChrome {
 }
 
 impl CropChrome {
+    pub(super) fn set_edges(&mut self, [l, t, r, b]: [f32; 4]) {
+        use geometry::{point, px, size};
+        self.bounds = Some(Rect::new(point(px(l), px(t)), size(px(r - l), px(b - t))));
+    }
+
     pub(super) fn render(&self) -> impl IntoElement {
         let t = theme::c();
         let mut layer = view().absolute().left_0().top_0().w_full().h_full();

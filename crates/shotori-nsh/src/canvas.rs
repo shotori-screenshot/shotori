@@ -19,6 +19,20 @@ use nsh_core::{
 use platform::capture::Capture;
 use std::sync::Arc;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Snap {
+    #[default]
+    Direct,
+    Hover,
+    Range,
+}
+
+impl Snap {
+    fn animates_from(self, previous: Self) -> bool {
+        self != Self::Direct && self == previous
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Scene {
     #[cfg(any(not(target_os = "linux"), test))]
@@ -32,7 +46,7 @@ pub struct Scene {
     pub loupe: Option<model::session::Loupe>,
     pub loupe_zoom: u8,
     pub eraser: Option<model::session::EraserChrome>,
-    pub hover: bool,
+    pub(super) snap: Snap,
     pub rect: [f32; 4],
     pub bar: Option<super::bar::Bar>,
     pub(super) lens: Option<lens::Draft>,
@@ -159,7 +173,7 @@ impl Component for Canvas {
         let eraser = signal(None::<model::session::EraserChrome>);
         let lens_image = src.clone();
         let draft = signal(None::<lens::Draft>);
-        let hover = signal(false);
+        let snap = signal(Snap::Direct);
         let rect = signal([0f32; 4]);
         let field = signal(None::<super::editing::Field>);
         let bar = super::bar::render::Mounted::new();
@@ -175,14 +189,16 @@ impl Component for Canvas {
                 crosshair.set(next.crosshair);
                 loupe_rx.update(next.loupe, next.loupe_zoom, (w, h));
                 eraser.set(next.eraser);
-                let was_hover = hover.get_untracked();
-                if next.rect != target || next.hover != was_hover {
+                // A release must cancel in-flight easing even when the
+                // last cell and the committed crop have identical bounds.
+                let previous = snap.get_untracked();
+                if next.rect != target || next.snap != previous {
                     if let Some(task) = motion.take() {
                         task.cancel();
                     }
                     target = next.rect;
-                    hover.set(next.hover);
-                    if was_hover && next.hover && crate::capsule::enabled() {
+                    snap.set(next.snap);
+                    if next.snap.animates_from(previous) && crate::capsule::enabled() {
                         motion = Some(animate_hover(rect, target));
                     } else {
                         rect.set(target);
@@ -229,9 +245,17 @@ impl Component for Canvas {
                     .h(move || px(rect.get()[3] - rect.get()[1]))
                     .left(move || px(rect.get()[2])),
             )
-            .child(dynamic(move || hover.get().then(|| hud::hover_frame(rect))))
+            .child(dynamic(move || {
+                (snap.get() == Snap::Hover).then(|| hud::hover_frame(rect))
+            }))
             .child(dynamic(move || chrome.get().render().into_element()))
-            .child(dynamic(move || crop.get().render().into_element()))
+            .child(dynamic(move || {
+                let mut border = crop.get();
+                if snap.get() == Snap::Range {
+                    border.set_edges(rect.get());
+                }
+                border.render().into_element()
+            }))
             .child(dynamic(move || {
                 crosshair.get().map(|[x, y]| {
                     view()
@@ -406,6 +430,16 @@ fn pin_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_consecutive_targets_in_the_same_snap_mode_ease() {
+        assert!(Snap::Range.animates_from(Snap::Range));
+        assert!(Snap::Hover.animates_from(Snap::Hover));
+        assert!(!Snap::Range.animates_from(Snap::Hover));
+        assert!(!Snap::Direct.animates_from(Snap::Range));
+        assert!(!Snap::Hover.animates_from(Snap::Range));
+        assert!(!Snap::Direct.animates_from(Snap::Direct));
+    }
 
     #[test]
     fn hover_edges_ease_together_and_finish_exactly_even_after_a_slow_frame() {

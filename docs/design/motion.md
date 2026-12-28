@@ -24,7 +24,7 @@ The example loops for review. Runtime motion plays once per change.
 | Press, release or cancel a command | `RESPONSE_MS`, `PRESS_SCALE` | Centered child 1 ↔ 0.91. Button bounds stay fixed. | 120 ms cubic Bézier (0.2, 0.8, 0.3, 1.35) |
 | Change the selected tool or sample | `slide(dx)`, `SLIDE_MS` | Marker translation x from previous minus current origin → 0 | 150 ms ease |
 | Change the selected thumbnail | Same slide role, outline only | Old slot → new slot, on the same visible page | 150 ms ease |
-| Snap to another suggested rectangle | `SNAP_MS` | Current visual rectangle → new rectangle, four edges | 110 ms cubic ease-out |
+| Snap to another suggested rectangle or extend a Shift range | `SNAP_MS` | Current visual rectangle → new rectangle, four edges | 110 ms cubic ease-out |
 | Switch a setting | `HOVER_MS`, `RESPONSE_MS` | Track changes color, thumb translates to the accepted value | 95 and 120 ms ease-out |
 | Change a settings page | `SLIDE_MS` | New page opacity 0.65 → 1, y ±8 → 0 pt according to page order | 150 ms ease |
 | Move the settings navigation selection | `NAVIGATION_MS` | One selection backing follows the centers of visible entries | 175 ms ease-out |

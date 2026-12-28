@@ -9,7 +9,65 @@ use std::sync::Arc;
 use super::{Screen, ScreenshotSession};
 use ::geometry::*;
 
+use crate::regiondetect::{IntRect, RegionDetector};
+use crate::selection::Selection;
+
+/// Freeze the hierarchy too: semantic results can arrive mid-drag.
+pub(super) struct SmartRange {
+    screen: usize,
+    detector: Arc<RegionDetector>,
+    anchor: IntRect,
+}
+
 impl ScreenshotSession {
+    /// Only cell-to-cell changes snap. Ordinary drags track the pointer.
+    pub fn is_dragging_smart_range(&self) -> bool {
+        self.smart_range.is_some() && self.selection.is_dragging()
+    }
+
+    pub(super) fn begin_smart_range(&mut self, global: Point<Pixels>) {
+        let (Some(bounds), Some(ix)) = (self.press_snap, self.screen_index_at(global)) else {
+            return;
+        };
+        let screen = &self.screens[ix];
+        let Some(detector) = &screen.detector else {
+            return;
+        };
+        let (left, top) = Self::to_physical(screen, bounds.origin);
+        let (right, bottom) = Self::to_physical(screen, bounds.bottom_right());
+        let anchor = IntRect::new(left, top, right, bottom);
+        if detector.range_anchor(anchor) {
+            self.smart_range = Some(SmartRange {
+                screen: ix,
+                detector: detector.clone(),
+                anchor,
+            });
+            self.selection = Selection::Dragging {
+                start: bounds.origin,
+                current: bounds.bottom_right(),
+            };
+        }
+    }
+
+    pub(super) fn drag_smart_range(&mut self, global: Point<Pixels>) -> bool {
+        let Some(range) = &self.smart_range else {
+            return false;
+        };
+        let screen = &self.screens[range.screen];
+        let (x, y) = Self::to_physical(screen, global);
+        let Some(peer) = range.detector.range_peer(range.anchor, x, y) else {
+            return false;
+        };
+        let bounds = Self::to_logical_bounds(screen, range.anchor)
+            .union(&Self::to_logical_bounds(screen, peer));
+        let changed = self.selection.bounds() != Some(bounds);
+        self.selection = Selection::Dragging {
+            start: bounds.origin,
+            current: bounds.bottom_right(),
+        };
+        changed
+    }
+
     // ── Smart regions (pixel-based candidates) ─────────────────────
 
     /// The screen whose bounds contain a global logical point.
