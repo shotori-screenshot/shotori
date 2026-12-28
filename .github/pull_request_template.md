@@ -6,6 +6,13 @@ Describe the user action or engineering problem, the result, and any limitations
 
 List commands, outcomes, and platforms actually tested. Mention skipped cases.
 
+## AI assistance
+
+<!-- Remove this section if there was no substantive AI assistance.
+Name the tool and briefly describe what it changed and how. Refer to
+Change and Verification above if they already cover the approach and
+what you checked yourself. Redact private data. -->
+
 ## Visible changes
 
 Remove this section for changes with no visible effect. Follow [Shotori Capsule](../DESIGN.md).

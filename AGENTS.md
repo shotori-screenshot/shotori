@@ -26,6 +26,7 @@ Load **only** the docs relevant to your task:
 | Task / Area | Read First |
 | --- | --- |
 | Any task / orientation | `crates/shotori/src/lib.rs` header · [`docs/agents/README.md`](docs/agents/README.md) |
+| Preparing a contribution or PR | [AI-assisted contributions](CONTRIBUTING.md#ai-assisted-contributions) · [agent handoff](docs/agents/workflow.md#6-pr-handoff) |
 | Module boundaries, CLI, actions, coordinates, adding settings/shortcuts | [`docs/agents/architecture.md`](docs/agents/architecture.md) |
 | Wayland screencopy, pixel formats, window snap IPC, exits & daemons | [`docs/agents/platform-and-exits.md`](docs/agents/platform-and-exits.md) |
 | **Any visible feature or change**, including functional work that adds UI | [DESIGN.md](DESIGN.md) · [Shotori Capsule skill](.agents/skills/shotori-capsule/SKILL.md) · matching component page |
