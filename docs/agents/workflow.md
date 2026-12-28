@@ -97,3 +97,16 @@ the same commit/branch:
     refactors and are read at edit time.
   - Put *cross-cutting* contracts, module boundaries, workflows, and
     verification tables in `AGENTS.md` / `docs/agents/`.
+
+## 6. PR handoff
+
+Follow [AI-assisted contributions](../../CONTRIBUTING.md#ai-assisted-contributions)
+and the [PR template](../../.github/pull_request_template.md). Check for
+overlapping work before implementation. Use synthetic or redacted inputs.
+
+At handoff, explain what changed, why and how the approach works in
+plain language. List commands run, results and remaining platform checks.
+Keep agent results separate from checks the submitter performed. Never
+claim human verification on their behalf. Leave the PR as a local draft
+until the submitter is familiar with the approach, has checked the result
+and has authorized submission.

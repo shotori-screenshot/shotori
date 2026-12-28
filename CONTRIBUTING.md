@@ -7,6 +7,28 @@ On Wayland, also include the compositor and version. Check screenshots
 and logs for private information before posting them on the
 [issue tracker](https://github.com/shotori-screenshot/shotori/issues).
 
+## AI-assisted contributions
+
+You may use AI to investigate issues, write code and tests, or draft a PR.
+The person submitting the PR is responsible for the entire change. We do
+not accept unattended agent submissions.
+
+- **Check for overlap.** Search existing issues and PRs first. If another
+  PR covers the same problem, explain what your approach adds. Keep
+  unrelated mechanical edits out of the patch.
+- **Protect private data.** Use synthetic examples or redact screenshots,
+  recordings, OCR text, clipboard contents and logs before sharing them
+  with an AI service or posting them for review.
+- **Know what changed.** Be able to describe in your own words what
+  the AI changed, what problem it addressed and how the approach works
+  in broad terms.
+- **Check the result.** Run the relevant checks and try the affected
+  workflow yourself. Report what you could not test. For example, a
+  passing stitching test alone cannot verify live scrolling on Wayland.
+- **Disclose substantive AI assistance.** In the PR, name the tool and
+  describe what it contributed and what you verified. Routine spelling
+  fixes and editor completions need no separate disclosure.
+
 ## Getting set up
 
 Use current stable Rust and a native toolchain for your host. The workspace supports Rust 1.97 and newer.
