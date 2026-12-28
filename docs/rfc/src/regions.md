@@ -140,7 +140,24 @@ physical pixel grid. A late detector refreshes only the output under the
 pointer. Results from another screen preserve the manual wheel level.
 Hover and press share a target resolver. Press freezes the highlighted
 bounds (or resolves once if there is no applicable highlight). Release
-uses that snapshot, even when it was a miss. A real drag still wins.
+uses that snapshot, even when it was a miss. An ordinary drag still wins.
+
+Shift-drag freezes the detector on the starting output along with the
+highlight. A window or full-screen fallback leaves free dragging available.
+For a row, `RegionDetector::range_peer` matches top and bottom edges within
+two physical pixels and allows up to two pixels of shared border. A column
+uses the same rule with axes exchanged. This accommodates unequal cell
+widths in a row and unequal heights in a column. For a diagonal endpoint,
+probe its column at the anchor's vertical center and its row at the anchor's
+horizontal center. Either detected corner can connect the anchor to the
+endpoint through two aligned steps. This also handles a fast drag that
+skips the turn between pointer events. Visible candidates compete
+by the existing region rank. A nested text label, an enclosing table or a
+gap can otherwise change the selected level. With no aligned match, retain
+the last preview. The [canvas](startup.md) eases between resolved ranges
+without changing their model coordinates. Release resolves the final pointer sample against the
+same detector. Run `cargo test -p model shift_range` for turns, skipped corners, reversal, gaps,
+late detector replacement, shortcut confirmation, cancellation and fallback.
 
 The session tests in `crates/model/src/session.rs` cover delivery before
 and during press, a miss, and wheel selection across output updates.

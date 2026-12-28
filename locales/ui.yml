@@ -787,8 +787,8 @@ settings:
         pt: "Seleção por pixels"
         ru: "Выделение по пикселям"
       body:
-        en: Highlight detected regions on hover and select them with a click
-        zh-CN: 悬停高亮区域，点击选中
+        en: Click a region or Shift-drag to select a range of cells
+        zh-CN: 点击选中高亮区域，按住 Shift 拖动可跨行列连选
         zh-TW: 懸停高亮區域，點選選中
         ja: "検出範囲をホバーで強調し、クリックで選択"
         ko: "감지 영역을 가리키면 강조하고 클릭하면 선택합니다"

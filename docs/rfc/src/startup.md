@@ -57,9 +57,14 @@ Each NSH engine receives the frozen RGBA buffer by shared ownership. A
 single-slot channel per view replaces stale drag positions. Four dimming
 rectangles surround the intersection of the selection and that screen.
 The hover outline uses the same square corners as the dim strips and crop.
-Consecutive hover targets on one output interpolate all four edges together
+Consecutive hover targets or consecutive Shift range targets on one
+output interpolate all four edges together
 over 110 ms with cubic ease-out. A new target cancels the old frame task
-and starts at the displayed edges. First appearance, disappearance, presses
+and starts at the displayed edges. During a range drag the crop outline
+and dim strips read the same animated rectangle. The size label reports
+the exact target. Changing snap mode cancels motion even if the target
+edges stay unchanged, so release immediately places the handles on the
+committed crop. First appearance, disappearance, presses
 and manual drags update immediately. Either the system or Shotori's reduced
 motion setting skips the transition. Hit testing and export use the session
 bounds throughout. An empty intersection dims the whole screen. Motion outside the press

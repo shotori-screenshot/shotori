@@ -417,7 +417,13 @@ impl Session {
                 loupe_zoom: self.loupe_zoom,
                 eraser: editor.eraser_chrome(name),
                 rect,
-                hover: selection.is_none() && bounds.is_some(),
+                snap: if selection.is_some() && editor.is_dragging_smart_range() {
+                    canvas::Snap::Range
+                } else if selection.is_none() && bounds.is_some() {
+                    canvas::Snap::Hover
+                } else {
+                    canvas::Snap::Direct
+                },
                 bar: out.bar.clone(),
                 lens,
                 preview: if lens.is_some() {
@@ -1541,13 +1547,29 @@ mod tests {
     fn ready_detector_publishes_stationary_hover_and_click_matches_it() -> Result<()> {
         let (mut session, scenes) = smart_hover()?;
         let preview = scenes.try_recv()?;
-        assert!(preview.hover);
+        assert_eq!(preview.snap, canvas::Snap::Hover);
         assert!((preview.rect[0] - 40.).abs() <= 2.);
         session.input(0, Input::Press, 70., 60.)?;
         session.input(0, Input::Release, 70., 60.)?;
         let selected = scenes.try_recv()?;
-        assert!(!selected.hover);
+        assert_eq!(selected.snap, canvas::Snap::Direct);
         assert_eq!(selected.rect, preview.rect);
+        Ok(())
+    }
+
+    #[test]
+    fn shift_range_release_stops_snap_motion_even_without_movement() -> Result<()> {
+        let (mut session, scenes) = smart_hover()?;
+        let preview = scenes.try_recv()?;
+        session.shift = true;
+        session.input(0, Input::Press, 70., 60.)?;
+        let held = scenes.try_recv()?;
+        assert_eq!(held.snap, canvas::Snap::Range);
+        assert_eq!(held.rect, preview.rect);
+        session.input(0, Input::Release, 70., 60.)?;
+        let released = scenes.try_recv()?;
+        assert_eq!(released.snap, canvas::Snap::Direct);
+        assert_eq!(released.rect, held.rect);
         Ok(())
     }
 
@@ -1555,7 +1577,7 @@ mod tests {
     fn pin_shortcut_uses_the_smart_preview_without_a_click() -> Result<()> {
         let (mut session, scenes) = smart_hover()?;
         let preview = scenes.try_recv()?;
-        assert!(preview.hover);
+        assert_eq!(preview.snap, canvas::Snap::Hover);
         assert!(session.key("p", true, false, false)?);
         let Some(Exit::Image { action, crop, .. }) = session.exit.take() else {
             panic!("missing pin crop")

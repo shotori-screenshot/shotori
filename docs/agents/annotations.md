@@ -108,7 +108,9 @@ tracked in [`docs/annotation-parity.md`](../annotation-parity.md):
 - **Alt + eraser** locks partial erasure on press. Only solid pencil strokes
   split. Keep unrelated objects in order and restore the entire sweep on undo.
 - **Multi-selection rules**:
-  - `Shift`-click toggles mark membership; `Select`-tool drag (or
+  - Before a crop exists, Shift-drag on a detected region starts a rectangular
+    range across rows and columns in `session/smart.rs`. Inside a finalized crop,
+    `Shift`-click toggles mark membership; `Select`-tool drag (or
     `Shift`-drag when no drawing tool is armed) sweeps a selection
     marquee, while plain blank-canvas drag moves the crop.
   - Multi-selection draws one frame per mark with **no** individual resize

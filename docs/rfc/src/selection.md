@@ -29,6 +29,14 @@ a region spanning displays intact even if the key came from another window.
 Session tests compare the pin crop with the detector preview and check
 that a missing target cannot trigger capture.
 
+Before a crop exists, pressing Shift while starting a primary drag on
+a [detected region](regions.md) sets both drag corners to the region's
+edges. Moving across rows and columns updates the corners to enclose the
+first and current regions, including the space between them. Turning from
+A1 through C1 to C3 selects A1:C3. Returning to B2 shrinks it to A1:B2. The crop
+can shrink back to the first region. Escape discards it. An existing
+crop retains its annotation gestures.
+
 During a drag, `confirm_selection_drag` commits the current global rectangle
 before dispatch. A new selection must meet the same minimum size as on
 release. A narrower or shorter drag stays active even over a snap target.

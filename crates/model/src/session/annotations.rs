@@ -374,6 +374,9 @@ impl ScreenshotSession {
             });
         } else {
             self.begin(name, local);
+            if shift && !alt {
+                self.begin_smart_range(self.to_global(name, local));
+            }
         }
     }
 
