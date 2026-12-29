@@ -91,7 +91,11 @@ impl Label for PinZoomModifier {
             } else {
                 "settings.pin.zoom_modifier.ctrl"
             }),
-            Self::Alt => i18n::t!("settings.pin.zoom_modifier.alt"),
+            Self::Alt => i18n::t!(if cfg!(target_os = "macos") {
+                "settings.pin.zoom_modifier.alt_mac"
+            } else {
+                "settings.pin.zoom_modifier.alt"
+            }),
             Self::Shift => i18n::t!("settings.pin.zoom_modifier.shift"),
         }
     }
@@ -106,7 +110,11 @@ impl Label for PinOpacityModifier {
             } else {
                 "settings.pin.opacity_modifier.ctrl"
             }),
-            Self::Alt => i18n::t!("settings.pin.opacity_modifier.alt"),
+            Self::Alt => i18n::t!(if cfg!(target_os = "macos") {
+                "settings.pin.opacity_modifier.alt_mac"
+            } else {
+                "settings.pin.opacity_modifier.alt"
+            }),
             Self::Shift => i18n::t!("settings.pin.opacity_modifier.shift"),
             Self::None => i18n::t!("settings.pin.opacity_modifier.none"),
             Self::Disabled => i18n::t!("settings.pin.opacity_modifier.disabled"),
@@ -245,6 +253,19 @@ pub fn number_format_label(format: NumberFormat) -> std::borrow::Cow<'static, st
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn alt_wheel_labels_follow_platform_modifier() {
+        let expected = if cfg!(target_os = "macos") {
+            "⌥"
+        } else {
+            "Alt"
+        };
+        let zoom = PinZoomModifier::Alt.label();
+        let opacity = PinOpacityModifier::Alt.label();
+        assert!(zoom.contains(expected), "{zoom}");
+        assert!(opacity.contains(expected), "{opacity}");
+    }
+
     #[test]
     fn ocr_model_metadata_keys_all_resolve() {
         // label/languages/tier derive their table keys from id() at

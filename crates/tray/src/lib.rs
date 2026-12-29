@@ -48,7 +48,7 @@ struct ResidentProps {
 fn Resident(props: ResidentProps) -> impl IntoElement {
     desktop::set_quit_mode(nsh_core::desktop::QuitMode::Explicit);
     if props.no_config {
-        install_tray(&Default::default());
+        install_tray(&Default::default(), &Default::default());
         return view();
     }
     let initial = settings::Settings::load(settings::config_path().as_deref()).0;
@@ -82,7 +82,14 @@ fn Resident(props: ResidentProps) -> impl IntoElement {
         let unavailable = failed.get();
         #[cfg(target_os = "linux")]
         let unavailable = Default::default();
-        install_tray(&unavailable);
+        // Read the bindings inside the effect so the menu shortcut hints
+        // refresh whenever a global key changes, not only on language or
+        // registration-failure updates.
+        #[cfg(any(windows, target_os = "macos"))]
+        let keys = bindings.get();
+        #[cfg(target_os = "linux")]
+        let keys = Default::default();
+        install_tray(&unavailable, &keys);
     });
     view()
 }
@@ -111,8 +118,43 @@ fn invoke(id: &str) {
     launcher::launch_detached_args(args);
 }
 
-fn install_tray(unavailable: &std::collections::BTreeMap<String, String>) {
-    let launch = |label: String, id: &'static str| {
+/// A Shotori canonical chord (`"ctrl-alt-p"`) as an NSH menu keystroke
+/// (`"mod+alt+p"`). The tray's global keys register `ctrl` as Command on
+/// macOS (`CmdOrCtrl`), so the menu hint reads `mod` there and `ctrl`
+/// elsewhere; `alt`, `shift` and `super` map to the NSH names, and the
+/// `-` separators become `+`. `fn` has no NSH equivalent and yields `None`.
+fn menu_keystroke(chord: &str) -> Option<String> {
+    let parsed = actions::parse_keystroke(chord).ok()?;
+    let m = parsed.modifiers;
+    if m.function {
+        return None;
+    }
+    let mut parts = Vec::new();
+    if m.control {
+        parts.push(if cfg!(target_os = "macos") {
+            "mod"
+        } else {
+            "ctrl"
+        });
+    }
+    if m.alt {
+        parts.push("alt");
+    }
+    if m.platform {
+        parts.push("cmd");
+    }
+    if m.shift {
+        parts.push("shift");
+    }
+    parts.push(&parsed.key);
+    Some(parts.join("+"))
+}
+
+fn install_tray(
+    unavailable: &std::collections::BTreeMap<String, String>,
+    keys: &std::collections::BTreeMap<String, String>,
+) {
+    let launch = |label: String, id: &'static str, default: &str| {
         let label = if let Some(chord) = unavailable.get(id) {
             i18n::t!(
                 "tray.unavailable",
@@ -123,7 +165,20 @@ fn install_tray(unavailable: &std::collections::BTreeMap<String, String>) {
         } else {
             label
         };
-        MenuItem::new(label).on_select(move || invoke(id))
+        let item = MenuItem::new(label).on_select(move || invoke(id));
+        // The configured global key (or the built-in menu accelerator for
+        // Settings/Quit) shows right-aligned, as NSH lays menu shortcuts on
+        // the trailing edge on every backend.
+        let keystroke = keys
+            .get(id)
+            .filter(|chord| !chord.is_empty())
+            .and_then(|chord| menu_keystroke(chord))
+            .unwrap_or_else(|| default.to_owned());
+        if keystroke.is_empty() {
+            item
+        } else {
+            item.shortcut(&keystroke)
+        }
     };
     // NSH menu shortcuts reach every backend (macOS NSMenuItem key
     // equivalents, GTK accelerators on Linux) and each platform lays them
@@ -132,19 +187,24 @@ fn install_tray(unavailable: &std::collections::BTreeMap<String, String>) {
     let tray = desktop::tray()
         .tooltip(i18n::t!("tray.tooltip").into_owned())
         .menu([
-            launch(i18n::t!("tray.screenshot").into_owned(), "capture"),
-            launch(i18n::t!("tray.pin_clipboard").into_owned(), "pin_clipboard"),
-            launch(i18n::t!("tray.restore_pin").into_owned(), "restore_pin"),
+            launch(i18n::t!("tray.screenshot").into_owned(), "capture", ""),
+            launch(
+                i18n::t!("tray.pin_clipboard").into_owned(),
+                "pin_clipboard",
+                "",
+            ),
+            launch(i18n::t!("tray.restore_pin").into_owned(), "restore_pin", ""),
             launch(
                 i18n::t!("tray.screenshot_history").into_owned(),
                 "screenshot_history",
+                "",
             ),
-            launch(i18n::t!("tray.pin_history").into_owned(), "pin_history"),
-            launch(i18n::t!("tray.unlock_pins").into_owned(), "unlock_pins"),
+            launch(i18n::t!("tray.pin_history").into_owned(), "pin_history", ""),
+            launch(i18n::t!("tray.unlock_pins").into_owned(), "unlock_pins", ""),
             MenuItem::separator(),
-            launch(i18n::t!("tray.settings").into_owned(), "settings").shortcut("mod+,"),
+            launch(i18n::t!("tray.settings").into_owned(), "settings", "mod+,"),
             MenuItem::separator(),
-            launch(i18n::t!("tray.quit").into_owned(), "quit").shortcut("mod+q"),
+            launch(i18n::t!("tray.quit").into_owned(), "quit", "mod+q"),
         ]);
     // On macOS a status item with an `onClick` leaves the menu to secondary
     // clicks; without one AppKit opens the menu on either mouse button, the
@@ -224,5 +284,32 @@ mod instance_lock {
             let b = acquire_at(&temp_lock_path("b")).expect("lock b must be independent");
             drop((a, b));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_keystroke_maps_chords_to_nsh_syntax() {
+        // The tray registers `ctrl` as Command on macOS, so the hint
+        // reads `mod` there; other platforms keep `ctrl`.
+        let ctrl = if cfg!(target_os = "macos") {
+            "mod"
+        } else {
+            "ctrl"
+        };
+        assert_eq!(
+            menu_keystroke("ctrl-alt-a").as_deref(),
+            Some(format!("{ctrl}+alt+a").as_str())
+        );
+        assert_eq!(menu_keystroke("f8").as_deref(), Some("f8"));
+        assert_eq!(
+            menu_keystroke("ctrl-shift-7").as_deref(),
+            Some(format!("{ctrl}+shift+7").as_str())
+        );
+        // `fn` has no NSH menu equivalent, so it shows no accelerator.
+        assert_eq!(menu_keystroke("fn-a"), None);
     }
 }

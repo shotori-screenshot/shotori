@@ -603,7 +603,7 @@ pub fn scroll(
                 press = None;
             }
         } else if e.kind == 1 {
-            state.borrow_mut().key(&e.key(), e.ctrl());
+            state.borrow_mut().key(&e.key(), e.ctrl(), e.alt());
         } else if e.kind != 0 {
             unsafe { shotori_forward() };
         }

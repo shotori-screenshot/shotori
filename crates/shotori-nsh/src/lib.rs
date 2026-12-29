@@ -1157,6 +1157,22 @@ mod tests {
     use super::*;
     use platform::capture::OutputIdentity;
 
+    fn press_default(session: &mut Session, id: &str) -> Result<bool> {
+        let chord = settings::current()
+            .keys()
+            .get(id)
+            .cloned()
+            .context("missing shortcut")?;
+        let parsed = actions::parse_keystroke(&chord)
+            .map_err(|_| anyhow::anyhow!("invalid shortcut {chord:?}"))?;
+        session.key(
+            &parsed.key,
+            parsed.modifiers.control,
+            parsed.modifiers.shift,
+            parsed.modifiers.alt,
+        )
+    }
+
     fn screen(x: i32, red: u8) -> Capture {
         Capture {
             output_name: format!("display-{x}"),
@@ -1578,7 +1594,7 @@ mod tests {
         let (mut session, scenes) = smart_hover()?;
         let preview = scenes.try_recv()?;
         assert_eq!(preview.snap, canvas::Snap::Hover);
-        assert!(session.key("p", true, false, false)?);
+        assert!(press_default(&mut session, "pin")?);
         let Some(Exit::Image { action, crop, .. }) = session.exit.take() else {
             panic!("missing pin crop")
         };
@@ -1592,19 +1608,19 @@ mod tests {
     #[test]
     fn shortcut_uses_live_drag_over_hover_and_ignores_slivers() -> Result<()> {
         let (mut session, _screens) = prepare(vec![screen(0, 10)])?;
-        for key in ["c", "p", "s"] {
-            assert!(!session.key(key, true, false, false)?);
+        for id in ["copy", "pin", "save"] {
+            assert!(!press_default(&mut session, id)?);
         }
         let (mut session, _scenes) = smart_hover()?;
         session.key("r", false, false, false)?;
         assert!(!session.editor.selection().is_selected());
         session.input(0, Input::Press, 70., 60.)?;
         session.input(0, Input::Motion, 100., 61.)?;
-        assert!(!session.key("p", true, false, false)?);
+        assert!(!press_default(&mut session, "pin")?);
         assert!(session.editor.selection().is_dragging());
         assert!(session.exit.take().is_none());
         session.input(0, Input::Motion, 100., 80.)?;
-        assert!(session.key("p", true, false, false)?);
+        assert!(press_default(&mut session, "pin")?);
         let Some(Exit::Image { action, crop, .. }) = session.exit.take() else {
             panic!("missing pin crop")
         };

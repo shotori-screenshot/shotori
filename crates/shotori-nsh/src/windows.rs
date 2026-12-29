@@ -437,9 +437,11 @@ fn scroll_input(
                         80 => "p",
                         _ => "",
                     };
-                    state
-                        .borrow_mut()
-                        .key(key, GetKeyState(VK_CONTROL as i32) < 0);
+                    state.borrow_mut().key(
+                        key,
+                        GetKeyState(VK_CONTROL as i32) < 0,
+                        GetKeyState(VK_MENU as i32) < 0,
+                    );
                 } else {
                     DispatchMessageW(&msg);
                 }

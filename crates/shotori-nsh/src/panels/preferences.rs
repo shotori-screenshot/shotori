@@ -790,6 +790,14 @@ fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElemen
             } else {
                 key
             };
+            // Snap-to-pins documents the bypass modifier as Alt; macOS names
+            // that key Option.
+            #[cfg(target_os = "macos")]
+            let hint = if hint == "settings.pin.snap_to_pins.body" {
+                "settings.pin.snap_to_pins.body_mac"
+            } else {
+                hint
+            };
             let label = tr(key);
             let mut row = view()
                 .h(px(if native { 48. } else { 55. }))
