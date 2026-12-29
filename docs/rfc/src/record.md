@@ -71,7 +71,8 @@ By default both CLI and editor defer opening the source to the recording worker.
 `desktop::record::open` selects the native backend. `Host::Cli` has no
 windows. `Host::Editor` carries the bounded crop channel even with dragging
 disabled. The GTK edge fallback can overlap captured pixels. See
-[RFC 0002](0002-native-recording.md) for planned hosts and alternatives.
+[RFC 0002](0002-native-recording.md) for the backend choices, alternatives
+and remaining hardware checks.
 
 ## Shared controls and single-instance IPC
 

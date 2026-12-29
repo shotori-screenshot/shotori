@@ -36,8 +36,9 @@ npm ci --prefix docs/rfc
 mdbook build docs/rfc
 ```
 
-Open `target/rfc/index.html` in a MathML-capable browser or use
-`mdbook serve docs/rfc` while editing. The built directory is portable.
+Open `target/rfc/index.html` in a MathML-capable browser. For a live
+preview, run `mdbook serve docs/rfc` and open [localhost:3000](http://localhost:3000/).
+The built directory is portable.
 Only dependency setup needs network access. For diagram and formula
 conventions see [maintaining the book](engineering.md).
 

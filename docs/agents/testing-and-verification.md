@@ -43,7 +43,7 @@ Headless Wayland sessions (`WLR_LIBINPUT_NO_DEVICES=1`) start `seat0` with
 - **Deterministic scene/action seeds (`SHOTORI_DEBUG_*`)**: fast one-shot
   state injection in `crates/ui/src/e2e.rs` when pointer choreography is unnecessary.
 
-### Overlay & Capture Backdoors
+### Capture scenes and actions
 
 | Variable | Accepted Values | Behavior |
 | --- | --- | --- |
@@ -61,7 +61,6 @@ Headless Wayland sessions (`WLR_LIBINPUT_NO_DEVICES=1`) start `seat0` with
 | `SHOTORI_DEBUG_FPS` | `1` | Linux capture HUD with tool, presented FPS and P95/P99 intervals. Requires GDK presentation feedback. |
 | `SHOTORI_PERF_WARM` | `1` | Perf child only. Reopens an overlay in the same process to measure warm startup |
 | `SHOTORI_TEST_PIN_SOCKET` | socket path | Test child only. Connects to the isolated pin forwarding socket |
-| `SHOTORI_TEST_PALETTE_CHILD` | `1` | Internal marker for the palette test subprocess with an isolated config directory |
 | `SHOTORI_TEST_COLLAGE_CHILD` | `1` | Test-only child marker for Linux collage shortcuts and double-click with isolated settings |
 | `SHOTORI_TEST_HISTORY_CHILD` | worker number | Model test child writing both histories in a shared temporary working directory |
 | `SHOTORI_TEST_SAVE_CHILD` | temporary root path | Linux test child with isolated settings, export directory, fixed path and picker history |

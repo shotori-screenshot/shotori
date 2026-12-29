@@ -33,7 +33,7 @@ Use synthetic or redacted examples in reports.
 - For UI changes, follow [DESIGN.md](DESIGN.md) and the matching component
   guide. Put UI strings in [locales/ui.yml](locales/ui.yml) and use `i18n::t!`.
 - When behavior or configuration changes, update the relevant
-  [documentation and examples](docs/agents/workflow.md#documentation) and [RFC chapters](docs/rfc/src/sources.md).
+  [guides, examples and RFC chapters](CONTRIBUTING.md#related-documentation).
 
 For [AI-assisted contributions](CONTRIBUTING.md#ai-assisted-contributions),
 explain the approach, report the checks you ran and flag anything still

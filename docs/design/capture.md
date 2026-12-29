@@ -136,9 +136,9 @@ release can target another mark. One edit or eraser sweep takes one undo.
 
 ### What each tool changes
 
-Read [size_spec](../../crates/annotation/src/lib.rs) for the slider and
-wheel range and [the parity matrix](../annotation-parity.md) for the full
-capability list. The following are acceptance criteria for each family.
+[`size_spec`](../../crates/annotation/src/lib.rs) defines the slider and
+wheel ranges. Use the [annotation checks](../agents/annotations.md#regression-checks)
+to compare live feedback, undo and export.
 
 | Family | Primary range | Live feedback and release |
 | --- | --- | --- |

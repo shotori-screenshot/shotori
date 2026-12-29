@@ -1,8 +1,13 @@
 # RFC 0002 · Native recording backends
 
-**Accepted, implementation in progress.** The [recording chapter](record.md)
-tracks shipped paths and their verification limits. This proposal covers
-single-display silent H.264 recording, with a fixed encoded size per session.
+**Accepted and implemented on Linux, macOS and Windows.** Hardware checks
+are still pending on [macOS](record.md#macos-capture-and-controls) and
+[Windows](record.md#windows-capture-and-controls).
+
+This decision covers the default single-display H.264 path. It records
+silent video at a fixed size per session. The
+[experimental Linux portal](record.md#experimental-linux-portal-recording)
+handles optional audio and additional codecs separately.
 
 ## Decision
 
@@ -45,19 +50,19 @@ session must resume on a fresh IDR and omit the paused interval.
 
 ## Migration and acceptance
 
-1. **Implemented.** Route both Linux entry points through desktop. Preserve the presented
-   crop channel, Vulkan device selection and existing recording tests.
-2. **Implemented, pending native verification.** Add macOS CLI file recording. Verify Retina and 1x crops, permission
-   denial, hardware encoder refusal, disconnect, cursor and SIGINT on a Mac.
-3. **Implemented, pending native verification.** Share the editor controls,
-   pause/resume, IPC and crop math. Host the controls in AppKit, move the
-   ScreenCaptureKit crop and offer file URLs through NSPasteboard.
-   Record over the old grip position and decode every frame for leaks.
-4. **Implemented, pending native verification.** Add Windows CLI and HUD. Match the monitor and D3D adapter, negotiate
-   NV12 with a hardware transform, handle device loss and drain on finish.
-   Repeat at mixed DPI and with more than one graphics adapter.
+1. **Linux.** Both entry points use the desktop backend. Check Vulkan
+   device selection and the channel for presented crop positions.
+2. **macOS CLI.** File recording uses ScreenCaptureKit and VideoToolbox.
+   Verify Retina and 1× crops, permission denial, hardware encoder refusal,
+   disconnect, cursor visibility and SIGINT.
+3. **macOS editor.** AppKit hosts the shared controls for recording,
+   pausing and resuming. Move the crop and decode every frame to check
+   for traces of the old grip. Test IPC and file URLs via NSPasteboard.
+4. **Windows CLI and HUD.** The backend matches the monitor to a D3D
+   adapter and negotiates NV12 with a hardware transform. Verify device
+   loss and encoder drain at mixed DPI and with multiple adapters.
 
 For each platform decode a static desktop and a moving test pattern. Check
 duration, dimensions, keyframes after resume, cancellation and recovery.
 Compare CPU time, dropped frames and GPU transfers at equal output quality
-before making performance claims. Audio and new codecs need separate designs.
+before making performance claims.

@@ -27,14 +27,16 @@ not accept unattended agent submissions.
   passing stitching test alone cannot verify live scrolling on Wayland.
 - **Disclose substantive AI assistance.** In the PR, name the tool and
   describe what it contributed and what you verified. Routine spelling
-  fixes and editor completions need no separate disclosure.
+  fixes and editor completions need no separate disclosure. Distinguish
+  checks run by the agent from those you performed yourself.
 
 ## Getting set up
 
 Use current stable Rust and a native toolchain for your host. The workspace supports Rust 1.97 and newer.
 
-- **Windows** — use the MSVC toolchain, Visual Studio C++ Build Tools and
-  a Windows SDK with `fxc.exe`. CI builds the app and tests the native helpers.
+- **Windows** — use the [x64 MSVC toolchain](docs/windows-build.md),
+  Visual Studio C++ Build Tools and a Windows SDK with `fxc.exe`.
+  CI builds the app and tests the native helpers.
 - **macOS** — use Apple Silicon, macOS 14 or newer and Xcode Command Line
   Tools. See [test packages](docs/macos-build.md) for a build without local Rust.
 - **Linux** — install GTK 4.14 or newer and gtk4-layer-shell 1.x, including
@@ -111,12 +113,30 @@ change per commit.
   `actions`. Window handlers consume those actions on the focus path.
 - Keep `SHOTORI_DEBUG_*` hooks in `crates/ui/src/e2e.rs` for isolated headless runs.
 
+## Related documentation
+
+When a change affects a documented behavior, update the matching guide
+or example alongside the code.
+
+| Change | Where to look |
+| --- | --- |
+| Rust paths, module boundaries or behavior | [RFC source index](docs/rfc/src/sources.md) and the chapters it lists. Update the [workspace map](docs/agents/architecture.md) for changes to crate responsibilities. |
+| Controls and interactions | [Component guides](DESIGN.md) and [review examples](docs/design/review.md). For canvas changes, see [annotation checks](docs/agents/annotations.md#regression-checks). |
+| Settings, shortcuts or themes | [Settings example](docs/settings.example.toml) and [theme example](docs/theme.example.toml) |
+| Custom OCR configuration | [Model setup](docs/ocr-custom-model.md) |
+| Scrolling capture | [Stitching algorithm and fixtures](docs/rfc/src/scroll.md#checking-stitching-changes) and [preview checks](docs/headless-e2e.md#scroll-frame-and-preview-regression) |
+| `SHOTORI_DEBUG_*` hooks | [Variable reference](docs/agents/testing-and-verification.md) and [isolated test examples](docs/headless-e2e.md) |
+
+For book changes, follow the [build instructions](docs/rfc/src/index.md#build-and-read-offline)
+and run `cargo xtask check-rfc --rendered`.
+
 ## Code conventions
 
-- English everywhere: doc comments, inline comments, identifiers, test
-  names. User-facing UI strings are the sole exception: add them to
-  `locales/ui.yml` (`en` + `zh-CN`) and resolve via `i18n::t!`,
-  never inline.
+- Use English for identifiers, test names, comments and documentation.
+- Put UI strings in [locales/ui.yml](locales/ui.yml) for every explicit
+  language in [`Language::ALL`](crates/i18n/src/lib.rs). Use `i18n::t!`
+  and check translations with `cargo test -p shotori --lib key_audit`.
+  Quote YAML keys that resemble booleans, such as `"off"`.
 - Comments explain **why**, not what — especially traps and rejected
   alternatives, next to the code they concern.
 - No `unwrap()`/`expect()` on runtime paths; no `let _ =` on fallible

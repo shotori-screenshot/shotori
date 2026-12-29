@@ -6,13 +6,15 @@ Read before modifying `crates/platform/`, `crates/wayland/`, `crates/desktop/src
 
 ## Windows
 
-Build the application with Rust 1.100 or newer on x64 Windows using MSVC,
-the C++ Build Tools and a Windows SDK with `fxc.exe`. Use
-`cargo build --locked -p shotori`. The workspace also contains Wayland
+Follow the [Windows packaging guide](../windows-build.md) for the MSVC
+toolchain and SDK. Use `cargo build --locked -p shotori` to omit Wayland
 development tools. The pinned ONNX Runtime download targets MSVC.
-Check runtime behavior on Windows after cross-compilation.
-For the x64 ZIP and per-user MSI, follow the [Windows packaging guide](../windows-build.md).
-Keep the ZIP payload and WiX file list in sync, including app-local runtime DLLs.
+Check runtime behavior on Windows after cross-compilation. Keep the ZIP
+payload and WiX file list in sync, including app-local runtime DLLs.
+
+When changing [process startup](../../crates/system/src/win32.rs), check
+both [thread handle paths](../rfc/src/exits.md#windows-services).
+Windows CI tests the fallback with `cargo +1.97.0 test --locked -p system win32`.
 
 Keep GDI capture and DWM discovery on the same logical layout. Match the captured device name directly. Native popup placement uses the
 monitor handle, while the editor uses the logical coordinates in the
@@ -354,10 +356,10 @@ and owns the D-Bus request, escaping, action wait and watchdog.
   Notification summaries are plain text. Escape markup in the body.
 - Missing/failing notification daemons log/ignore silently — notifications
   must never fail a capture exit.
-- On macOS, [`crates/macos/src/lib.rs`](../../../crates/macos/src/lib.rs)
-  posts through `UNUserNotificationCenter` so notifications are attributed
-  to Shotori (`top.mengh04.shotori`). The
-  disposable `--notify` helper waits on semaphores for the authorization
+- On macOS, the [Rust backend](../../crates/macos/src/lib.rs) calls
+  [`shotori_notify`](../../crates/macos/src/native.m) to post through
+  `UNUserNotificationCenter` under Shotori's bundle ID (`top.mengh04.shotori`).
+  The disposable `--notify` helper waits on semaphores for the authorization
   and delivery callbacks because it has no running NSApplication; the
   system daemon retains the request after the helper exits. First use
   prompts for notification permission. Binaries without a bundle identity
