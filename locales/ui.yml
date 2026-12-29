@@ -1437,6 +1437,17 @@ settings:
       de: "Verwende Strg (⌘ auf dem Mac) oder Alt mit einem Buchstaben oder einer Ziffer oder eine Funktionstaste."
       pt: "Use Ctrl (⌘ no Mac) ou Alt com uma letra ou um dígito, ou use uma tecla de função."
       ru: "Нажмите Ctrl (⌘ на Mac) или Alt вместе с буквой или цифрой либо используйте функциональную клавишу."
+    tray_invalid_mac:
+      en: Use ⌘ or Option with a letter or digit, or use a function key.
+      zh-CN: 请用 ⌘ 或 Option 搭配字母或数字，也可以使用功能键。
+      zh-TW: "請使用 ⌘ 或 Option 搭配英文字母或數字，也可以使用功能鍵。"
+      ja: "⌘ または Option と英数字を組み合わせるか、ファンクションキーを使用してください。"
+      ko: "⌘ 또는 Option과 영문자나 숫자를 함께 누르거나 기능 키를 사용하세요."
+      es: "Usa ⌘ u Option con una letra o un dígito, o usa una tecla de función."
+      fr: "Utilisez ⌘ ou Option avec une lettre ou un chiffre, ou utilisez une touche de fonction."
+      de: "Verwende ⌘ oder Option mit einem Buchstaben oder einer Ziffer oder eine Funktionstaste."
+      pt: "Use ⌘ ou Option com uma letra ou um dígito, ou use uma tecla de função."
+      ru: "Нажмите ⌘ или Option вместе с буквой или цифрой либо используйте функциональную клавишу."
     canvas_override:
       en: "Press %{keys} again to override the canvas shortcut"
       zh-CN: "再次按下 %{keys} 以覆盖画布快捷键"
@@ -4766,6 +4777,17 @@ settings:
         de: "Alt + Mausrad"
         pt: "Alt + roda"
         ru: "Alt + колесо"
+      alt_mac:
+        en: Hold ⌥ + wheel
+        zh-CN: 按住 ⌥ + 滚轮
+        zh-TW: 按住 ⌥ + 滾輪
+        ja: "⌥ + ホイール"
+        ko: "⌥ + 휠"
+        es: "⌥ + rueda"
+        fr: "⌥ + molette"
+        de: "⌥ + Mausrad"
+        pt: "⌥ + roda"
+        ru: "⌥ + колесо"
       shift:
         en: Hold Shift + wheel
         zh-CN: 按住 Shift + 滚轮
@@ -4811,6 +4833,17 @@ settings:
         de: "Alt + Mausrad"
         pt: "Alt + roda"
         ru: "Alt + колесо"
+      alt_mac:
+        en: Hold ⌥ + wheel
+        zh-CN: 按住 ⌥ + 滚轮
+        zh-TW: 按住 ⌥ + 滾輪
+        ja: "⌥ + ホイール"
+        ko: "⌥ + 휠"
+        es: "⌥ + rueda"
+        fr: "⌥ + molette"
+        de: "⌥ + Mausrad"
+        pt: "⌥ + roda"
+        ru: "⌥ + колесо"
       shift:
         en: Hold Shift + wheel
         zh-CN: 按住 Shift + 滚轮
@@ -4973,6 +5006,17 @@ settings:
         de: "An benachbarten Bildern ausrichten (Alt zum Umgehen)"
         pt: "Alinha às capturas vizinhas (Alt para ignorar)"
         ru: "Выравнивать по соседним снимкам (Alt для отключения)"
+      body_mac:
+        en: Align dragged pins flush against or level with neighboring pins (hold Option to bypass)
+        zh-CN: 拖动贴图靠近其他贴图时自动对齐拼接（按住 Option 临时跳过吸附）
+        zh-TW: 拖動貼圖靠近其他貼圖時自動對齊拼接（按住 Option 臨時跳過吸附）
+        ja: "隣の画像に合わせて配置（Option で一時解除）"
+        ko: "인접 이미지에 맞춤(Option으로 해제)"
+        es: "Alinea con capturas cercanas (Option para omitir)"
+        fr: "Aligne sur les épingles voisines (Option pour ignorer)"
+        de: "An benachbarten Bildern ausrichten (Option zum Umgehen)"
+        pt: "Alinha às capturas vizinhas (Option para ignorar)"
+        ru: "Выравнивать по соседним снимкам (Option для отключения)"
     show_border:
       title:
         en: Show border frame

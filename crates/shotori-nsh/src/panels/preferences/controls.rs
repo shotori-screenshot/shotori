@@ -119,6 +119,16 @@ fn chord(event: &KeyEvent, global: bool) -> Option<String> {
     actions::normalized_chord(&value)
 }
 
+/// The recorder guidance names the modifier keys; macOS calls them
+/// Command (⌘) and Option instead of Ctrl and Alt.
+fn tray_invalid() -> String {
+    tr(if cfg!(target_os = "macos") {
+        "settings.keys_page.tray_invalid_mac"
+    } else {
+        "settings.keys_page.tray_invalid"
+    })
+}
+
 fn shortcut_label(value: &str) -> String {
     if value.is_empty() {
         tr("settings.keys_page.disabled")
@@ -199,7 +209,7 @@ pub(super) fn shortcut(
                                 m.cmd
                             }))
                     {
-                        e.status.set(tr("settings.keys_page.tray_invalid"));
+                        e.status.set(tray_invalid());
                         return;
                     }
                     let Some(value) = chord(event, global) else {
@@ -214,7 +224,7 @@ pub(super) fn shortcut(
                         return;
                     }
                     if global && actions::tray_chord(&value).is_none() {
-                        e.status.set(tr("settings.keys_page.tray_invalid"));
+                        e.status.set(tray_invalid());
                         return;
                     }
                     if actions::RESERVED_KEYS.contains(&value.as_str()) {
