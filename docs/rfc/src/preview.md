@@ -11,7 +11,8 @@ earlier acceptable preview. A worker owns a snapshot of the larger blur.
 The copy must represent the final 540 by 540 blur inside the selection.
 
 The worker, display and export decisions are separate. Follow
-`ScreenshotSession::request_filtered_preview` and `crop_job` in
+`ScreenshotSession::request_filtered_preview` in
+`crates/model/src/session/raster_preview.rs` and `crop_job` in
 `crates/model/src/session/export.rs`. The dimensions above come from
 `background_preview_coalesces_updates_and_rejects_cancelled_geometry`
 in `crates/model/src/session.rs`.
@@ -102,8 +103,11 @@ A new gesture of the same kind can look deceptively similar. Generation
 distinguishes it from the previous draft. A display resize is a different
 problem. `ScreenshotSession::set_size` increments the geometry revision
 when a known output actually changes to a valid size and clears the
-filtered and display caches. Even the same logical crop may now refer to
-different physical pixels.
+filtered, display and drag caches. Even the same logical crop may now refer to
+different physical pixels. In `changing_output_scale_rebuilds_active_drag_planes`
+a 400-unit selection changes from 800 to 400 physical pixels mid-drag. Both the
+base image and sprite must be rebuilt. A worker for the old revision may
+finish but its result cannot populate the new cache.
 
 ## Copy during a drag or immediately after release
 

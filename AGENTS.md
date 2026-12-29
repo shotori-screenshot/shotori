@@ -1,6 +1,7 @@
 # Working on Shotori
 
 Shotori is a Rust workspace for a native screenshot and recording app.
+It supports custom capture actions and, on Linux, multi-capture collages.
 The entry point is [crates/shotori](crates/shotori/src/lib.rs). See the
 [workspace map](docs/agents/architecture.md) for crate boundaries and the
 [agent guides](docs/agents/README.md) for subsystem details.

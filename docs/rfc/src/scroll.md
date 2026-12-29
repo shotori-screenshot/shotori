@@ -18,6 +18,9 @@ manual loop spends the remainder of a 28 ms budget sleeping after capture
 and matching. A 40 ms iteration therefore adds no further scheduled wait.
 
 `crates/stitch/src/lib.rs` compares against the last accepted position.
+`composition.rs` applies a verified placement. The viewport transition
+carries the new position, the growth direction and the row count together
+through the height check and the canvas update.
 An unusable frame writes nothing and cannot become the next anchor.
 If the user jumps a full page, scrolling back into overlap can recover.
 Before the first motion, moving the frame can replace the seed. After
@@ -59,6 +62,11 @@ requires its logical size. A negative origin, nonpositive extent or edge
 outside that output fails before sampling. Quarter turns, including
 reflected quarter turns, swap the axes and are rejected here even though
 [one-shot capture](capture.md) can normalize them.
+
+The editor checks the original [selection](selection.md) for single-output
+containment before rounding its four logical edges. Measuring an intersection
+and comparing its width to the original can spuriously reject a zoomed crop.
+Both live exits require at least 16 logical pixels on each axis.
 
 The UI prepares channels before opening the controls. The host defers the worker
 until the editor requests overlay teardown, so opening the controls cannot
@@ -106,7 +114,7 @@ partial: Failure with the last canvas
 native -> sample: capture_region
 sample -> seed: First frame
 seed -> fail: Rejected
-seed -> loop: Started and Axis
+seed -> loop: Started with size and axis
 sample -> loop: Later frames
 loop -> partial: Capture lost
 ```
@@ -149,6 +157,10 @@ and `cargo test --workspace startup_failure_never_announces`.
    a small positive margin has one additional check below.
 4. `matcher/subpixel.rs` compares vertically blended phases and compensates
    for the smoothing that would otherwise lower costs artificially.
+   Both scorers share the phase grid, normalization and tie-breaking
+   (prefer smaller absolute motion, then the first equal candidate).
+   The foreground scorer also excludes zero offsets and candidates that
+   round to zero so stationary backdrop pixels cannot win the search.
    Accumulate fractional motion before rounding placement. For example,
    four successive 2.25-row shifts amount to nine rows. Rounding every
    step in isolation would produce eight.
@@ -319,7 +331,18 @@ rows. Texture resolution is independent of both. The thumb spans the
 sheet length minus the displayed rows. A window showing the entire
 sheet has no slider. Follow clears the manual position.
 
-Space pauses or resumes. Enter and Ctrl+C copy, Ctrl+S saves, Ctrl+P pins,
+Space requests pause or resume. The worker sends `ScrollEvent::Paused`
+between samples. Keep the old badge and grip until this acknowledgement
+and ignore duplicate toggles and grip presses in the meantime. On a closed
+command channel, drain the terminal event without showing a fictitious pause.
+Check `scroll_pause_waits_for_worker_before_changing_status_and_grip` and
+`disconnected_scroll_worker_cannot_change_the_pause_badge_or_axis`.
+Seed the preview with the configured direction. `Started` carries that
+direction with the seed dimensions. A switch queued during startup stays
+pending until `Axis` reports the outcome or locks the sheet. Check
+`initial_scroll_axis_does_not_acknowledge_an_early_switch`.
+
+Enter and Ctrl+C copy, Ctrl+S saves, Ctrl+P pins,
 and Escape cancels. On partial failure the host tries to copy the partial image
 and reports the reason. The preview carries the latest image, phase, pause state and axis lock
 together. Its NSH toolbar uses the same pause, cancel and finish commands
@@ -356,6 +379,11 @@ saved -> retry: Picker or pin setup failed
 saved -> end: Saved, canceled or pin accepted
 retry -> end: Discard
 ```
+
+A successful clipboard offer can exceed the [history limits](exits.md#copy-and-paste).
+For example, a 200 by 90,000 pixel strip fits the byte budget but exceeds
+the 80,000 pixel edge limit. Report the skipped history entry with
+the copy confirmation. A cache failure never triggers copy recovery.
 
 A failed copy with a working preview writes no recovery image. The same panel offers Copy,
 Save, Pin and Cancel even with notifications disabled. If no panel
@@ -434,6 +462,12 @@ together. Backpressure can skip preview images while control and terminal
 events still need delivery. Accepted folds and resume reset the ten-minute
 idle clock. Resume still requires overlap.
 
+`crates/shotori-nsh/src/canvas/scroll.rs` mounts the image, camera, drag
+and release signals once per progress window. The dimension row, status
+line, sampled image, rail and command row read those signals. Changing
+the system palette updates the activity indicator without dropping the
+current texture or a pending release.
+
 ### Dragging the preview rail
 
 After 84 ms without an accepted movement, or while paused, the worker
@@ -457,9 +491,11 @@ takes ownership immediately. Clip the viewport to the intersection with
 the window so a partial outline stays at the edge on release.
 
 `PreviewRequest` retains the last absolute target and subsequent wheel
-motion, including when a full control queue delays delivery. Follow
-supersedes an earlier position while preserving its acknowledgement.
-Terminal controls retain their priority. Check
+motion while a command awaits processing. The UI queues a new preview
+only when the command queue is empty. Follow supersedes an earlier
+position while preserving its acknowledgement. Pause, resume, axis, frame
+hold and terminal commands use the same FIFO without evicting earlier
+commands. Check `scrub_burst_cannot_displace_pause_axis_or_finish`,
 `scrub_preserves_the_grab_point_and_reverses_without_easing`,
 `scrub_waits_for_the_latest_release_and_its_texture`,
 `overview_is_lazy_and_reused_until_the_live_sheet_moves`,

@@ -22,6 +22,17 @@ farther than the visible grip (8 versus 7 logical pixels). Zoom uses a
 factor of 1.1 per step. Keyboard edge changes and pointer gestures must
 agree on valid desktop bounds.
 
+`ScreenshotSession::selection_geometry` measures the logical rectangle
+on a grid relative to the desktop minimum. Round opposite edges separately
+so a negative half-pixel ties the same way as on its own display. Scroll
+and recording require the original selection to fit one display before
+rounding. Comparing the four edges directly avoids rejecting a zoomed
+selection when recomputing the intersection changes its width slightly.
+The physical chip uses the [export grid](export.md), including the source
+image resolution in History. Check
+`zoomed_crop_launches_scroll_and_record_with_the_same_edges` and
+`physical_size_label_uses_output_local_edges`.
+
 Capture shortcuts accept the cached global hover rectangle only while
 the session is idle and unblocked. `select_bounds` clips it to the desktop
 and chooses the output with the largest overlap before capture. This keeps

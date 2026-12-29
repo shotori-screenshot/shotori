@@ -2,8 +2,13 @@
 
 A rectangle drawn through a QR finder pattern would make the code harder
 to read. The OCR and QR branches of `Session::act` in
-`crates/shotori-nsh/src/lib.rs` request an unmarked crop. Keep that snapshot
+`crates/shotori-nsh/src/delivery.rs` request an unmarked crop. Keep that snapshot
 while handing control to the setup dialog or background worker.
+
+For CLI requests, `crates/shotori/src/commands/recognition.rs` loads an
+image or hands off to the [shared screen selection](startup.md).
+OCR alone offers runtime and model setup. The text dispatcher keeps
+distinct labels, notices and file, clipboard and stdout destinations.
 
 ## OCR is a pipeline with a cache
 
@@ -12,6 +17,14 @@ Detection locates text, optional classification handles orientation, and
 recognition produces text using the configured dictionary. Model and
 dictionary paths must belong to the same pipeline. See the repository's
 `docs/ocr-custom-model.md` for the TOML fields.
+
+The OCR settings page checks the current custom TOML and every enabled
+stage's resources on entry, refocus and after an upright change. A config
+timestamp says nothing about a dictionary installed separately. Do not
+cache a readiness verdict. Keep active download controls mounted while
+refreshing status. The upright option suppresses classification only.
+Test removal and reinstallation without touching the TOML, a replacement
+with a preserved timestamp, missing disabled stages and broken syntax.
 
 Ordinary screenshots never warm up OCR. The first recognition request loads
 ONNX Runtime through rapidocr-core's explicit library API. An absolute
@@ -46,10 +59,24 @@ does not mean all codes have been found.
   ratio 1:1:3:1:1. Restrict integer enlargement and the 3 by 3 sharpening
   retry to small crops up to 640 by 640.
 - Luma is proportional to 77R + 150G + 29B. Different colors can give
-  nearly the same sum. If previous passes found nothing and chroma is
-  present, try red and blue channels with bounded downsampling.
+  nearly the same sum. Bound the visibly chromatic pixels while converting
+  to luma. Scan both red and blue inside that box, even after a successful
+  decode on an earlier plane. Skip constant planes. Downsample to at most
+  1,638,400 pixels per plane, accounting for rounding on narrow strips.
+  Map each hit back by its sampling stride and the crop origin.
+  If a small color plane adds no new payload,
+  isolate strong channel edges barely visible in grayscale. Retry at
+  4x inside a box up to 180 pixels per side using the local midpoint
+  and biases of one eighth of the range. Nearest-neighbor sampling
+  preserves sharp edges. If it adds nothing, sharpen that box and
+  sample at 3x with bicubic interpolation to separate blurred rings.
+  This keeps a neighboring ordinary code out of the row threshold
+  without repeatedly sharpening the entire screen. See
+  `luma_hit_preserves_color_retries_for_small_antialiased_neighbors`.
 
-Deduplicate and order hits from top to bottom and left to right. Join
+Sort hits by row and horizontal position, then keep the first occurrence
+of each payload. See `luma_hit_does_not_hide_a_chromatic_neighbor` and
+`duplicate_payload_uses_first_position_even_when_decoded_last`. Join
 payloads for the clipboard. The overlay exits on scan failure too, so
 a failed decode cannot leave a frozen desktop obscuring the result.
 

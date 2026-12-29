@@ -204,8 +204,8 @@ the focused name with `shotori outputs --json`.
 
 - `crates/vptr` — persistent (`vptr keep [W H]`) and one-shot virtual pointer +
   keyboard injector (`zwlr_virtual_pointer_v1` + `zwp_virtual_keyboard_v1`) for
-  headless sway e2e and live sessions.
-- `crates/scrollprobe` — frame-sequence driver for the long-capture matcher.
+  private headless Sway sessions.
+- `crates/scrollprobe` — screencopy and pointer diagnostic probe. Run `scrollprobe full HEADLESS-1` to inspect buffer negotiation.
 - `crates/ui/src/e2e.rs` — deterministic `SHOTORI_DEBUG_*` scene/action backdoors for
   fast single-shot headless snapshots.
 

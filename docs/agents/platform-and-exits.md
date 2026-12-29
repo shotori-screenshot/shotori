@@ -87,6 +87,8 @@ below are relative to `crates/wayland/src/` unless qualified.
 
 - A Wayland recording source may go idle after an early repaint. Keep
   the latest matched buffer and crop until replacement, idle or final drain.
+  Resume invalidates old requests. Renew the ext session or ask wlr
+  for one immediate copy so a paused repaint cannot exhaust all damage.
 
 - **Wayland protocol state machine (`capture/wayland.rs`)**:
   - Uses `zwlr_screencopy_manager_v1` + `wl_shm` + `zxdg_output_v1`.
@@ -250,7 +252,9 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
   Preserve the distinction between `Ok(None)` and a picker error all the
   way through delivery. Only cancellation permits discarding a recording.
   Use `save_dialog::video` for editor recording destinations. Check the
-  final extension before the MP4 fast move. Both the HUD and CLI use
+  final extension before the MP4 fast move. Check explicit destinations
+  with `platform::system::replacement_metadata` before replacing an entry,
+  including after a cross-device copy. Both the HUD and CLI use
   `save_dialog::gif` to convert the temporary MP4 after capture stops.
   For both MP4 and GIF, wait for the file offer to succeed before deleting
   the source or pruning older clipboard recordings. Both formats share
@@ -389,6 +393,14 @@ and owns the D-Bus request, escaping, action wait and watchdog.
   the native event-loop thread via NSH. Dispatch on the engine thread
   through the same `invoke` as the menu. Keep overlay `[keys]` separate.
   On Wayland, configure command bindings in the compositor.
+
+## Recording control
+
+Use `desktop::record::stop::StopChannel` for recording stop requests in
+the HUD, CLI and portal. Poll with nonblocking streams and keep partial
+requests across ticks. Hold accepted peers through automatic delivery
+and release them before any interactive picker or retry. Other protocols
+can still use blocking accepted streams with inactivity timeouts.
 
 ## Optional Linux recording pipeline
 

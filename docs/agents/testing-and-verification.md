@@ -36,7 +36,7 @@ the real NSH and GTK surfaces on a private seat.
 Headless Wayland sessions (`WLR_LIBINPUT_NO_DEVICES=1`) start `seat0` with
 `capabilities: 0`. You have two ways to drive them:
 - **Interactive pointer & keyboard (`crates/vptr`)**: start
-  `vptr keep <width> <height> < input.fifo &` **before** launching `shotori` so
+  `vptr keep <width> <height> < input.fifo &` with positive dimensions **before** launching `shotori` so
   `seat0` acquires `capabilities: 3` (`keyboard | pointer`), then stream
   `move`, `click`/`dclick`/`rclick`, `drag`, `scroll`/`hscroll`, `mods`, and
   `key` commands over the FIFO ([`docs/headless-e2e.md`](../headless-e2e.md)).

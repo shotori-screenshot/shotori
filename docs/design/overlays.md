@@ -101,7 +101,7 @@ See [controller](../../crates/shotori-nsh/src/record.rs),
 
 | Event | Required response |
 | --- | --- |
-| Start, pause, resume | Draw the outline promptly. A second pause toggle must wait for the worker to acknowledge the first. Change the phase color and icon together. Keep the clock stable during pause. Ordinary elapsed-time reports are throttled to at most one per 200 ms. |
+| Start, pause, resume | Draw the outline promptly. A second pause toggle must wait for the worker to acknowledge the first. Change the phase color and icon together. Keep the clock stable during pause. Resume with the current pixels even on an idle desktop. Ordinary elapsed-time reports are throttled to at most one per 200 ms. |
 | Move the frame | Begin when either axis reaches 2 points of motion. A grip click has no recording effect. Preserve the recording phase, output and track dimensions. Follow the latest pointer on the frame clock. On GTK hide a moving local bar and restore it after 65 ms of stillness. A bar on another display stays visible. |
 | Expose overlapping controls | The [GTK host](../../crates/shotori-nsh/src/linux.rs) hides the fallback bar after 2 seconds away. Leave a centered 305 × 2 target along the bottom edge to reveal it. Hover, pause, an open menu or finalization keeps it visible. AppKit and Win32 use capture exclusion. |
 | Point with the Wayland laser | Exchange grip input for input inside the crop. Press for a white-centered red glow of radius 22. Drag to leave a continuous trail. Clip both to the crop. Keep the dot bright while held and fade it over 850 ms on release. Switching off clears both immediately and restores pass-through. |
@@ -200,6 +200,10 @@ failure leave the last valid image visible.
   Releasing before growth replaces the seed. After vertical growth, match
   the new sample against the accepted viewport. A finish queued on release
   must use the new region.
+- Space and the pause button request the same worker transition. Keep
+  the current icon, status and grip until the worker acknowledges it.
+  Ignore another toggle or grip press while waiting. A burst of preview
+  movements must leave pause, axis changes and finish available.
 - Fixed keys are Space for pause or resume, Enter or Ctrl+C for copy,
   Ctrl+S for save, Ctrl+P for pin and Escape for cancel. Format the
   primary modifier for the platform. Cancel publishes nothing. A failure

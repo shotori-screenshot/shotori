@@ -28,6 +28,13 @@ and taskbar coverage in addition to any GNU cross-check.
 `cargo build --workspace` includes two developer tools.
 `crates/vptr` injects real virtual keyboard and pointer events. Its keep
 mode supplies persistent devices for an otherwise empty seat.
+`command.rs` validates finite coordinates, wheel range, device extent
+and key codes before use. Bad keeper lines are reported and skipped.
+`devices.rs` sets the keyboard layout from an anonymous file. A missing
+device or a failed round trip terminates the command with an error.
+Both probes use `PointerSpace` in `wayland/src/diagnostics.rs` to map
+global targets over the logical union, including negative output origins.
+The global `vptr` modes obtain that layout through the bounded niri client.
 For high-refresh playback use `drag 200 150 1200 660 1000 3` in keep mode.
 The final argument requests a 3 ms sleep between samples. Protocol round
 trips and scheduling add overhead. For a faster wheel stream,
@@ -44,12 +51,22 @@ At 120 Hz, compare each measurement against an 8.33 ms budget.
 `crates/scrollprobe` compares full and regional protocol traces with the
 library path. A missing copy after buffer negotiation can be distinguished
 from a bad pointer transform before investigating sheet math.
+The probe follows the [shared SHM negotiation](capture.md#wayland-discovery-and-acquisition)
+and reports missing outputs, malformed arguments and the five-second
+frame deadline as failures. In a private compositor, try `scrollprobe full HEADLESS-1`
+and `scrollprobe region HEADLESS-1 12 26 240 180`. Each should request one copy
+and report a ready frame. An unknown output should fail before copying.
 
 Follow `docs/headless-e2e.md` for a private compositor with isolated
 HOME and XDG directories. Never target the user's active display.
 `crates/ui/src/e2e.rs` can seed selections and actions for reproducible scenes.
 These scenes can bypass the static preview, so use a normal GUI launch
 when measuring preview timing. The bench module measures components.
+Its group dispatcher lists only runnable groups. The XRGB conversion
+group requires the backend converter. Selection and diagnostics share the
+same registration order. See `unavailable_benchmark_is_excluded_from_the_suggestion`.
+A failed fixture, warmup or timed sample stops the suite with a nonzero exit.
+Check `failed_samples_abort_before_reporting_a_timing` for the failure path.
 The perf feature adds `crates/shotori/src/perf.rs` for startup, capture, export, warm
 windows and resident memory. Compare like build profiles and screen sizes.
 
@@ -127,7 +144,20 @@ changes to the runner's system libraries and packaging tools.
 AUR packaging uses the templates under `packaging/aur`. Inspect `scripts/build-deb.sh`
 for Debian layout, which recommends `xdg-desktop-portal` and
 `mesa-vulkan-drivers | vulkan-driver` alongside the detected shared-library
-dependencies. The three AUR recipes and the Debian builder call
+dependencies. Run on the target distribution with `dpkg-dev`. A missing
+or failed `dpkg-shlibdeps` stops the build. The release layout scans the
+private layer-shell library as well as the executable and excludes only
+the self-dependency. Without a private copy the native library package
+must appear in Depends. `scripts/check-deb.sh` exercises the missing tool
+and the private-library path against a linked test executable.
+
+All three AUR recipes and Debian metadata list FFmpeg for GIF export
+and GStreamer for portal recording. Check `gst-inspect-1.0` for
+`pipewiresrc`, `vapostproc`, the requested VA encoder, its parser and
+`mp4mux`. Audio requires `pulsesrc` and `fdkaacenc`. Plugin availability
+depends on the distribution build and the hardware driver.
+
+The three AUR recipes and the Debian builder call
 `scripts/install-desktop.sh /usr` with an existing package directory in
 `DESTDIR`. The helper stages the launcher and icons under `usr/share`.
 It rejects missing destinations and the filesystem root. Package managers

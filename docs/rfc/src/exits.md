@@ -58,18 +58,40 @@ The Linux [collage controller](collage.md) delivers only the completed
 image. It calls `save_interactive` after teardown so picker cancellation
 can return to its strip without draining the one-shot pending-save slot.
 
+`crates/shotori-nsh/src/delivery.rs` snapshots the selected pixels on the
+editor thread and queues encoding and delivery on one worker. Two crops
+can wait behind the current one. Failed offers and full queues leave
+the editor available for retry. The worker acknowledges the clipboard
+before touching history or automatic saves. The host can remove the
+overlay immediately and drains accepted jobs in order after teardown.
+Test with `copy_ready_precedes_history_lock_and_close_drains_in_order`.
+
 When `[history].enabled` is turned on (off by default), successful interactive
 image copies persist the already-encoded final cropped PNG into a private
 local store (`crates/model/src/screenshot_history.rs`, under
 `$XDG_DATA_HOME/shotori/screenshot-history`) with atomic writes and automatic
-oldest-first eviction capped by `[history].max_entries`. Cache write failures
-are logged without breaking the copy or its notification, and eviction never
-touches explicitly saved files or pin history. Opening a cached capture for
+oldest-first eviction capped by `[history].max_entries`. History accepts at most
+80,000 physical pixels per edge, 512 MiB of decoded RGBA and 520 MiB
+of encoded data. Skip oversized copies before opening the store. When
+notifications are enabled, the copy confirmation distinguishes a skipped
+oversize image from a failed cache write. Either outcome leaves the
+clipboard intact. Eviction never touches explicit saves or pin history. Opening a cached capture for
 re-annotation (`shotori history --edit <ID>`) constructs an image-only session
 (`crates/model/src/session/image_layer.rs`) on a neutral backdrop with zero
 screen capture, omits live-screen-only exits (`scroll`, `record`), exports at
 the original full source resolution, and leaves the original history entry
 intact.
+
+The initial selection covers the source. Keep a single scale for both
+axes when fitting the preview, including very tall and wide images.
+Intersect the selection with source pixels using the [rounded crop
+edges](export.md#why-a-one-pixel-seam-appears). Place ink relative to
+that rounded origin. If the crop contains no pixels, hide the toolbar
+and leave the editor open on any delivery shortcut. Ctrl+A selects the
+whole image again. Check `backdrop_selections_cannot_export_the_original_image`,
+`image_editor_keeps_empty_crops_open_for_reselection`,
+`image_fit_preserves_both_axes_on_tiny_and_fractional_outputs` and
+`long_image_marks_align_with_the_native_source_and_subcrop`.
 
 The shared clipboard API ranks input formats. The native reader matches
 those preferences against advertised types. For file-backed offers,
@@ -126,6 +148,12 @@ through `model::input`. A missing protocol is distinct from an empty
 clipboard. Run `cargo test --workspace clipboard` for status, timeout and format cases.
 
 ## History transactions
+
+The history browser keeps worker diagnostics out of the status line.
+It translates failed reads, previews, changes, reveal and copy commands
+at display time. Switching tabs invalidates late replies, including a
+failed reveal from the previous tab. See
+`history_actions_display_localized_recovery_instead_of_backend_details`.
 
 Screenshot copies and [pins](pins.md) share the storage protocol in
 `crates/model/src/history.rs`. Each has its own private directory, limit
@@ -274,7 +302,11 @@ use local application storage. Private cache directories reject final
 reparse points and apply a protected access list. History opens reject
 reparse points on the opened handle. Custom commands run under `cmd.exe`.
 Assign the suspended process to a job before resuming it so a timeout
-can terminate descendants holding pipes. Windows CI checks native helpers,
+can terminate descendants holding pipes. Rust 1.100 and newer expose the
+primary thread handle. Older supported compilers use a threads-only
+snapshot of the suspended child, require exactly one thread and verify
+its owner before resuming. Startup errors kill and reap the child. Windows
+CI tests output, timeout and failed startup on stable and Rust 1.97,
 builds the executable and runs its version command.
 
 ## External input and commands

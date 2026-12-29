@@ -12,6 +12,7 @@ before editing `crates/annotation/src/*`, `crates/model/src/session/annotations.
 
 | Module | Owns |
 | --- | --- |
+| `crates/model/src/session/annotations/projection.rs` | Per-output mark, hover, eraser and loupe geometry derived from shared gesture state |
 | `crates/annotation/src/defaults.rs` | Tool defaults and factory swatches. `Settings::new_annotations` seeds each session. |
 | `crates/annotation/src/lib.rs` | `ShapeKind`, `Shape`, `SizeSpec` / `size_spec`, `Annotations` container, active tool state |
 | `crates/annotation/src/parameters.rs` | `ShapeParameters`, `ArrowStyle`, `LineStyle`, `LineEnds`, `EndMarker`, `FilterArea`, `NumberFormat` |
@@ -132,6 +133,10 @@ separately and keep translucent joins on one path.
 For single-mark translation, retain the lower and upper groups and offset
 the live viewport. Only consecutive body motions can reuse this split.
 Rejoin the sampled stack when the moving mark touches a skipped layer.
+`model/src/session/export.rs` supplies native sampled layers and export jobs.
+The optional polling worker in `model/src/session/raster_preview.rs` is
+independent. A display resize invalidates its drag planes as well as its
+filtered pixels and pending result.
 Keep GTK effect previews above all other marks.
 Keep the number sprite mounted while its arrow tip changes. Check live
 frames during both creation and handle dragging before testing release. See the

@@ -78,7 +78,7 @@ CJK baselines, descenders and the last line after wrapping.
 
 ## Settings layout
 
-[Window content and rows](../../crates/shotori-nsh/src/panels/preferences.rs) · [Sidebar](../../crates/shotori-nsh/src/panels/preferences/sidebar.rs) · [Page schema](../../crates/shotori-nsh/src/panels/schema.rs)
+[Window](../../crates/shotori-nsh/src/panels/preferences.rs) · [Pages](../../crates/shotori-nsh/src/panels/preferences/pages.rs) · [Theme preview](../../crates/shotori-nsh/src/panels/preferences/appearance.rs) · [Sidebar](../../crates/shotori-nsh/src/panels/preferences/sidebar.rs) · [Page schema](../../crates/shotori-nsh/src/panels/schema.rs)
 
 | Part | Current geometry | Review |
 | --- | --- | --- |
@@ -220,7 +220,7 @@ each section.
 
 ### Worked review · a setting with a failed save
 
-The [Video controls](../../crates/shotori-nsh/src/panels/preferences.rs)
+The [Video controls](../../crates/shotori-nsh/src/panels/preferences/controls.rs)
 use explicit Save for 1–240 FPS and 0–86,400 seconds. Zero duration means
 unlimited. Enter 241 FPS. Keep the typed text for correction and leave
 disk unchanged. Then correct it to 60 and change the temporary settings
@@ -228,10 +228,11 @@ file externally before saving. The panel must refuse the stale write.
 Explain the problem and keep reload reachable. After a successful reload,
 change the field again, save and reopen the page.
 
-**Current.** The document validates all sections and the theme, then
-checks both originals. It writes settings before a separately changed
-theme. A theme write can fail after the settings write succeeds. Inspect
-both files on recovery. Invalid video fields retain the typed number.
+**Current.** The document validates proposed settings and the theme.
+A failed second write restores the original settings. If recovery also
+fails, show a persistent partial-save message and reload both files.
+Confirm that a read-only theme leaves the language unchanged after a
+failed reset. Invalid video fields retain the typed number.
 Reveal a correction below the row and mark the field with a one-point
 edge. Keep the error through subsequent invalid edits. Clear it when a
 valid draft replaces the bad value. Saving is still explicit.

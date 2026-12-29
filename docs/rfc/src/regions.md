@@ -60,9 +60,12 @@ without inferring foreground groups.
    of 24 gives a threshold of 12. Promote long weak runs so a faint hairline can survive
    without promoting every short stroke in a paragraph.
 3. `proposals.rs` supplies contours, components, bounded backgrounds,
-   paired lines, orthogonal box completions and divider cells. Evidence
-   near all four borders helps distinguish an enclosed control from an
-   icon grid. Texture penalties suppress unbordered content.
+   paired lines, orthogonal box completions and divider cells.
+   `proposals/lines.rs` bridges short gaps. `proposals/panes.rs` keeps
+   distinct rail rules for dividers. `proposals/support.rs` scores the
+   borders, interior texture and inset to distinguish an enclosed control
+   from an icon grid. `proposals/refine.rs` searches an inclusive range of
+   side positions against a half-open span of evidence at full resolution.
 4. Bound the work with limits of 4096 proposals, 512 refinements and 512
    final candidates. Refine sides against the original pixels so a
    one-pixel border need not land on the downscaled grid, while capping
@@ -115,7 +118,11 @@ status asynchronously and never changes the desktop accessibility setting.
 The native host starts pixel analysis and AT-SPI2 discovery concurrently.
 The worker publishes pixel results first and merges semantic candidates
 off the UI thread. If the bus, window anchors or application tree are
-missing, the remaining sources keep working. Discovery limits traversal
+missing, the remaining sources keep working. The discovery thread
+drives the entire D-Bus traversal in one `zbus::block_on` call. The
+session connection allows 250 ms per call, the accessibility connection
+60 ms. The overall budget still applies between calls, including retries
+by child index if the provider rejects a batch query. Discovery limits traversal
 to 800 nodes, 128 children per node and 250 ms between the start and the
 last new request. An outstanding request can finish later. A direct hit
 query and a priority queue favor the first pointer position. Providers

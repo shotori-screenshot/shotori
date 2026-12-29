@@ -55,6 +55,11 @@ to distinguish normal thumbnail scaling from a delayed pointer response.
 The [preview protocol](rfc/src/scroll.md#limits-and-preview) covers the
 hand-off to an exact slice.
 
+The configured length is in logical pixels. A completed sheet can be
+copied without fitting [screenshot history](rfc/src/exits.md#copy-and-paste).
+History checks both physical edges (80,000 pixels), decoded RGBA (512 MiB)
+and encoded PNG (520 MiB) independently of the capture limit.
+
 ## Tradeoffs already documented in code
 
 Re-read these before changing behaviour; the reasons are next to the logic:

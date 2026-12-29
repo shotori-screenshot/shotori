@@ -104,7 +104,14 @@ A window spanning different DPIs therefore has approximate geometry.
 
 ### niri · Clip a partially visible tile
 
-`niri.rs::assemble` maps active workspace IDs to outputs. Discard windows
+`crates/wayland/src/niri.rs` shares the snapshot query with temporary
+opacity changes. Keep one buffered socket for the three ordered requests
+with 800 ms read and write timeouts. A complete error reply keeps framing.
+A timeout, malformed JSON or missing newline retires the stream so a late
+reply cannot acknowledge another toggle. Only restore acknowledged
+windows. Test with socket pairs including a silent and a disconnected peer.
+
+`windowsnap/niri.rs::assemble` maps active workspace IDs to outputs. Discard windows
 without a usable tile position or positive dimensions. Add output origin,
 tile position in the workspace view and window offset within the tile.
 Intersect the result with the logical output. Use the focus timestamp in

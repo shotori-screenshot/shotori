@@ -8,6 +8,11 @@ gesture stays a click. The second starts a move even though neither axis
 alone exceeds four pixels. Understanding that distinction helps locate a
 bug where a click unexpectedly changes the exported image.
 
+Local overlays read the shared gesture state through
+`crates/model/src/session/annotations/projection.rs`. It projects marks,
+marquee bounds and the loupe into the requested output. The press window
+still owns the drag even outside its local bounds.
+
 ## Who receives the press?
 
 In `crates/model/src/session/annotations.rs`, `ScreenshotSession::pointer_down`
