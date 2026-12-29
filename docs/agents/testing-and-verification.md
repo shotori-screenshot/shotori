@@ -97,7 +97,7 @@ inside the isolated session. In one 120 Hz run the NSH panel reported
 60 Hz alongside 116 drawn FPS. Use Wayland presentation feedback to
 verify delivery when the readings disagree.
 
-## 3. Mandatory Verification Gates by Change Type
+## 3. Checks by change type
 
 - **Lazy loading / external I/O (OCR models, config files, themes, IPC)**:
   - Test missing files, corrupt/truncated files, invalid TOML types,
@@ -120,8 +120,8 @@ verify delivery when the readings disagree.
   - Capture animations or async raster handoffs with a frame burst, never
     a single screenshot.
 - **Safety rules during headless runs**:
-  - Always write artifacts inside the repo (`target/headless/`); sandbox
-    `/tmp` is isolated per command and unreadable across shells.
+  - Store screenshots outside version control. The examples use
+    `target/headless/`, which the repository ignores.
   - Never run `pkill -f <pattern>` when `<pattern>` appears in your own
     shell command — kill exact PIDs (`kill $AP $SW`).
 

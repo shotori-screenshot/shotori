@@ -1,13 +1,8 @@
 # Headless screenshots (development aid)
 
-How an agent — or a maintainer — can **see** a real shotori window without
-putting anything on the live desktop. Written after a session that spawned
-windows onto the maintainer's niri session and stole focus: never do that.
-
-What this buys you: real GPU rendering, real layer-shell surfaces, real
-screencopy, and — when paired with `vptr keep` — real pointer clicks, drags,
-wheel scrolling, and keyboard shortcuts in a compositor that exists only in
-memory.
+This example uses a private Sway session to test rendering, layer-shell
+surfaces and screen capture without exposing a live desktop or stealing
+focus. Use `vptr keep` to simulate pointer and keyboard input.
 
 Set `SHOTORI_DEBUG_*` before launching each process. `crates/ui/src/e2e.rs` caches
 scene inputs on first use. It installs the fixed save path
@@ -78,9 +73,9 @@ rm -rf $RT
 '
 ```
 
-Then read the PNG. `target/headless/` is under the gitignored `/target`, and
-everything the agent needs to read must live inside the repository: the
-sandbox gives the shell its own private `/tmp`.
+Inspect the PNG at `$OUT`. The example uses `target/headless/` because
+it is ignored by version control. Choose a location accessible to both
+the capture process and your image viewer.
 
 Swap the last part for other runs:
 
@@ -131,16 +126,14 @@ colors change without jumping to the page title.
 
 ## Render node access
 
-Run private Sway directly when the shell has access to the Vulkan render node.
-On niri, `niri msg action spawn -- sh -c` can also launch the manual block
-from the compositor session. Neither benchmark requires this wrapper.
-If a sandbox masks `/dev/dri`, use an authorized shell with GPU access.
+Set `WLR_RENDER_DRM_DEVICE` to an accessible Vulkan render node on your
+machine. The example uses `/dev/dri/renderD128`.
 A magenta screenshot alone does not prove the client started. Check the
 client log for Vulkan initialization errors before inspecting pixels.
 
 ## Interactive input in headless sway: `vptr keep` vs `SHOTORI_DEBUG_*`
 
-`WLR_LIBINPUT_NO_DEVICES=1` keeps the maintainer's physical keyboard and mouse
+`WLR_LIBINPUT_NO_DEVICES=1` keeps the host keyboard and mouse
 out of the headless session, starting `seat0` with `capabilities: 0`. Two
 measured traps broke naive virtual-input attempts before `vptr keep` solved
 both:
@@ -192,10 +185,8 @@ the focused name with `shotori outputs --json`.
 
 ## Gotchas
 
-- **Never `pkill -f <pattern>` when the pattern appears in your own command
-  line.** The sandboxed shell and the spawned process share a PID namespace, so
-  `pkill -f 'shotori settings'` kills the shell that issued it. Kill by exact
-  PID captured in the block (`$AP`, `$SW`).
+- Stop test processes by their saved PIDs. A broad `pkill -f` pattern can also
+  match the calling shell or an unrelated session.
 - App boot plus font cache needs ~4–6 s. Capture earlier and the frame is pure
   magenta.
 - **Use `WLR_RENDERER=vulkan`, not `pixman` or `gles2`.** `pixman` cannot import

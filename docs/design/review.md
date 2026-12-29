@@ -70,11 +70,9 @@ or interrupted tool.
 
 ## Capture a transition
 
-Use the [isolated desktop recipe](../headless-e2e.md). Keep all test data
-under `target/headless/`. Start the virtual seat before the app. Use
-a local fixture with synthetic text or solid colors. Never record a
-maintainer's live desktop. On another operating system use a dedicated
-test session and state which host it was.
+Use a dedicated test session with synthetic text or solid colors. Avoid
+recording a live desktop. On Wayland, the [isolated desktop recipe](../headless-e2e.md)
+starts a virtual seat before launching the app. State which host you tested.
 
 1. Locate the actual bounds after the first frame. Confirm the requested
    control and the expected background are present. Include a stationary

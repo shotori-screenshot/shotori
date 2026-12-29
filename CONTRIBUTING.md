@@ -81,7 +81,10 @@ and [design checks](docs/design/checks.md). Never include private desktop data.
 
 ## Before you open a PR
 
-Run the Linux workspace checks locally. CI also checks portable crates, Windows startup and the [RFC book](docs/rfc/src/index.md).
+Run the checks that apply to your change and platform. List anything
+you could not verify in the PR. The commands below cover the Linux
+workspace. [CI](.github/workflows/ci.yml) also checks portable crates,
+Windows startup and the [RFC book](docs/rfc/src/index.md).
 
 ```sh
 cargo +1.97.0 check --locked --workspace
