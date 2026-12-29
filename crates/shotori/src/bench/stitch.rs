@@ -8,7 +8,7 @@ const H: u32 = 700;
 // A one-row noise valley must fall on the coarse three-row sweep.
 const STEP: u32 = 198;
 
-pub(super) fn measure() -> Result<(), String> {
+pub(super) fn measure() -> anyhow::Result<()> {
     for (name, axis, steps, reject) in [
         ("stitch-short", Axis::Vertical, 1, false),
         ("stitch-tall", Axis::Vertical, 60, false),
@@ -39,11 +39,11 @@ pub(super) fn measure() -> Result<(), String> {
             (H, W)
         };
         let mut sheet = ScrollSheet::new_with_axis(w, h, &frame(0), SheetLimits::default(), axis)
-            .map_err(|reason| format!("{name} seed failed: {reason:?}"))?;
+            .map_err(|reason| anyhow::anyhow!("{name} seed failed: {reason:?}"))?;
         for i in 1..=steps {
             let outcome = sheet.push(&frame(i * STEP));
             if !matches!(outcome, Fold::GrewBottom { growth: STEP, .. }) {
-                return Err(format!("{name} setup step {i}: {outcome:?}"));
+                anyhow::bail!("{name} setup step {i}: {outcome:?}");
             }
         }
         let end = steps * STEP;
@@ -56,21 +56,18 @@ pub(super) fn measure() -> Result<(), String> {
         if steps > 1 {
             let (width, height) = sheet.dimensions();
             let pixels = sheet.canvas().to_vec();
-            run(
-                "stitch-preview",
-                Box::new(move || {
-                    PreviewGeometry::slice_oriented(
-                        &pixels,
-                        width,
-                        height,
-                        height - 2400,
-                        2400,
-                        240,
-                        axis,
-                    )
-                    .2
-                }),
-            );
+            run("stitch-preview", move || {
+                PreviewGeometry::slice_oriented(
+                    &pixels,
+                    width,
+                    height,
+                    height - 2400,
+                    2400,
+                    240,
+                    axis,
+                )
+                .2
+            })?;
         }
         // Alternate frames within the same captured extent. A repeated
         // identical input would benchmark only the duplicate-frame guard.
@@ -81,17 +78,14 @@ pub(super) fn measure() -> Result<(), String> {
                 (reject, outcome),
                 (true, Fold::Refused(_)) | (false, Fold::Shifted { .. })
             ) {
-                return Err(format!("{name} unexpected walk: {outcome:?}"));
+                anyhow::bail!("{name} unexpected walk: {outcome:?}");
             }
         }
-        run(
-            name,
-            Box::new(move || {
-                std::hint::black_box(sheet.push(&frames[index]));
-                index ^= 1;
-                Vec::new()
-            }),
-        );
+        run(name, move || {
+            std::hint::black_box(sheet.push(&frames[index]));
+            index ^= 1;
+            Vec::new()
+        })?;
     }
     Ok(())
 }

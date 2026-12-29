@@ -242,6 +242,10 @@ impl PacketSource for WaylandVulkanSource {
     }
 
     fn request_keyframe(&mut self) {
+        // A pending damage request may hold pixels from the pause even if
+        // the grip never moved. Do not turn those pixels into the new IDR.
+        self.capture.require_fresh_frame();
+        self.tracker.discard_pending = false;
         self.force_next_idr = true;
     }
 

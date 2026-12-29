@@ -25,6 +25,7 @@
 use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::time::Duration;
 
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 
@@ -137,22 +138,38 @@ pub struct GuiArgs {
     pub tool: Option<ToolArg>,
 }
 
+// Only interactive capture and pin distinguish an absent target from
+// an explicit all-screen request. Recording has its own focused default.
+fn explicit_target(
+    full: bool,
+    screen: bool,
+    output: Option<&str>,
+    region: Option<RegionSpec>,
+    window: bool,
+) -> Option<SelectionTarget> {
+    if full {
+        Some(SelectionTarget::AllScreens)
+    } else if screen {
+        Some(SelectionTarget::FocusedScreen)
+    } else if let Some(output) = output {
+        Some(SelectionTarget::Output(output.to_owned()))
+    } else if let Some(region) = region {
+        Some(SelectionTarget::Region(region))
+    } else {
+        window.then_some(SelectionTarget::FocusedWindow)
+    }
+}
+
 impl GuiArgs {
     /// Initial pre-selection requested on the CLI (`None` = normal idle overlay).
     pub fn target(&self) -> Option<SelectionTarget> {
-        if self.full {
-            Some(SelectionTarget::AllScreens)
-        } else if self.screen {
-            Some(SelectionTarget::FocusedScreen)
-        } else if let Some(output) = &self.output {
-            Some(SelectionTarget::Output(output.clone()))
-        } else if let Some(region) = self.region {
-            Some(SelectionTarget::Region(region))
-        } else if self.window {
-            Some(SelectionTarget::FocusedWindow)
-        } else {
-            None
-        }
+        explicit_target(
+            self.full,
+            self.screen,
+            self.output.as_deref(),
+            self.region,
+            self.window,
+        )
     }
 }
 
@@ -207,17 +224,14 @@ pub struct FullArgs {
 
 impl FullArgs {
     pub fn target(&self) -> SelectionTarget {
-        if self.screen {
-            SelectionTarget::FocusedScreen
-        } else if let Some(output) = &self.output {
-            SelectionTarget::Output(output.clone())
-        } else if let Some(region) = self.region {
-            SelectionTarget::Region(region)
-        } else if self.window {
-            SelectionTarget::FocusedWindow
-        } else {
-            SelectionTarget::AllScreens
-        }
+        explicit_target(
+            self.full,
+            self.screen,
+            self.output.as_deref(),
+            self.region,
+            self.window,
+        )
+        .unwrap_or(SelectionTarget::AllScreens)
     }
 }
 
@@ -272,7 +286,7 @@ pub struct RecordArgs {
     pub output: Option<String>,
 
     /// Record a desktop logical region (`x,y,w,h`, `x,y wxh`, or `wxh+x+y`)
-    #[arg(short, long, value_name = "GEOM", allow_hyphen_values = true)]
+    #[arg(short, long, value_name = "GEOM", allow_hyphen_values = true, value_parser = parse_record_region)]
     pub region: Option<RegionSpec>,
 
     /// Record the area occupied by the currently focused window
@@ -285,7 +299,7 @@ pub struct RecordArgs {
 
     /// Stop automatically after SECONDS; defaults to `[record].max_duration_secs`
     #[arg(long, value_name = "SECONDS", value_parser = parse_duration_secs)]
-    pub duration: Option<f32>,
+    pub duration: Option<Duration>,
 
     /// Hide the pointer cursor in the recorded video
     #[arg(long)]
@@ -335,18 +349,15 @@ impl RecordArgs {
     }
 }
 
-/// Non-interactive OCR flags (`shotori ocr [OPTIONS] [IMAGE]`).
+/// Shared capture options for recognition commands. The image argument
+/// belongs to each parent so its help can name the operation.
 #[derive(Args, Debug, Default, Clone)]
 #[command(group(
     ArgGroup::new("target")
         .args(["full", "screen", "output", "region", "window"])
         .multiple(false)
 ))]
-pub struct OcrArgs {
-    /// Image file to recognize (`-` for stdin); omit to capture from the screen
-    #[arg(value_name = "IMAGE")]
-    pub image: Option<PathBuf>,
-
+pub struct ScanCapture {
     /// Capture every connected screen (default when IMAGE is omitted)
     #[arg(short, long, conflicts_with = "image")]
     pub full: bool,
@@ -382,6 +393,30 @@ pub struct OcrArgs {
         conflicts_with = "image"
     )]
     pub delay: f32,
+}
+
+impl ScanCapture {
+    pub fn target(&self) -> SelectionTarget {
+        explicit_target(
+            self.full,
+            self.screen,
+            self.output.as_deref(),
+            self.region,
+            self.window,
+        )
+        .unwrap_or(SelectionTarget::AllScreens)
+    }
+}
+
+/// Non-interactive OCR flags (`shotori ocr [OPTIONS] [IMAGE]`).
+#[derive(Args, Debug, Default, Clone)]
+pub struct OcrArgs {
+    /// Image file to recognize (`-` for stdin); omit to capture from the screen
+    #[arg(value_name = "IMAGE")]
+    pub image: Option<PathBuf>,
+
+    #[command(flatten)]
+    pub capture: ScanCapture,
 
     /// Copy recognized text to the clipboard
     #[arg(short, long)]
@@ -404,83 +439,21 @@ pub struct OcrArgs {
     pub download: bool,
 }
 
-fn resolve_screen_target(
-    screen: bool,
-    output: Option<&str>,
-    region: Option<RegionSpec>,
-    window: bool,
-) -> SelectionTarget {
-    if screen {
-        SelectionTarget::FocusedScreen
-    } else if let Some(output) = output {
-        SelectionTarget::Output(output.to_owned())
-    } else if let Some(region) = region {
-        SelectionTarget::Region(region)
-    } else if window {
-        SelectionTarget::FocusedWindow
-    } else {
-        SelectionTarget::AllScreens
-    }
-}
-
 impl OcrArgs {
     pub fn screen_target(&self) -> SelectionTarget {
-        resolve_screen_target(
-            self.screen,
-            self.output.as_deref(),
-            self.region,
-            self.window,
-        )
+        self.capture.target()
     }
 }
 
 /// Non-interactive QR scanner flags (`shotori qr [OPTIONS] [IMAGE]`).
 #[derive(Args, Debug, Default, Clone)]
-#[command(group(
-    ArgGroup::new("target")
-        .args(["full", "screen", "output", "region", "window"])
-        .multiple(false)
-))]
 pub struct QrArgs {
     /// Image file to scan (`-` for stdin); omit to capture from the screen
     #[arg(value_name = "IMAGE")]
     pub image: Option<PathBuf>,
 
-    /// Capture every connected screen (default when IMAGE is omitted)
-    #[arg(short, long, conflicts_with = "image")]
-    pub full: bool,
-
-    /// Capture only the currently focused screen
-    #[arg(short, long, conflicts_with = "image")]
-    pub screen: bool,
-
-    /// Capture only the named output (see `shotori outputs`)
-    #[arg(short, long, value_name = "NAME", conflicts_with = "image")]
-    pub output: Option<String>,
-
-    /// Capture a desktop logical region (`x,y,w,h`, `x,y wxh`, or `wxh+x+y`)
-    #[arg(
-        short,
-        long,
-        value_name = "GEOM",
-        allow_hyphen_values = true,
-        conflicts_with = "image"
-    )]
-    pub region: Option<RegionSpec>,
-
-    /// Capture only the currently focused window (via compositor IPC)
-    #[arg(short, long, conflicts_with = "image")]
-    pub window: bool,
-
-    /// Wait SECONDS before capturing from the screen
-    #[arg(
-        short,
-        long,
-        default_value_t = 0.0,
-        value_parser = parse_delay,
-        conflicts_with = "image"
-    )]
-    pub delay: f32,
+    #[command(flatten)]
+    pub capture: ScanCapture,
 
     /// Copy decoded QR code text to the clipboard
     #[arg(short, long)]
@@ -501,12 +474,7 @@ pub struct QrArgs {
 
 impl QrArgs {
     pub fn screen_target(&self) -> SelectionTarget {
-        resolve_screen_target(
-            self.screen,
-            self.output.as_deref(),
-            self.region,
-            self.window,
-        )
+        self.capture.target()
     }
 }
 
@@ -583,15 +551,15 @@ pub struct PinArgs {
     pub restore_id: Option<String>,
 
     /// Unlock all click-through (ghost) pins on the active desktop
-    #[arg(long)]
+    #[arg(long, hide = !cfg!(target_os = "linux"))]
     pub unlock: bool,
 
     /// Hide or show all active pins on the desktop
-    #[arg(long)]
+    #[arg(long, hide = !cfg!(target_os = "linux"))]
     pub toggle_hide: bool,
 
     /// Close all active pins on the desktop
-    #[arg(long)]
+    #[arg(long, hide = !cfg!(target_os = "linux"))]
     pub close_all: bool,
 
     /// Capture and pin every connected screen
@@ -641,19 +609,13 @@ impl PinArgs {
         if self.image.is_some() || self.clipboard {
             return None;
         }
-        if self.full {
-            Some(SelectionTarget::AllScreens)
-        } else if self.screen {
-            Some(SelectionTarget::FocusedScreen)
-        } else if let Some(output) = &self.output {
-            Some(SelectionTarget::Output(output.clone()))
-        } else if let Some(region) = self.region {
-            Some(SelectionTarget::Region(region))
-        } else if self.window {
-            Some(SelectionTarget::FocusedWindow)
-        } else {
-            None
-        }
+        explicit_target(
+            self.full,
+            self.screen,
+            self.output.as_deref(),
+            self.region,
+            self.window,
+        )
     }
 }
 
@@ -783,6 +745,38 @@ impl fmt::Display for RegionSpec {
     }
 }
 
+impl RegionSpec {
+    /// The recording backends use signed 32-bit logical coordinates. Keep
+    /// edge differences wide until the output origin has been subtracted.
+    pub fn record_edges(self) -> Result<[i64; 4], String> {
+        // Add in f64 so even a small width survives near a large origin.
+        // Half pixels round towards the positive side, just as they do
+        // after translating to the output's non-negative grid.
+        let x = f64::from(self.x);
+        let y = f64::from(self.y);
+        let edges = [x, y, x + f64::from(self.width), y + f64::from(self.height)]
+            .map(|v| (v + 0.5).floor());
+        let range = f64::from(i32::MIN)..=f64::from(i32::MAX);
+        if !edges.iter().all(|v| range.contains(v)) {
+            return Err(format!(
+                "recording region coordinates out of range ({self})"
+            ));
+        }
+        let [left, top, right, bottom] = edges.map(|edge| edge as i64);
+        let size = 1..=i64::from(i32::MAX);
+        if !size.contains(&(right - left)) || !size.contains(&(bottom - top)) {
+            return Err(format!("recording region size out of range ({self})"));
+        }
+        Ok([left, top, right, bottom])
+    }
+}
+
+fn parse_record_region(raw: &str) -> Result<RegionSpec, String> {
+    let region = raw.parse::<RegionSpec>()?;
+    region.record_edges()?;
+    Ok(region)
+}
+
 impl FromStr for RegionSpec {
     type Err = String;
 
@@ -866,15 +860,19 @@ fn parse_fps(raw: &str) -> Result<u32, String> {
     Ok(val)
 }
 
-fn parse_duration_secs(raw: &str) -> Result<f32, String> {
+fn parse_duration_secs(raw: &str) -> Result<Duration, String> {
     let val: f32 = raw
         .trim()
         .parse()
         .map_err(|_| format!("invalid duration '{raw}' (expected positive seconds)"))?;
-    if !val.is_finite() || val <= 0.0 {
-        return Err(format!("duration must be finite and > 0 (got '{raw}')"));
+    let duration = Duration::try_from_secs_f32(val)
+        .map_err(|_| format!("duration must be finite, positive and in range (got '{raw}')"))?;
+    if duration.is_zero() {
+        return Err(format!(
+            "duration must round to at least one nanosecond (got '{raw}')"
+        ));
     }
-    Ok(val)
+    Ok(duration)
 }
 
 fn parse_num(raw: &str) -> Result<f32, String> {
@@ -1063,6 +1061,60 @@ mod tests {
         }
         assert!(Cli::try_parse_from(["shotori", "full", "-s", "-o", "DP-1"]).is_err());
         assert!(Cli::try_parse_from(["shotori", "full", "-d", "-1"]).is_err());
+    }
+
+    #[test]
+    fn recognition_commands_share_targets_conflicts_and_keep_operation_specific_help() {
+        use clap::{CommandFactory, error::ErrorKind};
+        for (cmd, description) in [
+            ("ocr", "Image file to recognize"),
+            ("qr", "Image file to scan"),
+        ] {
+            let mut parser = Cli::command();
+            let help = parser
+                .find_subcommand_mut(cmd)
+                .unwrap()
+                .render_help()
+                .to_string();
+            assert!(help.contains(description));
+            assert_eq!(help.contains("--download"), cmd == "ocr");
+            for option in [
+                "--full", "--screen", "--output", "--region", "--window", "--delay",
+            ] {
+                assert!(help.contains(option), "{cmd} {option}");
+            }
+            for flags in [
+                vec!["source.png", "--full"],
+                vec!["source.png", "--output", "DP-1"],
+                vec!["source.png", "--region", "1,2,3,4"],
+                vec!["source.png", "--window"],
+                vec!["--screen", "--window"],
+                vec!["--full", "--output", "DP-1"],
+            ] {
+                let err =
+                    Cli::try_parse_from(["shotori", cmd].into_iter().chain(flags)).unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::ArgumentConflict);
+            }
+            let target = |flags: &[&str]| match cli(&[&[cmd][..], flags].concat()).command {
+                Some(Command::Ocr(args)) => args.screen_target(),
+                Some(Command::Qr(args)) => args.screen_target(),
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(target(&[]), SelectionTarget::AllScreens);
+            assert_eq!(target(&["--full"]), SelectionTarget::AllScreens);
+            assert_eq!(
+                target(&["-o", "DP-1"]),
+                SelectionTarget::Output("DP-1".into())
+            );
+            assert_eq!(
+                target(&["--window", "-d", "0.5"]),
+                SelectionTarget::FocusedWindow
+            );
+            assert_eq!(
+                target(&["-r", "-1,2,3,4"]),
+                SelectionTarget::Region("-1,2,3,4".parse().unwrap())
+            );
+        }
     }
 
     #[test]
@@ -1349,6 +1401,40 @@ mod tests {
     }
 
     #[test]
+    fn record_rejects_unrepresentable_duration_or_region_before_opening_a_session() {
+        for seconds in ["1e30", "1e-20", "NaN", "inf", "-1", "0"] {
+            assert!(
+                Cli::try_parse_from(["shotori", "record", "--duration", seconds]).is_err(),
+                "{seconds}"
+            );
+        }
+        for region in [
+            "-2000000000,0,4000000000,100",
+            "0,-2000000000,100,4000000000",
+            "2147483520,0,256,100",
+            "0,1e30,100,100",
+            "1e30,0 200x100",
+            "4000000000x100-2000000000+0",
+        ] {
+            assert!(
+                Cli::try_parse_from(["shotori", "record", "--region", region]).is_err(),
+                "{region}"
+            );
+        }
+        assert!(
+            Cli::try_parse_from([
+                "shotori",
+                "record",
+                "--duration",
+                "1e-9",
+                "--region",
+                "-720,-100 100x200"
+            ])
+            .is_ok()
+        );
+    }
+
+    #[test]
     fn record_subcommand_parses_defaults_targets_and_stop() {
         let a = cli(&["record"]);
         let Some(Command::Record(r)) = a.command else {
@@ -1376,7 +1462,7 @@ mod tests {
             panic!("expected record");
         };
         assert_eq!(r.fps, Some(30));
-        assert_eq!(r.duration, Some(5.5));
+        assert_eq!(r.duration, Some(Duration::from_millis(5500)));
         assert!(r.no_cursor);
         assert_eq!(r.path, Some(PathBuf::from("out.mp4")));
         assert!(matches!(r.target(), SelectionTarget::Region(_)));

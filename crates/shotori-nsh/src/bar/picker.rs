@@ -7,7 +7,6 @@ use nsh_base::{
     ColorChannel, ColorPickerEvent, ColorSpace, color_area, color_eye_dropper, color_field,
     color_picker, color_slider, color_swatch, tab, tabs,
 };
-use ui::theme;
 type Sender = async_channel::Sender<Action>;
 
 impl Bar {
@@ -40,7 +39,7 @@ impl Bar {
 fn grid(ix: usize, tx: Sender, w: f32, h: f32, current: Hsla) -> impl IntoElement {
     let animate = capsule::enabled();
     let selected = Rgba::from(current).to_packed().0;
-    let t = theme::c();
+    let t = crate::appearance::current();
     let step = ((w - 24.) / 11.).min((h - 60.) / 10.).max(1.);
     let tile = |value: u32| {
         let tx = tx.clone();
@@ -106,7 +105,7 @@ enum Mode {
 }
 
 fn custom(ix: usize, tx: Sender, w: f32, draft: Signal<Hsla>, mode: Mode) -> impl IntoElement {
-    let t = theme::c();
+    let t = crate::appearance::current();
     let width = px((w - 30.).max(1.));
     let animate = capsule::enabled();
     let label = i18n::t!("common.save").into_owned();
@@ -234,7 +233,7 @@ fn press_label(label: String, animate: bool) -> impl IntoElement {
         .child(
             text(label)
                 .text_size(px(capsule::LABEL))
-                .text_color(rgba(theme::c().toolbar_text)),
+                .text_color(rgba(crate::appearance::current().toolbar_text)),
         )
 }
 
@@ -250,7 +249,7 @@ fn tab_width(width: f32) -> f32 {
 }
 
 pub(super) fn view_picker(ix: usize, color: u32, tx: Sender, w: f32, h: f32) -> impl IntoElement {
-    let t = theme::c();
+    let t = crate::appearance::current();
     let mode = signal(Mode::Grid);
     let initial = Hsla::from(rgba(color));
     let draft = signal(initial);

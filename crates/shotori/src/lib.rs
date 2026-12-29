@@ -156,52 +156,55 @@ mod key_audit {
     /// - `dotted`: every dotted lowercase string literal anywhere
     ///   (covers keys built through `match`/tuple tables — the sidebar
     ///   section keys, the theme color labels).
-    fn referenced() -> (BTreeSet<String>, BTreeSet<String>) {
-        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let mut t_literals = BTreeSet::new();
-        let mut dotted = BTreeSet::new();
-        let mut files = Vec::new();
-        collect_rs(&src, &mut files);
-        for file in files {
-            let Ok(text) = std::fs::read_to_string(&file) else {
-                continue;
+    type References = (BTreeSet<String>, BTreeSet<String>);
+
+    fn referenced() -> &'static References {
+        static KEYS: std::sync::OnceLock<References> = std::sync::OnceLock::new();
+        KEYS.get_or_init(|| {
+            let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+            collect_rs(&src).unwrap_or_else(|err| panic!("locale source audit: {err:#}"))
+        })
+    }
+
+    // Parse token trees, including the contents of other macros. A byte
+    // prefix would confuse format! with t! and scan comments as code.
+    fn scan(tokens: proc_macro2::TokenStream, keys: &mut References) {
+        use proc_macro2::TokenTree;
+        fn key(token: TokenTree) -> Option<String> {
+            let TokenTree::Literal(literal) = token else {
+                return None;
             };
-            let bytes = text.as_bytes();
-            let mut i = 0;
-            while i < bytes.len() {
-                if bytes[i..].starts_with(b"t!(") {
-                    let mut j = i + 3;
-                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-                        j += 1;
-                    }
-                    if j < bytes.len()
-                        && bytes[j] == b'"'
-                        && let Some((key, _)) = read_literal(bytes, j)
-                    {
-                        // `format!(` also ends in `t!(` — only
-                        // key-shaped literals are t! candidates
-                        if looks_like_key(&key) {
-                            t_literals.insert(key);
-                        }
-                    }
-                }
-                if bytes[i] == b'"' {
-                    if let Some((literal, _end)) = read_literal(bytes, i) {
-                        if looks_like_key(&literal) {
-                            dotted.insert(literal);
-                        }
-                        i = end_of_string(bytes, i);
-                        continue;
-                    }
-                    // malformed literal: skip to its closing quote so
-                    // escaped text is never re-scanned as key material
-                    i = end_of_string(bytes, i);
-                    continue;
-                }
-                i += 1;
+            let raw = literal.to_string();
+            if !raw.starts_with(['"', 'r']) {
+                return None;
             }
+            let value = syn::parse_str::<syn::LitStr>(&raw).ok()?.value();
+            looks_like_key(&value).then_some(value)
         }
-        (t_literals, dotted)
+        let mut was_t = false;
+        let mut macro_call = false;
+        for token in tokens {
+            let is_t = matches!(&token,TokenTree::Ident(name) if name=="t");
+            let is_bang = matches!(&token,TokenTree::Punct(p) if p.as_char()=='!');
+            match token {
+                TokenTree::Group(group) => {
+                    if macro_call
+                        && let Some(literal) = group.stream().into_iter().next().and_then(key)
+                    {
+                        keys.0.insert(literal);
+                    }
+                    scan(group.stream(), keys);
+                }
+                TokenTree::Literal(_) => {
+                    if let Some(literal) = key(token) {
+                        keys.1.insert(literal);
+                    }
+                }
+                _ => {}
+            }
+            macro_call = was_t && is_bang;
+            was_t = is_t;
+        }
     }
 
     /// Locale keys are lowercase dotted paths; anything else (format
@@ -214,49 +217,59 @@ mod key_audit {
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
     }
 
-    /// Read a plain string literal starting at `open` (the `"`).
-    /// Returns (content, index after closing quote), or None when the
-    /// literal contains escapes this audit doesn't model.
-    fn read_literal(bytes: &[u8], open: usize) -> Option<(String, usize)> {
-        let mut out = String::new();
-        let mut i = open + 1;
-        while i < bytes.len() {
-            match bytes[i] {
-                b'"' => return Some((out, i + 1)),
-                b'\\' => return None,
-                _ => out.push(bytes[i] as char),
+    fn collect_rs(root: &Path) -> anyhow::Result<References> {
+        use anyhow::Context;
+        let mut dirs = vec![root.to_path_buf()];
+        let mut keys = References::default();
+        while let Some(dir) = dirs.pop() {
+            let entries = std::fs::read_dir(&dir).with_context(|| dir.display().to_string())?;
+            for entry in entries {
+                let entry = entry.with_context(|| dir.display().to_string())?;
+                let path = entry.path();
+                if entry.file_type()?.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path)
+                        .with_context(|| path.display().to_string())?;
+                    let tokens = text
+                        .parse()
+                        .map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
+                    scan(tokens, &mut keys);
+                }
             }
-            i += 1;
         }
-        None
+        Ok(keys)
     }
 
-    fn end_of_string(bytes: &[u8], open: usize) -> usize {
-        let mut i = open + 1;
-        while i < bytes.len() {
-            match bytes[i] {
-                // skip the escaped byte so `\"` doesn't end the literal
-                b'\\' => i += 1,
-                b'"' => return i + 1,
-                _ => {}
-            }
-            i += 1;
-        }
-        i
-    }
-
-    fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                collect_rs(&path, out);
-            } else if path.extension().is_some_and(|e| e == "rs") {
-                out.push(path);
-            }
-        }
+    #[test]
+    fn audit_distinguishes_macros_and_fails_on_unreadable_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("fixture.rs");
+        std::fs::write(
+            &file,
+            r##"
+            // t!("comment.key")
+            format!("format.key");
+            nested!(i18n::t! (r#"real.key"#));
+            t!["other\u{2e}key"];
+        "##,
+        )
+        .unwrap();
+        let (calls, dotted) = collect_rs(dir.path()).unwrap();
+        assert_eq!(
+            calls,
+            BTreeSet::from(["real.key".into(), "other.key".into()])
+        );
+        assert!(dotted.contains("format.key"));
+        assert!(!dotted.contains("comment.key"));
+        std::fs::write(&file, [0xff]).unwrap();
+        assert!(
+            collect_rs(dir.path())
+                .unwrap_err()
+                .to_string()
+                .contains("fixture.rs")
+        );
+        assert!(collect_rs(&dir.path().join("missing")).is_err());
     }
 
     /// The fallback-degradation test above passes a deliberately

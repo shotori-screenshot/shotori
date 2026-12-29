@@ -85,8 +85,7 @@ pub(crate) fn open(
         epoch: now,
         due: now,
         progress: now,
-        force: false,
-        resume_after: None,
+        resume: ResumeGate::Live,
         draining: None,
         _runtime: runtime,
     })
@@ -105,14 +104,59 @@ struct Source {
     epoch: Instant,
     due: Instant,
     progress: Instant,
-    force: bool,
-    resume_after: Option<u64>,
+    resume: ResumeGate,
     draining: Option<Instant>,
     _runtime: Runtime,
 }
 
+// WGC may have queued a paused frame. Its timestamp in the encoder would
+// reflect submission *after* resume, so gate both input and delayed output.
+enum ResumeGate {
+    Live,
+    Restart,
+    WaitForFrame,
+    WaitForIdr(u64),
+}
+
+impl ResumeGate {
+    fn prepare(&mut self, restart: impl FnOnce() -> Result<()>) -> Result<bool> {
+        if matches!(self, Self::Restart) {
+            restart()?;
+            *self = Self::WaitForFrame;
+        }
+        Ok(matches!(self, Self::WaitForFrame))
+    }
+
+    fn submitted(&mut self, pts_100ns: u64) {
+        if matches!(self, Self::WaitForFrame) {
+            *self = Self::WaitForIdr(pts_100ns);
+        }
+    }
+
+    fn accept(&mut self, packet: &EncodedPacket) -> Result<bool> {
+        match *self {
+            Self::Live => Ok(true),
+            Self::Restart | Self::WaitForFrame => Ok(false),
+            Self::WaitForIdr(pts_100ns) if packet.pts_ns / 100 < pts_100ns => Ok(false),
+            Self::WaitForIdr(_) => {
+                // Baseline has no reordered frames. A driver that ignored the
+                // force request could otherwise wait indefinitely on idle input.
+                ensure!(
+                    packet.keyframe,
+                    "hardware encoder did not honor the IDR request"
+                );
+                *self = Self::Live;
+                Ok(true)
+            }
+        }
+    }
+}
+
 impl Source {
     fn submit(&mut self) -> Result<()> {
+        let force = self
+            .resume
+            .prepare(|| self.capture.restart(&self.processor.device.cast()?))?;
         let mut moved = false;
         if let Host::Editor { moves } = &self.host {
             while let Ok(update) = moves.try_recv() {
@@ -124,7 +168,7 @@ impl Source {
                 }
             }
         }
-        if let Some(input) = self.capture.texture(moved || self.force)? {
+        if let Some(input) = self.capture.texture(moved)? {
             let now = Instant::now();
             let pts = (now.duration_since(self.epoch).as_nanos() / 100) as i64;
             let fps = u64::from(self.config.max_fps);
@@ -133,8 +177,8 @@ impl Source {
                 self.progress = now;
             }
             self.encoder
-                .submit(&texture, pts, (10_000_000 / fps) as i64, self.force)?;
-            self.force = false;
+                .submit(&texture, pts, (10_000_000 / fps) as i64, force)?;
+            self.resume.submitted(pts as u64);
             self.due = now + Duration::from_nanos(1_000_000_000u64.div_ceil(fps));
         }
         Ok(())
@@ -142,20 +186,9 @@ impl Source {
     fn poll(&mut self) -> Result<Option<EncodedPacket>> {
         while let Some(packet) = self.encoder.poll()? {
             self.progress = Instant::now();
-            if let Some(min_pts) = self.resume_after {
-                if packet.pts_ns < min_pts {
-                    continue;
-                }
-                // Baseline has no reordered frames. A driver that ignored the
-                // force request would otherwise leave an idle session waiting
-                // indefinitely for a decodable frame.
-                ensure!(
-                    packet.keyframe,
-                    "hardware encoder did not honor the IDR request"
-                );
-                self.resume_after = None;
+            if self.resume.accept(&packet)? {
+                return Ok(Some(packet));
             }
-            return Ok(Some(packet));
         }
         Ok(None)
     }
@@ -165,8 +198,7 @@ impl PacketSource for Source {
         self.config.clone()
     }
     fn request_keyframe(&mut self) {
-        self.resume_after = Some((self.epoch.elapsed().as_nanos() / 100 * 100) as u64);
-        self.force = true;
+        self.resume = ResumeGate::Restart;
         self.progress = Instant::now();
     }
     fn next_packet(&mut self, timeout: Duration) -> Result<Option<EncodedPacket>> {
@@ -180,7 +212,10 @@ impl PacketSource for Source {
             if self.encoder.ready() && Instant::now() >= self.due {
                 self.submit()?;
             }
-            if self.encoder.pending() || self.due == self.epoch || self.resume_after.is_some() {
+            if self.encoder.pending()
+                || self.due == self.epoch
+                || !matches!(self.resume, ResumeGate::Live)
+            {
                 ensure!(self.progress.elapsed() < LIMIT, "Windows recording stalled");
             }
             if start.elapsed() >= timeout {
@@ -215,6 +250,56 @@ impl PacketSource for Source {
 mod tests {
     use super::*;
     use windows::Win32::Graphics::{Direct3D11::*, Dxgi::Common::*};
+
+    #[test]
+    fn resume_replaces_the_paused_pool_once_and_waits_for_its_idr() -> Result<()> {
+        let mut gate = ResumeGate::Restart;
+        let (old, mut frames) = async_channel::bounded(1);
+        old.try_send("paused")?;
+        let (fresh, replacement) = async_channel::bounded(1);
+        let mut packet = EncodedPacket {
+            pts_ns: 1_000,
+            keyframe: true,
+            data: Vec::new(),
+        };
+        assert!(!gate.accept(&packet)?);
+        assert!(gate.prepare(|| {
+            frames = replacement;
+            Ok(())
+        })?);
+        assert!(old.try_send("late callback").is_err());
+        assert!(frames.is_empty());
+        assert!(!gate.accept(&packet)?);
+
+        // A static desktop may supply exactly one frame to the new pool.
+        fresh.try_send("resumed")?;
+        assert!(gate.prepare(|| panic!("restarting again loses the fresh frame"))?);
+        assert_eq!(frames.try_recv()?, "resumed");
+        gate.submitted(20);
+        assert!(!gate.accept(&packet)?);
+        packet.pts_ns = 2_000;
+        assert!(gate.accept(&packet)?);
+        assert!(!gate.prepare(|| panic!("unexpected restart"))?);
+        Ok(())
+    }
+
+    #[test]
+    fn resume_rejects_a_failed_restart_or_missing_keyframe() -> Result<()> {
+        let mut gate = ResumeGate::Restart;
+        assert!(
+            gate.prepare(|| anyhow::bail!("monitor unavailable"))
+                .is_err()
+        );
+        assert!(gate.prepare(|| Ok(()))?);
+        gate.submitted(10);
+        let packet = EncodedPacket {
+            pts_ns: 1_000,
+            keyframe: false,
+            data: Vec::new(),
+        };
+        assert!(gate.accept(&packet).is_err());
+        Ok(())
+    }
 
     // Exercise the native video path without reading the user's desktop.
     #[test]

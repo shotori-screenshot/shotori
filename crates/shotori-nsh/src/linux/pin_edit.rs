@@ -117,13 +117,10 @@ pub(super) fn open(
         let Some(layer) = weak.upgrade() else {
             return glib::Propagation::Stop;
         };
-        let name = match key {
-            gdk::Key::Return | gdk::Key::KP_Enter => "enter".to_owned(),
-            _ => key
-                .name()
-                .map(|n| n.to_ascii_lowercase())
-                .unwrap_or_default(),
-        };
+        if mods.intersects(M::SUPER_MASK | M::META_MASK) {
+            return glib::Propagation::Proceed;
+        }
+        let name = editor_key(key);
         layer.route(|pin| {
             pin.edit_key(
                 &name,

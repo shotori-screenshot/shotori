@@ -39,6 +39,7 @@ use ui::toolbar;
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Action {
     RegionsReady,
+    CopyReady,
     #[cfg(target_os = "linux")]
     PreviewReady,
     None,
@@ -499,6 +500,9 @@ impl super::Session {
                 self.paint()?;
             }
             return Ok(false);
+        }
+        if let Action::CopyReady = action {
+            return Ok(!settings::current().capture().keep_open_after_copy);
         }
         if let Action::RegionsReady = action {
             let mut changed = false;

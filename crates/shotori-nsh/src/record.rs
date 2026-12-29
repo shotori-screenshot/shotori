@@ -14,9 +14,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ::record::{CropUpdate, RecordControls, RecordEvent, RecordPhase, RecordSpec};
+use desktop::record::stop::{IO_TIMEOUT, StopChannel};
 use model::placement::record_deck;
 use model::session::ScrollRect;
-use platform::ipc::{Listener, Stream};
 use std::time::Instant;
 
 /// Request returned by the frozen editor when the user chooses the `record` exit.
@@ -151,11 +151,7 @@ pub(super) struct Controller {
     buttons: async_channel::Receiver<canvas::RecordHudCmd>,
     controls: RecordControls,
     events: async_channel::Receiver<RecordEvent>,
-    listener: Option<Box<dyn Listener>>,
-    /// Kept open until finalization and direct save/copy finish (or the save
-    /// picker is about to open) so `--stop` / `--toggle` wait without blocking
-    /// on user dialog interaction.
-    stop_peers: Vec<Box<dyn Stream>>,
+    stop: StopChannel,
     source: PathBuf,
     interruption: Option<String>,
     delivery: Delivery,
@@ -360,8 +356,7 @@ impl Controller {
 
     fn release_stop_channel(&mut self) {
         // The caller should never wait on a human decision, including a retry.
-        drop(self.listener.take());
-        self.stop_peers.clear();
+        self.stop = StopChannel::default();
     }
 
     fn retry(&mut self, error: &anyhow::Error) {
@@ -469,9 +464,8 @@ impl Controller {
     /// Drain UI commands, IPC stop requests, recording worker events, and any
     /// in-flight background copy/save export. Returns `(finished, border_changed)`.
     pub fn tick(&mut self) -> (bool, bool) {
-        use std::io::Read as _;
-
         let mut border_changed = false;
+        let stop_requested = self.stop.poll();
 
         if let Delivery::Exporting(worker) = &self.delivery {
             if !worker.handle.is_finished() {
@@ -533,19 +527,9 @@ impl Controller {
             return (false, false);
         }
 
-        if let Some(listener) = &self.listener
-            && let Ok(Some(mut stream)) = listener.try_accept()
-        {
-            let mut buf = [0u8; 64];
-            if let Ok(n) = stream.read(&mut buf)
-                && buf[..n].starts_with(b"stop")
-            {
-                self.stop_peers.push(stream);
-                if !self.finalizing {
-                    self.enter_finalizing(&mut border_changed);
-                    self.controls.finish();
-                }
-            }
+        if stop_requested && !self.finalizing {
+            self.enter_finalizing(&mut border_changed);
+            self.controls.finish();
         }
 
         loop {
@@ -587,9 +571,9 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
     use platform::driver::Platform as _;
     use platform::ipc::Channel;
 
-    let listener = match desktop::backend().connect_or_bind("record", Duration::from_secs(2))? {
-        Channel::Owner(listener) => Some(listener),
-        Channel::LocalOnly => None,
+    let stop = match desktop::backend().connect_or_bind("record", IO_TIMEOUT)? {
+        Channel::Owner(listener) => StopChannel::new(listener),
+        Channel::LocalOnly => StopChannel::default(),
         Channel::Peer(_) => {
             notification::send(
                 i18n::t!("record.notify.already_running.title").as_ref(),
@@ -703,8 +687,7 @@ pub fn record(spec: RecordLaunchSpec) -> Result<()> {
         buttons: btn_rx,
         controls,
         events,
-        listener,
-        stop_peers: Vec::new(),
+        stop,
         source: output_path,
         interruption: None,
         delivery: Delivery::Capturing,
@@ -897,8 +880,7 @@ mod tests {
             buttons,
             controls: RecordControls::dead(),
             events,
-            listener: None,
-            stop_peers: Vec::new(),
+            stop: StopChannel::default(),
             source: source.to_owned(),
             interruption: None,
             delivery: Delivery::Capturing,
@@ -908,6 +890,53 @@ mod tests {
             elapsed: Duration::ZERO,
         };
         (controller, send, hud)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn split_stop_waits_for_the_command_and_releases_the_peer_before_retry() -> Result<()> {
+        use platform::ipc::{Listener, Stream};
+        use std::io::{Read, Write};
+        use std::os::unix::net::UnixStream;
+        use std::sync::Mutex;
+
+        struct Incoming(Mutex<Option<UnixStream>>);
+        impl Listener for Incoming {
+            fn try_accept(&self) -> Result<Option<Box<dyn Stream>>> {
+                panic!("a HUD tick cannot use blocking streams")
+            }
+            fn try_accept_nonblocking(&self) -> Result<Option<Box<dyn Stream>>> {
+                Ok(self
+                    .0
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .map(|s| Box::new(s) as Box<dyn Stream>))
+            }
+        }
+        let (mut state, _buttons, _hud) =
+            finished_controller(Path::new("test.mp4"), FinishAction::Copy);
+        let (_worker, events) = async_channel::unbounded();
+        state.events = events;
+        state.finalizing = false;
+        let (owner, mut peer) = UnixStream::pair()?;
+        owner.set_nonblocking(true)?;
+        peer.set_nonblocking(true)?;
+        state.stop = StopChannel::new(Box::new(Incoming(Mutex::new(Some(owner)))));
+        peer.write_all(b"st")?;
+        state.tick();
+        state.tick();
+        assert!(!state.finalizing);
+        peer.write_all(b"op\n")?;
+        state.tick();
+        assert!(state.finalizing);
+        assert_eq!(
+            peer.read(&mut [0]).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        state.retry(&anyhow::anyhow!("offer rejected"));
+        assert_eq!(peer.read(&mut [0])?, 0);
+        Ok(())
     }
 
     #[test]

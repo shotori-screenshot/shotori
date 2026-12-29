@@ -559,7 +559,7 @@ impl Drop for H264Encoder {
             for mem in self.session_mem.drain(..) {
                 self.ctx.device.free_memory(mem, None);
             }
-            for img in self.dpb_images.drain(..) {
+            for img in self.dpb_images.iter().chain(std::iter::once(&self.input)) {
                 if img.view != vk::ImageView::null() {
                     self.ctx.device.destroy_image_view(img.view, None);
                 }
@@ -569,15 +569,6 @@ impl Drop for H264Encoder {
                 if img.memory != vk::DeviceMemory::null() {
                     self.ctx.device.free_memory(img.memory, None);
                 }
-            }
-            if self.input.view != vk::ImageView::null() {
-                self.ctx.device.destroy_image_view(self.input.view, None);
-            }
-            if self.input.image != vk::Image::null() {
-                self.ctx.device.destroy_image(self.input.image, None);
-            }
-            if self.input.memory != vk::DeviceMemory::null() {
-                self.ctx.device.free_memory(self.input.memory, None);
             }
         }
     }

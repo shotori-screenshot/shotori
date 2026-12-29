@@ -2,16 +2,16 @@
 //!
 //! This module is the session core: the state (screens, selection,
 //! pointer, toolbar drag), the selection gestures and the geometry
-//! mapping. Three concern blocks live in child modules, reached as
-//! plain `impl ScreenshotSession` extensions: [`smart`] (pixel-based
-//! region detection), [`annotations`] (annotation-tool glue) and
-//! [`export`] (crop and the filtered preview pipeline). The tests
+//! mapping. Child modules include [`smart`] (pixel-based
+//! region detection), [`annotations`] (annotation-tool glue),
+//! [`crop`] (selection geometry and pixels), [`export`] (export and native
+//! layer composition), and [`raster_preview`] (optional software preview).
+//! Session tests
 //! stay centralized here — they share one fixture set and drive the
 //! session through its public surface.
 use std::sync::Arc;
 
 use ::geometry::*;
-use annotation::render_image::RasterImage;
 
 use crate::selection::Selection;
 use ::platform::capture::Capture;
@@ -134,69 +134,6 @@ pub struct RasterSelection {
 
 pub use ::platform::scroll::ScrollRect;
 
-struct FilterPreview {
-    selection: Option<Bounds<Pixels>>,
-    committed: Vec<annotation::Shape>,
-    draft: Option<annotation::Shape>,
-    draft_generation: u64,
-    original: RasterSelection,
-    // Background exports retain a snapshot. Editing stays in-place
-    // unless an export is still reading the same frame.
-    pixels: Arc<Vec<u8>>,
-    image: Arc<RasterImage>,
-    stroke: Option<annotation::StrokePreview>,
-    /// Split-plane state for a live move/handle drag (see export.rs):
-    /// `base` composites every committed shape EXCEPT the replay set,
-    /// so each drag frame repaints only the dragged shapes.
-    moved: Option<MovedReplay>,
-    magnifier: Option<annotation::MagnifierPreview>,
-}
-
-/// The stable half of a drag- or nudge-in-progress composite. `indices`
-/// covers the edited shapes, every Spotlight/Magnifier, and any higher-Z
-/// shapes whose padded footprint transitively overlaps the replay set so
-/// committed Z-order and Blur/Mosaic filters over dragged ink stay exact.
-/// `prev_dirty` records the physical pixel rectangle `(x0, y0, x1, y1)`
-/// painted on the previous frame so only that band is restored from `base`
-/// instead of cloning the full canvas per step (#32).
-struct MovedReplay {
-    indices: Vec<usize>,
-    base: Vec<u8>,
-    prev_dirty: Option<(usize, usize, usize, usize)>,
-}
-
-/// Split raster planes for a live body-move drag (#32), mapped
-/// into the requesting window's local coordinates. Every `Arc<RasterImage>`
-/// shares its allocation across pointer moves to avoid copying the
-/// 8–33 MB full-selection canvas per move.
-pub struct DragPreviewPlanes {
-    pub base: (Bounds<Pixels>, Arc<RasterImage>),
-    pub dragged: (Bounds<Pixels>, Arc<RasterImage>),
-    pub above: Option<(Bounds<Pixels>, Arc<RasterImage>)>,
-}
-
-struct DragOverlayCache {
-    selection: Option<Bounds<Pixels>>,
-    scale: f32,
-    indices: Vec<usize>,
-    anchor_ix: usize,
-    baked_anchor_origin: Point<Pixels>,
-    static_shapes: Vec<(usize, annotation::Shape)>,
-    base_bounds: Bounds<Pixels>,
-    base_image: Arc<RasterImage>,
-    sprite: (Bounds<Pixels>, Arc<RasterImage>),
-    above: Option<(Bounds<Pixels>, Arc<RasterImage>)>,
-}
-
-struct DisplayPreview {
-    selection: Option<Bounds<Pixels>>,
-    committed: Vec<annotation::Shape>,
-    draft_kind: Option<annotation::ShapeKind>,
-    draft_generation: u64,
-    bounds: Bounds<Pixels>,
-    image: Arc<RasterImage>,
-}
-
 pub struct ScreenshotSession {
     screens: Vec<Screen>,
     selection: Selection,
@@ -274,19 +211,9 @@ pub struct ScreenshotSession {
     annotations: annotation::Annotations,
     /// Optional CLI `--tool` armed as soon as the first finalized selection lands.
     pending_tool: Option<annotation::ShapeKind>,
-    filter_preview: std::cell::RefCell<Option<FilterPreview>>,
-    drag_overlay: std::cell::RefCell<Option<DragOverlayCache>>,
-    preview_task: Option<PendingPreview>,
-    preview_display: Option<DisplayPreview>,
-    geometry_revision: u64,
+    raster: raster_preview::RasterPreview,
 }
 
-struct PendingPreview {
-    task: std::thread::JoinHandle<Option<FilterPreview>>,
-    output: String,
-    geometry_revision: u64,
-    selection: Option<Bounds<Pixels>>,
-}
 impl ScreenshotSession {
     pub fn new(captures: Vec<Arc<Capture>>, snaps: Vec<::platform::windowsnap::SnapRect>) -> Self {
         let cfg = crate::settings::current();
@@ -333,11 +260,7 @@ impl ScreenshotSession {
             // live reload.
             annotations: cfg.new_annotations(),
             pending_tool: None,
-            filter_preview: Default::default(),
-            drag_overlay: Default::default(),
-            preview_task: None,
-            preview_display: None,
-            geometry_revision: 0,
+            raster: Default::default(),
         }
     }
 
@@ -474,9 +397,7 @@ impl ScreenshotSession {
             return false;
         }
         screen.logical_size = logical_size;
-        self.geometry_revision += 1;
-        self.preview_display = None;
-        self.filter_preview.get_mut().take();
+        self.raster.invalidate_geometry();
         true
     }
 
@@ -820,11 +741,15 @@ impl ScreenshotSession {
 }
 
 mod annotations;
+mod crop;
+pub use crop::SelectionGeometry;
 mod editing;
 mod export;
 mod image_layer;
 mod pin_layer;
 mod preset;
+mod raster_preview;
+pub use raster_preview::DragPreviewPlanes;
 mod smart;
 
 mod toolbar;
@@ -899,7 +824,7 @@ mod tests {
                 // Expected: the full non-split pipeline over the exact
                 // same state — the split replay must be pixel-identical.
                 let committed = s.annotations.committed().to_vec();
-                let cache = s.filter_preview.borrow();
+                let cache = s.raster.cache.borrow();
                 let original = cache.as_ref().unwrap();
                 let mut pixels = original.original.rgba.clone();
                 annotation::Annotations::rasterize_shapes(
@@ -1427,7 +1352,7 @@ mod tests {
             assert!(!s.is_preview_busy());
             assert!(s.request_filtered_preview("left").is_some());
             assert_eq!(
-                s.filter_preview.borrow().as_ref().unwrap().draft_generation,
+                s.raster.cache.borrow().as_ref().unwrap().draft_generation,
                 s.annotations.draft_generation()
             );
         };
@@ -1506,7 +1431,7 @@ mod tests {
             let s = &mut session;
             assert!(!s.is_preview_busy());
             assert!(s.request_filtered_preview("left").is_none());
-            assert!(s.filter_preview.borrow().is_none());
+            assert!(s.raster.cache.borrow().is_none());
             let selection = s.selection.bounds().unwrap();
             s.edit_annotations(|a| a.begin(point(px(0.), px(0.)), selection, false));
             s.pointer_move("left", point(px(560.), px(560.)), false);
@@ -1819,6 +1744,119 @@ mod tests {
             assert!(!s.set_size("left", size(px(100.), px(invalid))));
         }
         assert_eq!(s.crop("left").unwrap(), before);
+    }
+
+    #[test]
+    fn live_selection_rounds_each_logical_edge_on_negative_outputs() {
+        let mut s = ScreenshotSession::new(vec![screen("a", (-100, -100), 1.5, [255; 4])], vec![]);
+        let select = |s: &mut ScreenshotSession, left, right| {
+            s.begin("a", point(px(left), px(0.5)));
+            s.end("a", point(px(right), px(100.)));
+            s.scroll_region("a")
+        };
+        // 15.8 logical points can cover 15 or 16 whole columns.
+        assert_eq!(select(&mut s, 1.6, 17.4), None);
+        let rect = select(&mut s, 1.4, 17.2).unwrap();
+        assert_eq!((rect.x, rect.y, rect.width, rect.height), (1, 1, 16, 99));
+        let chip = s.selection_geometry().unwrap();
+        assert_eq!(chip.logical.origin, point(px(-99.), px(-99.)));
+        assert_eq!(chip.logical.size, size(px(16.), px(99.)));
+        let crop = s.original_selection("a").unwrap();
+        assert_eq!(chip.physical, Some((crop.width, crop.height)));
+        assert_eq!(select(&mut s, 80., 100.1), None);
+        assert_eq!(select(&mut s, 80., 100.).unwrap().width, 20);
+    }
+
+    #[test]
+    fn subpixel_seam_keeps_real_pixels_and_skips_empty_tiles() {
+        const RED: [u8; 4] = [255, 0, 0, 255];
+        const GREEN: [u8; 4] = [0, 255, 0, 255];
+        for (scale, overhang, expected, green_columns) in [
+            (1., 0., 17, 0),
+            (1., 0.35, 17, 0),
+            (1., 0.75, 18, 1),
+            (2., 0.2, 17, 0),
+            (2., 0.35, 35, 1),
+        ] {
+            let mut s = ScreenshotSession::new(
+                vec![
+                    screen("a", (-100, 0), 1., RED),
+                    screen("b", (0, 0), scale, GREEN),
+                ],
+                Vec::new(),
+            );
+            s.begin("a", point(px(83.), px(10.)));
+            s.end("a", point(px(100. + overhang), px(30.)));
+            let crop = s.crop_for_pin("b").expect("valid part of the selection");
+            let chip = s.selection_geometry().unwrap();
+            assert_eq!(chip.physical, Some((crop.width, crop.height)));
+            assert_eq!(chip.preview_scale, crop.scale);
+            assert_eq!(crop.width, expected);
+            assert_eq!(crop.height, if expected == 35 { 40 } else { 20 });
+            let mut row = RED.repeat((expected - green_columns) as usize);
+            row.extend(GREEN.repeat(green_columns as usize));
+            assert_eq!(crop.rgba, row.repeat(crop.height as usize));
+            assert_eq!(s.crop_job("a", false)().unwrap().rgba, crop.rgba);
+            assert_eq!(s.scroll_region("a").is_some(), overhang == 0.);
+        }
+    }
+
+    #[test]
+    fn both_fractional_edges_keep_the_last_column_across_a_seam() {
+        const RED: [u8; 4] = [255, 0, 0, 255];
+        const GREEN: [u8; 4] = [0, 255, 0, 255];
+        for (scale, expected_width, expected_height) in
+            [(1., 19, 20), (1.25, 23, 25), (1.5, 27, 30)]
+        {
+            let mut s = ScreenshotSession::new(
+                vec![
+                    screen("a", (-100, 0), scale, RED),
+                    screen("b", (0, 0), scale, GREEN),
+                ],
+                vec![],
+            );
+            s.begin("a", point(px(82.49), px(10.)));
+            s.end("b", point(px(0.51), px(30.)));
+            let crop = s.crop_for_pin("b").unwrap();
+            assert_eq!((crop.width, crop.height), (expected_width, expected_height));
+            assert_eq!(
+                s.selection_geometry().unwrap().physical,
+                Some((crop.width, crop.height))
+            );
+            let mut row = RED.repeat(expected_width as usize - 1);
+            row.extend(GREEN);
+            assert_eq!(crop.rgba, row.repeat(expected_height as usize));
+        }
+    }
+
+    #[test]
+    fn malformed_participating_capture_is_not_an_empty_seam() {
+        let mut invalid = frame("invalid", (100, 0), 1., [0; 4]);
+        invalid.rgba.truncate(4);
+        let mut s = ScreenshotSession::new(
+            vec![screen("valid", (0, 0), 1., [255; 4]), Arc::new(invalid)],
+            vec![],
+        );
+        s.select_all();
+        assert!(s.original_selection("valid").is_none());
+        assert!(s.crop_job("valid", false)().is_none());
+    }
+
+    #[test]
+    fn vertical_seam_ignores_a_subpixel_strip_above_the_crop() {
+        let mut s = ScreenshotSession::new(
+            vec![
+                screen("above", (0, -100), 1., [255; 4]),
+                screen("below", (0, 0), 1.5, [0, 30, 50, 255]),
+            ],
+            Vec::new(),
+        );
+        s.begin("below", point(px(40.), px(20.)));
+        s.end("below", point(px(10.), px(-0.35)));
+        let crop = s.original_selection("below").unwrap();
+        assert_eq!((crop.width, crop.height), (45, 30));
+        assert_eq!(crop.bounds.origin, point(px(10.), px(0.)));
+        assert_eq!(crop.rgba, [0, 30, 50, 255].repeat(45 * 30));
     }
 
     #[test]
@@ -2788,13 +2826,13 @@ mod tests {
                 || shape.kind == annotation::ShapeKind::Magnifier
         });
         // The oracle must not reuse the incremental preview under test.
-        let cached = s.filter_preview.borrow_mut().take();
+        let cached = s.raster.cache.borrow_mut().take();
         let pixels = if draft_live {
             s.crop_without_freehand_draft("left").unwrap().2
         } else {
             s.crop("left").unwrap().2
         };
-        *s.filter_preview.borrow_mut() = cached;
+        *s.raster.cache.borrow_mut() = cached;
         match s.filtered_preview("left") {
             Some((_, preview)) => {
                 let actual = preview.rgba.as_slice();
@@ -2847,7 +2885,7 @@ mod tests {
         // the raster path itself switches off — no filter kinds remain,
         // so the preview cache is dropped instead of being reused
         assert!(s.filtered_preview("left").is_none());
-        assert!(s.filter_preview.borrow().is_none());
+        assert!(s.raster.cache.borrow().is_none());
 
         // one undo restores every mark, still without touching the region
         s.undo();

@@ -10,6 +10,7 @@ publish.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 clipboard.workspace = true
+fs.workspace = true
 model.workspace = true
 notification.workspace = true
 i18n.workspace = true

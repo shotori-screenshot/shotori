@@ -40,14 +40,25 @@ struct Server {
 
 impl Listener for Server {
     fn try_accept(&self) -> anyhow::Result<Option<Box<dyn Stream>>> {
+        self.accept(false)
+    }
+
+    fn try_accept_nonblocking(&self) -> anyhow::Result<Option<Box<dyn Stream>>> {
+        self.accept(true)
+    }
+}
+
+impl Server {
+    fn accept(&self, nonblocking: bool) -> anyhow::Result<Option<Box<dyn Stream>>> {
         match self.listener.accept() {
             Ok((stream, _)) => {
-                // BSD can inherit O_NONBLOCK from the listener. A peer may
-                // still be writing its stop command when we accept.
-                stream.set_nonblocking(false)?;
-                let timeout = self.timeout;
-                stream.set_read_timeout(Some(timeout))?;
-                stream.set_write_timeout(Some(timeout))?;
+                // BSD can inherit O_NONBLOCK from the listener. Set the mode
+                // explicitly for both event loops and blocking workers.
+                stream.set_nonblocking(nonblocking)?;
+                if !nonblocking {
+                    stream.set_read_timeout(Some(self.timeout))?;
+                    stream.set_write_timeout(Some(self.timeout))?;
+                }
                 Ok(Some(Box::new(stream)))
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
@@ -187,6 +198,30 @@ mod tests {
             ));
         }
     }
+    #[test]
+    fn nonblocking_accept_returns_before_the_peer_writes() -> anyhow::Result<()> {
+        use std::io::{ErrorKind, Write};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("event-loop.sock");
+        let timeout = Duration::from_secs(2);
+        let Channel::Owner(listener) = bind_or_join_at(&path, timeout)? else {
+            panic!("missing owner")
+        };
+        let mut peer = connect_at(&path, timeout)?.unwrap();
+        let mut owner = listener.try_accept_nonblocking()?.unwrap();
+        let start = std::time::Instant::now();
+        assert_eq!(
+            owner.read(&mut [0]).unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
+        assert!(start.elapsed() < timeout);
+        peer.write_all(b"st")?;
+        let mut prefix = [0; 2];
+        owner.read_exact(&mut prefix)?;
+        assert_eq!(&prefix, b"st");
+        Ok(())
+    }
+
     #[test]
     fn stop_peer_waits_for_owner_to_release_accepted_stream() {
         use std::io::{Read, Write};

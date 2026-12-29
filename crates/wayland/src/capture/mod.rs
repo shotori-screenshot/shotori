@@ -1,7 +1,7 @@
 //! Linux desktop acquisition and SHM normalization.
 mod driver;
 /// Prefer wl_output v4, retaining the xdg name on older compositors.
-pub(crate) fn record_name(current: &mut String, name: String, primary: bool) {
+pub fn record_name(current: &mut String, name: String, primary: bool) {
     if !name.is_empty() && (primary || current.is_empty()) {
         *current = name;
     }
@@ -12,9 +12,11 @@ mod wayland;
 
 pub use driver::Wayland;
 use platform::capture::{BackendError, Capture, DesktopBackend, OutputInfo, Transform};
+pub(crate) use wayland::transform_from_wayland;
 
+pub(crate) use shm::convert_to_rgba;
 pub use shm::convert_xrgb;
-pub(crate) use shm::{convert_to_rgba, shm_bytes_per_pixel};
+pub use shm::{PreparedBuffer, ShmLayout};
 
 pub const BACKEND: Wayland = Wayland;
 

@@ -112,7 +112,7 @@ uuid = { version = "1", default-features = false }
 wayland-client = "0.31"
 wayland-protocols = "0.32.13"
 wayland-protocols-wlr = "0.3"
-zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+zbus = { version = "6.9", default-features = false, features = ["default-rt"] }
 
 # Pixel-heavy tests (ScrollSheet stitching, blur/mosaic/lens rasterization)
 # and pure-Rust font/blur leaf crates need LLVM loop vectorization (`opt-level = 2`),

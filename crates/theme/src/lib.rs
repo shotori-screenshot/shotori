@@ -747,8 +747,8 @@ static APPEARANCE: RwLock<WindowAppearance> = RwLock::new(WindowAppearance::Ligh
 /// replaces [`ACTIVE`] and forgets any pair; a follow pair is stored and
 /// the half `appearance` selects is installed. Before the first window
 /// exists the appearance is only a guess (`WindowAppearance::default()`)
-/// — every window re-resolves its own at creation, so nothing is ever
-/// painted with the wrong half.
+/// until the native host reports its scheme. A portal reply can arrive
+/// after the first frame.
 pub fn install(file: &ThemeFile, appearance: WindowAppearance) -> Vec<String> {
     let errors = if file.follow_system {
         let (light, dark, errors) = file.pair();
@@ -771,11 +771,15 @@ pub fn install(file: &ThemeFile, appearance: WindowAppearance) -> Vec<String> {
 }
 
 /// Whether a follow pair is currently installed.
-#[cfg(test)]
 pub fn follows_system() -> bool {
     PAIR.read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .is_some()
+}
+
+/// Both halves for native controls that resolve adaptive colors themselves.
+pub fn installed_pair() -> Option<(Theme, Theme)> {
+    *PAIR.read().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Serializes unit/widget tests that mutate the process-global theme
@@ -795,7 +799,7 @@ pub fn follow_system(appearance: WindowAppearance) {
     *APPEARANCE
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = appearance;
-    if let Some((light, dark)) = *PAIR.read().unwrap_or_else(|poisoned| poisoned.into_inner()) {
+    if let Some((light, dark)) = installed_pair() {
         set(
             if load::Half::for_appearance(appearance) == load::Half::Dark {
                 dark

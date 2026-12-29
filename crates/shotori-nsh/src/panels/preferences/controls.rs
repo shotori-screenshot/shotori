@@ -88,15 +88,10 @@ pub(super) fn record_number(
 
 fn chord(event: &KeyEvent, global: bool) -> Option<String> {
     let m = event.modifiers;
-    let key = match event.key.as_ref() {
-        "Control" | "Shift" | "Alt" | "Meta" | "AltGraph" => return None,
-        " " => "space",
-        "ArrowUp" => "up",
-        "ArrowDown" => "down",
-        "ArrowLeft" => "left",
-        "ArrowRight" => "right",
-        other => other,
-    };
+    let key = event.key.as_ref();
+    if matches!(key, "Control" | "Shift" | "Alt" | "Meta" | "AltGraph") {
+        return None;
+    }
     // Option and Shift can turn the physical shortcut into a symbol.
     let key = if global {
         event
@@ -107,15 +102,16 @@ fn chord(event: &KeyEvent, global: bool) -> Option<String> {
     } else {
         key
     };
-    let value = actions::canonical_chord(&actions::Keystroke {
-        key: key.to_lowercase(),
-        modifiers: actions::Modifiers {
-            control: m.ctrl || m.cmd,
+    let value = actions::canonical_chord(&actions::Keystroke::from_event(
+        key,
+        actions::Modifiers {
+            control: m.ctrl || (cfg!(target_os = "macos") && m.cmd),
             shift: m.shift,
             alt: m.alt,
+            platform: !cfg!(target_os = "macos") && m.cmd,
             ..Default::default()
         },
-    });
+    ));
     actions::normalized_chord(&value)
 }
 
@@ -182,7 +178,12 @@ pub(super) fn shortcut(
                     if !record.get() || event.repeat {
                         return;
                     }
-                    if event.key.as_ref() == "Escape" {
+                    if event.key.as_ref() == "Escape"
+                        && !event.modifiers.ctrl
+                        && !event.modifiers.alt
+                        && !event.modifiers.cmd
+                        && !event.modifiers.shift
+                    {
                         record.set(false);
                         e.status.set(String::new());
                         if global {
@@ -203,6 +204,12 @@ pub(super) fn shortcut(
                         return;
                     }
                     let Some(value) = chord(event, global) else {
+                        if !matches!(
+                            event.key.as_ref(),
+                            "Control" | "Shift" | "Alt" | "Meta" | "AltGraph"
+                        ) {
+                            e.status.set(tr("native_shell.invalid_shortcuts"));
+                        }
                         return;
                     };
                     if global && value == "backspace" {
@@ -225,7 +232,8 @@ pub(super) fn shortcut(
                         match toml::from_str::<toml::Table>(&e.doc.borrow().sections[PAGE_KEYS]) {
                             Ok(t) => t,
                             Err(err) => {
-                                e.status.set(err.to_string());
+                                e.status
+                                    .set(feedback(&err.into(), "native_shell.invalid_settings"));
                                 return;
                             }
                         };
@@ -235,6 +243,7 @@ pub(super) fn shortcut(
                         .flat_map(|g| g.rows)
                         .find(|(other, _, _)| {
                             *other != path
+                                && other.starts_with("tray_keys.") == global
                                 && field(&table, other)
                                     .and_then(toml::Value::as_str)
                                     .and_then(actions::normalized_chord)
@@ -357,28 +366,32 @@ pub(super) fn directory(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -
                         );
                     }
                     Ok(None) => {}
-                    Err(err) => ed.status.set(err),
+                    Err(err) => ed
+                        .status
+                        .set(feedback(&anyhow::Error::msg(err), "save.picker_failed")),
                 }
             });
         }))
 }
 
-pub(super) fn models(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -> impl IntoElement {
-    let upright = field(table, "ocr.assume_upright")
-        .and_then(toml::Value::as_bool)
-        .unwrap_or(false);
-    let current = signal(
-        field(table, "ocr.model")
-            .and_then(toml::Value::as_str)
-            .unwrap_or_default()
-            .to_owned(),
-    );
+pub(super) fn models(
+    e: &Editor,
+    cfg: &Settings,
+    upright: Signal<bool>,
+    p: &SettingsSurfaces,
+) -> impl IntoElement {
+    let refresh = e.ocr_refresh;
+    let current = signal(cfg.ocr_model().id().to_owned());
+    let custom = cfg.ocr_custom_config().is_some();
     let mut list = view().gap_2().child(
         text(tr("settings.ocr_page.group.models"))
             .text_xs()
             .text_color(p.muted),
     );
-    let runtime = signal(ocr_service::runtime_present());
+    let runtime = nsh_core::element::computed(move || {
+        refresh.get();
+        ocr_service::runtime_present()
+    });
     list = list.child(
         text(tr("settings.ocr_page.install_hint"))
             .text_sm()
@@ -387,7 +400,10 @@ pub(super) fn models(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -> i
     for model in std::iter::once(None).chain(settings::OcrModel::ALL.map(Some)) {
         let id = model.map_or("runtime", |m| m.id());
         let editor = e.clone();
-        let cached = signal(model.is_none_or(|m| ocr_service::models_cached(m, upright)));
+        let cached = nsh_core::element::computed(move || {
+            refresh.get();
+            model.is_none_or(|m| ocr_service::models_cached(m, upright.get()))
+        });
         let ready = move || cached.get() && runtime.get();
         let job = Rc::new(RefCell::new(None::<Arc<ocr_service::DownloadProgress>>));
         let polling = job.clone();
@@ -404,12 +420,10 @@ pub(super) fn models(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -> i
                     total,
                 ));
             } else {
-                if progress.finished_ok() {
-                    runtime.set(true);
-                    cached.set(true);
-                } else {
-                    status.set(progress.error().to_string());
+                if !progress.finished_ok() && !progress.cancel.load(Ordering::Relaxed) {
+                    status.set(download_error(progress));
                 }
+                refresh.set(refresh.get_untracked().wrapping_add(1));
                 running.set(false);
                 job.take();
             }
@@ -436,6 +450,7 @@ pub(super) fn models(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -> i
                 .child(if let Some(model) = model {
                     nsh_base::button()
                         .selected(move || current.get() == id)
+                        .disabled(custom)
                         .group()
                         .active(|s| s.opacity(0.72))
                         .rounded(px(capsule::CONTROL_RADIUS))
@@ -508,7 +523,7 @@ pub(super) fn models(e: &Editor, table: &toml::Table, p: &SettingsSurfaces) -> i
                         let progress = Arc::new(ocr_service::DownloadProgress::default());
                         status.set(String::new());
                         if let Some(model) = model {
-                            ocr_service::spawn_download_for(model, upright, progress.clone());
+                            ocr_service::spawn_download_for(model, upright.get(), progress.clone());
                         } else {
                             ocr_service::spawn_runtime_download(progress.clone());
                         }
@@ -617,20 +632,49 @@ fn choose_config(e: Editor, new: bool) {
                 Ok(())
             }),
             Ok(None) => {}
-            Err(err) => e.status.set(err),
+            Err(err) => e
+                .status
+                .set(feedback(&anyhow::Error::msg(err), "save.picker_failed")),
         }
     });
 }
 
-pub(super) fn ocr_config(e: &Editor, cfg: &Settings, p: &SettingsSurfaces) -> impl IntoElement {
-    let raw = cfg.ocr_custom_config();
-    let status = match ocr_service::custom_config_status(raw, cfg.ocr_assume_upright()) {
-        None => tr("settings.ocr_page.custom.off"),
-        Some(Ok(path)) => path.display().to_string(),
-        Some(Err(reason)) => {
-            i18n::t!("settings.ocr_page.custom.broken", reason = reason).into_owned()
-        }
+fn custom_status(path: Option<&std::path::Path>, upright: bool) -> String {
+    use ocr_service::CustomConfigIssue;
+    let Some(path) = path else {
+        return tr("settings.ocr_page.custom.off");
     };
+    match ocr_service::check_custom_config(path, upright) {
+        Ok(()) => path.display().to_string(),
+        Err(CustomConfigIssue::Config(err)) => {
+            eprintln!("shotori: custom OCR: {err:#}");
+            i18n::t!(
+                "settings.ocr_page.custom.broken",
+                path = path.display().to_string()
+            )
+            .into_owned()
+        }
+        Err(CustomConfigIssue::Asset(asset)) => i18n::t!(
+            "settings.ocr_page.custom.missing",
+            path = asset.display().to_string()
+        )
+        .into_owned(),
+    }
+}
+
+pub(super) fn ocr_config(
+    e: &Editor,
+    cfg: &Settings,
+    upright: Signal<bool>,
+    p: &SettingsSurfaces,
+) -> impl IntoElement {
+    let raw = cfg.ocr_custom_config();
+    let config = ocr_service::custom_config_from(raw);
+    let refresh = e.ocr_refresh;
+    let status = nsh_core::element::computed(move || {
+        refresh.get();
+        custom_status(config.as_deref(), upright.get())
+    });
     let browse = e.clone();
     let create = e.clone();
     let mut actions = view()
@@ -677,7 +721,9 @@ pub(super) fn ocr_config(e: &Editor, cfg: &Settings, p: &SettingsSurfaces) -> im
             tr("settings.general.file.open"),
             move || match ocr_service::open_model_dir() {
                 Ok(dir) => open_path(dir),
-                Err(err) => editor.status.set(err.to_string()),
+                Err(err) => editor
+                    .status
+                    .set(feedback(&err, "common.open_target_failed")),
             },
         ))
         .child(button(tr("settings.ocr_page.clear_cache"), move || {
@@ -687,7 +733,7 @@ pub(super) fn ocr_config(e: &Editor, cfg: &Settings, p: &SettingsSurfaces) -> im
                 tr("settings.ocr_page.clear_cache"),
                 move || match ocr_service::clear_model_cache() {
                     Ok(_) => revision.update(|v| *v += 1),
-                    Err(err) => errors.set(err.to_string()),
+                    Err(err) => errors.set(feedback(&err, "native_shell.cache_failed")),
                 },
             );
         }));
@@ -697,7 +743,7 @@ pub(super) fn ocr_config(e: &Editor, cfg: &Settings, p: &SettingsSurfaces) -> im
         .rounded(px(16.))
         .bg(p.card_bg)
         .child(text(tr("settings.ocr_page.custom.title")).text_color(p.sidebar_text))
-        .child(text(status).text_sm().text_color(p.muted))
+        .child(text(move || status.get()).text_sm().text_color(p.muted))
         .child(actions)
         .child(cache)
 }

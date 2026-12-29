@@ -22,14 +22,13 @@
 
 mod umbriel;
 
+use crate::niri::{Client, Snapshot};
 use platform::effects::Restore;
 use platform::effects::{CaptureRegion, EffectsScope};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-use niri_ipc::{Action, Output, Reply, Request, Response, Window, Workspace};
+use niri_ipc::{Action, Output, Request, Response, Window, Workspace};
 use serde_json::Value;
 
 /// Repaint grace period after compositor effects are modified so the
@@ -225,25 +224,15 @@ fn restore_hyprland(pairs: &[(&'static str, String)]) {
 
 // ── niri ─────────────────────────────────────────────────────────────
 
-fn connect_niri() -> Option<BufReader<UnixStream>> {
-    let path = std::env::var_os(niri_ipc::socket::SOCKET_PATH_ENV)?;
-    let stream = UnixStream::connect(path).ok()?;
-    stream
-        .set_read_timeout(Some(Duration::from_millis(800)))
-        .ok()?;
-    stream
-        .set_write_timeout(Some(Duration::from_millis(800)))
-        .ok()?;
-    Some(BufReader::new(stream))
-}
-
-fn niri_send(socket: &mut BufReader<UnixStream>, request: Request) -> Option<Reply> {
-    let mut buf = serde_json::to_string(&request).ok()?;
-    buf.push('\n');
-    socket.get_mut().write_all(buf.as_bytes()).ok()?;
-    buf.clear();
-    socket.read_line(&mut buf).ok()?;
-    serde_json::from_str(&buf).ok()
+fn toggle_opacity(socket: &mut Client, id: u64) -> bool {
+    let request = Request::Action(Action::ToggleWindowRuleOpacity { id: Some(id) });
+    match socket.request(request) {
+        Some(Ok(Response::Handled)) => true,
+        other => {
+            eprintln!("[shotori] scroll: niri ToggleWindowRuleOpacity(id={id}) failed: {other:?}");
+            false
+        }
+    }
 }
 
 fn niri_output_logical_bounds(
@@ -351,20 +340,12 @@ fn select_niri_window_ids(
 }
 
 fn enter_niri(scope: &EffectsScope) -> Option<Restore> {
-    let mut socket = connect_niri()?;
-    let windows = match niri_send(&mut socket, Request::Windows) {
-        Some(Reply::Ok(Response::Windows(v))) => v,
-        _ => return None,
-    };
-    let workspaces = match niri_send(&mut socket, Request::Workspaces) {
-        Some(Reply::Ok(Response::Workspaces(v))) => v,
-        _ => return None,
-    };
-    let outputs = match niri_send(&mut socket, Request::Outputs) {
-        Some(Reply::Ok(Response::Outputs(v))) => v,
-        _ => return None,
-    };
-
+    let mut socket = Client::connect()?;
+    let Snapshot {
+        windows,
+        workspaces,
+        outputs,
+    } = socket.snapshot()?;
     let targets =
         select_niri_window_ids(&windows, &workspaces, &outputs, &scope.output, scope.rect);
     if targets.is_empty() {
@@ -373,16 +354,8 @@ fn enter_niri(scope: &EffectsScope) -> Option<Restore> {
 
     let mut toggled = Vec::new();
     for id in targets {
-        match niri_send(
-            &mut socket,
-            Request::Action(Action::ToggleWindowRuleOpacity { id: Some(id) }),
-        ) {
-            Some(Reply::Ok(_)) => toggled.push(id),
-            other => {
-                eprintln!(
-                    "[shotori] scroll: niri ToggleWindowRuleOpacity(id={id}) failed: {other:?}"
-                );
-            }
+        if toggle_opacity(&mut socket, id) {
+            toggled.push(id);
         }
     }
     if toggled.is_empty() {
@@ -396,19 +369,14 @@ fn enter_niri(scope: &EffectsScope) -> Option<Restore> {
 }
 
 fn restore_niri(ids: &[u64]) {
-    let Some(mut socket) = connect_niri() else {
-        eprintln!("[shotori] scroll: could not reconnect to niri to restore window opacity");
-        return;
-    };
+    let mut client = None;
     for &id in ids {
-        if !matches!(
-            niri_send(
-                &mut socket,
-                Request::Action(Action::ToggleWindowRuleOpacity { id: Some(id) }),
-            ),
-            Some(Reply::Ok(_))
-        ) {
-            eprintln!("[shotori] scroll: failed to restore niri opacity for window {id}");
+        let Some(mut socket) = client.take().or_else(Client::connect) else {
+            eprintln!("[shotori] scroll: could not reconnect to niri to restore window opacity");
+            return;
+        };
+        if toggle_opacity(&mut socket, id) {
+            client = Some(socket);
         }
     }
 }
@@ -435,26 +403,31 @@ fn enter_kwin_blur() -> Option<Restore> {
     let unloaded = run_with_timeout(
         DBUS_TIMEOUT,
         || -> Result<bool, zbus::Error> {
-            let conn = zbus::blocking::Connection::session()?;
-            let reply = conn.call_method(
-                Some("org.kde.KWin"),
-                "/Effects",
-                Some("org.kde.kwin.Effects"),
-                "isEffectLoaded",
-                &("blur",),
-            )?;
-            let loaded: bool = reply.body().deserialize()?;
-            if !loaded {
-                return Ok(false);
-            }
-            conn.call_method(
-                Some("org.kde.KWin"),
-                "/Effects",
-                Some("org.kde.kwin.Effects"),
-                "unloadEffect",
-                &("blur",),
-            )?;
-            Ok(true)
+            zbus::block_on(async {
+                let conn = zbus::Connection::session().await?;
+                let reply = conn
+                    .call_method(
+                        Some("org.kde.KWin"),
+                        "/Effects",
+                        Some("org.kde.kwin.Effects"),
+                        "isEffectLoaded",
+                        &("blur",),
+                    )
+                    .await?;
+                let loaded: bool = reply.body().deserialize()?;
+                if !loaded {
+                    return Ok(false);
+                }
+                conn.call_method(
+                    Some("org.kde.KWin"),
+                    "/Effects",
+                    Some("org.kde.kwin.Effects"),
+                    "unloadEffect",
+                    &("blur",),
+                )
+                .await?;
+                Ok(true)
+            })
         },
         move |result| {
             if let Ok(true) = result {
@@ -484,15 +457,18 @@ fn restore_kwin_blur() {
     let res = run_with_timeout(
         DBUS_TIMEOUT,
         || -> Result<(), zbus::Error> {
-            let conn = zbus::blocking::Connection::session()?;
-            conn.call_method(
-                Some("org.kde.KWin"),
-                "/Effects",
-                Some("org.kde.kwin.Effects"),
-                "loadEffect",
-                &("blur",),
-            )?;
-            Ok(())
+            zbus::block_on(async {
+                let conn = zbus::Connection::session().await?;
+                conn.call_method(
+                    Some("org.kde.KWin"),
+                    "/Effects",
+                    Some("org.kde.kwin.Effects"),
+                    "loadEffect",
+                    &("blur",),
+                )
+                .await?;
+                Ok(())
+            })
         },
         move |result| {
             if let Err(err) = result {

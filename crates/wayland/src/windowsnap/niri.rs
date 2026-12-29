@@ -12,43 +12,18 @@
 //!    still report their full `window_size`, so rects are clipped to their
 //!    output's `logical` bounds to avoid bleeding across monitor seams.
 
+use crate::niri::{Client, Snapshot};
+use niri_ipc::{Output, Window, Workspace};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
-use std::time::Duration;
-
-use niri_ipc::{Output, Reply, Request, Response, Window, Workspace};
 
 use super::{CompositorSnapshot, SnapRect};
 
 pub fn query() -> Option<CompositorSnapshot> {
-    let path = std::env::var_os(niri_ipc::socket::SOCKET_PATH_ENV)?;
-    let stream = UnixStream::connect(path).ok()?;
-    // The query wrapper budgets 1 s on the main thread, but a wedged
-    // compositor socket would leak this helper thread forever inside
-    // read_line — cap the I/O so the thread can always exit (sway.rs /
-    // hyprland.rs do the same). niri-ipc's Socket keeps its stream
-    // private with no timeout hook, so the one-JSON-line-each-way
-    // protocol is spoken directly here.
-    stream
-        .set_read_timeout(Some(Duration::from_millis(800)))
-        .ok()?;
-    stream
-        .set_write_timeout(Some(Duration::from_millis(800)))
-        .ok()?;
-    let mut socket = BufReader::new(stream);
-    let windows = match send(&mut socket, Request::Windows)? {
-        Reply::Ok(Response::Windows(v)) => v,
-        _ => return None,
-    };
-    let workspaces = match send(&mut socket, Request::Workspaces)? {
-        Reply::Ok(Response::Workspaces(v)) => v,
-        _ => return None,
-    };
-    let outputs = match send(&mut socket, Request::Outputs)? {
-        Reply::Ok(Response::Outputs(v)) => v,
-        _ => return None,
-    };
+    let Snapshot {
+        windows,
+        workspaces,
+        outputs,
+    } = Client::connect()?.snapshot()?;
     Some(CompositorSnapshot {
         rects: assemble(&windows, &workspaces, &outputs),
         focused_output: focused_output(&workspaces),
@@ -60,16 +35,6 @@ fn focused_output(workspaces: &[Workspace]) -> Option<String> {
         .iter()
         .find(|w| w.is_focused)
         .and_then(|w| w.output.clone())
-}
-
-/// One niri-IPC round trip: JSON request line → JSON reply line.
-fn send(socket: &mut BufReader<UnixStream>, request: Request) -> Option<Reply> {
-    let mut buf = serde_json::to_string(&request).ok()?;
-    buf.push('\n');
-    socket.get_mut().write_all(buf.as_bytes()).ok()?;
-    buf.clear();
-    socket.read_line(&mut buf).ok()?;
-    serde_json::from_str(&buf).ok()
 }
 
 /// window list → global logical rects. Pure, unit-tested with JSON

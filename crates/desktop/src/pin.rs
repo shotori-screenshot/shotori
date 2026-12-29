@@ -66,8 +66,29 @@ fn prepare_with(
     }
 }
 
+/// Only Wayland currently elects a shared pin-board owner. Local-only hosts
+/// can still restore saved history without contacting another process.
+pub const SUPPORTS_CONTROLS: bool = cfg!(target_os = "linux");
+
 pub fn send_control(cmd: ControlCommand) -> anyhow::Result<bool> {
-    control(cmd, crate::backend().connect("pins", TIMEOUT)?)
+    send_control_with(cmd, SUPPORTS_CONTROLS, || {
+        crate::backend().connect("pins", TIMEOUT)
+    })
+}
+
+fn send_control_with(
+    cmd: ControlCommand,
+    supported: bool,
+    connect: impl FnOnce() -> anyhow::Result<Option<Box<dyn Stream>>>,
+) -> anyhow::Result<bool> {
+    if !supported {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "this desktop does not support controlling another pin session",
+        )
+        .into());
+    }
+    control(cmd, connect()?)
 }
 
 fn control(cmd: ControlCommand, stream: Option<Box<dyn Stream>>) -> anyhow::Result<bool> {
@@ -259,6 +280,23 @@ mod tests {
     };
     use geometry::{Bounds, point, px, size};
     use std::io::Cursor;
+
+    #[test]
+    fn unsupported_control_is_distinct_from_an_idle_board() {
+        for cmd in [
+            ControlCommand::UnlockAll,
+            ControlCommand::CloseAll,
+            ControlCommand::ToggleVisibility,
+        ] {
+            let failure =
+                super::send_control_with(cmd, false, || panic!("local only")).unwrap_err();
+            assert_eq!(
+                failure.downcast_ref::<std::io::Error>().unwrap().kind(),
+                std::io::ErrorKind::Unsupported
+            );
+            assert!(!super::send_control_with(cmd, true, || Ok(None)).unwrap());
+        }
+    }
 
     fn spec() -> PinSpec {
         PinSpec {

@@ -19,10 +19,13 @@ dialogs = ["unix_system/dialogs", "dep:rfd"]
 test-support = ["unix_system/test-support"]
 
 [target.'cfg(windows)'.dependencies]
+rustversion = "1"
 dirs = "6"
 rfd = { workspace = true, optional = true }
 windows-sys = { version = "0.61", features = [
     "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_JobObjects",
     "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Diagnostics_ProcessSnapshotting", "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
 ] }

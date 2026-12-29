@@ -176,7 +176,7 @@ impl Pin {
     }
 
     #[cfg(target_os = "linux")]
-    pub fn snapshot(&mut self, local: Bounds<Pixels>) -> PinSpec {
+    pub fn close_snapshot(&mut self, local: Bounds<Pixels>, retain: bool) -> Option<PinSpec> {
         self.rect = local;
         self.rect.origin += point(
             px(self.target.logical_pos.0 as f32),
@@ -186,6 +186,9 @@ impl Pin {
             self.rect.size = saved.expanded_size;
         }
         self.persist(false);
+        if !retain {
+            return None;
+        }
         let mut spec = PinSpec::new(
             self.frame.width,
             self.frame.height,
@@ -194,7 +197,8 @@ impl Pin {
         );
         spec.opacity = Some(self.opacity);
         spec.history_id = self.history_id.clone();
-        spec
+        spec.label = self.label.clone();
+        Some(spec)
     }
     pub fn connect(
         &mut self,
@@ -442,10 +446,7 @@ impl Pin {
                     return Ok(WindowChange::Setup(true));
                 }
             }
-            CopyClose => {
-                self.copy()?;
-                return Ok(WindowChange::Close);
-            }
+            Copy | CopyClose => return Ok(self.copy_result(matches!(cmd, CopyClose), self.copy())),
             Nudge(x, y) => return Ok(WindowChange::Move(x, y)),
             Opacity(d) => {
                 self.opacity = stepped_opacity(self.opacity, d);
@@ -483,10 +484,6 @@ impl Pin {
             }
             Annotate if !self.ghost && self.editing.is_none() => return Ok(WindowChange::Edit),
             Annotate => {}
-            Copy => {
-                self.copy()?;
-                self.badge(i18n::t!("pin.hud.copied").into_owned());
-            }
             Save => self.save(),
             History => launcher::launch_detached_args(&["pin", "--history"]),
             Close => return Ok(WindowChange::Close),
@@ -625,33 +622,24 @@ impl Pin {
         let Some(session) = self.editing.as_mut() else {
             return Ok(false);
         };
-        if session.forward_key(key, shift) {
+        let modified = ctrl || shift || alt;
+        if session.forward_key(key, modified) {
             return Ok(false);
         }
-        if session.text.is_none()
+        if !modified
+            && session.text.is_none()
             && key == "enter"
             && !session.editor.annotations().is_drawing_polyline()
         {
             self.finish_edit(true)?;
-        } else if session.text.is_none() && key == "escape" {
+        } else if !modified && session.text.is_none() && key == "escape" {
             if session.dismiss_controls() {
                 session.paint()?;
             } else {
                 self.finish_edit(false)?;
             }
-        } else if session.text.is_some()
-            || ctrl && matches!(key, "z" | "y")
-            || matches!(key, "delete" | "backspace" | "enter" | "escape" | "[" | "]")
-        {
+        } else {
             session.key(key, ctrl, shift, alt)?;
-        } else if let Some((id, _)) = settings::current()
-            .keys()
-            .iter()
-            .find(|(id, k)| id.starts_with("tool_") && k.as_str() == key)
-            && !ctrl
-            && !alt
-        {
-            session.act(id.trim_start_matches("tool_"))?;
         }
         Ok(true)
     }
@@ -700,6 +688,19 @@ impl Pin {
         self.editing = None;
         self.refresh()
     }
+    fn copy_result(&self, close: bool, result: Result<()>) -> WindowChange {
+        match result {
+            Ok(()) if close => return WindowChange::Close,
+            Ok(()) => self.badge(i18n::t!("pin.hud.copied").into_owned()),
+            Err(error) if self.menu => delivery::copy_failed(&error),
+            Err(error) => {
+                eprintln!("[shotori] pin copy: {error:#}");
+                self.badge(i18n::t!("common.hud_copy_failed").into_owned());
+            }
+        }
+        WindowChange::None
+    }
+
     pub fn copy(&self) -> Result<()> {
         copy(self.frame.width, self.frame.height, &self.frame.rgba)
     }
@@ -871,6 +872,46 @@ mod tests {
     }
 
     #[test]
+    fn pin_edit_distinguishes_shifted_tools_and_only_plain_enter_accepts() -> Result<()> {
+        let mut spec = PinSpec::new(
+            160,
+            100,
+            vec![255; 160 * 100 * 4],
+            Bounds::new(point(px(0.), px(0.)), geometry::size(px(160.), px(100.))),
+        );
+        spec.history_id = Some("fixture".into());
+        let mut pin = Pin::new(
+            &mut spec,
+            &[DisplayGeometry {
+                output_name: "a".into(),
+                identity: OutputIdentity::Native,
+                logical_pos: (0, 0),
+                logical_size: (1024., 768.),
+                display_scale: 1.,
+            }],
+        )?;
+        pin.history_id = None;
+        let (_root, _commands, _tx) = pin.attach();
+        let _layer = pin.begin_edit(pin.rect, geometry::size(px(1024.), px(768.)), 1.)?;
+        for (key, shift, expected) in [
+            ("h", true, ShapeKind::Spotlight),
+            ("h", false, ShapeKind::Highlighter),
+        ] {
+            pin.edit_key(key, false, shift, false)?;
+            assert_eq!(
+                pin.editing.as_ref().unwrap().editor.annotations().tool(),
+                Some(expected)
+            );
+        }
+        pin.edit_key("enter", true, false, false)?;
+        pin.edit_key("escape", false, false, true)?;
+        assert!(pin.editing.is_some());
+        pin.edit_key("enter", false, false, false)?;
+        assert!(pin.editing.is_none());
+        Ok(())
+    }
+
+    #[test]
     fn pin_annotations_can_be_cancelled_or_applied_without_changing_dimensions() -> Result<()> {
         let pixels = [32, 60, 92, 255].repeat(480 * 300);
         let mut spec = PinSpec::new(
@@ -929,6 +970,41 @@ mod tests {
         assert_eq!(&pin.frame.rgba[160 * 4..161 * 4], &pixels[..4]);
         Ok(())
     }
+    #[test]
+    fn failed_copy_and_close_keeps_pin_retryable() -> Result<()> {
+        let mut spec = PinSpec::new(
+            1,
+            1,
+            vec![0, 0, 0, 255],
+            Bounds::new(point(px(0.), px(0.)), geometry::size(px(1.), px(1.))),
+        );
+        spec.history_id = Some("fixture".into());
+        let mut pin = Pin::new(
+            &mut spec,
+            &[DisplayGeometry {
+                output_name: "a".into(),
+                identity: OutputIdentity::Native,
+                logical_pos: (0, 0),
+                logical_size: (1024., 768.),
+                display_scale: 1.,
+            }],
+        )?;
+        let badge = pin.subscribe();
+        for close in [false, true] {
+            assert_eq!(
+                pin.copy_result(close, Err(anyhow::anyhow!("clipboard busy"))),
+                WindowChange::None
+            );
+            assert_eq!(
+                badge.try_recv()?.as_deref(),
+                Some(i18n::t!("common.hud_copy_failed").as_ref())
+            );
+        }
+        assert_eq!(pin.copy_result(true, Ok(())), WindowChange::Close);
+        assert_eq!(pin.frame.rgba, [0, 0, 0, 255]);
+        Ok(())
+    }
+
     #[test]
     fn pin_rotates_unfiltered_pixels_and_restores_original_colors() -> Result<()> {
         let original = vec![255, 0, 0, 255, 10, 20, 30, 128];

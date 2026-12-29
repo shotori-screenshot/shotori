@@ -65,7 +65,7 @@ pub struct A11yQueryResult {
 
 /// Check whether the desktop AT-SPI2 bus is enabled in the current session.
 pub fn query_bus_status() -> A11yBusStatus {
-    discovery::query_bus_status()
+    zbus::block_on(discovery::query_bus_status())
 }
 
 /// The overlay can supply its first pointer sample while discovery is already
@@ -74,7 +74,7 @@ pub fn query_near_pointer(
     snaps: &[SnapRect],
     pointer: &std::sync::OnceLock<geometry::Point<Pixels>>,
 ) -> A11yQueryResult {
-    discovery::query_visible_regions(snaps, pointer)
+    zbus::block_on(discovery::query_visible_regions(snaps, pointer))
 }
 
 /// Normalize an application identifier or accessible name for fuzzy fallback

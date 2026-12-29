@@ -1,17 +1,19 @@
 //! Shared pin panels. Native hosts own focus, placement and input regions.
 use super::{Command, Pin, stepped_opacity};
 use crate::{
+    appearance::ink,
     canvas::Native,
     capsule::{self, ButtonStyle},
 };
 use Command::*;
 use async_channel::{Receiver, Sender};
 use nsh_core::{
-    element::{ImageSrc, NoEvent, Root},
+    element::{NoEvent, Root},
     prelude::*,
 };
 use std::time::{Duration, Instant};
-use ui::theme::{self, Theme};
+#[cfg(target_os = "macos")]
+use ui::theme;
 
 pub const LIFETIME: Duration = Duration::from_millis(1200);
 
@@ -156,18 +158,17 @@ impl Component for Popup {
     type Props = Native<Contents>;
     type Event = NoEvent;
     fn view(Native(contents): Self::Props, _: Scope<NoEvent>) -> impl IntoElement {
-        let c = theme::c();
         let notice = matches!(contents, Contents::Notice(..));
         let panel = view()
             .flex_1()
             .rounded(px(if notice { 16. } else { 12. }))
             .border_1()
-            .border_color(rgba(c.capsule_border()))
-            .bg(rgba(c.capsule_sheet_surface()));
+            .border_color(ink(|c| c.capsule_border()))
+            .bg(ink(|c| c.capsule_sheet_surface()));
         #[cfg(target_os = "macos")]
         let panel = if theme::native_material() {
             panel
-                .bg(rgba(c.toolbar_bg).opacity(0.12))
+                .bg(move || rgba(crate::appearance::current().toolbar_bg).opacity(0.12))
                 .border_color(rgba(0))
                 .backdrop_blur(px(18.))
                 .glass_effect(nsh_core::GlassEffect::Regular)
@@ -191,17 +192,15 @@ impl Component for Popup {
                 panel.items_center().justify_center().child(
                     text(move || value.get())
                         .text_size(px(capsule::LABEL))
-                        .text_color(rgba(c.toolbar_text)),
+                        .text_color(ink(|c| c.toolbar_text)),
                 )
             }
-            Contents::Commands(actions) => {
-                panel.child(scroll().flex_1().child(commands(actions, c)))
-            }
+            Contents::Commands(actions) => panel.child(scroll().flex_1().child(commands(actions))),
         }
     }
 }
 
-fn glyph(name: &str, color: u32) -> impl IntoElement {
+fn glyph(name: &str, style: ButtonStyle) -> impl IntoElement {
     let path = match name {
         "cw" => "M21 4v6h-6 M21 10a9 9 0 1 0 -2 8",
         "flip-h" => "M12 3v18 M8 6L2 18h6z M16 6l6 12h-6z",
@@ -222,19 +221,11 @@ fn glyph(name: &str, color: u32) -> impl IntoElement {
     } else {
         ui::toolbar::glyph(name).to_owned()
     };
-    image(ImageSrc::svg_markup(
-        &svg.replace("currentColor", &format!("#{:06x}", color >> 8)),
-    ))
-    .size(px(16.))
+    style.glyph(svg, 16.)
 }
 
 pub(crate) fn unlock_button() -> nsh_base::ButtonElement {
-    let c = theme::c();
-    let lock = image(ImageSrc::svg_markup(
-        &ui::toolbar::glyph("lock")
-            .replace("currentColor", &format!("#{:06x}", c.toolbar_text >> 8)),
-    ))
-    .size(px(13.));
+    let lock = ButtonStyle::Plain.glyph(ui::toolbar::glyph("lock"), 13.);
     capsule::button(
         i18n::t!("pin.menu.unlock").into_owned(),
         ButtonStyle::Plain,
@@ -242,14 +233,14 @@ pub(crate) fn unlock_button() -> nsh_base::ButtonElement {
     )
     .size(px(super::CHIP as f32))
     .rounded(px(5.))
-    .bg(rgba(c.capsule_sheet_surface()))
+    .bg(ink(|c| c.capsule_sheet_surface()))
     .border_1()
-    .border_color(rgba(c.capsule_border()))
+    .border_color(ink(|c| c.capsule_border()))
     .cursor(Cursor::Pointer)
 }
 
-fn commands(a: Actions, c: Theme) -> impl IntoElement {
-    let fg = rgba(c.toolbar_text);
+fn commands(a: Actions) -> impl IntoElement {
+    let fg = ink(|c| c.toolbar_text);
     let opacity = signal(a.opacity);
     let tool = |cmd: Command, name: &str, key: &str, active: bool| {
         let sender = a.clone();
@@ -259,7 +250,7 @@ fn commands(a: Actions, c: Theme) -> impl IntoElement {
         } else {
             ButtonStyle::Plain
         };
-        capsule::button(label.clone(), style, glyph(name, style.ink()))
+        capsule::button(label.clone(), style, glyph(name, style))
             .size(px(28.))
             .tooltip(capsule::hint(label))
             .when(matches!(cmd, Collapse), |b| b.expanded(Some(!a.collapsed)))
@@ -301,7 +292,7 @@ fn commands(a: Actions, c: Theme) -> impl IntoElement {
     ] {
         strip = strip.child(tool(cmd, name, key, on));
     }
-    let line = move || view().my(px(5.)).h(px(1.)).bg(rgba(c.capsule_border()));
+    let line = move || view().my(px(5.)).h(px(1.)).bg(ink(|c| c.capsule_border()));
     let reset = a.clone();
     let zoom = format!("{} · {}%", i18n::t!("pin.menu.reset_zoom"), a.zoom);
     let controls = view()
@@ -324,7 +315,7 @@ fn commands(a: Actions, c: Theme) -> impl IntoElement {
                 reset.send(Reset);
             }),
         )
-        .child(view().w(px(1.)).h(px(16.)).bg(rgba(c.capsule_border())))
+        .child(view().w(px(1.)).h(px(16.)).bg(ink(|c| c.capsule_border())))
         .child(tool(
             Opacity(-10),
             "minus",
@@ -364,7 +355,7 @@ fn commands(a: Actions, c: Theme) -> impl IntoElement {
         capsule::button(
             label.clone(),
             ButtonStyle::Plain,
-            glyph(name, c.toolbar_text),
+            glyph(name, ButtonStyle::Plain),
         )
         .h(px(28.))
         .flex_1()
@@ -386,7 +377,7 @@ fn commands(a: Actions, c: Theme) -> impl IntoElement {
         .child(
             text(hint)
                 .text_size(px(capsule::HINT))
-                .text_color(rgba(c.hint_text)),
+                .text_color(ink(|c| c.hint_text)),
         )
     };
     for (cmd, name, key, hint) in [

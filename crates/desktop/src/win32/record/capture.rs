@@ -52,10 +52,32 @@ impl Capture {
         );
         let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
         let item: GraphicsCaptureItem = unsafe { interop.CreateForMonitor(monitor)? };
+        Self::from_item(item, device, size, cursor)
+    }
+
+    pub fn restart(&mut self, device: &IDXGIDevice) -> Result<()> {
+        // Clearing the mailbox alone races FrameArrived and can strand an
+        // idle desktop with no new damage. A new pool supplies its own first
+        // frame, and late callbacks can only reach the previous receiver.
+        *self = Self::from_item(
+            self.item.clone(),
+            device,
+            self.size,
+            self.session.IsCursorCaptureEnabled()?,
+        )?;
+        Ok(())
+    }
+
+    fn from_item(
+        item: GraphicsCaptureItem,
+        device: &IDXGIDevice,
+        size: (u32, u32),
+        cursor: bool,
+    ) -> Result<Self> {
         let dimensions = item.Size()?;
         ensure!(
             (dimensions.Width as u32, dimensions.Height as u32) == size,
-            "display size changed before recording"
+            "display size changed while starting capture"
         );
         let device: IDirect3DDevice =
             unsafe { CreateDirect3D11DeviceFromDXGIDevice(device)? }.cast()?;

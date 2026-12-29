@@ -9,6 +9,7 @@ pub mod diagnostics;
 mod driver;
 pub mod effects;
 pub mod ipc;
+mod niri;
 mod notification;
 pub(crate) mod record;
 pub mod scroll;

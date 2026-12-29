@@ -12,12 +12,16 @@ use platform::capture::{Capture, DisplayTarget};
 use platform::windowsnap::CompositorSnapshot;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
+mod appearance;
 mod bar;
 mod canvas;
 mod capsule;
 #[cfg(target_os = "linux")]
 pub mod collage;
+mod delivery;
 mod editing;
+pub use delivery::{copy, copy_interactive};
+mod keyboard;
 mod pins;
 mod record;
 #[cfg(target_os = "linux")]
@@ -103,7 +107,7 @@ pub fn edit(
         session.detectors = Some(rx);
         let dispatch = session.dispatch.clone();
         #[cfg(windows)]
-        let wake = windows::detector_waker();
+        let wake = windows::action_waker();
         if let Err(err) = std::thread::Builder::new()
             .name("shotori-regions".into())
             .spawn(move || {
@@ -159,15 +163,7 @@ pub fn edit(
             eprintln!("[shotori] smart regions unavailable: {err}");
         }
     }
-    session.paint()?;
-    let result = session.exit.clone();
-    #[cfg(target_os = "linux")]
-    linux::run(session, screens)?;
-    #[cfg(windows)]
-    windows::run(session, screens)?;
-    #[cfg(target_os = "macos")]
-    macos::run(session, screens)?;
-    Ok(result.take())
+    run_editor(session, screens)
 }
 
 /// Open a standalone cached image in the annotation editor without capturing
@@ -177,14 +173,23 @@ pub fn edit_image(frame: Arc<Capture>, editor: ScreenshotSession) -> Result<Opti
     crate::macos::refresh_appearance();
     let (mut session, screens) = Session::prepare(vec![frame], editor)?;
     session.controls.image_only = true;
+    run_editor(session, screens)
+}
+
+fn run_editor(mut session: Session, screens: Vec<Screen>) -> Result<Option<Exit>> {
     session.paint()?;
     let result = session.exit.clone();
+    let copies = session.copies.clone();
     #[cfg(target_os = "linux")]
-    linux::run(session, screens)?;
+    let host = linux::run(session, screens);
     #[cfg(windows)]
-    windows::run(session, screens)?;
+    let host = windows::run(session, screens);
     #[cfg(target_os = "macos")]
-    macos::run(session, screens)?;
+    let host = macos::run(session, screens);
+    // Native windows must be gone before joining a delayed history writer.
+    // A process exit immediately after this function must not lose the copy.
+    copies.finish()?;
+    host?;
     Ok(result.take())
 }
 
@@ -206,6 +211,7 @@ struct Session {
     controls: bar::State,
     inbox: async_channel::Receiver<bar::Action>,
     dispatch: async_channel::Sender<bar::Action>,
+    copies: delivery::Copies,
     #[cfg(target_os = "linux")]
     first_pointer: Arc<std::sync::OnceLock<geometry::Point<Pixels>>>,
     detectors: Option<std::sync::mpsc::Receiver<(String, model::regiondetect::RegionDetector)>>,
@@ -273,6 +279,7 @@ impl Session {
         Self {
             editor,
             dispatch,
+            copies: Default::default(),
             inbox,
             controls: Default::default(),
             #[cfg(target_os = "linux")]
@@ -322,12 +329,8 @@ impl Session {
         let continuing_move = continuing_drag && editor.is_body_moving();
         // The host only paints its intersection, but the chip describes the
         // whole export, including higher-density neighbors.
-        let export_scale = self
-            .outputs
-            .iter()
-            .filter(|o| editor.local_bounds(&o.name).is_some())
-            .map(|o| o.scale)
-            .fold(0., f32::max);
+        let geometry = editor.selection_geometry();
+        let export_scale = geometry.map_or(0., |g| g.preview_scale);
         let lens = match self.outputs.as_slice() {
             [out] => canvas::lens::Draft::collect(editor, &out.name),
             _ => None,
@@ -382,16 +385,12 @@ impl Session {
                     });
             }
             let origin = editor.screen_origin(name);
-            let label = editor
-                .selection()
-                .bounds()
+            let label = geometry
                 .filter(|_| editor.active_on(name))
-                .and_then(|b| {
+                .and_then(|geometry| {
                     let size = ui::hud::format_size_label(
                         settings::current().capture().size_label,
-                        b.size,
-                        b.origin,
-                        export_scale,
+                        geometry,
                     )?;
                     Some(if let Some(count) = editor.collage_count() {
                         format!(
@@ -731,149 +730,6 @@ impl Session {
         Ok(false)
     }
 
-    fn key_on(
-        &mut self,
-        index: usize,
-        key: &str,
-        ctrl: bool,
-        shift: bool,
-        alt: bool,
-    ) -> Result<bool> {
-        // Use the key recipient only if neither the compositor nor the
-        // pointer identified a screen.
-        self.screen_focus.get_or_insert(index);
-        self.key(key, ctrl, shift, alt)
-    }
-
-    fn key(&mut self, key: &str, ctrl: bool, shift: bool, alt: bool) -> Result<bool> {
-        if key == "escape" && self.dismiss_controls() {
-            self.paint()?;
-            return Ok(false);
-        }
-        self.ctrl = ctrl;
-        self.shift = shift;
-        self.alt = alt;
-        if self.text.is_some() {
-            self.finish_input(key == "enter");
-            self.editor.finish_or_exit_annotation();
-            self.paint()?;
-            return Ok(false);
-        }
-        if key == "escape" {
-            self.pressed = None;
-            if !self.editor.escape_interaction() {
-                return Ok(true);
-            }
-        } else if key == "enter" {
-            if self.editor.annotations().is_drawing_polyline() {
-                self.editor.finish_or_exit_annotation();
-            } else {
-                return self.shortcut("copy");
-            }
-        } else {
-            let chord = format!(
-                "{}{}{}{}",
-                if ctrl { "ctrl-" } else { "" },
-                if alt { "alt-" } else { "" },
-                if shift { "shift-" } else { "" },
-                key
-            );
-            let settings = settings::current();
-            if let Some((id, _)) = settings
-                .keys()
-                .iter()
-                .find(|(_, v)| actions::normalized_chord(v).as_deref() == Some(&chord))
-            {
-                return self.shortcut(id.strip_prefix("tool_").unwrap_or(id));
-            }
-            for action in settings.custom_actions() {
-                if action
-                    .shortcut
-                    .as_deref()
-                    .and_then(actions::normalized_chord)
-                    .as_deref()
-                    == Some(&chord)
-                {
-                    return self.shortcut(&format!("custom:{}", action.id));
-                }
-            }
-            let step = if shift { 10. } else { 1. };
-            match key {
-                "left" | "right" | "up" | "down" if !ctrl => {
-                    let (x, y) = match key {
-                        "left" => (-step, 0.),
-                        "right" => (step, 0.),
-                        "up" => (0., -step),
-                        _ => (0., step),
-                    };
-                    self.editor.nudge(point(px(x), px(y)));
-                }
-                "[" | "]" if ctrl => {
-                    use annotation::LayerOrder::*;
-                    self.editor
-                        .reorder_selected_annotations(match (key, shift) {
-                            ("[", true) => SendToBack,
-                            ("]", true) => BringToFront,
-                            ("[", false) => SendBackward,
-                            _ => BringForward,
-                        });
-                }
-                "z" if ctrl && shift => return self.act("redo"),
-                "backspace" if ctrl && shift => return self.act("clear"),
-                "d" if ctrl => {
-                    self.editor.duplicate_selected_annotations();
-                }
-                "backspace" => {
-                    self.editor.pop_polyline_vertex();
-                }
-                "]" | "+" | "=" | "plus" | "equal" => return self.act("larger"),
-                "[" | "-" | "minus" => return self.act("smaller"),
-                _ => return Ok(false),
-            }
-        }
-        self.paint()?;
-        Ok(false)
-    }
-
-    fn command_allowed(&self, id: &str) -> bool {
-        if id == "collage" {
-            return cfg!(target_os = "linux")
-                && !self.controls.pin
-                && !self.controls.image_only
-                && !self.editor.is_image_editor();
-        }
-        self.editor.collage_count().is_none()
-            || (!id.starts_with("custom:")
-                && settings::ToolbarButton::from_id(id)
-                    .is_none_or(settings::ToolbarButton::allowed_in_collage))
-    }
-
-    fn shortcut(&mut self, id: &str) -> Result<bool> {
-        // Reject unavailable commands before confirming a drag or hover.
-        if !self.command_allowed(id) {
-            return Ok(false);
-        }
-        let capture = matches!(
-            id,
-            "copy" | "save" | "pin" | "ocr" | "qr" | "scroll" | "record" | "collage"
-        );
-        let export = capture || id.starts_with("custom:");
-        let drag = (export || bar::kind(id).is_some()) && self.editor.confirm_selection_drag();
-        if drag {
-            // The physical release may arrive after a tool has been activated.
-            self.pressed = None;
-            self.last_drag = None;
-            self.last_press = None;
-        }
-        let confirmed = drag || (capture && self.editor.select_hovered());
-        let close = self.act(id)?;
-        // Exports can leave the editor open without repainting the selection.
-        if confirmed && export && !close {
-            self.paint()?;
-        }
-        Ok(close)
-    }
-
     fn scripted_action(&mut self) -> Result<bool> {
         match ui::e2e::SCENE.action.as_deref() {
             Some("quit") => Ok(true),
@@ -883,275 +739,8 @@ impl Session {
             _ => Ok(false),
         }
     }
-
-    fn act(&mut self, id: &str) -> Result<bool> {
-        if !self.command_allowed(id) {
-            return Ok(false);
-        }
-        let editor = &mut self.editor;
-        let idle_screen = self
-            .screen_focus
-            .filter(|_| {
-                id == "select_screen"
-                    && matches!(editor.selection(), model::selection::Selection::Idle)
-            })
-            .and_then(|i| self.outputs.get(i));
-        let output = idle_screen
-            .or_else(|| self.outputs.iter().find(|o| editor.active_on(&o.name)))
-            .unwrap_or(&self.outputs[0])
-            .name
-            .clone();
-        match id {
-            "cancel" => return Ok(true),
-            "settings" => {
-                launcher::launch_detached("settings");
-                return Ok(true);
-            }
-            "select_screen" => {
-                editor.cycle_select_all(&output);
-            }
-            "undo" => editor.undo(),
-            "redo" => editor.redo(),
-            "clear" => editor.clear_annotations(),
-            "delete" => editor.delete_selected_annotations(),
-            "larger" | "smaller" => editor.edit_annotation_settings(|a| {
-                a.step_size(id == "larger");
-            }),
-            x if x.starts_with("color:") => {
-                let ix = x[6..].parse::<usize>()?;
-                if ix < editor.annotations().palette().len() {
-                    editor.edit_annotation_settings(|a| a.set_color(ix));
-                }
-            }
-            x if x.starts_with("expand_") || x.starts_with("shrink_") => {
-                let n = if x.starts_with("expand_") { 1 } else { -1 };
-                let (l, t, r, b) = match &x[7..] {
-                    "left" => (-n, 0, 0, 0),
-                    "right" => (0, 0, n, 0),
-                    "top" => (0, -n, 0, 0),
-                    _ => (0, 0, 0, n),
-                };
-                editor.step_selection_edges(l, r, t, b);
-            }
-            _ if !editor.selection().is_selected() => return Ok(false),
-            #[cfg(target_os = "linux")]
-            "collage" | "copy" | "save" | "pin"
-                if id == "collage" || editor.collage_count().is_some() =>
-            {
-                // A draft redaction may still be moving under the pointer.
-                // Wait for release before materializing this round's pixels.
-                if self.pressed.is_some() || editor.blocked() {
-                    return Ok(false);
-                }
-                let finish = match id {
-                    "copy" => Some(collage::Finish::Copy),
-                    "save" => Some(collage::Finish::Save),
-                    "pin" => Some(collage::Finish::Pin),
-                    _ => None,
-                };
-                if editor.annotations().is_drawing_polyline() {
-                    editor.edit_annotations(|a| {
-                        a.finish_polyline();
-                    });
-                }
-                let crop = editor
-                    .crop_for_pin(&output)
-                    .context("could not crop collage selection")?;
-                self.exit.replace(Some(Exit::Collage {
-                    output,
-                    crop,
-                    finish,
-                }));
-                return Ok(true);
-            }
-            "scroll" => {
-                if self.controls.image_only {
-                    return Ok(false);
-                }
-                let Some(rect) = editor.scroll_region(&output) else {
-                    return Ok(false);
-                };
-                let config = settings::current();
-                self.exit
-                    .replace(Some(Exit::Scroll(scroll_capture::ScrollSpec {
-                        output,
-                        rect: Arc::new(std::sync::Mutex::new(rect)),
-                        axis: config.scroll().default_axis.to_axis(),
-                        preview: model::scroll_sheet::PreviewGeometry::new(),
-                        effects: scroll_capture::ScrollEffectsConfig::from_settings(
-                            config.scroll(),
-                        ),
-                    })));
-                return Ok(true);
-            }
-            "record" => {
-                if self.controls.image_only {
-                    return Ok(false);
-                }
-                let Some(rect) = editor.scroll_region(&output) else {
-                    return Ok(false);
-                };
-                if rect.width < platform::record::RecordRegion::MIN_DIM
-                    || rect.height < platform::record::RecordRegion::MIN_DIM
-                {
-                    return Ok(false);
-                }
-                let config = settings::current();
-                let rec = config.record();
-                let max_duration = (rec.max_duration_secs > 0)
-                    .then(|| std::time::Duration::from_secs(u64::from(rec.max_duration_secs)));
-                self.exit.replace(Some(Exit::Record(RecordLaunchSpec {
-                    output,
-                    region: platform::record::RecordRegion {
-                        x: rect.x,
-                        y: rect.y,
-                        width: rect.width,
-                        height: rect.height,
-                    },
-                    fps: rec.fps,
-                    show_cursor: rec.show_cursor,
-                    draggable: rec.draggable,
-                    max_duration,
-                    outputs: self.outputs.iter().map(|o| o.geometry.clone()).collect(),
-                })));
-                return Ok(true);
-            }
-            _ if matches!(id, "copy" | "save" | "ocr" | "qr" | "pin")
-                || id.starts_with("custom:") =>
-            {
-                let cfg = settings::current();
-                let custom = id
-                    .strip_prefix("custom:")
-                    .and_then(|id| cfg.custom_action(id));
-                if custom.is_some() {
-                    editor.edit_annotations(|a| {
-                        a.finish_polyline();
-                    });
-                }
-                let raw = matches!(id, "ocr" | "qr")
-                    || custom.is_some_and(|a| a.source == settings::CustomActionSource::Raw);
-                let crop = if editor.is_image_editor() {
-                    editor.export_image_selection(!raw, true)
-                } else if raw {
-                    editor.original_selection(&output)
-                } else {
-                    editor.crop_for_pin(&output)
-                }
-                .context("could not crop selection")?;
-                if let Some(action) = custom.filter(|a| !a.close_overlay) {
-                    let action = action.clone();
-                    let bounds = crop.bounds;
-                    let payload = custom_action::ActionPayload {
-                        width: crop.width,
-                        height: crop.height,
-                        rgba: crop.rgba,
-                        bounds_logical: bounds,
-                        output_name: output,
-                        annotated: !raw,
-                    };
-                    let tx = self.dispatch.clone();
-                    std::thread::Builder::new()
-                        .name("capture-action".into())
-                        .spawn(move || {
-                            use custom_action::ActionOutcome;
-                            match custom_action::execute(&action, payload) {
-                                ActionOutcome::Done => {}
-                                ActionOutcome::Failed { title, reason } => {
-                                    notification::send(&title, &reason)
-                                }
-                                ActionOutcome::PinImage {
-                                    width,
-                                    height,
-                                    rgba,
-                                } => {
-                                    if tx
-                                        .try_send(bar::Action::Pin(
-                                            bounds,
-                                            width,
-                                            height,
-                                            Arc::new(rgba),
-                                        ))
-                                        .is_err()
-                                    {
-                                        eprintln!(
-                                            "[shotori] editor closed before action pin completed"
-                                        );
-                                    }
-                                }
-                            }
-                        })?;
-                    return Ok(false);
-                }
-                if id == "copy" {
-                    let record = editor.should_record_copy_history();
-                    match copy_with_history(crop.width, crop.height, &crop.rgba, record) {
-                        Ok(()) => return Ok(!settings::current().capture().keep_open_after_copy),
-                        Err(e) => {
-                            eprintln!("[shotori] copy: {e:#}");
-                            notification::send(
-                                &i18n::t!("notify.copy.failed.title"),
-                                &i18n::t!("notify.copy.failed.body"),
-                            );
-                            return Ok(false);
-                        }
-                    }
-                }
-                if id == "save" && save_dialog::auto_save() {
-                    return Ok(save_dialog::save_direct_and_notify(
-                        crop.width,
-                        crop.height,
-                        &crop.rgba,
-                    ) && !settings::current().capture().keep_open_after_save);
-                }
-                self.exit.replace(Some(Exit::Image {
-                    action: id.into(),
-                    output,
-                    crop,
-                    annotated: !raw
-                        && (custom.is_some() || !editor.annotations().committed().is_empty()),
-                }));
-                return Ok(true);
-            }
-            _ => {
-                if let Some(kind) = bar::kind(id) {
-                    editor.toggle_annotation_tool(kind);
-                }
-            }
-        }
-        self.paint()?;
-        Ok(false)
-    }
 }
 
-pub fn copy(w: u32, h: u32, rgba: &[u8]) -> Result<()> {
-    copy_with_history(w, h, rgba, false)
-}
-
-pub fn copy_interactive(w: u32, h: u32, rgba: &[u8]) -> Result<()> {
-    copy_with_history(w, h, rgba, true)
-}
-
-fn copy_with_history(w: u32, h: u32, rgba: &[u8], record_history: bool) -> Result<()> {
-    let png = model::export::encode_clipboard_png(w, h, rgba)?;
-    clipboard::copy_image(w, h, rgba, &png)?;
-    if record_history {
-        let cfg = settings::current();
-        let history = cfg.history();
-        if history.enabled
-            && let Err(error) = model::screenshot_history::ScreenshotHistoryStore::default_store()
-                .and_then(|store| store.record_png(w, h, &png, history.max_entries))
-        {
-            eprintln!("[shotori] screenshot history: {error:#}");
-        }
-    }
-    if settings::current().export().save_on_copy
-        && let Err(error) = model::export::save_to_default_dir(w, h, rgba)
-    {
-        eprintln!("[shotori] save_on_copy: {error:#}");
-    }
-    notification::copied(&png);
-    Ok(())
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1280,6 +869,105 @@ mod tests {
             assert_eq!(&row[..16], [10, 20, 30, 255].repeat(4));
             assert_eq!(&row[16..], [90, 20, 30, 255].repeat(5));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn zoomed_crop_launches_scroll_and_record_with_the_same_edges() -> Result<()> {
+        for (width, expected) in [(102., 112), (105., 115)] {
+            let frame = Capture {
+                logical_size: Some((256, 256)),
+                width: 256,
+                height: 256,
+                rgba: [10, 20, 30, 255].repeat(256 * 256),
+                ..screen(0, 10)
+            };
+            let (mut session, _screens) = prepare(vec![frame])?;
+            let output = "display-0";
+            session.editor.begin(output, point(px(100.), px(100.)));
+            session
+                .editor
+                .end(output, point(px(100. + width), px(200.)));
+            assert!(session.editor.zoom_selection(1));
+            let crop = session.editor.original_selection(output).unwrap();
+            assert_eq!((crop.width, crop.height), (expected as u32, 110));
+            assert!(session.shortcut("scroll")?);
+            let Some(Exit::Scroll(spec)) = session.exit.take() else {
+                panic!("expected a scroll region");
+            };
+            let scroll = *spec.rect.lock().unwrap();
+            assert_eq!(
+                (scroll.x, scroll.y, scroll.width, scroll.height),
+                (95, 95, expected, 110)
+            );
+            assert!(session.shortcut("record")?);
+            let Some(Exit::Record(spec)) = session.exit.take() else {
+                panic!("expected a recording region");
+            };
+            let r = spec.region;
+            assert_eq!((r.x, r.y, r.width, r.height), (95, 95, expected, 110));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn physical_size_label_uses_output_local_edges() -> Result<()> {
+        let frame = Capture {
+            width: 20,
+            height: 20,
+            rgba: [10, 20, 30, 255].repeat(400),
+            ..screen(-17, 10)
+        };
+        let (mut session, _screens) = prepare(vec![frame])?;
+        let s = &mut session.editor;
+        s.begin("display--17", point(px(1.), px(2.)));
+        s.end("display--17", point(px(10.), px(4.)));
+        let crop = s.original_selection("display--17").unwrap();
+        assert_eq!((crop.width, crop.height), (12, 2));
+        let label = ui::hud::format_size_label(
+            settings::SizeLabelMode::Physical,
+            s.selection_geometry().unwrap(),
+        );
+        assert_eq!(label.as_deref(), Some("12 × 2 px"));
+        Ok(())
+    }
+
+    #[test]
+    fn image_editor_keeps_empty_crops_open_for_reselection() -> Result<()> {
+        let output = platform::capture::OutputInfo {
+            name: "display".into(),
+            identity: OutputIdentity::Native,
+            description: String::new(),
+            make: String::new(),
+            model: String::new(),
+            logical_pos: (0, 0),
+            physical_size: (1200, 800),
+            logical_size: (1200, 800),
+            native_scale: 1.,
+            transform: pixels::Transform::Normal,
+            refresh_mhz: None,
+        };
+        let original = [10, 20, 30, 255].repeat(400 * 200);
+        let (editor, frame) =
+            ScreenshotSession::for_image(&output, 400, 200, original.clone(), [0; 4])?;
+        let (mut session, _screens) = Session::prepare(vec![frame], editor)?;
+        session.controls.image_only = true;
+        session.paint()?;
+        session.input(0, Input::Press, 20., 20.)?;
+        session.input(0, Input::Motion, 180., 120.)?;
+        session.input(0, Input::Release, 180., 120.)?;
+        assert!(!session.shortcut("pin")?);
+        assert!(!session.act("ocr")?);
+        assert!(session.exit.take().is_none());
+        assert!(session.outputs[0].bar.is_none());
+
+        assert!(!session.key("a", true, false, false)?);
+        assert!(session.outputs[0].bar.is_some());
+        assert!(session.shortcut("pin")?);
+        let Some(Exit::Image { crop, .. }) = session.exit.take() else {
+            panic!("expected the original image after selecting all");
+        };
+        assert_eq!(crop.rgba, original);
         Ok(())
     }
 
@@ -1671,6 +1359,22 @@ mod tests {
         batch.input(0, Input::Wheel(3.), 200., 170.)?;
         assert_eq!(batch.editor.annotations().tool_size(), size + 3.);
         assert_eq!(batch.editor.selection().bounds(), after);
+        Ok(())
+    }
+
+    #[test]
+    fn modified_enter_preserves_a_polyline_until_plain_enter() -> Result<()> {
+        let (mut s, _screens) = selected_session()?;
+        s.act("polyline")?;
+        for x in [125., 175.] {
+            s.input(0, Input::Press, x, 120.)?;
+            s.input(0, Input::Release, x, 120.)?;
+        }
+        assert!(s.editor.annotations().is_drawing_polyline());
+        assert!(!s.key("enter", true, false, false)?);
+        assert!(s.editor.annotations().is_drawing_polyline());
+        assert!(!s.key("enter", false, false, false)?);
+        assert!(!s.editor.annotations().is_drawing_polyline());
         Ok(())
     }
 

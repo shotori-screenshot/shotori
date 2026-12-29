@@ -583,8 +583,9 @@ pub(super) fn validate_shortcuts(
     actions: &mut [CustomAction],
     builtin_keys: &BTreeMap<String, String>,
     settings_path: &Path,
-    errors: &mut Vec<String>,
+    issues: &mut actions::KeyDiagnostics,
 ) {
+    let actions::KeyDiagnostics { errors, warnings } = issues;
     let mut claimed: BTreeMap<String, String> = builtin_keys
         .iter()
         .map(|(id, chord)| (chord.clone(), id.clone()))
@@ -623,7 +624,7 @@ pub(super) fn validate_shortcuts(
             continue;
         }
         if actions::shadows_canvas_key(&chord) {
-            errors.push(format!(
+            warnings.push(format!(
                 "{}: custom action {:?} overrides canvas binding {chord:?}",
                 src.display(),
                 action.id
@@ -639,22 +640,41 @@ pub(super) fn validate_shortcuts(
 /// into `settings.toml`.
 pub(super) fn write_toml(
     actions: &[CustomAction],
-    table: &mut toml::map::Map<String, toml::Value>,
+    renamed: &BTreeMap<String, String>,
+    table: &mut toml::Table,
 ) {
+    let mut originals = BTreeMap::new();
+    if let Some(toml::Value::Array(entries)) = table.remove("custom_actions") {
+        for entry in entries {
+            if let toml::Value::Table(raw) = entry
+                && let Some(id) = raw.get("id").and_then(toml::Value::as_str)
+            {
+                originals.entry(id.trim().to_owned()).or_insert(raw);
+            }
+        }
+    }
     let inline: Vec<toml::Value> = actions
         .iter()
         .filter(|a| !a.origin.is_drop_in())
-        .map(action_to_toml)
+        .map(|action| {
+            let original = renamed
+                .get(&action.id)
+                .and_then(|id| originals.remove(id))
+                .or_else(|| originals.remove(&action.id))
+                .unwrap_or_default();
+            action_to_toml(action, original)
+        })
         .collect();
-    if inline.is_empty() {
-        table.remove("custom_actions");
-    } else {
+    if !inline.is_empty() {
         table.insert("custom_actions".into(), toml::Value::Array(inline));
     }
 }
 
-fn action_to_toml(action: &CustomAction) -> toml::Value {
-    let mut map = toml::map::Map::new();
+fn action_to_toml(action: &CustomAction, mut map: toml::Table) -> toml::Value {
+    // Optional fields may have been cleared. Every other known field is
+    // overwritten below, leaving extension keys (including nested tables).
+    map.remove("working_dir");
+    map.remove("shortcut");
     map.insert("id".into(), toml::Value::from(action.id.as_str()));
     map.insert("name".into(), toml::Value::from(action.name.as_str()));
     map.insert("icon".into(), toml::Value::from(action.icon.as_str()));
@@ -827,13 +847,15 @@ mod tests {
         assert_eq!(errors.len(), 4);
 
         let builtin = actions::default_keys();
-        validate_shortcuts(&mut actions, &builtin, &path, &mut errors);
+        let mut issues = actions::KeyDiagnostics::default();
+        validate_shortcuts(&mut actions, &builtin, &path, &mut issues);
         assert_eq!(actions[0].shortcut, None);
-        assert_eq!(errors.len(), 5);
+        assert_eq!(issues.errors.len(), 1);
 
         actions[0].shortcut = Some("shift-ctrl-[".into());
-        validate_shortcuts(&mut actions, &builtin, &path, &mut errors);
+        validate_shortcuts(&mut actions, &builtin, &path, &mut issues);
         assert_eq!(actions[0].shortcut.as_deref(), Some("ctrl-shift-["));
-        assert_eq!(errors.len(), 6);
+        assert_eq!(issues.errors.len(), 1);
+        assert_eq!(issues.warnings.len(), 1);
     }
 }

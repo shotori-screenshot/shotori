@@ -262,7 +262,7 @@ impl Component for Board {
                         rect_held.get()
                     }
                 };
-                let c = ui::theme::c();
+                let c = crate::appearance::current();
                 let cfg = model::settings::current();
                 let left_rect = live_rect.clone();
                 let top_rect = live_rect.clone();
@@ -285,21 +285,25 @@ impl Component for Board {
                     .opacity(move || f32::from(tile.get().opacity) / 100.);
                 if cfg.pin().shadow {
                     use capsule::shadow;
-                    let glow = [
-                        shadow(5., 18., -2., 0x00000059),
-                        shadow(0., 12., 1., (c.accent & 0xffffff00) | 0x88),
-                    ];
-                    layer = layer
-                        .when(capsule::enabled(), |v| {
-                            v.transition_shadow().duration(capsule::HOVER_MS).ease_out()
-                        })
-                        .style_when(
+                    layer = layer.when(capsule::enabled(), |v| {
+                        v.transition_shadow().duration(capsule::HOVER_MS).ease_out()
+                    });
+                    // Changing a glow must not remount the pin or lose a
+                    // pending texture load. BoxShadow has no adaptive color.
+                    let (day, night) = ui::theme::installed_pair().unwrap_or((c, c));
+                    for (is_dark, accent) in [(false, day.accent), (true, night.accent)] {
+                        let glow = [
+                            shadow(5., 18., -2., 0x00000059),
+                            shadow(0., 12., 1., (accent & 0xffffff00) | 0x88),
+                        ];
+                        layer = layer.style_when(
                             move || {
                                 let current = tile.get();
-                                current.focus && current.unlock.is_none()
+                                current.focus && current.unlock.is_none() && dark() == is_dark
                             },
                             move |s| s.shadow(glow),
                         );
+                    }
                 }
                 for (slot_idx, slot_sig) in mounted.slots.into_iter().enumerate() {
                     let slot_rect = live_rect.clone();
@@ -361,7 +365,7 @@ impl Component for Board {
                             .h_full()
                             .pointer_events(PointerEvents::None)
                             .border_1()
-                            .border_color(rgba(c.pin_border)),
+                            .border_color(crate::appearance::ink(|t| t.pin_border)),
                     );
                 }
                 view()

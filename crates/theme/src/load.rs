@@ -436,7 +436,7 @@ impl ThemeFile {
 }
 
 pub fn load_file(path: &Path) -> Result<ThemeFile, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| {
+    let text = fs::config_text(path).map_err(|e| {
         i18n::t!("settings.config.read", path = path.display(), detail = e).to_string()
     })?;
     toml::from_str(&text).map_err(|e| {
@@ -480,6 +480,14 @@ pub fn load_editable(path: Option<&Path>) -> (ThemeFile, Vec<String>) {
 /// human-editable diff against the base palette. The header says who
 /// manages it; unknown keys cannot exist (`deny_unknown_fields`).
 pub fn save(path: &Path, file: &ThemeFile) -> Result<(), String> {
+    let text = serialize(file)?;
+    fs::ConfigLock::acquire(path)
+        .and_then(|lock| lock.write(path, &text))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Prepare a complete theme for a joint settings and theme update.
+pub fn serialize(file: &ThemeFile) -> Result<String, String> {
     let mut table = toml::Table::new();
     if let Some(base) = file
         .base
@@ -520,10 +528,7 @@ pub fn save(path: &Path, file: &ThemeFile) -> Result<(), String> {
         "# Shotori theme — managed by `shotori settings`; base + overrides.\n\
          # Omit base for the platform default, or choose a built-in palette; every other key is optional.\n{body}"
     );
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-    }
-    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+    Ok(text)
 }
 
 pub fn config_path() -> Option<PathBuf> {

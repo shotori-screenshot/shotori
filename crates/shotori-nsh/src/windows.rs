@@ -96,6 +96,41 @@ impl Drop for Overlay {
     }
 }
 
+fn editor_key(vk: u16) -> String {
+    match vk {
+        VK_ESCAPE => "escape".into(),
+        VK_RETURN => "enter".into(),
+        VK_BACK => "backspace".into(),
+        VK_DELETE => "delete".into(),
+        VK_UP => "up".into(),
+        VK_DOWN => "down".into(),
+        VK_LEFT => "left".into(),
+        VK_RIGHT => "right".into(),
+        VK_F1..=VK_F24 => format!("f{}", vk - VK_F1 + 1),
+        VK_HOME => "home".into(),
+        VK_END => "end".into(),
+        VK_PRIOR => "pageup".into(),
+        VK_NEXT => "pagedown".into(),
+        VK_TAB => "tab".into(),
+        VK_SPACE => "space".into(),
+        VK_INSERT => "insert".into(),
+        VK_OEM_MINUS => "-".into(),
+        VK_OEM_PLUS => "=".into(),
+        VK_OEM_4 => "[".into(),
+        VK_OEM_6 => "]".into(),
+        VK_OEM_COMMA => ",".into(),
+        VK_OEM_PERIOD => ".".into(),
+        VK_OEM_1 => ";".into(),
+        VK_OEM_2 => "/".into(),
+        VK_OEM_3 => "\u{60}".into(),
+        VK_OEM_5 => "\\".into(),
+        VK_OEM_7 => "'".into(),
+        VK_APPS => "menu".into(),
+        48..=57 | 65..=90 => (vk as u8 as char).to_ascii_lowercase().to_string(),
+        _ => String::new(),
+    }
+}
+
 pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
     with_ole(|| host(session, screens))
 }
@@ -127,7 +162,7 @@ fn finish_message_loop() {
 
 // GetMessageW sleeps even when the Rust action queue has new work. Create
 // the thread queue before the worker starts so early completions can wake it.
-pub(super) fn detector_waker() -> impl Fn() + Send {
+pub(super) fn action_waker() -> impl Fn() + Send {
     let id = unsafe {
         PeekMessageW(&mut MSG::default(), null_mut(), 0, 0, PM_NOREMOVE);
         windows_sys::Win32::System::Threading::GetCurrentThreadId()
@@ -135,7 +170,7 @@ pub(super) fn detector_waker() -> impl Fn() + Send {
     move || {
         if unsafe { PostThreadMessageW(id, WM_NULL, 0, 0) } == 0 {
             eprintln!(
-                "[shotori] detector wake failed: {}",
+                "[shotori] editor wake failed: {}",
                 io::Error::last_os_error()
             );
         }
@@ -217,35 +252,12 @@ fn host(mut session: Session, screens: Vec<Screen>) -> Result<()> {
             session.shift = unsafe { GetKeyState(VK_SHIFT as i32) } < 0;
             session.alt = unsafe { GetKeyState(VK_MENU as i32) } < 0;
             match msg.message {
-                WM_KEYDOWN => {
-                    let vk = msg.wParam as u16;
-                    let key = match vk {
-                        VK_ESCAPE => "escape".into(),
-                        VK_RETURN => "enter".into(),
-                        VK_BACK => "backspace".into(),
-                        VK_DELETE => "delete".into(),
-                        VK_UP => "up".into(),
-                        VK_DOWN => "down".into(),
-                        VK_LEFT => "left".into(),
-                        VK_RIGHT => "right".into(),
-                        VK_F1..=VK_F24 => format!("f{}", vk - VK_F1 + 1),
-                        VK_HOME => "home".into(),
-                        VK_END => "end".into(),
-                        VK_PRIOR => "pageup".into(),
-                        VK_NEXT => "pagedown".into(),
-                        VK_TAB => "tab".into(),
-                        VK_SPACE => "space".into(),
-                        VK_INSERT => "insert".into(),
-                        VK_OEM_MINUS => "-".into(),
-                        VK_OEM_PLUS => "=".into(),
-                        VK_OEM_4 => "[".into(),
-                        VK_OEM_6 => "]".into(),
-                        VK_OEM_COMMA => ",".into(),
-                        48..=57 | 65..=90 => (vk as u8 as char).to_ascii_lowercase().to_string(),
-                        _ => String::new(),
-                    };
+                WM_KEYDOWN | WM_SYSKEYDOWN => {
+                    let key = editor_key(msg.wParam as u16);
                     let ctrl = unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
-                    if session.forward_key(&key, session.shift) {
+                    if key.is_empty()
+                        || session.forward_key(&key, ctrl || session.shift || session.alt)
+                    {
                         unsafe {
                             TranslateMessage(&msg);
                             DispatchMessageW(&msg);
@@ -683,21 +695,16 @@ pub fn pin(mut pin: super::pins::Pin, ready: impl FnOnce()) -> Result<()> {
                         }
                     }
                 }
-                if pin.editing.is_some() && msg.message == WM_KEYDOWN {
-                    let key = match msg.wParam as u16 {
-                        VK_RETURN => "enter".into(),
-                        VK_ESCAPE => "escape".into(),
-                        VK_DELETE => "delete".into(),
-                        VK_BACK => "backspace".into(),
-                        65..=90 => (msg.wParam as u8 as char).to_ascii_lowercase().to_string(),
-                        _ => String::new(),
-                    };
-                    if pin.edit_key(
-                        &key,
-                        GetKeyState(VK_CONTROL as i32) < 0,
-                        GetKeyState(VK_SHIFT as i32) < 0,
-                        GetKeyState(VK_MENU as i32) < 0,
-                    )? {
+                if pin.editing.is_some() && matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) {
+                    let key = editor_key(msg.wParam as u16);
+                    if !key.is_empty()
+                        && pin.edit_key(
+                            &key,
+                            GetKeyState(VK_CONTROL as i32) < 0,
+                            GetKeyState(VK_SHIFT as i32) < 0,
+                            GetKeyState(VK_MENU as i32) < 0,
+                        )?
+                    {
                         continue;
                     }
                 }
@@ -706,22 +713,7 @@ pub fn pin(mut pin: super::pins::Pin, ready: impl FnOnce()) -> Result<()> {
                     match msg.message {
                         WM_CLOSE => return Ok(()),
                         WM_KEYDOWN => {
-                            let key = match msg.wParam as u16 {
-                                VK_ESCAPE => "escape".into(),
-                                VK_DELETE => "delete".into(),
-                                VK_BACK => "backspace".into(),
-                                VK_SPACE => "space".into(),
-                                VK_LEFT => "left".into(),
-                                VK_RIGHT => "right".into(),
-                                VK_UP => "up".into(),
-                                VK_DOWN => "down".into(),
-                                VK_OEM_4 => "[".into(),
-                                VK_OEM_6 => "]".into(),
-                                48..=57 | 65..=90 => {
-                                    (msg.wParam as u8 as char).to_ascii_lowercase().to_string()
-                                }
-                                _ => String::new(),
-                            };
+                            let key = editor_key(msg.wParam as u16);
                             if let Some(cmd) = pin.shortcut(
                                 &key,
                                 ctrl,

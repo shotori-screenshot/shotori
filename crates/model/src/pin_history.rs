@@ -62,12 +62,7 @@ impl PinHistoryEntry {
     }
 
     pub fn formatted_timestamp(&self) -> String {
-        use chrono::{Local, TimeZone as _};
-        Local
-            .timestamp_millis_opt(self.created_at_ms)
-            .single()
-            .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
-            .unwrap_or_else(|| "—".to_owned())
+        crate::history::formatted_timestamp(self.created_at_ms)
     }
 }
 

@@ -1,5 +1,6 @@
 //! A session-local event elects the recorder atomically. Only the owner keeps
 //! the handle after a stop request, so its release also acknowledges export.
+use crate::record::stop::COMMAND;
 use anyhow::{Result, ensure};
 use platform::ipc::{Channel, Listener, Stream};
 use std::{
@@ -58,12 +59,17 @@ impl Listener for Owner {
             io::Error::last_os_error()
         );
         Ok((status == WAIT_OBJECT_0)
-            .then(|| Box::new(io::Cursor::new(b"stop\n".to_vec())) as Box<dyn Stream>))
+            .then(|| Box::new(io::Cursor::new(COMMAND.to_vec())) as Box<dyn Stream>))
+    }
+
+    fn try_accept_nonblocking(&self) -> Result<Option<Box<dyn Stream>>> {
+        // A signalled event supplies the entire command in memory.
+        self.try_accept()
     }
 }
 impl Write for Peer {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes != b"stop\n" {
+        if bytes != COMMAND {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let handle = self.0.take().ok_or(io::ErrorKind::BrokenPipe)?;

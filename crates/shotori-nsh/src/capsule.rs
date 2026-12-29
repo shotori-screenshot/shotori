@@ -1,6 +1,7 @@
 //! Shared values for floating controls. See docs/design/capsule.md.
 //! Layout and hit targets stay with the model and its placement rules.
 use nsh_core::prelude::*;
+#[cfg(test)]
 use ui::theme;
 
 pub(crate) const LABEL: f32 = 12.;
@@ -42,28 +43,26 @@ pub(crate) fn enabled() -> bool {
 }
 
 pub(crate) fn surface<T: Styled>(v: T) -> T {
-    let t = theme::c();
     v.rounded(px(PANEL_RADIUS))
-        .bg(rgba(t.capsule_surface()))
+        .bg(crate::appearance::ink(|t| t.capsule_surface()))
         .border_1()
-        .border_color(rgba(t.capsule_border()))
+        .border_color(crate::appearance::ink(|t| t.capsule_border()))
         .shadow(floating_shadow())
 }
 
 pub(crate) fn hint(label: String) -> nsh_core::element::View {
-    let t = theme::c();
     view()
         .px(px(9.))
         .py(px(4.))
         .rounded(px(HINT_RADIUS))
-        .bg(rgba(t.capsule_sheet_surface()))
+        .bg(crate::appearance::ink(|t| t.capsule_sheet_surface()))
         .border_1()
-        .border_color(rgba(t.capsule_border()))
+        .border_color(crate::appearance::ink(|t| t.capsule_border()))
         .shadow([shadow(3., 10., 0., 0x00000038)])
         .child(
             text(label)
                 .text_size(px(HINT))
-                .text_color(rgba(t.toolbar_text)),
+                .text_color(crate::appearance::ink(|t| t.toolbar_text)),
         )
 }
 
@@ -79,8 +78,17 @@ pub(crate) enum ButtonStyle {
 }
 
 impl ButtonStyle {
+    /// Retint the image source without replacing the button or its motion owner.
+    pub fn glyph(self, svg: impl AsRef<str> + 'static, size: f32) -> nsh_core::element::Image {
+        image(move || {
+            let color = format!("#{:06x}", self.ink() >> 8);
+            nsh_core::element::ImageSrc::svg_markup(&svg.as_ref().replace("currentColor", &color))
+        })
+        .size(px(size))
+    }
+
     pub fn ink(self) -> u32 {
-        let t = theme::c();
+        let t = crate::appearance::current();
         match self {
             Self::Solid { .. } => t.capsule_on_accent(),
             _ => t.toolbar_text,
@@ -95,18 +103,25 @@ pub(crate) fn button(
     style: ButtonStyle,
     content: impl IntoElement,
 ) -> nsh_base::ButtonElement {
-    let t = theme::c();
-    let (selected, fill, hover) = match style {
-        ButtonStyle::Plain => (false, 0, t.capsule_hover()),
-        ButtonStyle::Marked => (true, 0, 0),
-        ButtonStyle::Solid { selected } => (selected, t.accent, t.accent),
-    };
+    let selected = matches!(
+        style,
+        ButtonStyle::Marked | ButtonStyle::Solid { selected: true }
+    );
+    let fill = crate::appearance::ink(|t| match style {
+        ButtonStyle::Solid { .. } => t.accent,
+        _ => 0,
+    });
+    let hover = crate::appearance::ink(|t| match style {
+        ButtonStyle::Plain => t.capsule_hover(),
+        ButtonStyle::Marked => 0,
+        ButtonStyle::Solid { .. } => t.accent,
+    });
     pressable(enabled(), content)
         .accessibility_label(label)
         .selected(selected)
         .rounded(px(CONTROL_RADIUS))
-        .bg(rgba(fill))
-        .hover(move |s| s.bg(rgba(hover)))
+        .bg(fill)
+        .hover(move |s| s.bg(hover))
         .when(matches!(style, ButtonStyle::Solid { .. }), |b| {
             b.hover(|s| s.opacity(0.9))
         })

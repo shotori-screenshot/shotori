@@ -538,7 +538,6 @@ pub(super) const GROUPS: &[Group] = &[
                 "",
             ),
             ("tray_keys.pin_history", "tray.pin_history", ""),
-            ("tray_keys.unlock_pins", "tray.unlock_pins", ""),
             ("tray_keys.settings", "tray.settings", ""),
             ("tray_keys.quit", "tray.quit", ""),
         ],

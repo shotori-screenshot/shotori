@@ -17,6 +17,40 @@ pub(super) fn create_encoder(
     visible: (u32, u32),
     max_fps: u32,
 ) -> anyhow::Result<H264Encoder> {
+    let coded = coded_extent(visible)?;
+    let mut h264_profile = vk::VideoEncodeH264ProfileInfoKHR::default()
+        .std_profile_idc(vk::native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_MAIN);
+    let mut usage_info = vk::VideoEncodeUsageInfoKHR::default()
+        .video_usage_hints(vk::VideoEncodeUsageFlagsKHR::RECORDING)
+        .video_content_hints(vk::VideoEncodeContentFlagsKHR::DESKTOP)
+        .tuning_mode(vk::VideoEncodeTuningModeKHR::LOW_LATENCY);
+    let mut profile = vk::VideoProfileInfoKHR::default()
+        .video_codec_operation(vk::VideoCodecOperationFlagsKHR::ENCODE_H264)
+        .chroma_subsampling(vk::VideoChromaSubsamplingFlagsKHR::TYPE_420)
+        .luma_bit_depth(vk::VideoComponentBitDepthFlagsKHR::TYPE_8)
+        .chroma_bit_depth(vk::VideoComponentBitDepthFlagsKHR::TYPE_8)
+        .push_next(&mut h264_profile)
+        .push_next(&mut usage_info);
+
+    let Setup {
+        mut enc,
+        header,
+        level_idc,
+    } = configure(ctx, visible, coded, max_fps.max(1), &profile)?;
+    create_images(&mut enc, &profile)?;
+    create_session(&mut enc, &profile, &header)?;
+    bind_session_memory(&mut enc)?;
+    create_parameters(&mut enc, level_idc)?;
+    read_parameter_sets(&mut enc)?;
+    create_bitstream_buffer(&mut enc, &profile)?;
+    // The query pool is the final consumer of the profile chain. Link it
+    // directly so the feedback and session always describe the same codec.
+    create_submission_resources(&mut enc, &mut profile)?;
+    init_session(&mut enc)?;
+    Ok(enc)
+}
+
+fn coded_extent(visible: (u32, u32)) -> anyhow::Result<(u32, u32)> {
     ensure!(
         visible.0 >= 2
             && visible.1 >= 2
@@ -26,24 +60,42 @@ pub(super) fn create_encoder(
         visible.0,
         visible.1
     );
-    let max_fps = max_fps.max(1);
-    let coded = ((visible.0 + 15) & !15, (visible.1 + 15) & !15);
-    let idr_period = (max_fps.saturating_mul(2)).max(1);
+    let align = |value: u32| {
+        value
+            .checked_next_multiple_of(16)
+            .context("H.264 coded extent overflow")
+    };
+    Ok((align(visible.0)?, align(visible.1)?))
+}
 
-    let mut h264_profile = vk::VideoEncodeH264ProfileInfoKHR::default()
-        .std_profile_idc(vk::native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_MAIN);
-    let mut usage_info = vk::VideoEncodeUsageInfoKHR::default()
-        .video_usage_hints(vk::VideoEncodeUsageFlagsKHR::RECORDING)
-        .video_content_hints(vk::VideoEncodeContentFlagsKHR::DESKTOP)
-        .tuning_mode(vk::VideoEncodeTuningModeKHR::LOW_LATENCY);
-    let profile = vk::VideoProfileInfoKHR::default()
-        .video_codec_operation(vk::VideoCodecOperationFlagsKHR::ENCODE_H264)
-        .chroma_subsampling(vk::VideoChromaSubsamplingFlagsKHR::TYPE_420)
-        .luma_bit_depth(vk::VideoComponentBitDepthFlagsKHR::TYPE_8)
-        .chroma_bit_depth(vk::VideoComponentBitDepthFlagsKHR::TYPE_8)
-        .push_next(&mut h264_profile)
-        .push_next(&mut usage_info);
+fn aligned_buffer_size(alignment: u64) -> anyhow::Result<usize> {
+    let alignment =
+        usize::try_from(alignment.max(1)).context("bitstream alignment out of range")?;
+    BITSTREAM_BUFFER_BYTES
+        .checked_next_multiple_of(alignment)
+        .filter(|&size| size <= isize::MAX as usize)
+        .context("bitstream buffer too large to map")
+}
 
+fn default_quantizer(min: i32, max: i32) -> anyhow::Result<i32> {
+    ensure!(min <= max, "invalid H.264 quantizer range {min}..={max}");
+    Ok(22.clamp(min, max))
+}
+
+struct Setup {
+    enc: H264Encoder,
+    header: vk::ExtensionProperties,
+    level_idc: vk::native::StdVideoH264LevelIdc,
+}
+
+fn configure(
+    ctx: Arc<VulkanContext>,
+    visible: (u32, u32),
+    coded: (u32, u32),
+    max_fps: u32,
+    profile: &vk::VideoProfileInfoKHR<'_>,
+) -> anyhow::Result<Setup> {
+    let idr_period = max_fps.saturating_mul(2);
     let mut h264_caps = vk::VideoEncodeH264CapabilitiesKHR::default();
     let mut enc_caps = vk::VideoEncodeCapabilitiesKHR::default();
     let mut caps = vk::VideoCapabilitiesKHR::default()
@@ -53,7 +105,7 @@ pub(super) fn create_encoder(
         (ctx.video_queue_inst
             .fp()
             .get_physical_device_video_capabilities_khr)(
-            ctx.physical_device, &profile, &mut caps
+            ctx.physical_device, profile, &mut caps
         )
     }
     .result()
@@ -86,9 +138,7 @@ pub(super) fn create_encoder(
         max_coded_extent.height
     );
 
-    let bitstream_align = min_bitstream_align.max(1);
-    let bitstream_bytes =
-        ((BITSTREAM_BUFFER_BYTES as u64).div_ceil(bitstream_align)) * bitstream_align;
+    let bitstream_bytes = aligned_buffer_size(min_bitstream_align)?;
 
     let std_header_ver = std_header_version(std_spec_version)?;
     let level_idc = pick_level_idc(coded.0, coded.1, max_fps, h264_caps.max_level_idc)?;
@@ -107,12 +157,12 @@ pub(super) fn create_encoder(
         .rate_control_modes
         .contains(vk::VideoEncodeRateControlModeFlagsKHR::DISABLED);
     let requires_gop_remaining_frames = h264_caps.requires_gop_remaining_frames == vk::TRUE;
-    let default_qp = 22i32.clamp(h264_caps.min_qp, h264_caps.max_qp);
+    let default_qp = default_quantizer(h264_caps.min_qp, h264_caps.max_qp)?;
     let query_status_support = ctx.encode_query_status_support;
 
     // Initialize an empty encoder shell first so `Drop` reclaims every handle
     // allocated before any subsequent error.
-    let mut enc = H264Encoder {
+    let enc = H264Encoder {
         ctx,
         visible,
         coded,
@@ -127,7 +177,7 @@ pub(super) fn create_encoder(
         bitstream_buf: vk::Buffer::null(),
         bitstream_mem: vk::DeviceMemory::null(),
         bitstream_ptr: std::ptr::null_mut(),
-        bitstream_bytes: bitstream_bytes as usize,
+        bitstream_bytes,
         query_pool: vk::QueryPool::null(),
         query_status_support,
         cmd_buf: vk::CommandBuffer::null(),
@@ -156,6 +206,18 @@ pub(super) fn create_encoder(
         last_ref_is_idr: true,
     };
 
+    Ok(Setup {
+        enc,
+        header: std_header_ver,
+        level_idc,
+    })
+}
+
+fn create_images(
+    enc: &mut H264Encoder,
+    profile: &vk::VideoProfileInfoKHR<'_>,
+) -> anyhow::Result<()> {
+    let coded = enc.coded;
     let queue_families = if enc.ctx.compute_family == enc.ctx.encode_family {
         vec![enc.ctx.encode_family]
     } else {
@@ -164,7 +226,7 @@ pub(super) fn create_encoder(
 
     enc.input = create_video_image(
         &enc.ctx,
-        &profile,
+        profile,
         coded.0,
         coded.1,
         1,
@@ -173,33 +235,33 @@ pub(super) fn create_encoder(
     )
     .context("creating NV12 video encode input image")?;
 
-    if separate_refs {
-        for _ in 0..2 {
-            enc.dpb_images.push(create_video_image(
+    let (count, layers) = if enc.separate_refs { (2, 1) } else { (1, 2) };
+    for _ in 0..count {
+        enc.dpb_images.push(
+            create_video_image(
                 &enc.ctx,
-                &profile,
+                profile,
                 coded.0,
                 coded.1,
-                1,
+                layers,
                 vk::ImageUsageFlags::VIDEO_ENCODE_DPB_KHR,
                 &[enc.ctx.encode_family],
-            )?);
-        }
-    } else {
-        enc.dpb_images.push(create_video_image(
-            &enc.ctx,
-            &profile,
-            coded.0,
-            coded.1,
-            2,
-            vk::ImageUsageFlags::VIDEO_ENCODE_DPB_KHR,
-            &[enc.ctx.encode_family],
-        )?);
+            )
+            .context("creating H.264 reference image")?,
+        );
     }
+    Ok(())
+}
 
+fn create_session(
+    enc: &mut H264Encoder,
+    profile: &vk::VideoProfileInfoKHR<'_>,
+    header: &vk::ExtensionProperties,
+) -> anyhow::Result<()> {
+    let coded = enc.coded;
     let session_info = vk::VideoSessionCreateInfoKHR::default()
         .queue_family_index(enc.ctx.encode_family)
-        .video_profile(&profile)
+        .video_profile(profile)
         .picture_format(NV12_FORMAT)
         .reference_picture_format(NV12_FORMAT)
         .max_coded_extent(vk::Extent2D {
@@ -208,19 +270,25 @@ pub(super) fn create_encoder(
         })
         .max_dpb_slots(2)
         .max_active_reference_pictures(1)
-        .std_header_version(&std_header_ver);
+        .std_header_version(header);
 
+    let mut session = vk::VideoSessionKHR::null();
     unsafe {
         (enc.ctx.video_queue.fp().create_video_session_khr)(
             enc.ctx.device.handle(),
             &session_info,
             std::ptr::null(),
-            &mut enc.session,
+            &mut session,
         )
     }
     .result()
     .context("creating VkVideoSessionKHR")?;
 
+    enc.session = session;
+    Ok(())
+}
+
+fn bind_session_memory(enc: &mut H264Encoder) -> anyhow::Result<()> {
     let mut req_count = 0u32;
     unsafe {
         (enc.ctx
@@ -251,6 +319,7 @@ pub(super) fn create_encoder(
     .result()
     .context("querying video session memory requirements")?;
 
+    mem_reqs.truncate(req_count as usize);
     let mut bind_infos = Vec::with_capacity(mem_reqs.len());
     for req in &mem_reqs {
         let mem_type = enc
@@ -291,8 +360,15 @@ pub(super) fn create_encoder(
     .result()
     .context("binding video session memory")?;
 
+    Ok(())
+}
+
+fn create_parameters(
+    enc: &mut H264Encoder,
+    level_idc: vk::native::StdVideoH264LevelIdc,
+) -> anyhow::Result<()> {
     let vui = build_sps_vui();
-    let sps_std = build_sps(visible, coded, level_idc, &vui);
+    let sps_std = build_sps(enc.visible, enc.coded, level_idc, &vui);
     let pps_std = build_pps();
     let add_info = vk::VideoEncodeH264SessionParametersAddInfoKHR::default()
         .std_sp_ss(std::slice::from_ref(&sps_std))
@@ -304,17 +380,23 @@ pub(super) fn create_encoder(
     let params_info = vk::VideoSessionParametersCreateInfoKHR::default()
         .video_session(enc.session)
         .push_next(&mut h264_params_info);
+    let mut parameters = vk::VideoSessionParametersKHR::null();
     unsafe {
         (enc.ctx.video_queue.fp().create_video_session_parameters_khr)(
             enc.ctx.device.handle(),
             &params_info,
             std::ptr::null(),
-            &mut enc.session_params,
+            &mut parameters,
         )
     }
     .result()
     .context("creating H.264 video session parameters")?;
 
+    enc.session_params = parameters;
+    Ok(())
+}
+
+fn read_parameter_sets(enc: &mut H264Encoder) -> anyhow::Result<()> {
     // Extract driver-encoded SPS and PPS bytes for MP4 `avcC`.
     let mut h264_get = vk::VideoEncodeH264SessionParametersGetInfoKHR::default()
         .write_std_sps(true)
@@ -371,9 +453,16 @@ pub(super) fn create_encoder(
         "driver did not return valid H.264 SPS/PPS parameter sets"
     );
 
-    // Allocate host-visible bitstream destination buffer.
+    Ok(())
+}
+
+fn create_bitstream_buffer(
+    enc: &mut H264Encoder,
+    profile: &vk::VideoProfileInfoKHR<'_>,
+) -> anyhow::Result<()> {
+    let bitstream_bytes = enc.bitstream_bytes as u64;
     let mut prof_list =
-        vk::VideoProfileListInfoKHR::default().profiles(std::slice::from_ref(&profile));
+        vk::VideoProfileListInfoKHR::default().profiles(std::slice::from_ref(profile));
     let buf_info = vk::BufferCreateInfo::default()
         .size(bitstream_bytes)
         .usage(vk::BufferUsageFlags::VIDEO_ENCODE_DST_KHR)
@@ -414,20 +503,13 @@ pub(super) fn create_encoder(
     .context("mapping bitstream buffer")?
     .cast::<u8>();
 
-    // Query pool for bitstream offset + byte count feedback.
-    let mut qp_h264_profile = vk::VideoEncodeH264ProfileInfoKHR::default()
-        .std_profile_idc(vk::native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_MAIN);
-    let mut qp_usage_info = vk::VideoEncodeUsageInfoKHR::default()
-        .video_usage_hints(vk::VideoEncodeUsageFlagsKHR::RECORDING)
-        .video_content_hints(vk::VideoEncodeContentFlagsKHR::DESKTOP)
-        .tuning_mode(vk::VideoEncodeTuningModeKHR::LOW_LATENCY);
-    let mut qp_prof = vk::VideoProfileInfoKHR::default()
-        .video_codec_operation(vk::VideoCodecOperationFlagsKHR::ENCODE_H264)
-        .chroma_subsampling(vk::VideoChromaSubsamplingFlagsKHR::TYPE_420)
-        .luma_bit_depth(vk::VideoComponentBitDepthFlagsKHR::TYPE_8)
-        .chroma_bit_depth(vk::VideoComponentBitDepthFlagsKHR::TYPE_8)
-        .push_next(&mut qp_h264_profile)
-        .push_next(&mut qp_usage_info);
+    Ok(())
+}
+
+fn create_submission_resources(
+    enc: &mut H264Encoder,
+    profile: &mut vk::VideoProfileInfoKHR<'_>,
+) -> anyhow::Result<()> {
     let mut feedback_create = vk::QueryPoolVideoEncodeFeedbackCreateInfoKHR::default()
         .encode_feedback_flags(
             vk::VideoEncodeFeedbackFlagsKHR::BITSTREAM_BUFFER_OFFSET
@@ -436,7 +518,7 @@ pub(super) fn create_encoder(
     let qp_info = vk::QueryPoolCreateInfo::default()
         .query_type(vk::QueryType::VIDEO_ENCODE_FEEDBACK_KHR)
         .query_count(1)
-        .push_next(&mut qp_prof)
+        .push_next(profile)
         .push_next(&mut feedback_create);
     enc.query_pool = unsafe { enc.ctx.device.create_query_pool(&qp_info, None) }
         .context("creating video encode feedback query pool")?;
@@ -446,7 +528,9 @@ pub(super) fn create_encoder(
         .level(vk::CommandBufferLevel::PRIMARY)
         .command_buffer_count(1);
     enc.cmd_buf = unsafe { enc.ctx.device.allocate_command_buffers(&cmd_alloc) }
-        .context("allocating encode command buffer")?[0];
+        .context("allocating encode command buffer")?
+        .pop()
+        .context("driver returned no encode command buffer")?;
     enc.fence = unsafe {
         enc.ctx
             .device
@@ -454,8 +538,7 @@ pub(super) fn create_encoder(
     }
     .context("creating encode fence")?;
 
-    init_session(&mut enc)?;
-    Ok(enc)
+    Ok(())
 }
 
 fn init_session(enc: &mut H264Encoder) -> anyhow::Result<()> {
@@ -701,5 +784,30 @@ fn create_video_image(
             }
             Err(err)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coded_extent_rounds_out_to_macroblocks_without_wrapping() {
+        assert_eq!(coded_extent((640, 480)).unwrap(), (640, 480));
+        assert_eq!(coded_extent((642, 2)).unwrap(), (656, 16));
+        for dims in [(0, 2), (2, 1), (3, 4), (u32::MAX - 1, 2), (4, u32::MAX - 1)] {
+            assert!(coded_extent(dims).is_err());
+        }
+    }
+
+    #[test]
+    fn invalid_device_ranges_fail_before_allocating_resources() {
+        assert_eq!(aligned_buffer_size(0).unwrap(), BITSTREAM_BUFFER_BYTES);
+        assert_eq!(aligned_buffer_size(4096).unwrap(), BITSTREAM_BUFFER_BYTES);
+        assert!(aligned_buffer_size(u64::MAX).is_err());
+        assert_eq!(default_quantizer(0, 51).unwrap(), 22);
+        assert_eq!(default_quantizer(25, 40).unwrap(), 25);
+        assert_eq!(default_quantizer(7, 9).unwrap(), 9);
+        assert!(default_quantizer(35, 4).is_err());
     }
 }

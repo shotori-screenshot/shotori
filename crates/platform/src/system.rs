@@ -2,12 +2,44 @@
 //! codecs and model storage must work before the UI or a display is available.
 use std::{
     ffi::{OsStr, OsString},
-    fs::File,
+    fs::{self, File, Metadata},
     io,
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus},
     time::Duration,
 };
+
+/// An explicit export may replace a writable regular file. Return its
+/// metadata so image writers can preserve the original owner and mode.
+pub fn replacement_metadata(path: &Path) -> io::Result<Option<Metadata>> {
+    // A writable parent alone permits renaming over a read-only file or
+    // unlinking a symlink. Check the entry before opening it for writing.
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected a regular export destination",
+        ));
+    }
+    if meta.permissions().readonly() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    // Mode bits alone cannot tell us whether this user may write the file.
+    // Opening without truncation checks access without touching its contents.
+    let file = File::options().write(true).open(path)?;
+    Ok(Some(file.metadata()?))
+}
+
+/// Publish a completed export at the exact path the user chose.
+/// Generated names and implicit extensions always require no-clobber I/O.
+pub fn rename_export(source: &Path, target: &Path) -> io::Result<()> {
+    replacement_metadata(target)?;
+    fs::rename(source, target)
+}
 
 pub trait DirectoryBackend {
     fn home() -> Option<OsString>;
