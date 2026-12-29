@@ -9,6 +9,25 @@ use super::profile::{BAND_COUNT, BandWeights, MIN_EVIDENCE_ROWS, RowProfile};
 use super::{Refusal, ScrollSheet, SheetLimits};
 use subpixel::refine_basin;
 
+/// Evidence shared across the integer search and both sub-row scorers.
+/// Keep the row buffers separate: the foreground score tracks band
+/// consensus while the ordinary score trims a weighted mean.
+struct Search<'a> {
+    prev: &'a RowProfile,
+    cur: &'a RowProfile,
+    weights: &'a BandWeights,
+    trim: (i32, i32),
+    min_overlap: i32,
+    window: i32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Backdrop {
+    Disabled,
+    Detect,
+    Fixed,
+}
+
 /// The best offset found for a frame pair and the evidence for it.
 pub(super) struct OffsetEstimate {
     /// Viewport movement in rows, positive = down (canvas-append side).
@@ -394,7 +413,6 @@ fn rank_offsets(
 ///
 /// `weights` masks fixed sidebars (see [`MotionMask`]). `prediction` is
 /// the last accepted step; it only seeds the search order.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn estimate_offset(
     prev: &RowProfile,
     cur: &RowProfile,
@@ -402,8 +420,7 @@ pub(super) fn estimate_offset(
     sticky_trim: (u32, u32),
     weights: &BandWeights,
     prediction: i32,
-    fixed_backdrop: bool,
-    allow_foreground: bool,
+    backdrop: Backdrop,
 ) -> Option<OffsetEstimate> {
     let h = prev.height.min(cur.height) as i32;
     if h <= 0 || prev.stride != cur.stride {
@@ -436,17 +453,16 @@ pub(super) fn estimate_offset(
     }
     let min_overlap = options.min_overlap as i32;
 
-    if fixed_backdrop {
-        if let Some(candidate) = foreground::estimate(
-            prev,
-            cur,
-            weights,
-            (trim_top, trim_bot),
-            min_overlap,
-            prediction,
-            max_admissible,
-            true,
-        ) {
+    let search = Search {
+        prev,
+        cur,
+        weights,
+        trim: (trim_top, trim_bot),
+        min_overlap,
+        window: max_admissible,
+    };
+    if backdrop == Backdrop::Fixed {
+        if let Some(candidate) = foreground::estimate(&search, prediction, true) {
             return Some(candidate);
         }
         let cost = row_cost(prev, cur, 0, weights, trim_top, trim_bot)?;
@@ -520,18 +536,8 @@ pub(super) fn estimate_offset(
         };
         let skip_crisp_runner_up = crisp_exact_int && cost > 16.0;
         if refined_count < limit && !near_refined && !skip_crisp_runner_up {
-            let (r_dy, r_sub, r_cost) = refine_basin(
-                prev,
-                cur,
-                d,
-                cost,
-                max_admissible,
-                weights,
-                trim_top,
-                trim_bot,
-                !crisp_exact_int,
-                &mut int_cache,
-            );
+            let (r_dy, r_sub, r_cost) =
+                refine_basin(&search, d, cost, !crisp_exact_int, &mut int_cache);
             if r_cost == 0.0 && (r_sub - r_dy as f32).abs() <= 1e-4 {
                 crisp_exact_int = true;
             }
@@ -581,18 +587,8 @@ pub(super) fn estimate_offset(
                 break;
             };
             let (d, _, cost, _) = evaluated[idx];
-            let (r_dy, r_sub, r_cost) = refine_basin(
-                prev,
-                cur,
-                d,
-                cost,
-                max_admissible,
-                weights,
-                trim_top,
-                trim_bot,
-                !best_is_crisp_int,
-                &mut int_cache,
-            );
+            let (r_dy, r_sub, r_cost) =
+                refine_basin(&search, d, cost, !best_is_crisp_int, &mut int_cache);
             evaluated[idx] = (r_dy, r_sub, r_cost, true);
             if r_cost < best_cost || (r_cost == best_cost && r_sub.abs() < best_sub.abs()) {
                 best_dy = r_dy;
@@ -620,18 +616,9 @@ pub(super) fn estimate_offset(
     // Validate foreground motion independently before accepting its position,
     // and surface rejected foreground motion rather than letting a stationary
     // backdrop pull `d = 0` below `cost_threshold` as `Still`.
-    if allow_foreground
+    if backdrop == Backdrop::Detect
         && !verified_subpixel_micro
-        && let Some(candidate) = foreground::estimate(
-            prev,
-            cur,
-            weights,
-            (trim_top, trim_bot),
-            min_overlap,
-            prediction,
-            max_admissible,
-            false,
-        )
+        && let Some(candidate) = foreground::estimate(&search, prediction, false)
         && (candidate.cost <= options.cost_threshold
             || best.is_none_or(|(dy, _, cost, _)| dy == 0 || cost > options.cost_threshold))
     {

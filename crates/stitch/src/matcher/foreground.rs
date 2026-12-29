@@ -2,8 +2,8 @@
 //! A column mask cannot separate two motions that share every column.
 
 use super::{
-    BAND_COUNT, BandWeights, MIN_EVIDENCE_ROWS, OffsetEstimate, RowProfile, overlap_window,
-    rank_offsets,
+    BAND_COUNT, BandWeights, MIN_EVIDENCE_ROWS, OffsetEstimate, RowProfile, Search, overlap_window,
+    rank_offsets, subpixel::PhaseSearch,
 };
 
 /// Minimum active bands required to separate a screen-fixed backdrop from
@@ -21,17 +21,6 @@ fn active_band_count(weights: &BandWeights) -> usize {
 
 fn min_band_consensus(active_bands: usize) -> usize {
     active_bands.div_ceil(2).max(MIN_ACTIVE_BANDS)
-}
-
-/// RMS amplitude ratio of two 2-tap vertical blends `((64 - p64)/64, p64/64)`
-/// and `((64 - c64)/64, c64/64)` relative to an unblended row difference.
-///
-/// Dividing a bi-phase subpixel foreground MAD by this factor keeps unrelated
-/// or periodic runner-up offsets on the same cost scale as [`cost`].
-fn phase_gain_64(p64: usize, c64: usize) -> f32 {
-    let a = p64 as f32 * (1.0 / 64.0);
-    let b = c64 as f32 * (1.0 / 64.0);
-    (0.5 * ((1.0 - a) * (1.0 - a) + a * a + (1.0 - b) * (1.0 - b) + b * b)).sqrt()
 }
 
 fn consensus_cost(
@@ -233,17 +222,20 @@ fn has_foreground_motion(
 /// change filter forces every included pixel to contribute `>= 3`, so `d = 0`
 /// can never clear `cost_threshold` and would only distort `min_by` or
 /// `runner_up`. Stationary frames exit earlier via [`has_foreground_motion`].
-#[allow(clippy::too_many_arguments)]
 fn cost(
-    prev: &RowProfile,
-    cur: &RowProfile,
+    search: &Search<'_>,
     d: i32,
-    weights: &BandWeights,
-    trim: (i32, i32),
-    min_overlap: i32,
     pixel_step: usize,
     rows: &mut Vec<(usize, f32, u8)>,
 ) -> Option<f32> {
+    let Search {
+        prev,
+        cur,
+        weights,
+        trim,
+        min_overlap,
+        ..
+    } = *search;
     if d == 0 {
         return None;
     }
@@ -311,20 +303,23 @@ fn cost(
 /// Bi-phase sub-row counterpart of [`cost`] comparing `cur` vertically blended
 /// by `((64 - p64)/64, p64/64)` against `prev` at row offset `d_base` blended
 /// by `((64 - c64)/64, c64/64)` (`p64, c64 ∈ 0..64`).
-#[allow(clippy::too_many_arguments)]
 fn cost_bi_phase_64(
-    prev: &RowProfile,
-    cur: &RowProfile,
+    search: &Search<'_>,
     d_base: i32,
     p64: u32,
     c64: u32,
-    weights: &BandWeights,
-    trim: (i32, i32),
-    min_overlap: i32,
     rows: &mut Vec<(usize, f32, u8)>,
 ) -> Option<f32> {
+    let Search {
+        prev,
+        cur,
+        weights,
+        trim,
+        min_overlap,
+        ..
+    } = *search;
     if p64 == 0 && c64 == 0 {
-        return cost(prev, cur, d_base, weights, trim, min_overlap, 1, rows);
+        return cost(search, d_base, 1, rows);
     }
     if d_base == 0 || (d_base == -1 && p64 == 0 && c64 > 0) {
         return None;
@@ -411,383 +406,19 @@ fn cost_bi_phase_64(
     consensus_cost(rows, first, end, active_bands)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn cost_subpixel_phases(
-    prev: &RowProfile,
-    cur: &RowProfile,
-    d_floor: i32,
-    frac_eighths: u8,
-    window: i32,
-    weights: &BandWeights,
-    trim: (i32, i32),
-    min_overlap: i32,
-    rows: &mut Vec<(usize, f32, u8)>,
-) -> [Option<f32>; 8] {
-    let mut out = [None; 8];
-    if frac_eighths == 0 {
-        out[0] = cost(prev, cur, d_floor, weights, trim, min_overlap, 1, rows);
-        return out;
-    }
-    if frac_eighths >= 8 {
-        out[0] = cost(prev, cur, d_floor + 1, weights, trim, min_overlap, 1, rows);
-        return out;
-    }
-    let q64 = usize::from(frac_eighths) * 8;
-    for (p_phase, slot) in out.iter_mut().enumerate() {
-        let p64 = p_phase * 8;
-        let sum = p64 + q64;
-        let d_base = d_floor + (sum >> 6) as i32;
-        let c64 = sum & 63;
-        let in_bounds = d_base != 0
-            && d_base >= -window
-            && if c64 == 0 {
-                d_base <= window
-            } else {
-                d_base < window
-            };
-        if in_bounds {
-            *slot = cost_bi_phase_64(
-                prev,
-                cur,
-                d_base,
-                p64 as u32,
-                c64 as u32,
-                weights,
-                trim,
-                min_overlap,
-                rows,
-            );
-        }
-    }
-    out
-}
-
-#[allow(clippy::too_many_arguments)]
-fn verify_subpixel_64(
-    prev: &RowProfile,
-    cur: &RowProfile,
-    subpixel_dy: f32,
-    best_p_phase: usize,
-    window: i32,
-    weights: &BandWeights,
-    trim: (i32, i32),
-    min_overlap: i32,
-    rows: &mut Vec<(usize, f32, u8)>,
-) -> Option<f32> {
-    let d_floor = subpixel_dy.floor() as i32;
-    let q64 = ((subpixel_dy - d_floor as f32) * 64.0)
-        .round()
-        .clamp(0.0, 64.0) as usize;
-    if q64 == 0 {
-        return (d_floor != 0 && d_floor.abs() <= window)
-            .then(|| cost(prev, cur, d_floor, weights, trim, min_overlap, 1, rows))
-            .flatten();
-    }
-    if q64 >= 64 {
-        let d1 = d_floor + 1;
-        return (d1 != 0 && d1.abs() <= window)
-            .then(|| cost(prev, cur, d1, weights, trim, min_overlap, 1, rows))
-            .flatten();
-    }
-    let center_p64 = best_p_phase * 8;
-    let candidates = [
-        center_p64,
-        (center_p64 + 60) & 63,
-        (center_p64 + 4) & 63,
-        0,
-        64 - q64,
-    ];
-    let mut best_norm: Option<f32> = None;
-    for (idx, &p64) in candidates.iter().enumerate() {
-        if candidates[..idx].contains(&p64) {
-            continue;
-        }
-        let sum = p64 + q64;
-        let d_base = d_floor + (sum >> 6) as i32;
-        let c64 = sum & 63;
-        let in_bounds = d_base != 0
-            && d_base >= -window
-            && if c64 == 0 {
-                d_base <= window
-            } else {
-                d_base < window
-            };
-        if !in_bounds {
-            continue;
-        }
-        if let Some(raw) = cost_bi_phase_64(
-            prev,
-            cur,
-            d_base,
-            p64 as u32,
-            c64 as u32,
-            weights,
-            trim,
-            min_overlap,
-            rows,
-        ) {
-            let norm = raw / phase_gain_64(p64, c64);
-            if best_norm.is_none_or(|b| norm < b) {
-                best_norm = Some(norm);
-            }
-        }
-    }
-    best_norm
-}
-
-#[allow(clippy::too_many_arguments)]
-fn refine_foreground_basin(
-    prev: &RowProfile,
-    cur: &RowProfile,
-    center_d: i32,
-    center_cost: f32,
-    window: i32,
-    weights: &BandWeights,
-    trim: (i32, i32),
-    min_overlap: i32,
-    rows: &mut Vec<(usize, f32, u8)>,
-    int_cache: &mut Vec<(i32, Option<f32>)>,
-) -> (i32, f32, f32) {
-    if center_cost == 0.0 {
-        return (center_d, center_d as f32, 0.0);
-    }
-    let mut best_int_d = center_d;
-    let mut best_int_cost = center_cost;
-    for d1 in [center_d - 1, center_d + 1, center_d - 2, center_d + 2] {
-        if d1 == 0 || d1.abs() > window {
-            continue;
-        }
-        let c1 = if let Some(&(_, cached)) = int_cache.iter().find(|&&(k, _)| k == d1) {
-            cached
-        } else {
-            let val = cost(prev, cur, d1, weights, trim, min_overlap, 1, rows);
-            int_cache.push((d1, val));
-            val
-        };
-        if let Some(c1) = c1
-            && (c1 < best_int_cost || (c1 == best_int_cost && d1.abs() < best_int_d.abs()))
-        {
-            best_int_d = d1;
-            best_int_cost = c1;
-        }
-    }
-
-    if best_int_cost == 0.0 {
-        return (best_int_d, best_int_d as f32, 0.0);
-    }
-
-    let mut grid_phases = [[None; 8]; 17];
-    for (idx, d) in [(0usize, best_int_d - 1), (16usize, best_int_d + 1)] {
-        if d != 0 && d.abs() <= window {
-            grid_phases[idx][0] =
-                if let Some(&(_, cached)) = int_cache.iter().find(|&&(k, _)| k == d) {
-                    cached
-                } else {
-                    let val = cost(prev, cur, d, weights, trim, min_overlap, 1, rows);
-                    int_cache.push((d, val));
-                    val
-                };
-        }
-    }
-    grid_phases[8][0] = Some(best_int_cost);
-
-    let mut min_int_d = best_int_d;
-    let mut min_int_cost = best_int_cost;
-    for (idx, d) in [(0usize, best_int_d - 1), (16usize, best_int_d + 1)] {
-        if let Some(c) = grid_phases[idx][0]
-            && (c < min_int_cost || (c == min_int_cost && d.abs() < min_int_d.abs()))
-        {
-            min_int_d = d;
-            min_int_cost = c;
-        }
-    }
-    if min_int_cost == 0.0 {
-        return (min_int_d, min_int_d as f32, 0.0);
-    }
-
-    for k in [2usize, 4, 6, 10, 12, 14] {
-        let (d_floor, q) = if k < 8 {
-            (best_int_d - 1, k as u8)
-        } else {
-            (best_int_d, (k - 8) as u8)
-        };
-        let valid_floor = if k < 8 {
-            best_int_d > -window && best_int_d <= window
-        } else {
-            best_int_d >= -window && best_int_d < window
-        };
-        if valid_floor {
-            grid_phases[k] = cost_subpixel_phases(
-                prev,
-                cur,
-                d_floor,
-                q,
-                window,
-                weights,
-                trim,
-                min_overlap,
-                rows,
-            );
-        }
-    }
-
-    let mut even_best: Option<(usize, f32)> = None;
-    for k in (0..=16).step_by(2) {
-        let q = k & 7;
-        let candidate_dy = (best_int_d - 1) as f32 + (k as f32) * 0.125;
-        if candidate_dy.round() as i32 == 0 {
-            continue;
-        }
-        for (p_phase, &slot) in grid_phases[k].iter().enumerate() {
-            if let Some(raw) = slot {
-                let c_phase = (p_phase + q) & 7;
-                let norm = raw / phase_gain_64(p_phase * 8, c_phase * 8);
-                if even_best.is_none_or(|(bk, bc)| {
-                    let best_dy = (best_int_d - 1) as f32 + (bk as f32) * 0.125;
-                    norm < bc || (norm == bc && candidate_dy.abs() < best_dy.abs())
-                }) {
-                    even_best = Some((k, norm));
-                }
-            }
-        }
-    }
-    if let Some((ek, _)) = even_best {
-        for k in [ek.saturating_sub(1), (ek + 1).min(16)] {
-            if !(1..=15).contains(&k) || k == 8 || grid_phases[k].iter().any(Option::is_some) {
-                continue;
-            }
-            let (d_floor, q) = if k < 8 {
-                (best_int_d - 1, k as u8)
-            } else {
-                (best_int_d, (k - 8) as u8)
-            };
-            let valid_floor = if k < 8 {
-                best_int_d > -window && best_int_d <= window
-            } else {
-                best_int_d >= -window && best_int_d < window
-            };
-            if valid_floor {
-                grid_phases[k] = cost_subpixel_phases(
-                    prev,
-                    cur,
-                    d_floor,
-                    q,
-                    window,
-                    weights,
-                    trim,
-                    min_overlap,
-                    rows,
-                );
-            }
-        }
-    }
-
-    let mut best_sub: Option<(usize, usize, f32, f32)> = None;
-    for k in (1..=7).chain(9..=15) {
-        let q = k & 7;
-        let candidate_dy = (best_int_d - 1) as f32 + (k as f32) * 0.125;
-        if candidate_dy.round() as i32 == 0 {
-            continue;
-        }
-        for (p_phase, &slot) in grid_phases[k].iter().enumerate() {
-            if let Some(raw) = slot {
-                let c_phase = (p_phase + q) & 7;
-                let norm = raw / phase_gain_64(p_phase * 8, c_phase * 8);
-                if best_sub.is_none_or(|(bk, _, _, bc)| {
-                    let best_dy = (best_int_d - 1) as f32 + (bk as f32) * 0.125;
-                    norm < bc || (norm == bc && candidate_dy.abs() < best_dy.abs())
-                }) {
-                    best_sub = Some((k, p_phase, raw, norm));
-                }
-            }
-        }
-    }
-
-    let Some((best_k, best_p_phase, c_mid, best_norm_cost)) =
-        best_sub.filter(|&(_, _, _, norm)| norm < min_int_cost)
-    else {
-        return (min_int_d, min_int_d as f32, min_int_cost);
-    };
-
-    let mut eval_neighbour_raw = |idx: usize| -> Option<f32> {
-        if let Some(cached) = grid_phases[idx][best_p_phase] {
-            return Some(cached);
-        }
-        let d_int = match idx {
-            0 => best_int_d - 1,
-            8 => best_int_d,
-            16 => best_int_d + 1,
-            _ => return None,
-        };
-        let p64 = (best_p_phase * 8) as u32;
-        let in_bounds = d_int != 0
-            && d_int >= -window
-            && if p64 == 0 {
-                d_int <= window
-            } else {
-                d_int < window
-            };
-        if !in_bounds {
-            return None;
-        }
-        cost_bi_phase_64(prev, cur, d_int, p64, p64, weights, trim, min_overlap, rows)
-    };
-
-    let grid_dy = (best_int_d - 1) as f32 + (best_k as f32) * 0.125;
-    let delta = if c_mid <= 1e-6 {
-        0.0
-    } else if let (Some(c_left), Some(c_right)) = (
-        eval_neighbour_raw(best_k - 1),
-        eval_neighbour_raw(best_k + 1),
-    ) {
-        let slope_left = c_left - c_mid;
-        let slope_right = c_right - c_mid;
-        let slope_max = slope_left.max(slope_right);
-        if slope_max > 1e-6 && slope_left >= 0.0 && slope_right >= 0.0 {
-            let raw_delta = 0.0625 * (c_left - c_right) / slope_max;
-            let bound = (0.125 * c_mid / slope_max).min(0.0625);
-            raw_delta.clamp(-bound, bound)
-        } else {
-            0.0
-        }
-    } else {
-        0.0
-    };
-    let subpixel_dy = (grid_dy + delta).clamp(-window as f32, window as f32);
-    let r_dy = subpixel_dy.round() as i32;
-    if r_dy == 0 {
-        return (min_int_d, min_int_d as f32, min_int_cost);
-    }
-    let verified_cost = if delta.abs() > 1e-4 {
-        verify_subpixel_64(
-            prev,
-            cur,
-            subpixel_dy,
-            best_p_phase,
-            window,
-            weights,
-            trim,
-            min_overlap,
-            rows,
-        )
-        .map_or(best_norm_cost, |c| c.min(best_norm_cost))
-    } else {
-        best_norm_cost
-    };
-    (r_dy, subpixel_dy, verified_cost)
-}
-
-#[allow(clippy::too_many_arguments)]
 pub(super) fn estimate(
-    prev: &RowProfile,
-    cur: &RowProfile,
-    weights: &BandWeights,
-    trim: (i32, i32),
-    min_overlap: i32,
+    search: &Search<'_>,
     prediction: i32,
-    window: i32,
     latched_backdrop: bool,
 ) -> Option<OffsetEstimate> {
+    let Search {
+        prev,
+        cur,
+        weights,
+        trim,
+        window,
+        ..
+    } = *search;
     if !latched_backdrop && !has_backdrop(prev, cur, weights) {
         return None;
     }
@@ -803,7 +434,7 @@ pub(super) fn estimate(
         if d == 0 {
             return None;
         }
-        cost(prev, cur, d, weights, trim, min_overlap, 8, &mut rows)
+        cost(search, d, 8, &mut rows)
     });
 
     let mut shortlist: Vec<i32> = Vec::with_capacity(MAX_VERIFIED_CANDIDATES);
@@ -831,7 +462,7 @@ pub(super) fn estimate(
     let mut int_evaluated: Vec<(i32, f32)> = Vec::with_capacity(shortlist.len());
     let mut int_cache: Vec<(i32, Option<f32>)> = Vec::with_capacity(shortlist.len() + 16);
     for d in shortlist {
-        let c = cost(prev, cur, d, weights, trim, min_overlap, 1, &mut rows);
+        let c = cost(search, d, 1, &mut rows);
         int_cache.push((d, c));
         if let Some(c) = c {
             int_evaluated.push((d, c));
@@ -859,6 +490,13 @@ pub(super) fn estimate(
     // basin) at subpixel resolution before picking `best` and `runner_up` so
     // fractional foreground scrolling recovers continuous `subpixel_dy` while
     // periodic foreground stripes still fail `ambiguity_margin`.
+    // A stationary background supplies abundant zero-offset agreement
+    // that must never count as evidence for moving foreground.
+    let mut phases = PhaseSearch {
+        window,
+        allow_zero: false,
+        measure: |d, p, c| cost_bi_phase_64(search, d, p, c, &mut rows),
+    };
     let mut evaluated: Vec<(i32, f32, f32, bool)> = Vec::with_capacity(int_evaluated.len());
     let mut refined_count = 0usize;
     let mut min_refined_cost = f32::INFINITY;
@@ -868,18 +506,7 @@ pub(super) fn estimate(
             .any(|&(rd, _, _, is_ref)| is_ref && (rd - d).abs() <= 2);
         let limit = if min_refined_cost <= 14.0 { 2 } else { 4 };
         if refined_count < limit && !near_refined {
-            let (r_dy, r_sub, r_cost) = refine_foreground_basin(
-                prev,
-                cur,
-                d,
-                c,
-                window,
-                weights,
-                trim,
-                min_overlap,
-                &mut rows,
-                &mut int_cache,
-            );
+            let (r_dy, r_sub, r_cost) = phases.refine(d, c, true, &mut int_cache);
             min_refined_cost = min_refined_cost.min(r_cost);
             evaluated.push((r_dy, r_sub, r_cost, true));
             refined_count += 1;
@@ -920,18 +547,7 @@ pub(super) fn estimate(
                 break;
             };
             let (d, _, c, _) = evaluated[idx];
-            let (r_dy, r_sub, r_cost) = refine_foreground_basin(
-                prev,
-                cur,
-                d,
-                c,
-                window,
-                weights,
-                trim,
-                min_overlap,
-                &mut rows,
-                &mut int_cache,
-            );
+            let (r_dy, r_sub, r_cost) = phases.refine(d, c, true, &mut int_cache);
             evaluated[idx] = (r_dy, r_sub, r_cost, true);
             if r_cost < best_cost || (r_cost == best_cost && r_sub.abs() < best_sub.abs()) {
                 best_dy = r_dy;
@@ -1037,8 +653,19 @@ mod tests {
         for &true_shift in &[12.5f32, 15.375f32] {
             let moved_frame = render_foreground_frame(width, height, true_shift, false);
             let cur = RowProfile::from_rgba(&moved_frame, width as u32, height as u32);
-            let est = estimate(&prev, &cur, &weights, (24, 8), 80, 0, 160, false)
-                .expect("fractional foreground scroll should produce an estimate");
+            let est = estimate(
+                &Search {
+                    prev: &prev,
+                    cur: &cur,
+                    weights: &weights,
+                    trim: (24, 8),
+                    min_overlap: 80,
+                    window: 160,
+                },
+                0,
+                false,
+            )
+            .expect("fractional foreground scroll should produce an estimate");
             assert!(est.foreground);
             assert!(
                 (est.subpixel_dy - true_shift).abs() <= 0.15,
@@ -1090,8 +717,19 @@ mod tests {
         let f1 = render_foreground_frame(width, height, 20.5, true);
         let prev = RowProfile::from_rgba(&f0, width as u32, height as u32);
         let cur = RowProfile::from_rgba(&f1, width as u32, height as u32);
-        let est = estimate(&prev, &cur, &weights, (24, 8), 80, 0, 160, false)
-            .expect("periodic foreground should produce an estimate");
+        let est = estimate(
+            &Search {
+                prev: &prev,
+                cur: &cur,
+                weights: &weights,
+                trim: (24, 8),
+                min_overlap: 80,
+                window: 160,
+            },
+            0,
+            false,
+        )
+        .expect("periodic foreground should produce an estimate");
         assert!(
             est.runner_up - est.cost < 1.5,
             "periodic foreground aliases must both refine and fail ambiguity_margin: cost={}, runner_up={}",

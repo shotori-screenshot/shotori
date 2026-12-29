@@ -124,12 +124,10 @@ fn lerp_rgb(a: &[u8], b: &[u8], t: f32) -> [u8; 4] {
 /// integer-scroll sensitivity on pale rims (`frac == 0` reduces to a single
 /// `difference(p, d0) > EDGE_CONTRAST` check) without misclassifying repeated
 /// text prefixes as stationary floating buttons.
-#[allow(clippy::too_many_arguments)]
 fn translated_differs(
     src_img: &[u8],
     dst_img: &[u8],
-    x: usize,
-    y: usize,
+    (x, y): (usize, usize),
     target_y: f64,
     width: usize,
     height: usize,
@@ -399,8 +397,7 @@ impl FloatingOverlays {
                                 translated_differs(
                                     current,
                                     previous,
-                                    x,
-                                    y,
+                                    (x, y),
                                     shifted_f64,
                                     width,
                                     height,
@@ -413,8 +410,7 @@ impl FloatingOverlays {
                                 translated_differs(
                                     previous,
                                     current,
-                                    x,
-                                    y,
+                                    (x, y),
                                     reverse_f64,
                                     width,
                                     height,
