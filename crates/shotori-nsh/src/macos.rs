@@ -146,6 +146,12 @@ impl Event {
             27 => "escape",
             13 | 3 => "enter",
             32 => "space",
+            9 | 25 => "tab",
+            0xf727 => "insert",
+            0xf729 => "home",
+            0xf72b => "end",
+            0xf72c => "pageup",
+            0xf72d => "pagedown",
             127 | 8 => "backspace",
             0xf728 => "delete",
             0xf700 => "up",
@@ -195,7 +201,7 @@ pub fn run(mut session: Session, screens: Vec<Screen>) -> Result<()> {
         session.alt = e.alt();
         let input = match e.kind {
             1 => {
-                if session.forward_key(&e.key(), e.shift()) {
+                if session.forward_key(&e.key(), e.ctrl() || e.shift() || e.alt()) {
                     unsafe { shotori_forward() };
                     continue;
                 }

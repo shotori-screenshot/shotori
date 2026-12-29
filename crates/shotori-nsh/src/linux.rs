@@ -21,31 +21,30 @@ mod fps;
 pub(super) fn menu_tokens(theme: ui::theme::Theme) -> nsh_core::element::Tokens {
     use nsh_core::element::AdaptiveColor;
     let mut tokens = nsh_base::Theme::default().into_tokens();
-    for (role, color) in [
-        // Native menus overlap labels and switches without backdrop blur.
-        ("popover", theme.toolbar_bg),
-        ("popover-foreground", theme.toolbar_text),
-        ("accent", theme.capsule_hover()),
-        ("accent-foreground", theme.toolbar_text),
-        ("muted-foreground", theme.hint_text),
-        ("border", theme.capsule_border()),
-    ] {
-        let ink = nsh_core::prelude::rgba(color);
-        tokens.set_color(role, AdaptiveColor::new(ink, ink));
+    let (light, dark) = ui::theme::installed_pair().unwrap_or((theme, theme));
+    // Menus overlap labels and switches without backdrop blur.
+    let roles = |t: ui::theme::Theme| {
+        [
+            ("popover", t.toolbar_bg),
+            ("popover-foreground", t.toolbar_text),
+            ("accent", t.capsule_hover()),
+            ("accent-foreground", t.toolbar_text),
+            ("muted-foreground", t.hint_text),
+            ("border", t.capsule_border()),
+        ]
+    };
+    for ((role, a), (_, b)) in roles(light).into_iter().zip(roles(dark)) {
+        tokens.set_color(
+            role,
+            AdaptiveColor::new(nsh_core::prelude::rgba(a), nsh_core::prelude::rgba(b)),
+        );
     }
     tokens
 }
 
 fn editor_root(root: nsh_core::element::Root) -> nsh_core::element::Root {
-    use nsh_core::platform::Appearance;
-    let theme = ui::theme::c();
-    // GTK still draws checks and submenu arrows using the host appearance.
-    root.appearance(if theme.is_dark() {
-        Appearance::Dark
-    } else {
-        Appearance::Light
-    })
-    .tokens(menu_tokens(theme))
+    root.appearance(crate::appearance::scheme())
+        .tokens(menu_tokens(ui::theme::c()))
 }
 
 fn init_gtk() -> Result<()> {
@@ -141,6 +140,20 @@ fn track_pointer(win: &gtk::Window) -> (Pointer, gtk::EventControllerMotion) {
     motion.connect_leave(move |_| cursor.set(None));
     win.add_controller(motion.clone());
     (position, motion)
+}
+
+fn editor_key(key: gdk::Key) -> String {
+    match key {
+        gdk::Key::Return | gdk::Key::KP_Enter => "enter".into(),
+        gdk::Key::BackSpace => "backspace".into(),
+        gdk::Key::space => "space".into(),
+        _ => key
+            .to_unicode()
+            .filter(|ch| !ch.is_control())
+            .map(|ch| ch.to_lowercase().collect())
+            .or_else(|| key.name().map(|n| n.to_ascii_lowercase()))
+            .unwrap_or_default(),
+    }
 }
 
 fn modifiers(session: &mut Session, e: &gdk::Event) {
@@ -272,25 +285,13 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
         let keyboard = state.clone();
         let errors = failure.clone();
         keys.connect_key_pressed(move |_, key, _, mods| {
-            let name = match key {
-                gdk::Key::Return | gdk::Key::KP_Enter => "enter".into(),
-                gdk::Key::BackSpace => "backspace".into(),
-                gdk::Key::bracketleft | gdk::Key::braceleft => "[".into(),
-                gdk::Key::bracketright | gdk::Key::braceright => "]".into(),
-                gdk::Key::comma => ",".into(),
-                gdk::Key::Page_Up => "pageup".into(),
-                gdk::Key::Page_Down => "pagedown".into(),
-                gdk::Key::minus => "-".into(),
-                gdk::Key::equal => "=".into(),
-                _ => key
-                    .name()
-                    .map(|n| n.to_ascii_lowercase())
-                    .unwrap_or_default(),
-            };
+            let name = editor_key(key);
             use gdk::ModifierType as M;
-            if keyboard
-                .borrow()
-                .forward_key(&name, mods.contains(M::SHIFT_MASK))
+            if mods.intersects(M::SUPER_MASK | M::META_MASK)
+                || keyboard.borrow().forward_key(
+                    &name,
+                    mods.intersects(M::SHIFT_MASK | M::ALT_MASK | M::CONTROL_MASK),
+                )
             {
                 return glib::Propagation::Proceed;
             }

@@ -128,11 +128,8 @@ fn format_picker(
     tx: async_channel::Sender<RecordHudCmd>,
 ) -> impl IntoElement {
     use crate::record::format_label;
-    use nsh_core::element::ImageSrc;
-    let c = ui::theme::c();
     let animate = capsule::enabled();
-    let chevron = ui::toolbar::glyph("chevron-down")
-        .replace("currentColor", &format!("#{:06x}", c.toolbar_text >> 8));
+    let chevron = ui::toolbar::glyph("chevron-down");
     let content = view()
         .flex_row()
         .items_center()
@@ -141,11 +138,11 @@ fn format_picker(
             text(move || format_label(selected.get()))
                 .text_size(px(capsule::LABEL))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgba(c.toolbar_text)),
+                .text_color(crate::appearance::ink(|c| c.toolbar_text)),
         )
         .child(
-            image(ImageSrc::svg_markup(&chevron))
-                .size(px(14.))
+            capsule::ButtonStyle::Plain
+                .glyph(chevron, 14.)
                 .when(animate, |v| {
                     v.transition_transform()
                         .duration(capsule::ENTER_MS)
@@ -165,8 +162,14 @@ fn format_picker(
         .w(px(RECORD_FORMAT_W))
         .h(px(BTN_SIZE))
         .rounded(px(capsule::CONTROL_RADIUS))
-        .bg(move || rgba(if open.get() { c.capsule_hover() } else { 0 }))
-        .hover(move |s| s.bg(rgba(c.capsule_hover())))
+        .bg(move || {
+            rgba(if open.get() {
+                crate::appearance::current().capsule_hover()
+            } else {
+                0
+            })
+        })
+        .hover(move |s| s.bg(crate::appearance::ink(|c| c.capsule_hover())))
         .on_press(move || {
             if open.get_untracked() {
                 return;
@@ -189,7 +192,6 @@ impl Component for RecordBar {
         Native(RecordSub(rx, tx, w, h, initial, failure)): Self::Props,
         _: Scope<NoEvent>,
     ) -> impl IntoElement {
-        let c = ui::theme::c();
         let in_progress = signal(tx.is_none());
         let failure = signal(failure);
         let elapsed = signal("00:00".to_owned());
@@ -322,7 +324,7 @@ impl Component for RecordBar {
                             .truncate()
                             .text_size(px(capsule::LABEL))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgba(c.toolbar_text)),
+                            .text_color(crate::appearance::ink(|c| c.toolbar_text)),
                     )
                 } else {
                     status
@@ -338,7 +340,7 @@ impl Component for RecordBar {
                         .child(
                             text(move || elapsed.get())
                                 .text_size(px(capsule::LABEL))
-                                .text_color(rgba(c.toolbar_text)),
+                                .text_color(crate::appearance::ink(|c| c.toolbar_text)),
                         )
                 };
                 view()
@@ -365,7 +367,6 @@ fn progress(
     label: Signal<String>,
     fraction: Signal<Option<f32>>,
 ) -> nsh_core::element::View {
-    let c = ui::theme::c();
     let track = (w - 22).max(0) as f32;
     let animate = capsule::enabled();
     view()
@@ -384,7 +385,7 @@ fn progress(
                         .flex_1()
                         .truncate()
                         .text_size(px(capsule::LABEL))
-                        .text_color(rgba(c.toolbar_text)),
+                        .text_color(crate::appearance::ink(|c| c.toolbar_text)),
                 )
                 .child(
                     text(move || {
@@ -394,7 +395,7 @@ fn progress(
                             .unwrap_or_default()
                     })
                     .text_size(px(capsule::HINT))
-                    .text_color(rgba(c.toolbar_text)),
+                    .text_color(crate::appearance::ink(|c| c.toolbar_text)),
                 ),
         )
         .child(
@@ -402,13 +403,13 @@ fn progress(
                 .w(px(track))
                 .h(px(4.))
                 .rounded(px(2.))
-                .bg(rgba(c.capsule_border()))
+                .bg(crate::appearance::ink(|c| c.capsule_border()))
                 .overflow_hidden()
                 .child(
                     view()
                         .h_full()
                         .rounded(px(2.))
-                        .bg(rgba(c.accent))
+                        .bg(crate::appearance::ink(|c| c.accent))
                         .w(move || px(fill_width(track, fraction.get().unwrap_or_default()))),
                 )
                 .child(when(
@@ -421,7 +422,7 @@ fn progress(
                                 .top_0()
                                 .h_full()
                                 .rounded(px(2.))
-                                .bg(rgba(c.accent)),
+                                .bg(crate::appearance::ink(|c| c.accent)),
                             track,
                             animate,
                         )

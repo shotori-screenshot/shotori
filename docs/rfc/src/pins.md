@@ -272,9 +272,18 @@ Hold the chip and release outside to verify cancellation. Then unlock
 from another process during the next press and verify the release cannot
 relock the image. The Windows message timer updates
 the transparent layered-window style at the button boundary. AppKit
-uses the same test for `ignoresMouseEvents`. Only the Linux board accepts
-`pin --unlock` from a second process. It keeps up to 24 closed snapshots
-for Ctrl+Shift+T, then searches disk history for an entry that is not open.
+uses the same test for `ignoresMouseEvents`. Only Linux offers cross-process unlock,
+hide and close-all commands. Other hosts omit the controls and return
+an unsupported error for explicit CLI requests. Local history restore
+remains available. A failed clipboard offer keeps even a copy-and-close
+pin open for retry. Check `failed_copy_and_close_keeps_pin_retryable`.
+
+The Linux board shares a stack across outputs for Ctrl+Shift+T. Evict the
+oldest entries before cloning a crop to keep at most 24 snapshots and
+128 MiB of RGBA in the stack. An oversized image skips the stack and
+can still enter persistent history. After the stack empties, search disk
+history for an entry that is not open.
+
 On Linux, record the image origin and press position. Apply the total
 logical pointer displacement to that origin, including on release.
 Snap against this output and its sibling images on release unless Alt

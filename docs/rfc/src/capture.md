@@ -90,6 +90,12 @@ list cannot silently decide which frames belong to this session.
    the actual logical geometry and refine it from the window.
 2. Queue every output before waiting. In `crates/wayland/src/capture/wayland.rs`, v3 can
    advertise multiple buffers. Wait for `buffer_done`, then copy once.
+   Full, regional and probe captures use `ShmLayout`. Skip unsupported
+   formats, short rows and pools exceeding the signed protocol size. A later
+   offer can still succeed. A failed allocation ends that frame. With v1
+   and v2, issue the copy as soon as the only buffer is announced. The shared
+   `PreparedBuffer` retains the mapping with its layout and proxy. Regional
+   captures reuse it only for an identical format, width, height and stride.
    Dispatch must flush again because a received event can enqueue the
    request that completes the frame. The ten-second deadline expires
    unfinished frames individually. The shared capture, scrolling and
@@ -125,6 +131,11 @@ lost. If it still matches, restore the previous runtime array or use
 `config-unset` to pick up the current file rules. An unrelated replacement
 takes precedence. Tests cover both layers, missing rules and IPC failures.
 A forced process exit or lost connection can prevent restoration.
+
+KWin uses the same zbus runtime as the portal and notification clients.
+The worker drives each asynchronous D-Bus operation to completion with
+`zbus::block_on`. The outer timeout bounds the capture thread's wait
+without cancelling an unload that KWin might already have processed.
 
 KWin blur changes use a synchronous handoff. If capture times out before
 the worker reports a successful unload, the worker requests restoration

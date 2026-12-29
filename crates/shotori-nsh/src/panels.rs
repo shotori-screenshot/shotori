@@ -26,18 +26,7 @@ use ui::theme::{self, load};
 
 mod palette;
 mod preferences;
-fn panel_appearance() -> nsh_core::platform::Appearance {
-    use nsh_core::platform::Appearance;
-    #[cfg(target_os = "macos")]
-    if theme::uses_native() {
-        return Appearance::System;
-    }
-    if theme::c().is_dark() {
-        Appearance::Dark
-    } else {
-        Appearance::Light
-    }
-}
+use crate::appearance::scheme as panel_appearance;
 
 fn launch(root: host::Root, title: String, size: (i32, i32)) -> i32 {
     #[cfg(target_os = "macos")]
@@ -62,6 +51,11 @@ fn launch(root: host::Root, title: String, size: (i32, i32)) -> i32 {
         },
     );
     i32::from(std::process::Termination::report(code) != std::process::ExitCode::SUCCESS)
+}
+
+fn download_error(progress: &ocr_service::DownloadProgress) -> String {
+    eprintln!("shotori: OCR download: {}", progress.error());
+    i18n::t!("ocr.setup.download_failed").into_owned()
 }
 
 static INITIAL: OnceLock<SettingsPage> = OnceLock::new();
@@ -101,10 +95,12 @@ fn confirm_action(title: String, detail: String, action: String, accept: impl Fn
 }
 
 fn open_path(path: impl Into<PathBuf>) {
-    let result = nsh_core::element::open_path(path);
+    let path = path.into();
+    let result = nsh_core::element::open_path(path.clone());
     spawn(async move {
         if let Err(err) = result.await {
-            open_error(err);
+            eprintln!("[shotori] open: {err}");
+            open_error(path.display().to_string());
         }
     });
 }
@@ -235,22 +231,8 @@ fn download_track(percent: Signal<Option<f32>>, height: f32, label: String) -> i
         ))
 }
 
-fn read(path: &Path) -> Result<Option<String>> {
-    match fs::config_text(path) {
-        Ok(value) => Ok(Some(value)),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err.into()),
-    }
-}
-
-struct Document {
-    path: PathBuf,
-    before: Option<String>,
-    sections: Vec<String>,
-    theme_path: PathBuf,
-    theme_before: Option<String>,
-    palette: String,
-}
+mod document;
+use document::{Document, UserMessage, feedback};
 
 const PAGE_GENERAL: usize = SettingsPage::General as usize;
 const PAGE_APPEARANCE: usize = SettingsPage::Appearance as usize;
@@ -295,116 +277,6 @@ const DEFAULT_PALETTE: &str = if cfg!(target_os = "macos") {
 } else {
     "base = \"shotori-dark\"\n"
 };
-
-impl Document {
-    fn set_value(&mut self, index: usize, key: &str, value: toml::Value) -> Result<()> {
-        let mut table = toml::from_str::<toml::Table>(&self.sections[index])?;
-        let slot = match key.split_once('.') {
-            Some((group, name)) => table.get_mut(group).and_then(|t| t.get_mut(name)),
-            None => table.get_mut(key),
-        }
-        .context("missing setting")?;
-        ensure!(slot.type_str() == value.type_str(), "setting type mismatch");
-        *slot = value;
-        self.sections[index] = toml::to_string_pretty(&table)?;
-        Ok(())
-    }
-
-    fn load() -> Result<Self> {
-        let path = settings::config_path().context("settings directory unavailable")?;
-        let theme_path = load::config_path().context("theme directory unavailable")?;
-        Self::open(path, theme_path)
-    }
-
-    fn sections(path: &Path) -> Result<Vec<String>> {
-        let table: toml::Table = toml::from_str(&fs::config_text(path)?)?;
-        let mut parts = vec![toml::Table::new(); SECTION_COUNT];
-        for (k, v) in table {
-            parts[page(&k)].insert(k, v);
-        }
-        Ok(parts
-            .iter()
-            .map(toml::to_string_pretty)
-            .collect::<Result<Vec<_>, _>>()?)
-    }
-    fn open(path: PathBuf, theme_path: PathBuf) -> Result<Self> {
-        let before = read(&path)?;
-        let theme_before = read(&theme_path)?;
-        // Expand defaults in a private scratch file. Opening preferences must
-        // leave both the user's settings and any unknown sections untouched.
-        let dir = tempfile::tempdir()?;
-        let tmp = dir.path().join("settings.toml");
-        if let Some(raw) = &before {
-            std::fs::write(&tmp, raw)?;
-        }
-        let (config, errors) = Settings::load(Some(&path));
-        ensure!(errors.is_empty(), "{}", errors.join("\n"));
-        config.save(&tmp).map_err(anyhow::Error::msg)?;
-        let sections = Self::sections(&tmp)?;
-        let palette = theme_before
-            .clone()
-            .unwrap_or_else(|| DEFAULT_PALETTE.into());
-        Ok(Self {
-            path,
-            before,
-            sections,
-            theme_path,
-            theme_before,
-            palette,
-        })
-    }
-
-    // Use the same typed setters and TOML codec as startup. Seed the
-    // scratch file to preserve extension tables and let save check staleness.
-    fn modify(&mut self, edit: impl FnOnce(&mut Settings) -> Result<()>) -> Result<()> {
-        let (mut cfg, errors) = Settings::load(Some(&self.path));
-        ensure!(errors.is_empty(), "{}", errors.join("\n"));
-        edit(&mut cfg)?;
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("settings.toml");
-        if let Some(raw) = &self.before {
-            std::fs::write(&path, raw)?;
-        }
-        cfg.save(&path).map_err(anyhow::Error::msg)?;
-        self.sections = Self::sections(&path)?;
-        Ok(())
-    }
-    fn save(&mut self) -> Result<()> {
-        let mut all = toml::Table::new();
-        for values in &self.sections {
-            let section: toml::Table = toml::from_str(values)?;
-            for (k, v) in section {
-                ensure!(all.insert(k.clone(), v).is_none(), "duplicate setting {k}");
-            }
-        }
-        let dir = tempfile::tempdir()?;
-        let tmp = dir.path().join("settings.toml");
-        std::fs::write(&tmp, toml::to_string(&all)?)?;
-        let (_, errors) = Settings::load(Some(&tmp));
-        ensure!(errors.is_empty(), "{}", errors.join("\n"));
-        let palette: load::ThemeFile = toml::from_str(&self.palette)?;
-        let (_, _, errors) = palette.pair();
-        ensure!(errors.is_empty(), "{}", errors.join("\n"));
-        ensure!(
-            read(&self.path)? == self.before && read(&self.theme_path)? == self.theme_before,
-            "{}",
-            i18n::t!("native_shell.changed")
-        );
-        let parent = self.path.parent().context("invalid settings path")?;
-        std::fs::create_dir_all(parent)?;
-        let mut file = tempfile::NamedTempFile::new_in(parent)?;
-        use std::io::Write;
-        let body = toml::to_string_pretty(&all)?;
-        file.write_all(body.as_bytes())?;
-        file.persist(&self.path)?;
-        self.before = Some(body);
-        if self.theme_before.as_deref().unwrap_or(DEFAULT_PALETTE) != self.palette {
-            load::save(&self.theme_path, &palette).map_err(anyhow::Error::msg)?;
-            self.theme_before = read(&self.theme_path)?;
-        }
-        Ok(())
-    }
-}
 
 // Only the standalone panel process owns an AppKit application menu.
 // NSH supplies the standard App, Edit and Window roles around these commands.
@@ -519,6 +391,7 @@ fn Setup() -> impl IntoElement {
         .title(i18n::t!("ocr.setup.title").into_owned())
         .default_size(nsh_core::Size::new(px(540.), px(280.)))
         .content(|| {
+            crate::appearance::current();
             let p = palette::surfaces();
             let status = signal(String::new());
             let percent = signal(None);
@@ -562,7 +435,7 @@ fn Setup() -> impl IntoElement {
                     desktop::quit();
                 } else {
                     running.set(false);
-                    status.set(progress.error());
+                    status.set(download_error(progress));
                     current.take();
                 }
             });
@@ -737,6 +610,89 @@ mod tests {
     }
 
     #[test]
+    fn confirmed_canvas_override_survives_reopen_and_typed_edits() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.toml");
+        let open = || Document::open(path.clone(), dir.path().join("theme.toml"));
+        let mut doc = open()?;
+        doc.set_value(PAGE_KEYS, "keys.save", "ctrl-d".into())?;
+        doc.save()?;
+        let mut next = open()?;
+        next.modify(|cfg| {
+            assert_eq!(cfg.keys()["save"], "ctrl-d");
+            Ok(())
+        })?;
+        next.save()?;
+        let (settings, diagnostics) = Settings::load(Some(&path));
+        assert_eq!(settings.keys()["save"], "ctrl-d");
+        assert_eq!(diagnostics.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn draft_uses_live_action_directory_and_leaves_conflicts_untouched() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.toml");
+        let open = || Document::open(path.clone(), dir.path().join("theme.toml"));
+        let mut doc = open()?;
+        doc.set_value(PAGE_KEYS, "keys.save", "ctrl-u".into())?;
+        let actions = dir.path().join("actions");
+        std::fs::create_dir(&actions)?;
+        let task = actions.join("task.toml");
+        let manifest = "command='true'\nshortcut='ctrl-u'\n";
+        std::fs::write(&task, manifest)?;
+        assert!(doc.save().is_err());
+        assert!(!path.exists());
+        let renamed = actions.join("renamed.toml");
+        std::fs::rename(&task, &renamed)?;
+        assert!(doc.save().is_err());
+        assert_eq!(std::fs::read_to_string(&renamed)?, manifest);
+        std::fs::write(&renamed, "command='true'\nshortcut='ctrl-shift-u'\n")?;
+        doc.save()?;
+        let (cfg, errors) = Settings::load(Some(&path));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(cfg.keys()["save"], "ctrl-u");
+        assert_eq!(
+            cfg.custom_action("renamed").unwrap().shortcut.as_deref(),
+            Some("ctrl-shift-u")
+        );
+        assert!(!std::fs::read_to_string(&path)?.contains("renamed"));
+        let mut next = open()?;
+        let snapshot = std::fs::read_to_string(&path)?;
+        std::fs::write(&renamed, manifest)?;
+        assert!(next.save().is_err());
+        assert_eq!(std::fs::read_to_string(&path)?, snapshot);
+        let mut repair = open()?;
+        repair.set_value(PAGE_KEYS, "keys.save", "ctrl-s".into())?;
+        repair.save()?;
+        assert!(Settings::load(Some(&path)).1.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_key_can_be_corrected_but_malformed_toml_is_never_replaced() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.toml");
+        let open = || Document::open(path.clone(), dir.path().join("theme.toml"));
+        std::fs::write(&path, "[keys]\nsave='escape'\n")?;
+        let mut doc = open()?;
+        assert!(doc.save().is_err());
+        doc.modify(|cfg| {
+            cfg.set_swatch_color(0, 0x080808ff);
+            Ok(())
+        })?;
+        assert!(doc.save().is_err());
+        assert_eq!(doc.table()?["keys"]["save"].as_str(), Some("escape"));
+        doc.set_value(PAGE_KEYS, "keys.save", "ctrl-u".into())?;
+        doc.save()?;
+        assert_eq!(Settings::load(Some(&path)).0.keys()["save"], "ctrl-u");
+        std::fs::write(&path, "[keys\n")?;
+        assert!(open().is_err());
+        assert_eq!(std::fs::read_to_string(&path)?, "[keys\n");
+        Ok(())
+    }
+
+    #[test]
     fn defaults_round_trip_and_stale_writes_fail() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("settings.toml");
@@ -772,10 +728,10 @@ mod tests {
         let mut next = Document::open(path.clone(), theme)?;
         assert!(!Settings::load(Some(&path)).0.record().draggable);
         assert!(next.sections[PAGE_ADVANCED].contains("value = 42"));
-        let original = read(&path)?;
+        let original = fs::config_text(&path)?;
         next.sections[PAGE_ANNOTATION].push_str("[invalid");
         assert!(next.save().is_err());
-        assert_eq!(read(&path)?, original);
+        assert_eq!(fs::config_text(&path)?, original);
         std::fs::write(&path, "smart_region = false")?;
         assert!(doc.save().is_err());
         assert_eq!(std::fs::read_to_string(path)?, "smart_region = false");

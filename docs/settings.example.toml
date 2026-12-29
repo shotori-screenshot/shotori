@@ -40,6 +40,8 @@ crosshair = false
 
 # Selection dimension badge: "logical" (W × H), "physical" (W × H px),
 # "bounds" (X, Y · W × H), or "hidden".
+# Logical dimensions use rounded edges. Physical dimensions use the same
+# pixel grid as the exported crop, including mixed-scale selections.
 size_label = "logical"
 
 # Precision magnifier loupe during corner and handle drags.
@@ -206,6 +208,8 @@ max_history = 50      # 0..=200 (0 disables persistent pin history)
 default_axis = "vertical"
 
 # Maximum stitched length in logical pixels (2000..=100000).
+# Copy and export may exceed history's 80000 physical pixels per side
+# or 512 MiB RGBA limit. Oversized copies skip history.
 max_length = 20000
 
 # Temporarily disable window transparency and background blur while a long
@@ -272,12 +276,14 @@ join_lines = false
 # restore_pin = ""
 # screenshot_history = ""
 # pin_history = ""
-# unlock_pins = ""
 # settings = ""
 # quit = ""
 
 [keys]
-# Configurable overlay shortcuts (`escape` and `enter` stay reserved).
+# Bare Escape cancels and bare Enter accepts. Modified forms such as
+# ctrl-enter can be rebound. Use Ctrl, Alt and Shift, not Fn or Super.
+# Pin editing shares annotation shortcuts and keeps its own accept/cancel.
+# A focused text field receives modified keys before canvas shortcuts.
 # On macOS the primary modifier is Command (⌘); `cmd` and `ctrl` are aliases.
 # The exit family `pin`/`ocr`/`qr`/`scroll` defaults to Option (⌥) there
 # (`alt-p`/`alt-o`/`alt-q`/`alt-l`) because ⌘O/⌘P/⌘Q/⌘L are menu conventions;

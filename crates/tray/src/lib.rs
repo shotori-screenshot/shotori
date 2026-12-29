@@ -110,6 +110,7 @@ fn invoke(id: &str) {
         "restore_pin" => &["pin", "--restore"],
         "screenshot_history" => &["history"],
         "pin_history" => &["pin", "--history"],
+        #[cfg(target_os = "linux")]
         "unlock_pins" => &["pin", "--unlock"],
         "settings" => &["settings"],
         "quit" => return desktop::quit(),
@@ -200,6 +201,7 @@ fn install_tray(
                 "",
             ),
             launch(i18n::t!("tray.pin_history").into_owned(), "pin_history", ""),
+            #[cfg(target_os = "linux")]
             launch(i18n::t!("tray.unlock_pins").into_owned(), "unlock_pins", ""),
             MenuItem::separator(),
             launch(i18n::t!("tray.settings").into_owned(), "settings", "mod+,"),

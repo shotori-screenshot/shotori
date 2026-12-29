@@ -2,6 +2,7 @@
 //! dialog folder memory, filename template, image format, and compression.
 
 use ::system::{DirectoryBackend, System};
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
@@ -293,49 +294,107 @@ impl ExportSettings {
     }
 }
 
-/// State file recording the last directory chosen in `rfd::FileDialog`
-/// (`$XDG_STATE_HOME/shotori/last-save-dir`, else `~/.local/state/shotori/last-save-dir`).
-/// Stored outside `settings.toml` so saving a screenshot never rewrites the
-/// user's configuration file.
+// Accommodate a long Windows path encoded as UTF-8 without treating
+// arbitrary state file sizes as valid directory names.
+const MAX_DIR_BYTES: u64 = 128 * 1024;
+
 fn last_dir_state_path() -> Option<PathBuf> {
     System::state().map(|base| base.join("last-save-dir"))
 }
 
-pub fn read_last_save_dir() -> Option<PathBuf> {
-    let state_file = last_dir_state_path()?;
-    let raw = std::fs::read_to_string(state_file).ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
+fn read_dir_state(path: &Path) -> io::Result<Option<PathBuf>> {
+    let Some(raw) = fs::state_text(path, MAX_DIR_BYTES)? else {
+        return Ok(None);
+    };
+    if raw.trim().is_empty() || raw.contains('\0') {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "invalid saved directory",
+        ));
     }
-    let dir = PathBuf::from(trimmed);
-    dir.is_dir().then_some(dir)
+    // Preserve spaces in names written by the picker.
+    let dir = PathBuf::from(raw.trim_end_matches(['\r', '\n']));
+    match std::fs::metadata(&dir) {
+        Ok(info) if info.is_dir() => Ok(Some(dir)),
+        Ok(_) => Err(io::ErrorKind::NotADirectory.into()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+pub fn read_last_save_dir() -> Option<PathBuf> {
+    let path = last_dir_state_path()?;
+    read_dir_state(&path).unwrap_or_else(|e| {
+        eprintln!("[shotori] reading {}: {e}", path.display());
+        None
+    })
 }
 
 pub fn write_last_save_dir(dir: &Path) {
-    let Some(state_file) = last_dir_state_path() else {
+    let Some(path) = last_dir_state_path() else {
         return;
     };
-    if let Some(parent) = state_file.parent()
-        && let Err(e) = std::fs::create_dir_all(parent)
-    {
-        eprintln!("[shotori] state dir {}: {e}", parent.display());
+    let Some(value) = dir.to_str() else {
+        eprintln!("[shotori] cannot remember a non-UTF-8 directory");
         return;
-    }
-    if let Err(e) = std::fs::write(&state_file, dir.to_string_lossy().as_bytes()) {
-        eprintln!("[shotori] state write {}: {e}", state_file.display());
+    };
+    if let Err(e) = fs::write_state_text(&path, value, MAX_DIR_BYTES) {
+        eprintln!("[shotori] writing {}: {e}", path.display());
     }
 }
 
-pub fn clear_last_save_dir() {
-    if let Some(state_file) = last_dir_state_path() {
-        drop(std::fs::remove_file(state_file));
+fn clear_dir_state(path: &Path) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        result => result,
     }
+}
+
+pub fn clear_last_save_dir() -> anyhow::Result<()> {
+    if let Some(path) = last_dir_state_path() {
+        clear_dir_state(&path).with_context(|| format!("removing {}", path.display()))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picker_state_distinguishes_missing_invalid_and_unremovable_entries() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let state = root.path().join("last-save-dir");
+        assert_eq!(read_dir_state(&state)?, None);
+        clear_dir_state(&state)?;
+        let folder = root.path().join("photos 2026");
+        std::fs::create_dir(&folder)?;
+        let value = folder.to_str().unwrap();
+        fs::write_state_text(&state, value, MAX_DIR_BYTES)?;
+        assert_eq!(read_dir_state(&state)?.as_deref(), Some(folder.as_path()));
+        assert!(fs::write_state_text(&state, value, 1).is_err());
+        assert_eq!(read_dir_state(&state)?, Some(folder.clone()));
+        std::fs::remove_dir(&folder)?;
+        assert_eq!(read_dir_state(&state)?, None);
+        for bad in [
+            &b""[..],
+            b"\xff",
+            b"\0",
+            &vec![b'a'; MAX_DIR_BYTES as usize + 1],
+        ] {
+            std::fs::write(&state, bad)?;
+            assert_eq!(
+                read_dir_state(&state).unwrap_err().kind(),
+                ErrorKind::InvalidData
+            );
+        }
+        clear_dir_state(&state)?;
+        std::fs::create_dir(&state)?;
+        assert!(read_dir_state(&state).is_err());
+        assert!(clear_dir_state(&state).is_err());
+        assert!(state.is_dir());
+        Ok(())
+    }
 
     #[test]
     fn format_and_compression_ids_round_trip() {

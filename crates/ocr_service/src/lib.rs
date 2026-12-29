@@ -1,8 +1,8 @@
 //! Application delivery for the OCR worker.
 pub use ::ocr::{
-    DownloadProgress, cache_stats, clear_model_cache, custom_config_from, custom_config_status,
-    model_dir_display, normalize_recognized_text, open_model_dir, runtime_present,
-    spawn_runtime_download,
+    CustomConfigIssue, DownloadProgress, cache_stats, check_custom_config, clear_model_cache,
+    custom_config_from, custom_config_status, model_dir_display, normalize_recognized_text,
+    open_model_dir, runtime_present, spawn_runtime_download,
 };
 use i18n::_rust_i18n_try_translate;
 use settings::OcrModel;

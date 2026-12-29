@@ -60,8 +60,16 @@ pub fn copy_file_with_progress(
     dst: &Path,
     on_progress: impl FnMut(u64, u64),
 ) -> anyhow::Result<()> {
+    let replace = crate::replacement_metadata(dst)?.is_some();
     let temp = write_temp_copy_with_progress(src, parent_dir(dst), on_progress)?;
-    temp.persist(dst).map_err(|err| err.error)?;
+    // A long transfer can outlive the original write permission. A target
+    // that appeared during the copy was never approved for replacement.
+    if replace && crate::replacement_metadata(dst)?.is_some() {
+        temp.persist(dst)
+    } else {
+        temp.persist_noclobber(dst)
+    }
+    .map_err(|err| err.error)?;
     Ok(())
 }
 
@@ -85,7 +93,7 @@ pub fn move_file_with_progress(
     mut on_progress: impl FnMut(u64, u64),
 ) -> anyhow::Result<()> {
     let total = std::fs::metadata(src).map(|m| m.len()).unwrap_or(0);
-    match std::fs::rename(src, dst) {
+    match crate::rename_export(src, dst) {
         Ok(()) => {
             on_progress(total, total);
             Ok(())
@@ -603,6 +611,35 @@ mod tests {
         for filename in unrelated {
             assert!(dir.path().join(filename).exists());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn staged_copy_rechecks_the_destination_after_transfer() -> anyhow::Result<()> {
+        use std::fs;
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("source.mp4");
+        let target = dir.path().join("target.mp4");
+        fs::write(&source, b"recording")?;
+        fs::write(&target, b"previous")?;
+        let original = target.metadata()?.permissions();
+        let result = copy_file_with_progress(&source, &target, |done, total| {
+            if done == total {
+                let mut read_only = original.clone();
+                read_only.set_readonly(true);
+                fs::set_permissions(&target, read_only).unwrap();
+            }
+        });
+        fs::set_permissions(&target, original)?;
+        assert!(result.is_err());
+        assert_eq!(fs::read(&source)?, b"recording");
+        assert_eq!(fs::read(&target)?, b"previous");
+        assert_eq!(fs::read_dir(dir.path())?.count(), 2);
+
+        // An explicitly named writable file still permits replacement.
+        move_file_with_progress(&source, &target, |_, _| {})?;
+        assert_eq!(fs::read(target)?, b"recording");
+        assert!(!source.exists());
         Ok(())
     }
 

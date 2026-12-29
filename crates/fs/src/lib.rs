@@ -1,5 +1,7 @@
-//! Bounded input access and atomic image export.
+//! Bounded input access and atomic publication of images and configuration.
+mod config;
 use anyhow::Context as _;
+pub use config::{ConfigLock, RollbackFailed, StagedConfig};
 use image_codec::{MAX_IMAGE_BYTES, encode_png};
 #[cfg(unix)]
 use std::{
@@ -7,7 +9,7 @@ use std::{
     os::unix::fs::{MetadataExt as _, PermissionsExt as _},
 };
 use std::{
-    fs::{self, File, Metadata},
+    fs::{File, Metadata},
     io::{self, Read, Write as _},
     path::{Path, PathBuf},
 };
@@ -45,15 +47,43 @@ pub fn read_limited(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
 }
 
 pub fn config_text(path: &Path) -> io::Result<String> {
-    let file = System::open_input(path)?;
+    read_text(System::open_input(path)?, MAX_CONFIG_BYTES)
+}
+
+/// Missing picker state is the first-run case. Keep malformed, unreadable
+/// and oversized files distinguishable for callers reporting diagnostics.
+pub fn state_text(path: &Path, limit: u64) -> io::Result<Option<String>> {
+    match System::open_history(path) {
+        Ok(file) => read_text(file, limit).map(Some),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn read_text(file: File, limit: u64) -> io::Result<String> {
     if !file.metadata()?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "expected a regular file",
         ));
     }
-    String::from_utf8(read_limited(file, MAX_CONFIG_BYTES)?)
+    String::from_utf8(read_limited(file, limit)?)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// Replacement keeps concurrent picker readers from seeing partial text.
+/// Unlike user exports, the latest completed choice wins.
+pub fn write_state_text(path: &Path, body: &str, limit: u64) -> io::Result<()> {
+    if body.len() as u64 > limit {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let dir = parent_dir(path);
+    std::fs::create_dir_all(dir)?;
+    let existing = system::replacement_metadata(path)?;
+    let staged = stage(dir, true, existing.as_ref(), |file| {
+        file.write_all(body.as_bytes())
+    })?;
+    publish(staged, path, true)
 }
 
 // Action scripts already run as the user. Keep ordinary paths and symlinks
@@ -80,13 +110,18 @@ pub fn history_png(path: &Path) -> anyhow::Result<image_codec::DynamicImage> {
 // including any delayed I/O error reported at sync, has succeeded.
 fn stage(
     dir: &Path,
+    private: bool,
     existing: Option<&Metadata>,
     write: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> io::Result<NamedTempFile> {
     let mut builder = tempfile::Builder::new();
-    builder.prefix(".shotori-image-");
+    builder.prefix(if private {
+        ".shotori-config-"
+    } else {
+        ".shotori-image-"
+    });
     #[cfg(unix)]
-    if existing.is_none() {
+    if !private && existing.is_none() {
         // New exports use the same umask as File::create. An overwrite
         // starts private so a restrictive destination never becomes public.
         builder.permissions(Permissions::from_mode(0o666));
@@ -120,29 +155,13 @@ fn parent_dir(path: &Path) -> &Path {
 }
 
 fn replace_image(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
-    // A rename can replace even a read-only file in a writable parent.
-    // Refuse links and special files instead of destroying the directory entry.
-    let existing = match fs::symlink_metadata(path) {
-        Ok(meta) if !meta.is_file() => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "expected a regular image destination",
-            ));
-        }
-        Ok(meta) if meta.permissions().readonly() => {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        Ok(_) => {
-            // Mode bits alone do not tell us whether *this user* can
-            // write the file. Check access without touching its contents.
-            let file = File::options().write(true).open(path)?;
-            Some(file.metadata()?)
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
-        Err(err) => return Err(err),
-    };
-    let staged = stage(parent_dir(path), existing.as_ref(), write)?;
-    if existing.is_some() {
+    let existing = system::replacement_metadata(path)?;
+    let staged = stage(parent_dir(path), false, existing.as_ref(), write)?;
+    publish(staged, path, existing.is_some())
+}
+
+fn publish(staged: NamedTempFile, path: &Path, replace: bool) -> io::Result<()> {
+    if replace {
         staged.persist(path)
     } else {
         // If a second writer created this name while we were writing,
@@ -161,7 +180,7 @@ pub fn write_image(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 
 /// A name derived from a picker response has no overwrite approval.
 pub fn write_new_image(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    let staged = stage(parent_dir(path), None, |file| file.write_all(bytes))
+    let staged = stage(parent_dir(path), false, None, |file| file.write_all(bytes))
         .with_context(|| format!("writing {} ({} KB)", path.display(), bytes.len() / 1024))?;
     staged
         .persist_noclobber(path)
@@ -177,7 +196,7 @@ pub fn write_unique_image(
     names: impl IntoIterator<Item = String>,
     bytes: &[u8],
 ) -> anyhow::Result<PathBuf> {
-    let mut staged = stage(dir, None, |file| file.write_all(bytes))
+    let mut staged = stage(dir, false, None, |file| file.write_all(bytes))
         .with_context(|| format!("writing image in {}", dir.display()))?;
     for name in names {
         anyhow::ensure!(
@@ -212,6 +231,7 @@ pub fn save_png(path: &Path, w: u32, h: u32, rgba: &[u8]) -> anyhow::Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn interrupted_image_write_keeps_the_previous_image_and_leaves_no_partial_file()
@@ -320,7 +340,10 @@ mod tests {
         let path = dir.path().join("image");
         let alias = dir.path().join("alias");
         std::fs::write(&path, b"image").unwrap();
+        #[cfg(unix)]
         System::symlink(&path, &alias).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(&path, &alias).unwrap();
         assert_eq!(regular_image(&alias).unwrap(), b"image");
         assert!(regular_image(Path::new("/dev/null")).is_err());
         assert!(regular_image(dir.path()).is_err());

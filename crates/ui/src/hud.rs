@@ -1,23 +1,22 @@
 use geometry::*;
+
 pub fn format_size_label(
     mode: model::settings::SizeLabelMode,
-    local_size: Size<Pixels>,
-    global_origin: Point<Pixels>,
-    phys_scale: f32,
+    selection: model::session::SelectionGeometry,
 ) -> Option<String> {
     use model::settings::SizeLabelMode;
-    let lw = f32::from(local_size.width).round() as i32;
-    let lh = f32::from(local_size.height).round() as i32;
+    let bounds = selection.logical;
+    let lw = f32::from(bounds.size.width) as i32;
+    let lh = f32::from(bounds.size.height) as i32;
     match mode {
         SizeLabelMode::Logical => Some(format!("{lw} × {lh}")),
         SizeLabelMode::Physical => {
-            let pw = (f32::from(local_size.width) * phys_scale).round() as i32;
-            let ph = (f32::from(local_size.height) * phys_scale).round() as i32;
+            let (pw, ph) = selection.physical?;
             Some(format!("{pw} × {ph} px"))
         }
         SizeLabelMode::Bounds => {
-            let gx = f32::from(global_origin.x).round() as i32;
-            let gy = f32::from(global_origin.y).round() as i32;
+            let gx = f32::from(bounds.left()) as i32;
+            let gy = f32::from(bounds.top()) as i32;
             Some(format!("{gx}, {gy} · {lw} × {lh}"))
         }
         SizeLabelMode::Hidden => None,

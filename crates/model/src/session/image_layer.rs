@@ -5,6 +5,7 @@
 //! full-resolution source pixels so scaled previews never lose fidelity.
 
 use super::*;
+use crate::export::PixelCrop;
 use ::platform::capture::OutputInfo;
 use anyhow::{Context, Result, ensure};
 
@@ -15,23 +16,33 @@ pub(super) struct ImageSource {
     pub(super) anchor: Bounds<Pixels>,
 }
 
+impl ImageSource {
+    fn scale(&self) -> f32 {
+        self.width as f32 / f32::from(self.anchor.size.width)
+    }
+
+    pub(super) fn crop(&self, selection: Selection) -> Option<PixelCrop> {
+        let mut local = selection.bounds()?;
+        local.origin -= self.anchor.origin;
+        PixelCrop::new(self.width, self.height, local, self.scale())
+    }
+}
+
 /// Compute centered desktop-global logical bounds for editing `(width, height)`
 /// on `target`, leaving breathing room for the toolbar and size badge.
 pub fn compute_image_editor_bounds(width: u32, height: u32, target: &OutputInfo) -> Bounds<Pixels> {
-    let scale = target.effective_scale().max(1.0);
-    let out_w = (target.logical_size.0.max(1)) as f32;
-    let out_h = (target.logical_size.1.max(1)) as f32;
-    let mut logical_w = (width.max(1) as f32 / scale).max(16.0);
-    let mut logical_h = (height.max(1) as f32 / scale).max(16.0);
-    let max_w = (out_w * 0.82).max(16.0);
-    let max_h = (out_h * 0.74).max(16.0);
-    if logical_w > max_w || logical_h > max_h {
-        let fit = (max_w / logical_w).min(max_h / logical_h);
-        logical_w = (logical_w * fit).max(16.0);
-        logical_h = (logical_h * fit).max(16.0);
-    }
-    let logical_w = logical_w.round().clamp(16.0, out_w);
-    let logical_h = logical_h.round().clamp(16.0, out_h);
+    let (w, h) = (width.max(1) as f32, height.max(1) as f32);
+    let out_w = target.logical_size.0.max(1) as f32;
+    let out_h = target.logical_size.1.max(1) as f32;
+    // A 16-point minimum helps tiny images, but stretching just the short
+    // side of a tall screenshot makes its ink miss the original pixels.
+    // Fit both axes together and round only when painting the preview.
+    let scale = target
+        .effective_scale()
+        .min(w.min(h) / 16.)
+        .max(w / (out_w * 0.82))
+        .max(h / (out_h * 0.74));
+    let (logical_w, logical_h) = (w / scale, h / scale);
     let x = target.logical_pos.0 as f32 + ((out_w - logical_w) * 0.5).floor();
     let y = target.logical_pos.1 as f32 + ((out_h - logical_h) * 0.45).floor();
     Bounds::new(point(px(x), px(y)), size(px(logical_w), px(logical_h)))
@@ -83,8 +94,8 @@ impl ScreenshotSession {
         let local_right = f32::from(anchor.right()) - target.logical_pos.0 as f32;
         let local_bottom = f32::from(anchor.bottom()) - target.logical_pos.1 as f32;
 
-        let dst_l = ((local_left * scale_x).round() as i64).clamp(0, i64::from(phys_w)) as u32;
-        let dst_t = ((local_top * scale_y).round() as i64).clamp(0, i64::from(phys_h)) as u32;
+        let dst_l = ((local_left * scale_x).round() as i64).clamp(0, i64::from(phys_w - 1)) as u32;
+        let dst_t = ((local_top * scale_y).round() as i64).clamp(0, i64::from(phys_h - 1)) as u32;
         let dst_r = ((local_right * scale_x).round() as i64).clamp(0, i64::from(phys_w)) as u32;
         let dst_b = ((local_bottom * scale_y).round() as i64).clamp(0, i64::from(phys_h)) as u32;
         let dst_w = dst_r.saturating_sub(dst_l).max(1);
@@ -165,44 +176,20 @@ impl ScreenshotSession {
         include_draft: bool,
     ) -> Option<RasterSelection> {
         let src = self.image_source.as_ref()?;
-        let selected = self.selection.bounds().unwrap_or(src.anchor);
-        let clipped = selected.intersect(&src.anchor);
-        let area = if clipped.size.width > px(0.) && clipped.size.height > px(0.) {
-            clipped
-        } else {
-            src.anchor
-        };
-        let scale_x = src.width as f32 / f32::from(src.anchor.size.width).max(1.);
-        let scale_y = src.height as f32 / f32::from(src.anchor.size.height).max(1.);
-        let l = ((f32::from(area.left() - src.anchor.left()) * scale_x).round() as i64)
-            .clamp(0, i64::from(src.width.saturating_sub(1))) as u32;
-        let t = ((f32::from(area.top() - src.anchor.top()) * scale_y).round() as i64)
-            .clamp(0, i64::from(src.height.saturating_sub(1))) as u32;
-        let r = ((f32::from(area.right() - src.anchor.left()) * scale_x).round() as i64)
-            .clamp(i64::from(l + 1), i64::from(src.width)) as u32;
-        let b = ((f32::from(area.bottom() - src.anchor.top()) * scale_y).round() as i64)
-            .clamp(i64::from(t + 1), i64::from(src.height)) as u32;
-        let out_w = r - l;
-        let out_h = b - t;
-
-        let mut rgba = Vec::with_capacity(out_w as usize * out_h as usize * 4);
-        let src_stride = src.width as usize * 4;
-        let row_bytes = out_w as usize * 4;
-        let x_off = l as usize * 4;
-        for row in t..b {
-            let start = row as usize * src_stride + x_off;
-            rgba.extend_from_slice(&src.rgba[start..start + row_bytes]);
-        }
-
-        let origin = src.anchor.origin + point(px(l as f32 / scale_x), px(t as f32 / scale_y));
+        let area = src.crop(self.selection)?;
+        let scale = src.scale();
+        let (out_w, out_h) = (area.width, area.height);
+        let mut rgba = area.copy_from(&src.rgba)?;
+        let origin =
+            src.anchor.origin + point(px(area.x as f32 / scale), px(area.y as f32 / scale));
         let bounds = Bounds::new(
             origin,
-            size(px(out_w as f32 / scale_x), px(out_h as f32 / scale_y)),
+            size(px(out_w as f32 / scale), px(out_h as f32 / scale)),
         );
         if marked {
             if include_draft {
                 self.annotations
-                    .rasterize(&mut rgba, out_w, out_h, origin, scale_x);
+                    .rasterize(&mut rgba, out_w, out_h, origin, scale);
             } else {
                 annotation::Annotations::rasterize_shapes(
                     self.annotations.committed().iter(),
@@ -210,12 +197,12 @@ impl ScreenshotSession {
                     out_w,
                     out_h,
                     origin,
-                    scale_x,
+                    scale,
                 );
             }
         }
         Some(RasterSelection {
-            scale: scale_x,
+            scale,
             width: out_w,
             height: out_h,
             rgba,
@@ -281,6 +268,118 @@ mod tests {
         assert_eq!((marked.width, marked.height), (w, h));
         assert_ne!(marked.rgba, original);
         assert_eq!(raw.rgba, original);
+        Ok(())
+    }
+
+    #[test]
+    fn backdrop_selections_cannot_export_the_original_image() -> Result<()> {
+        let output = sample_output();
+        let original = [12, 34, 56, 255].repeat(400 * 200);
+        let (mut session, _) =
+            ScreenshotSession::for_image(&output, 400, 200, original.clone(), [0; 4])?;
+        let anchor = session.image_anchor().unwrap();
+        for end in [
+            point(px(180.), px(120.)),
+            anchor.origin,
+            anchor.bottom_left(),
+        ] {
+            session.begin(&output.name, point(px(20.), px(20.)));
+            session.end(&output.name, end);
+            assert!(session.selection().is_selected());
+            assert_eq!(session.selection_geometry().unwrap().physical, None);
+            assert!(session.export_image_selection(true, true).is_none());
+            assert!(session.export_image_selection(false, false).is_none());
+        }
+        session.begin(&output.name, point(px(20.), px(20.)));
+        session.end(&output.name, anchor.origin + point(px(1.), px(1.)));
+        let partial = session.export_image_selection(false, true).unwrap();
+        assert_eq!((partial.width, partial.height), (1, 1));
+        assert_eq!(partial.bounds.origin, anchor.origin);
+        assert_eq!(partial.rgba, &original[..4]);
+        assert!(session.cycle_select_all(&output.name));
+        assert_eq!(
+            session.export_image_selection(true, true).unwrap().rgba,
+            original
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn long_image_marks_align_with_the_native_source_and_subcrop() -> Result<()> {
+        let mut output = sample_output();
+        output.logical_pos = (-1200, -40);
+        output.physical_size = (1500, 1000);
+        let (w, h) = (200, 20_000);
+        let base = [10, 20, 30, 255];
+        let (mut session, frame) =
+            ScreenshotSession::for_image(&output, w, h, base.repeat((w * h) as usize), [0; 4])?;
+        let anchor = session.image_anchor().unwrap();
+        let at = |x, y| anchor.origin + point(px(x), px(y));
+        session.edit_annotations(|a| {
+            a.toggle(annotation::ShapeKind::Rectangle);
+            a.set_geometry_fill(true);
+            a.begin(at(1., 500.), anchor, false);
+            a.drag_to(at(5., 512.), anchor, false);
+            a.end();
+        });
+        // The mark is near the bottom of the displayed image. On the old
+        // stretched preview it landed near native row 6300 instead of 17100.
+        let native_row = |dy: f32| (dy * h as f32 / f32::from(anchor.size.height)).round() as usize;
+        let center = |raster: &RasterSelection, row: usize| {
+            let pixel = (row * raster.width as usize + w as usize / 2) * 4;
+            raster.rgba[pixel..pixel + 4] != base
+        };
+        let marked = session.export_image_selection(true, false).unwrap();
+        assert_eq!(session.selection_geometry().unwrap().physical, Some((w, h)));
+        assert!(center(&marked, native_row(506.)));
+        assert!(!center(&marked, 6300));
+        assert!(!center(&marked, native_row(495.)));
+        let row = frame
+            .rgba
+            .chunks_exact(frame.width as usize * 4)
+            .nth(500)
+            .unwrap();
+        let preview_width = row.as_chunks::<4>().0.iter().filter(|p| p[3] != 0).count();
+        let expected_width = 1.25 * f32::from(anchor.size.height) * w as f32 / h as f32;
+        assert!((preview_width as f32 - expected_width).abs() < 1.);
+
+        let to_local = |p| p - session.screen_origin(&output.name);
+        let start = to_local(at(-5., 490.25));
+        let end = to_local(at(10., 520.));
+        session.begin(&output.name, start);
+        session.end(&output.name, end);
+        let crop = session.export_image_selection(true, true).unwrap();
+        let first = native_row(490.25);
+        assert_eq!(crop.width, w);
+        assert_eq!(crop.height as usize, native_row(520.) - first);
+        assert!(center(&crop, native_row(506.) - first));
+        assert!(!center(&crop, native_row(495.) - first));
+        Ok(())
+    }
+
+    #[test]
+    fn image_fit_preserves_both_axes_on_tiny_and_fractional_outputs() -> Result<()> {
+        let mut output = sample_output();
+        for ((w, h), logical, physical) in [
+            ((1, 1), (8, 8), (8, 8)),
+            ((1, 8000), (1, 1), (1, 1)),
+            ((2000, 13), (1200, 800), (1500, 1000)),
+            ((133, 91), (1200, 800), (1500, 1000)),
+        ] {
+            output.logical_size = logical;
+            output.physical_size = physical;
+            let pixels = [1, 2, 3, 255].repeat((w * h) as usize);
+            let (session, _) = ScreenshotSession::for_image(&output, w, h, pixels.clone(), [0; 4])?;
+            let anchor = session.image_anchor().unwrap();
+            assert!(anchor.right() <= px(logical.0 as f32));
+            assert!(anchor.bottom() <= px(logical.1 as f32));
+            let sx = w as f32 / f32::from(anchor.size.width);
+            let sy = h as f32 / f32::from(anchor.size.height);
+            assert!((sx / sy - 1.).abs() < 1e-5);
+            let raw = session.export_image_selection(false, true).unwrap();
+            assert_eq!((raw.width, raw.height), (w, h));
+            assert_eq!(raw.rgba, pixels);
+        }
         Ok(())
     }
 

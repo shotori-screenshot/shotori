@@ -179,8 +179,11 @@ a different language and verifying the saved setting.
 Capture includes the dim-opacity slider and the inline action editor.
 The editor calls the typed action setters before saving. Renames update
 toolbar references, deletion removes them and drop-in manifests stay
-external. The SVG picker validates the extension, UTF-8, SVG marker and
-256 KiB bound before copying into a unique file under the icons directory.
+external. Merge each inline action by ID, carrying unknown fields through a
+rename and dropping them on deletion. The SVG picker validates the extension,
+UTF-8, SVG marker and 256 KiB bound. The form owns the bytes until Save.
+Only a successful commit retains the unique file under the icons directory.
+Replacing or cancelling a draft leaves the directory alone.
 The capture caches icons per editing session and falls back to a short
 label when a file disappears. Tests in `panels/preferences/custom.rs` cover conflicts, reserved
 keys, the icon set and a rename/delete round trip with an unknown table.
@@ -203,20 +206,35 @@ not free disk space. Empty categories disable cleanup. Check cancellation
 and confirmation against isolated cache directories. Diagnostics use the
 selected desktop backend. The NSH collapsible respects reduced motion and
 keeps the copy action available when closed.
-Reset requires confirmation and runs the normal merge in a scratch
-directory to preserve unknown settings before validation and writing.
+Reset requires confirmation and uses the same in-memory merge as ordinary
+edits. Page controls commit immediately except for explicit local drafts
+such as Video numbers, the filename template and custom action forms.
 
 The Launch at login switch reads the [OS registration](exits.md#launch-at-login)
 when the window opens and regains focus. On macOS a registered item awaiting
 consent stays removable and offers a button to open Login Items. Loading
 `launch_at_login` from TOML never changes OS settings.
 
-Opening the panel expands
-defaults in a temporary directory. Saving validates all sections and
-the theme, checks both originals for concurrent edits, then replaces the
-settings file and saves a changed theme separately. A failed theme write
-can follow a successful settings write. Test with
-`defaults_round_trip_and_stale_writes_fail`.
+Opening the panel expands defaults in memory. Both startup and the editor
+call `Settings::parse_document` with the real path and the proposed text.
+Each save rechecks the adjacent `actions/` directory. A confirmed canvas
+override remains a warning. Invalid assignments block publication and stay
+visible for correction. Unreadable or structurally invalid TOML cannot be
+merged safely. Localized messages stay in the window and the full diagnostic
+goes to stderr.
+
+Settings, theme and inline swatch writers take a shared directory lock
+(`.settings.lock`) across rereading and replacement. Different swatch
+edits can merge by slot. Conflicting slots, unrelated stale edits and
+concurrent theme changes require reload. Stage and sync each changed file
+in its destination directory. When both files change, prepare the previous
+settings bytes before publishing either. If the theme rename fails, restore
+those bytes or remove the newly created settings file. A rollback failure
+triggers a reload and a partial-save message. Two renames cannot guarantee
+atomicity across a crash. External editors can also ignore the lock.
+Tests cover `read_only_theme_cannot_partially_reset_settings`,
+`second_publish_failure_restores_original_bytes_or_absence` and
+`simultaneous_swatch_writes_preserve_both_slots`.
 
 Suppose a user changes the copy shortcut while an existing capture still
 holds the old keymap. The settings window writes the edit to disk. The
@@ -250,7 +268,13 @@ result with `docs/settings.example.toml`.
 `parse_keystroke` validates modifiers and `normalized_chord` canonicalizes
 their order. The NSH session gives active text input first refusal, then
 resolves configured shortcuts and custom actions before canvas fallbacks.
-Toolbar and keyboard commands share `Session::act`.
+Toolbar and keyboard commands share Session::act. The combined registry is
+generated from the capture, selection and annotation groups. The keyboard
+module handles unmodified Escape and Enter after text and menu routing.
+Ctrl+Enter can invoke Save without accepting a polyline. Pin editing
+uses the same configured annotation group, including Shift+H for Spotlight,
+while capture-only actions stay unavailable. Test the exact command and
+shape in configured_chords_reach_save_and_remapped_pin_tools.
 
 Linux adds the [collage](collage.md) button between Record and Save in
 the factory row. Explicit toolbar lists keep their order. When
@@ -268,6 +292,15 @@ function keys or letters and digits with Ctrl or Alt, optionally with Shift.
 Invalid and duplicate entries are disabled individually with a warning.
 Round-trip tests cover defaults, clearing, aliases, duplicates and future IDs.
 
+### Remembered picker state
+
+The save directory and recording format live outside the settings file.
+The shared reader accepts regular UTF-8 files up to 128 KiB for a path
+and 16 bytes for a format. Missing state falls back quietly. Log I/O
+and decoding failures, replace complete state atomically and surface
+a failed directory reset. Check
+`picker_state_distinguishes_missing_invalid_and_unremovable_entries`.
+
 ## From theme to pixels
 
 `crates/theme/src/load.rs` selects a complete base palette and applies field
@@ -275,6 +308,18 @@ overrides through ColorKey. With system following enabled the light and
 dark bases differ, while a flat override applies to both. For example, an
 explicit dim opacity stays fixed during an appearance switch. Keep the
 schema aligned with `docs/theme.example.toml`.
+
+`crates/shotori-nsh/src/appearance.rs` leaves the host scheme on System
+when following. NSH observes the Linux settings portal and the Windows
+app appearance. A portal reply may arrive after the first frame. Static
+styles carry both palette variants. Views computing derived colors read
+the reactive host scheme, including when another window already selected
+the same half. Pin menus use adaptive surfaces and text. Button glyphs
+retint through the reactive image source, leaving press state, opacity and
+the recording format chevron mounted. Keep pin textures mounted through
+a change. Fixed palettes resolve to identical colors for either host
+variant. Check the appearance tests and switch dark to light and back
+with an open pin menu and the loupe against the edge of a screen.
 
 ### System palette
 

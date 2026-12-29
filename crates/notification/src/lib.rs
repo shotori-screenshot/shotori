@@ -67,6 +67,19 @@ pub fn send_test(summary: &str, body: &str, timeout_secs: u8) {
 /// detached child from the same file (see `STDIN_IMAGE`). Cache failures
 /// must not turn a successful clipboard copy into an error.
 pub fn copied(png: &[u8]) {
+    copied_with_history(png, CopyHistory::Normal);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyHistory {
+    Normal,
+    TooLarge,
+    Failed,
+}
+
+/// Report one clipboard success with any history warning in its body. The
+/// thumbnail and click target still refer to the actual clipboard image.
+pub fn copied_with_history(png: &[u8], history: CopyHistory) {
     let settings = settings::current();
     let cfg = settings.notify();
     if !cfg.enabled || !cfg.on_copy {
@@ -86,7 +99,12 @@ pub fn copied(png: &[u8]) {
     // child only displays the argv strings it receives.
     spawn_child(
         i18n::t!("notify.copied.title").as_ref(),
-        i18n::t!("notify.copied.body").as_ref(),
+        match history {
+            CopyHistory::Normal => i18n::t!("notify.copied.body"),
+            CopyHistory::TooLarge => i18n::t!("notify.copied.history_limit"),
+            CopyHistory::Failed => i18n::t!("notify.copied.history_failed"),
+        }
+        .as_ref(),
         image,
         path.as_deref(),
     );

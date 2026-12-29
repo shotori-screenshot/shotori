@@ -1,10 +1,84 @@
 //! Linux screencopy buffer negotiation and conversion for both capture paths.
-use wayland_client::protocol::wl_shm;
+use anyhow::Context as _;
+use std::os::fd::AsFd;
+use wayland_client::protocol::{wl_buffer, wl_shm, wl_shm_pool};
+use wayland_client::{Dispatch, QueueHandle};
+
+/// Only a supported pixel format and a complete, signed-i32 SHM pool can
+/// cross the protocol boundary. A compositor may offer another format later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShmLayout {
+    pub(crate) format: wl_shm::Format,
+    pub(crate) width: i32,
+    pub(crate) height: i32,
+    pub(crate) stride: i32,
+    size: i32,
+}
+
+/// The layout, mapping and Wayland proxy belong to the same accepted offer.
+pub struct PreparedBuffer {
+    pub proxy: wl_buffer::WlBuffer,
+    pub(crate) mmap: memmap2::MmapMut,
+    pub(crate) layout: ShmLayout,
+}
+
+impl ShmLayout {
+    pub fn new(
+        format: wl_shm::Format,
+        width: i32,
+        height: i32,
+        stride: i32,
+    ) -> anyhow::Result<Self> {
+        let bpp = shm_bytes_per_pixel(format)
+            .with_context(|| format!("unsupported buffer format {format:?}"))?;
+        anyhow::ensure!(
+            width > 0 && height > 0 && i64::from(stride) >= i64::from(width) * bpp as i64,
+            "impossible buffer geometry {width}x{height} stride {stride} ({format:?})"
+        );
+        let size = stride
+            .checked_mul(height)
+            .context("buffer exceeds wl_shm_pool size")?;
+        Ok(Self {
+            format,
+            width,
+            height,
+            stride,
+            size,
+        })
+    }
+
+    pub fn allocate<S>(
+        self,
+        shm: Option<&wl_shm::WlShm>,
+        qh: &QueueHandle<S>,
+    ) -> anyhow::Result<PreparedBuffer>
+    where
+        S: Dispatch<wl_shm_pool::WlShmPool, ()> + Dispatch<wl_buffer::WlBuffer, ()> + 'static,
+    {
+        let shm = shm.context("no wl_shm global")?;
+        let file = tempfile::tempfile().context("creating shm file")?;
+        file.set_len(self.size as u64).context("sizing shm file")?;
+        // SAFETY: the file is private and sized once. Only the compositor
+        // writes it, and we read the mapping only after Ready.
+        let mmap = unsafe { memmap2::MmapMut::map_mut(&file) }.context("mapping shm file")?;
+        let pool = shm.create_pool(file.as_fd(), self.size, qh, ());
+        let proxy =
+            pool.create_buffer(0, self.width, self.height, self.stride, self.format, qh, ());
+        // wl_buffer keeps the pool storage alive, and mmap survives
+        // closing our local file descriptor.
+        pool.destroy();
+        Ok(PreparedBuffer {
+            proxy,
+            mmap,
+            layout: self,
+        })
+    }
+}
 
 /// Bytes per pixel for every `wl_shm::Format` that [`convert_to_rgba`]
 /// supports. Shared with the Wayland buffer-negotiation handlers so the
 /// format allow-list and minimum-stride checks never drift apart.
-pub(crate) fn shm_bytes_per_pixel(format: wl_shm::Format) -> Option<usize> {
+fn shm_bytes_per_pixel(format: wl_shm::Format) -> Option<usize> {
     match format {
         wl_shm::Format::Xrgb8888
         | wl_shm::Format::Argb8888
@@ -167,6 +241,22 @@ pub fn convert_xrgb(bytes: &[u8], w: i32, h: i32, y_invert: bool) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shm_layout_rejects_short_rows_and_unrepresentable_pools() {
+        use wl_shm::Format::{Bgr888, Rgb565, Xrgb8888};
+        assert_eq!(ShmLayout::new(Bgr888, 2, 2, 8).unwrap().size, 16);
+        assert!(ShmLayout::new(Rgb565, 1, 1, 4).is_err());
+        for (w, h, stride) in [
+            (2, 1, 7),
+            (1, 0, 4),
+            (-1, 1, 8),
+            (i32::MAX, 1, 4),
+            (1, 2, i32::MAX),
+        ] {
+            assert!(ShmLayout::new(Xrgb8888, w, h, stride).is_err());
+        }
+    }
+
     #[test]
     fn convert_xrgb_little_endian_swizzle() {
         // 1×2 pixels, stride=12: each row = [B,G,R,X] + 8 bytes of other

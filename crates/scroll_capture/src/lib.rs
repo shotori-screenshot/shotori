@@ -95,12 +95,18 @@ pub struct ScrollSpec {
 /// exactly once, then the thread exits.
 #[derive(Debug)]
 pub enum ScrollEvent {
-    /// First frame captured; the physical frame size (post-scale).
-    Started { width: u32, height: u32 },
-    /// Growth direction changed (or the initial direction, sent right
-    /// after `Started`). `locked` is true once a frame was accepted and
-    /// the axis can no longer be swapped.
+    /// Seed dimensions and initial direction, independent of any direction
+    /// change the caller requested while the source was opening.
+    Started {
+        width: u32,
+        height: u32,
+        axis: ScrollAxis,
+    },
+    /// A requested switch was handled or the first accepted frame locked
+    /// the direction.
     Axis { axis: ScrollAxis, locked: bool },
+    /// Confirmed between samples. The HUD must not infer this from a key press.
+    Paused(bool),
     /// Rows captured beyond the initial viewport, plus the sheet height
     /// the header can show as "W × H" (progress UI).
     Progress { extent: u32, total: u32 },
@@ -233,42 +239,51 @@ pub struct ScrollControls {
 }
 
 impl ScrollControls {
+    fn send(&self, command: Cmd) -> bool {
+        if let Err(error) = self.tx.try_send(command) {
+            // The sampler may already have sent its terminal event. The
+            // controller still drains that event, including a partial sheet.
+            eprintln!("[shotori] scroll command not delivered: {error}");
+            return false;
+        }
+        true
+    }
+
     /// Motion must never draw over an in-flight sample. A closed reply
     /// without an acknowledgement means the worker declined the drag.
     pub fn hold_frame(&self) -> Option<Receiver<()>> {
         let (ready, held) = async_channel::bounded(1);
-        self.tx.try_send(Cmd::HoldFrame(ready)).ok()?;
-        Some(held)
+        self.send(Cmd::HoldFrame(ready)).then_some(held)
     }
 
     pub fn finish(&self) {
-        drop(self.tx.force_send(Cmd::Finish));
+        self.send(Cmd::Finish);
     }
 
     pub fn cancel(&self) {
-        drop(self.tx.force_send(Cmd::Cancel));
+        self.send(Cmd::Cancel);
     }
 
     /// Freeze the capture without ending the session. The engine keeps
     /// matching against the last accepted frame after resume. An
     /// unverified jump must never become the next anchor.
-    pub fn set_paused(&self, paused: bool) {
-        drop(
-            self.tx
-                .try_send(if paused { Cmd::Pause } else { Cmd::Resume }),
-        );
+    #[must_use]
+    pub fn set_paused(&self, paused: bool) -> bool {
+        self.send(if paused { Cmd::Pause } else { Cmd::Resume })
     }
 
     /// Switch growth direction; the engine confirms with a `ScrollEvent::Axis`
     /// (or reports it locked). No-op once the first frame was accepted.
-    pub fn set_axis(&self, axis: ScrollAxis) {
-        drop(self.tx.try_send(Cmd::SetAxis(axis)));
+    #[must_use]
+    pub fn set_axis(&self, axis: ScrollAxis) -> bool {
+        self.send(Cmd::SetAxis(axis))
     }
 
     /// Leave a busy worker's input intact for the next UI tick. A new
-    /// gesture can supersede the target while the channel is full.
+    /// gesture can supersede the target while a previous request waits.
     pub fn flush_preview(&self, input: &mut PreviewRequest) {
         if (!matches!(input.target, CameraTarget::Current) || input.delta != 0)
+            && self.tx.is_empty()
             && self.tx.try_send(Cmd::Peek(*input)).is_ok()
         {
             *input = PreviewRequest::default();
@@ -345,7 +360,10 @@ fn prepare_with<S: Sampler + 'static>(
     Receiver<ScrollEvent>,
     impl FnOnce() + 'static,
 ) {
-    let (cmd_tx, cmd_rx) = async_channel::bounded(16);
+    // Control gestures stay in order, including Pause followed by Finish.
+    // Only the preview can produce a continuous stream. Its single UI
+    // producer coalesces motion locally while any command is queued.
+    let (cmd_tx, cmd_rx) = async_channel::unbounded();
     // Unbounded so lightweight state transitions (`Phase`, `Axis`) and
     // terminal deliverables (`Finished`, `Failed`, `Cancelled`) can
     // NEVER be silently dropped if the UI loop stalls briefly; heavy

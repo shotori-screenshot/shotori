@@ -71,7 +71,8 @@ By default both CLI and editor defer opening the source to the recording worker.
 `desktop::record::open` selects the native backend. `Host::Cli` has no
 windows. `Host::Editor` carries the bounded crop channel even with dragging
 disabled. The GTK edge fallback can overlap captured pixels. See
-[RFC 0002](0002-native-recording.md) for planned hosts and alternatives.
+[RFC 0002](0002-native-recording.md) for the backend choices, alternatives
+and remaining hardware checks.
 
 ## Shared controls and single-instance IPC
 
@@ -117,10 +118,20 @@ and resume. A clean final frame alone would miss transient overlays.
 On Unix the CLI and editor elect one owner with `unix_system::ipc`. A per-display
 Wayland endpoint and a private macOS temporary directory select the socket.
 A stable file lock serializes stale socket recovery. Only the owner may
-unlink its own socket inode. Accepted streams explicitly switch to blocking
-mode with timeouts. A stop peer waits for EOF through finalization. Close
-the listener and stop peers before waiting for a picker or an export retry.
-`stop_peer_waits_for_owner_to_release_accepted_stream` covers the handoff.
+unlink its own socket inode. The CLI, portal and HUD all poll
+`desktop::record::stop::StopChannel` on their existing event loops.
+Accept a nonblocking stream and accumulate the five bytes of `stop\n`
+across ticks. Keep at most 32 peers and discard incomplete commands after
+two seconds. A slow caller cannot block sampling or input.
+
+Hold completed peers through finalization and automatic delivery. Close
+the listener and peers before waiting for a picker or an export retry.
+The client needs orderly EOF within 15 seconds. Failure to send, connection
+reset and timeout all return a failure exit status. EOF acknowledges
+release of the recorder. The caller cannot infer whether the file was
+saved. Check `record_stop_requires_orderly_eof_after_sending`,
+`stop_retries_transient_reads_but_needs_eof_by_the_deadline` and
+`split_stop_waits_for_the_command_and_releases_the_peer_before_retry`.
 
 On Windows a named auto-reset event in the local login session elects
 the owner. A peer signals stop, drops its handle and waits for the name
@@ -145,7 +156,11 @@ bytes reach the CPU muxer. Baseline H.264 avoids frame reordering.
 The NSH bar and the five Win32 strips shared with scrolling use display
 affinity to exclude themselves before capture starts. Failure to set it
 aborts startup. The grip uses desktop pointer deltas under capture. Resume
-forces an IDR and rejects older pending output. Disconnect, resize, device
+opens a fresh frame pool on the same capture item. A callback from the
+previous pool cannot supply the new mailbox. Force an IDR on the first
+new submission and reject older encoder output. An earlier IDR may have
+been discarded before it reached the muxer, so supply missing SPS and PPS
+from the encoder sequence header when available. Disconnect, resize, device
 loss or a stalled first frame or encoder enter partial recovery.
 
 On stop or duration expiry the shared session freezes active wall time,
@@ -261,12 +276,32 @@ constant-memory per-GOP flushing:
 | --- | --- |
 | Normal `Finish` or `max_duration` | Flushes the final fragment and calls `sync_all`. Renames the sibling MP4 for exact paths or hands it to CLI delivery for generated names |
 | `Cancel` or disconnected event receiver | Closes writer and removes the temporary file |
-| `Pause` → `Resume` | Drops frames while paused, calls `source.request_keyframe()`, drops non-IDR frames until the resumed IDR arrives |
+| `Pause` → `Resume` | Stops polling during pause, invalidates outstanding capture work on resume and waits for a fresh IDR even before the first sample |
 | Source or encoder failure | Attempts to flush pending samples while the writer is healthy |
 | Write or flush failure, including during `Finish` | Discards the incomplete tail and recovers through the last fully flushed fragment |
 | No complete fragment after failure | Removes the temporary file and reports `partial_path: None` |
 | File too short, size check, truncation or sync failure | `RecordEvent::Unverified` carries a diagnostic path. No playback or automatic export |
-| Final rename failure | Reports the sealed sibling as `partial_path` |
+| Destination rejected or final rename failed | Reports the sealed sibling as `partial_path` |
+
+After the source opens, compare the greater of unpaused wall time and
+media time against the limit before every poll. Bound each poll by the
+remaining time. Empty polls, stale IDRs and discarded P-frames cannot
+postpone the check. Until the first written sample, also cap the wait at
+five active seconds. An idle desktop may then stay static indefinitely
+unless a duration was specified. Drain submitted packets once the limit
+is reached. A delayed first IDR can still yield a file. With zero samples
+report failure and remove the empty sibling. Check
+`duration_limit_before_first_packet_drains_or_cleans_up` and
+`duration_limit_applies_while_rejecting_packets_after_resume`.
+
+After a static interval, the previous sample can predate Pause by seconds.
+Add the time from receipt of that sample to Resume to its source PTS to
+obtain a lower bound for the new IDR. The source must also discard old
+pixels because encoding them after Resume can give them a new timestamp.
+Only actual paused intervals are subtracted from the media timeline.
+Accumulate them across repeated pauses while waiting for the IDR.
+Check `resume_rejects_an_in_flight_idr_after_a_static_interval` and
+`resume_before_first_sample_still_waits_for_an_idr`.
 
 `finalize` detaches the file with `BufWriter::into_parts` so dropping the
 buffer cannot retry the failed write. Check the actual file length before
@@ -279,7 +314,27 @@ Check `write_and_finish_failures_keep_only_complete_recording_fragments`,
 `a_shortened_recording_is_never_zero_filled_or_offered_for_export` and
 `interrupted_capture_never_replaces_previous_recordings`.
 
+## Rebuilding the recording shader
+
+In `crates/record/shaders` run
+`glslc -O rgb_to_nv12.comp -o rgb_to_nv12.spv` and
+`spirv-val --target-env vulkan1.0 rgb_to_nv12.spv`. The checked-in binary
+uses Arch shaderc 2026.5-1, glslang and SPIRV-Tools 1.4.370.0 with the
+default SPIR-V 1.0 target. After reviewing both files, update the pair with
+`sha256sum rgb_to_nv12.comp rgb_to_nv12.spv > rgb_to_nv12.sha256`.
+Run `bash scripts/check-record-shader.sh` from the repository root.
+CI checks the pair, recompiles the source and validates both modules.
+The matching compiler build must reproduce the exact bytes. Other
+toolchains may reorder instructions and emit different IDs.
+
 ## Wayland DMA-BUF capture and Vulkan Video pipeline
+
+`crates/wayland/src/record/events.rs` collects protocol events for the
+pending frame and current DMA-BUF constraints. It uses the same output
+transform conversion as screenshot capture. Modifier lists must contain
+complete native-endian 64-bit words. Discard an incomplete offer and
+keep other formats in the same batch. The first constraint after `Done`
+starts a new list. See `constraint_updates_skip_partial_modifiers_without_losing_valid_offers`.
 
 On Linux, `crates/wayland/src/record.rs` implements
 `Platform::open_dmabuf_capture` without pulling any graphics or encoding
@@ -292,6 +347,12 @@ dependencies into `wayland`:
   `copy_with_damage`) when `ext-image-copy-capture-v1` is absent.
 - Keeps the in-flight frame request alive across poll timeouts so static
   screens generate zero redundant frames and zero CPU copies.
+- On resume, cancel that request and return its slot. The last repaint
+  may have occurred entirely during pause. Renew the ext session to get
+  its unconditional first frame and verify the existing DMA-BUF ring is
+  still compatible before reusing it. With wlr use `copy` once, then
+  return to `copy_with_damage`. Check
+  `resume_replaces_pending_capture_even_without_new_damage`.
 - Settling at a new origin invalidates outstanding requests. Drain and release that slot
   before converting a fresh frame. A timestamp alone cannot identify stale
   requests after a long static interval. Wait for the implicit write fence
@@ -315,9 +376,18 @@ pipeline via dynamically loaded `libvulkan.so.1` (`ash` with `loaded` feature):
   extracted SPS/PPS bytes. Bind the session parameters even for the
   initial RESET scope. RADV 26.3.2 dereferences them during reset and can
   crash the recording worker before the first frame if they are absent.
+  In `encode_h264/setup.rs` check the macroblock extent, host mapping size
+  and quantizer range before creating device resources. Images, bound
+  session memory, parameters, bitstream storage and submission resources
+  are acquired in order. Each completed allocation belongs to the encoder
+  so an error in a later step runs the same cleanup as normal shutdown.
+  Publish session handles to the owner only after Vulkan returns success.
+  The feedback query uses the same video profile as the session. Run
+  `invalid_device_ranges_fail_before_allocating_resources` and, on supported
+  hardware, `initializes_h264_session_on_device`.
 - `mod.rs` exposes `WaylandVulkanSource` implementing `record::PacketSource`.
 
-On Linux, `shotori record` (`crates/cli/src/lib.rs`, `crates/shotori/src/commands.rs`)
+On Linux, `shotori record` (`crates/cli/src/lib.rs`, `crates/shotori/src/commands/recording.rs`)
 runs windowless with single-instance IPC (`--stop` / `--toggle`),
 `SIGINT`/`SIGTERM` graceful finalization,
 `--region`/`--output`/`--screen`/`--window` targets, `--fps`, `--duration`,
@@ -434,6 +504,17 @@ conversion and clipboard-only capture use `RecordOutput::Exact`.
 Check `generated_recording_stays_staged_after_a_late_collision`,
 `portal_defers_generated_names_until_cli_delivery` and
 `cli_generated_recordings_publish_once_without_replacing_existing_files`.
+
+For explicit MP4 destinations the native worker, portal and editor use
+the [image replacement check](export.md#publishing-a-complete-image).
+Reject read-only files, symlinks and special files. A cross-device copy
+checks again after syncing its temporary sibling and never claims a name
+that appeared during the copy. Preserve the completed MP4 for recovery
+when publication fails. Check
+`exact_mp4_refuses_read_only_target_and_keeps_sealed_recording`,
+`portal_keeps_complete_mp4_when_explicit_target_is_read_only`,
+`explicit_mp4_picker_rejects_read_only_files_and_links_on_both_paths` and
+`staged_copy_rechecks_the_destination_after_transfer`.
 
 `crates/shotori/src/commands/recording.rs` reports interrupted CLI
 captures as failures even when a partial file survives. Publish a verified

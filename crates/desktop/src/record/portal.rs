@@ -359,7 +359,12 @@ fn finish(
         output.disable_cleanup(true);
         return Ok(Outcome::Finished(output.path().to_owned()));
     };
-    match output.persist(path) {
+    let published = match system::replacement_metadata(path) {
+        Ok(Some(_)) => output.persist(path),
+        Ok(None) => output.persist_noclobber(path),
+        Err(error) => return retain(output, error.into(), "complete"),
+    };
+    match published {
         Ok(_) => Ok(Outcome::Finished(path.clone())),
         Err(error) => retain(error.file, error.error.into(), "complete"),
     }
@@ -647,6 +652,24 @@ mod tests {
             .to_string();
         assert!(error.contains("complete MP4"));
         assert_eq!(std::fs::read(retained)?, stream);
+        Ok(())
+    }
+
+    #[test]
+    fn portal_keeps_complete_mp4_when_explicit_target_is_read_only() -> Result<()> {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let dir = tempfile::tempdir()?;
+        let target = RecordOutput::Exact(dir.path().join("existing.mp4"));
+        fs::write(target.path(), b"previous")?;
+        fs::set_permissions(target.path(), fs::Permissions::from_mode(0o444))?;
+        let mut output = temporary_output(dir.path())?;
+        let retained = output.path().to_owned();
+        let stream = [header(0), fragment(7)].concat();
+        output.write_all(&stream)?;
+        let error = finish(output, &target, Ok(())).unwrap_err();
+        assert!(error.to_string().contains(&retained.display().to_string()));
+        assert_eq!(fs::read(target.path())?, b"previous");
+        assert_eq!(fs::read(retained)?, stream);
         Ok(())
     }
 

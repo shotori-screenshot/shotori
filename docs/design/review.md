@@ -70,11 +70,9 @@ or interrupted tool.
 
 ## Capture a transition
 
-Use the [isolated desktop recipe](../headless-e2e.md). Keep all test data
-under `target/headless/`. Start the virtual seat before the app. Use
-a local fixture with synthetic text or solid colors. Never record a
-maintainer's live desktop. On another operating system use a dedicated
-test session and state which host it was.
+Use a dedicated test session with synthetic text or solid colors. Avoid
+recording a live desktop. On Wayland, the [isolated desktop recipe](../headless-e2e.md)
+starts a virtual seat before launching the app. State which host you tested.
 
 1. Locate the actual bounds after the first frame. Confirm the requested
    control and the expected background are present. Include a stationary
@@ -95,7 +93,9 @@ test session and state which host it was.
 5. Use the actual direct output, clipboard PNG or pin raster. Compare
    against the independently cropped source at the correct physical
    resolution. For a recording, inspect the relevant video frames. Do
-   not infer export behavior from the overlay.
+   not infer export behavior from the overlay. At 1.25× compare the
+   physical size chip to the PNG for a selection at (202, 102) sized
+   402 × 302. Its rounded edges give 502 × 377 pixels.
 6. For a [save handoff](../headless-e2e.md#save-and-recovery), check that
    a late dialog cannot publish a file. Exercise recovery with notifications
    enabled and disabled. The native desktop owns any notification motion.
@@ -108,11 +108,17 @@ test session and state which host it was.
    and the bitmap stays mounted. Recover with an overlapping frame and
    compare the full export after finishing immediately. Drag the rail
    in both directions while paused. Check the grab offset during motion
-   and the viewport outline just before and after release.
+   and the viewport outline just before and after release. Press Space
+   while scrubbing. Check the status and grip together on pause and
+   resume, then cancel and verify the previous clipboard is intact.
 8. For [History](../headless-e2e.md#history-recovery), hold one store
    lock and switch tabs in both directions. Reverse the marker in flight.
    Verify a stationary loading segment with reduced motion, no stale
    counts on failure and a successful Retry without another page entrance.
+   In the editor, select only the backdrop and copy. Check the previous
+   clipboard, restore the image with Ctrl+A and compare the export.
+   Mark the lower end of a tall image and inspect the same source rows
+   in a full export and a smaller crop.
 9. For a [collage](../headless-e2e.md#collecting-a-collage-on-wayland),
    compare the button with the desktop screenshot shortcut. Cancel one
    round, repeat the shortcut during another and check for one combined
@@ -125,6 +131,9 @@ test session and state which host it was.
     On Wayland, check the laser in MP4 and GIF. Hold still until the
     trail fades to a dot, draw two strokes in quick succession, then
     toggle off during a fade. Inspect the gap and the final clear frame.
+    Pause after a static green frame. Turn the source red, then blue
+    while still paused. Resume without another repaint. Decode every
+    frame and verify the transition from green straight to blue.
 
 In private Sway the 1× dark dropdown showed nine distinct press frames
 and ten release frames. The 1.25× light deck with reduced motion showed

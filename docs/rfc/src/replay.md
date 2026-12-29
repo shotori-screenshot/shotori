@@ -5,10 +5,10 @@ The mosaic must sample the stroke at its new position. A screenshot
 of the old mosaic would preserve the wrong colors even if the stroke
 itself moved perfectly.
 
-The NSH canvas currently displays the same marked crop used for export.
-The following optimization is available in `crates/model/src/session/export.rs`.
-Model tests exercise it independently of the window host. A heavy preview
-runs on a worker. Poll completion with `poll_preview` and discard stale
+The NSH canvas separates retained [native layers](marks.md#native-preview-layers)
+from the sampled backdrop. Hosts that need a software preview can instead use
+`crates/model/src/session/raster_preview.rs`. Its `replay.rs` module computes
+the affected pixels for both synchronous edits and heavy worker requests. Poll completion with `poll_preview` and discard stale
 revisions. A cache hit reuses the same shared RGBA allocation.
 
 ## When three images suffice

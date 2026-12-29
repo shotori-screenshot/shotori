@@ -497,7 +497,11 @@ pub(super) const GROUPS: &[Group] = &[
             (
                 "pin.snap_to_pins",
                 "settings.pin.snap_to_pins.title",
-                "settings.pin.snap_to_pins.body",
+                if cfg!(target_os = "macos") {
+                    "settings.pin.snap_to_pins.body_mac"
+                } else {
+                    "settings.pin.snap_to_pins.body"
+                },
             ),
             ("pin.show_border", "settings.pin.show_border.title", ""),
             ("pin.shadow", "settings.pin.shadow.title", ""),
@@ -538,7 +542,6 @@ pub(super) const GROUPS: &[Group] = &[
                 "",
             ),
             ("tray_keys.pin_history", "tray.pin_history", ""),
-            ("tray_keys.unlock_pins", "tray.unlock_pins", ""),
             ("tray_keys.settings", "tray.settings", ""),
             ("tray_keys.quit", "tray.quit", ""),
         ],

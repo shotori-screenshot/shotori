@@ -236,6 +236,9 @@ pub trait DmabufCaptureSource {
     fn register_buffer(&mut self, buffer: ExportedDmabuf) -> anyhow::Result<()>;
     /// An outstanding request may still contain chrome at the previous origin.
     fn frame_pending(&self) -> bool;
+    /// Invalidate outstanding requests and sample the current output again,
+    /// even when all changes since the last poll occurred during a pause.
+    fn require_fresh_frame(&mut self);
     fn next_frame(&mut self, timeout: Duration) -> anyhow::Result<Option<FrameReady>>;
     fn release_buffer(&mut self, buffer_id: u32) -> anyhow::Result<()>;
 }

@@ -96,13 +96,13 @@ impl Layout {
         src_w: u32,
         src_h: u32,
         shift: (i32, i32),
-        fill_rgba: u32,
     ) -> Vec<u8> {
         let w = self.patch_w as usize;
         let h = self.patch_h as usize;
         let stride = w * 4;
+        // The same patch can outlive a palette change. Leave padding
+        // transparent so the mounted chip paints it exactly once.
         let mut out = vec![0u8; h * stride];
-        let bg = fill_rgba.to_be_bytes();
         let z = self.zoom_px as i32;
         let src_w_i = src_w as i32;
         let src_h_i = src_h as i32;
@@ -119,9 +119,6 @@ impl Layout {
             prev_sy = Some(sy);
 
             if sy < 0 || sy >= src_h_i || src_w == 0 || src_h == 0 {
-                for px_out in out[row_start..row_start + stride].as_chunks_mut::<4>().0 {
-                    *px_out = bg;
-                }
                 continue;
             }
 
@@ -132,19 +129,18 @@ impl Layout {
                 let sx = zx.div_euclid(z);
                 let rem = zx.rem_euclid(z);
                 let run = ((z - rem) as usize).min(w - dx);
-                let color = if sx >= 0 && sx < src_w_i {
+                if sx >= 0 && sx < src_w_i {
                     let off = src_row + sx as usize * 4;
-                    match src_rgba.get(off..off + 4) {
-                        Some(slice) => [slice[0], slice[1], slice[2], slice[3]],
-                        None => bg,
+                    if let Some(color) = src_rgba
+                        .get(off..)
+                        .and_then(|bytes| bytes.first_chunk::<4>())
+                    {
+                        let start = row_start + dx * 4;
+                        out[start..start + run * 4]
+                            .as_chunks_mut::<4>()
+                            .0
+                            .fill(*color);
                     }
-                } else {
-                    bg
-                };
-                let dst_start = row_start + dx * 4;
-                let dst_end = dst_start + run * 4;
-                for px_out in out[dst_start..dst_end].as_chunks_mut::<4>().0 {
-                    *px_out = color;
                 }
                 dx += run;
             }
@@ -252,7 +248,6 @@ pub(super) struct Mounted {
     logical_h: f32,
     layout: Signal<Layout>,
     side: f32,
-    fill_rgba: u32,
     visible: Signal<bool>,
     pos: Signal<[f32; 2]>,
     state: Signal<State>,
@@ -266,7 +261,6 @@ impl Mounted {
         logical_h: f32,
         side: f32,
         zoom: u8,
-        fill_rgba: u32,
     ) -> Self {
         let layout = Layout::new(logical_w, logical_h, frame.width, frame.height, side, zoom);
         Self {
@@ -275,7 +269,6 @@ impl Mounted {
             logical_h,
             layout: signal(layout),
             side,
-            fill_rgba,
             visible: signal(false),
             pos: signal([0_f32; 2]),
             state: signal(State::default()),
@@ -306,7 +299,6 @@ impl Mounted {
             self.frame.width,
             self.frame.height,
             (key.0, key.1),
-            self.fill_rgba,
         );
         let source = ImageSrc::rgba(layout.patch_w, layout.patch_h, Buffer(Arc::new(rgba)));
         Patch { key, source }
@@ -386,8 +378,7 @@ impl Mounted {
     }
 
     pub(super) fn render(&self) -> impl IntoElement {
-        let c = ui::theme::c();
-        let reticle = rgba(ui::theme::alpha(c.accent, 0x80));
+        let reticle = crate::appearance::ink(|c| ui::theme::alpha(c.accent, 0x80));
         let mounted = self.clone();
         dynamic(move || {
             let m = mounted.clone();
@@ -401,7 +392,7 @@ impl Mounted {
                     .h(px(base.box_h))
                     .rounded(px(capsule::CONTROL_RADIUS))
                     .overflow_hidden()
-                    .bg(rgba(c.chip_bg));
+                    .bg(crate::appearance::ink(|c| c.chip_bg));
 
                 for index in 0..2 {
                     let slot_mounted = m.clone();
@@ -493,11 +484,11 @@ impl Mounted {
                         .px(px(5.))
                         .py(px(1.))
                         .rounded(px(4.))
-                        .bg(rgba(c.capsule_sheet_surface()))
+                        .bg(crate::appearance::ink(|c| c.capsule_sheet_surface()))
                         .child(
                             text(move || format!("{}×", layout.get().zoom_px))
                                 .text_size(px(capsule::HINT))
-                                .text_color(rgba(c.toolbar_text)),
+                                .text_color(crate::appearance::ink(|c| c.toolbar_text)),
                         ),
                 )
                 // Paint the border as an overlay so no 1px inset shifts child origins
@@ -511,7 +502,7 @@ impl Mounted {
                         .h_full()
                         .rounded(px(capsule::CONTROL_RADIUS))
                         .border_1()
-                        .border_color(rgba(c.accent)),
+                        .border_color(crate::appearance::ink(|c| c.accent)),
                 )
             })
         })
@@ -603,7 +594,7 @@ mod tests {
     }
 
     #[test]
-    fn sample_patch_produces_exact_blocks_and_fills_edges() {
+    fn sample_patch_keeps_exact_blocks_and_transparent_edges_across_palettes() {
         // 8x8 source with distinct colors per coordinate.
         let src_w = 8_u32;
         let src_h = 8_u32;
@@ -618,8 +609,6 @@ mod tests {
                 ]);
             }
         }
-        let fill = 0x11223344_u32;
-        let fill_bytes = fill.to_be_bytes();
 
         for (scale, zoom) in [(1.0_f32, 3_u8), (1.5, 3), (2.0, 8)] {
             let lw = src_w as f32 / scale;
@@ -629,7 +618,7 @@ mod tests {
             // Center on source pixel (3, 4).
             let focus = geometry::point(px(3. / scale), px(4. / scale));
             let shift = layout.shift(focus);
-            let patch = layout.sample_patch(&src, src_w, src_h, shift, fill);
+            let patch = layout.sample_patch(&src, src_w, src_h, shift);
             let expected_center = pixel_at(&src, src_w, 3, 4);
             for dy in layout.cell_y..layout.cell_y + layout.zoom_px {
                 for dx in layout.cell_x..layout.cell_x + layout.zoom_px {
@@ -639,11 +628,11 @@ mod tests {
                 }
             }
 
-            // Corner (0, 0): top-left of patch falls out of bounds and uses fill.
+            // Corner (0, 0): top-left of patch falls out of bounds and exposes the chip.
             let corner_shift = layout.shift(geometry::point(px(0.), px(0.)));
-            let corner_patch = layout.sample_patch(&src, src_w, src_h, corner_shift, fill);
+            let corner_patch = layout.sample_patch(&src, src_w, src_h, corner_shift);
             if layout.cell_x > 0 && layout.cell_y > 0 {
-                assert_eq!(pixel_at(&corner_patch, layout.patch_w, 0, 0), fill_bytes);
+                assert_eq!(pixel_at(&corner_patch, layout.patch_w, 0, 0), [0; 4]);
             }
             assert_eq!(
                 pixel_at(&corner_patch, layout.patch_w, layout.cell_x, layout.cell_y),
@@ -655,10 +644,10 @@ mod tests {
                 px(src_w as f32 / scale),
                 px(src_h as f32 / scale),
             ));
-            let oob_patch = layout.sample_patch(&src, src_w, src_h, oob_shift, fill);
+            let oob_patch = layout.sample_patch(&src, src_w, src_h, oob_shift);
             assert_eq!(
                 pixel_at(&oob_patch, layout.patch_w, layout.cell_x, layout.cell_y),
-                fill_bytes
+                [0; 4]
             );
         }
     }
@@ -677,7 +666,7 @@ mod tests {
         let row = layout.cell_y;
         // cell_x = (12 - 4) / 2 = 4; focus at x=1 -> shift_x = 0 -> green at [4..8)
         let s0 = layout.shift(geometry::point(px(1.), px(0.)));
-        let p0 = layout.sample_patch(&src, src_w, src_h, s0, 0);
+        let p0 = layout.sample_patch(&src, src_w, src_h, s0);
         assert_eq!(pixel_at(&p0, layout.patch_w, 4, row), [0, 255, 0, 255]);
         assert_eq!(pixel_at(&p0, layout.patch_w, 7, row), [0, 255, 0, 255]);
         assert_eq!(pixel_at(&p0, layout.patch_w, 8, row), [0, 0, 255, 255]);
@@ -685,7 +674,7 @@ mod tests {
         // Move 1/4 source pixel right -> shift_x = 1 -> green spans [3..7), blue starts at 7
         let s1 = layout.shift(geometry::point(px(1.25), px(0.)));
         assert_eq!(s1.0, s0.0 + 1);
-        let p1 = layout.sample_patch(&src, src_w, src_h, s1, 0);
+        let p1 = layout.sample_patch(&src, src_w, src_h, s1);
         assert_eq!(pixel_at(&p1, layout.patch_w, 3, row), [0, 255, 0, 255]);
         assert_eq!(pixel_at(&p1, layout.patch_w, 6, row), [0, 255, 0, 255]);
         assert_eq!(pixel_at(&p1, layout.patch_w, 7, row), [0, 0, 255, 255]);

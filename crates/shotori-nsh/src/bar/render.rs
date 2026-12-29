@@ -114,7 +114,7 @@ fn size_control(
 ) -> impl IntoElement {
     const TRACK_W: f32 = 108.;
     const THUMB_SIZE: f32 = 14.;
-    let t = theme::c();
+    let t = crate::appearance::current();
     let thumb_fill = if t.is_dark() { 0xDBDDE4FF } else { 0xFAFBFDFF };
     let thumb_border = if t.is_dark() { 0x0000002E } else { 0x00000020 };
     let display = signal(value);
@@ -162,7 +162,7 @@ fn size_control(
 
 /// The pointer-transparent backing belongs below both command and tab labels.
 pub(super) fn marker() -> nsh_core::element::View {
-    let t = theme::c();
+    let t = crate::appearance::current();
     view()
         .absolute()
         .pointer_events(PointerEvents::None)
@@ -286,7 +286,7 @@ impl Content {
         layout: feedback::Layout,
     ) -> impl IntoElement {
         let animate = capsule::enabled();
-        let t = theme::c();
+        let t = crate::appearance::current();
         let mut root = view().absolute().left_0().top_0().w_full().h_full();
         let Some(sender) = &self.sender else {
             return root;

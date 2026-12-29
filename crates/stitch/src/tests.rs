@@ -260,17 +260,29 @@ fn display_scaled_limits_preserve_logical_cap_with_memory_ceiling() {
 #[test]
 fn state_machine_takes_each_normative_branch() {
     let s = ViewportState::default();
-    let (s, b, g) = s.transition(10);
+    let Transition {
+        next: s,
+        branch: b,
+        growth: g,
+    } = s.transition(10);
     assert_eq!((b, g), (Branch::Below, 10));
     assert_eq!((s.position, s.max_position), (10, 10));
 
     // Back up inside the captured extent: contained, zero growth.
-    let (s2, b2, g2) = s.transition(-4);
+    let Transition {
+        next: s2,
+        branch: b2,
+        growth: g2,
+    } = s.transition(-4);
     assert_eq!((b2, g2), (Branch::Within, 0));
     assert_eq!((s2.position, s2.max_position), (6, 10));
 
     // Above the canvas top: prepend grows without losing height.
-    let (s3, b3, g3) = s2.transition(-12);
+    let Transition {
+        next: s3,
+        branch: b3,
+        growth: g3,
+    } = s2.transition(-12);
     assert_eq!((b3, g3), (Branch::Above, 6));
     assert_eq!((s3.position, s3.max_position), (0, 16));
 }

@@ -38,6 +38,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/desktop/src/pin/scene.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/desktop/src/record.rs` | [Recording a region to H.264](record.md) |
 | `crates/desktop/src/record/portal.rs` | [Recording a region to H.264](record.md) |
+| `crates/desktop/src/record/stop.rs` | [Recording a region to H.264](record.md) |
 | `crates/desktop/src/win32.rs` | [Freezing the desktop](capture.md) |
 | `crates/desktop/src/win32/capture.rs` | [Freezing the desktop](capture.md) |
 | `crates/desktop/src/win32/record.rs` | [Recording a region to H.264](record.md) |
@@ -48,6 +49,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/desktop/src/win32/windowsnap.rs` | [Choosing a visible window](windows.md) |
 | `crates/desktop/src/windows_geometry.rs` | [Freezing the desktop](capture.md) |
 | `crates/desktop/src/windowsnap.rs` | [Choosing a visible window](windows.md) |
+| `crates/fs/src/config.rs` | [Settings, themes and input](settings.md) |
 | `crates/fs/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/geometry/src/lib.rs` | [Selection across displays](selection.md) |
 | `crates/i18n/src/lib.rs` | [Settings, themes and input](settings.md) |
@@ -69,11 +71,15 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/model/src/selection.rs` | [Selection across displays](selection.md) |
 | `crates/model/src/session.rs` | [Selection across displays](selection.md) |
 | `crates/model/src/session/annotations.rs` | [From a press to an undo entry](gestures.md) |
+| `crates/model/src/session/annotations/projection.rs` | [From a press to an undo entry](gestures.md) |
+| `crates/model/src/session/crop.rs` | [Composing the final pixels](export.md) |
 | `crates/model/src/session/editing.rs` | [From a press to an undo entry](gestures.md) |
-| `crates/model/src/session/export.rs` | [What happens when a preview finishes late?](preview.md) |
+| `crates/model/src/session/export.rs` | [Composing the final pixels](export.md) |
 | `crates/model/src/session/image_layer.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/model/src/session/pin_layer.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/model/src/session/preset.rs` | [Selection across displays](selection.md) |
+| `crates/model/src/session/raster_preview.rs` | [What happens when a preview finishes late?](preview.md) |
+| `crates/model/src/session/raster_preview/replay.rs` | [Moving ink without leaving trails](replay.md) |
 | `crates/model/src/session/smart.rs` | [Finding regions under the pointer](regions.md) |
 | `crates/model/src/session/toolbar.rs` | [Selection across displays](selection.md) |
 | `crates/model/src/windowsnap.rs` | [Choosing a visible window](windows.md) |
@@ -114,6 +120,10 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/region_detect/src/layout.rs` | [Finding regions under the pointer](regions.md) |
 | `crates/region_detect/src/lib.rs` | [Finding regions under the pointer](regions.md) |
 | `crates/region_detect/src/proposals.rs` | [Finding regions under the pointer](regions.md) |
+| `crates/region_detect/src/proposals/lines.rs` | [Finding regions under the pointer](regions.md) |
+| `crates/region_detect/src/proposals/panes.rs` | [Finding regions under the pointer](regions.md) |
+| `crates/region_detect/src/proposals/refine.rs` | [Finding regions under the pointer](regions.md) |
+| `crates/region_detect/src/proposals/support.rs` | [Finding regions under the pointer](regions.md) |
 | `crates/save_dialog/src/gif.rs` | [Recording a region to H.264](record.md) |
 | `crates/save_dialog/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/save_dialog/src/picker.rs` | [Clipboard, files and helpers](exits.md) |
@@ -133,6 +143,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/settings/src/ocr.rs` | [Settings, themes and input](settings.md) |
 | `crates/settings/src/toolbar.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/examples/pin_p1.rs` | [Keeping a pin on screen](pins.md) |
+| `crates/shotori-nsh/src/appearance.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/bar.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/bar/motion.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/bar/options.rs` | [Painting and editing marks](marks.md) |
@@ -140,19 +151,21 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/shotori-nsh/src/bar/render.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/bar/row.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/canvas.rs` | [From command to window](startup.md) |
-| `crates/shotori-nsh/src/capsule.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/canvas/hud.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/canvas/lens.rs` | [Painting and editing marks](marks.md) |
+| `crates/shotori-nsh/src/canvas/live.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/shotori-nsh/src/canvas/loupe.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/canvas/pin_board.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/shotori-nsh/src/canvas/preview.rs` | [Painting and editing marks](marks.md) |
-| `crates/shotori-nsh/src/canvas/live.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/shotori-nsh/src/canvas/record.rs` | [Recording a region to H.264](record.md) |
 | `crates/shotori-nsh/src/canvas/scroll.rs` | [Stitching a scrolling page](scroll.md) |
+| `crates/shotori-nsh/src/capsule.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/collage.rs` | [Combining separate captures](collage.md) |
 | `crates/shotori-nsh/src/collage/shortcut.rs` | [Combining separate captures](collage.md) |
 | `crates/shotori-nsh/src/collage/view.rs` | [Combining separate captures](collage.md) |
+| `crates/shotori-nsh/src/delivery.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/shotori-nsh/src/editing.rs` | [Painting and editing marks](marks.md) |
+| `crates/shotori-nsh/src/keyboard.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/lib.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/linux.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/linux/collage.rs` | [Combining separate captures](collage.md) |
@@ -165,13 +178,16 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/shotori-nsh/src/linux/scroll_frame.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/shotori-nsh/src/macos.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/panels.rs` | [Settings, themes and input](settings.md) |
+| `crates/shotori-nsh/src/panels/document.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/panels/history.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/shotori-nsh/src/panels/palette.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/panels/preferences.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/panels/preferences/about.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/panels/preferences/advanced.rs` | [Settings, themes and input](settings.md) |
+| `crates/shotori-nsh/src/panels/preferences/appearance.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/panels/preferences/controls.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/panels/preferences/custom.rs` | [Settings, themes and input](settings.md) |
+| `crates/shotori-nsh/src/panels/preferences/pages.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/panels/preferences/sidebar.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/panels/preferences/tools.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/panels/schema.rs` | [Settings, themes and input](settings.md) |
@@ -190,11 +206,13 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/shotori/src/bench/stitch.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/shotori/src/commands.rs` | [From command to window](startup.md) |
 | `crates/shotori/src/commands/collage.rs` | [Combining separate captures](collage.md) |
+| `crates/shotori/src/commands/recognition.rs` | [Reading text and QR codes](recognition.md) |
 | `crates/shotori/src/commands/recording.rs` | [Recording a region to H.264](record.md) |
 | `crates/shotori/src/lib.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/shotori/src/main.rs` | [From command to window](startup.md) |
 | `crates/shotori/src/perf.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/stitch/src/alignment.rs` | [Stitching a scrolling page](scroll.md) |
+| `crates/stitch/src/composition.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/stitch/src/floating.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/stitch/src/floating/frame_edge.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/stitch/src/lib.rs` | [Stitching a scrolling page](scroll.md) |
@@ -227,6 +245,8 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/unix_system/src/ipc.rs` | [Recording a region to H.264](record.md) |
 | `crates/unix_system/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/unix_system/src/process.rs` | [Clipboard, files and helpers](exits.md) |
+| `crates/vptr/src/command.rs` | [Building and verifying Shotori](engineering.md) |
+| `crates/vptr/src/devices.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/vptr/src/main.rs` | [Building and verifying Shotori](engineering.md) |
 | `crates/wayland/src/a11y.rs` | [Finding regions under the pointer](regions.md) |
 | `crates/wayland/src/a11y/discovery.rs` | [Finding regions under the pointer](regions.md) |
@@ -241,8 +261,10 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/wayland/src/effects/umbriel.rs` | [Freezing the desktop](capture.md) |
 | `crates/wayland/src/ipc.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/wayland/src/lib.rs` | [Freezing the desktop](capture.md) |
+| `crates/wayland/src/niri.rs` | [Choosing a visible window](windows.md) |
 | `crates/wayland/src/notification.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/wayland/src/record.rs` | [Recording a region to H.264](record.md) |
+| `crates/wayland/src/record/events.rs` | [Recording a region to H.264](record.md) |
 | `crates/wayland/src/scroll.rs` | [Stitching a scrolling page](scroll.md) |
 | `crates/wayland/src/umbriel.rs` | [Choosing a visible window](windows.md) |
 | `crates/wayland/src/wayland_wait.rs` | [Freezing the desktop](capture.md) |

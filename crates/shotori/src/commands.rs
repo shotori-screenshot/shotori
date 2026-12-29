@@ -10,7 +10,6 @@ use std::fmt;
 use std::io::Write as _;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -18,18 +17,18 @@ use desktop::pin;
 use geometry::*;
 
 use cli::{
-    FullArgs, HistoryArgs, HistoryTab, OcrArgs, OutputsArgs, PinArgs, PointSpec, QrArgs,
-    RecordArgs, RegionSpec, SelectionTarget,
+    FullArgs, HistoryArgs, HistoryTab, OutputsArgs, PinArgs, PointSpec, RegionSpec, SelectionTarget,
 };
 use desktop::capture::{self, Capture, DisplayGeometry, OutputInfo};
 use desktop::windowsnap::{self, CompositorSnapshot};
 use model::session::ScreenshotSession;
-use record::RecordOutput;
-use save_dialog::gif;
 
 #[cfg(target_os = "linux")]
 mod collage;
+mod recognition;
 mod recording;
+pub use recognition::{run_ocr, run_qr};
+pub use recording::run_record;
 
 /// Sleep before screen capture when `--delay` was requested.
 /// Values are already validated as finite and `>= 0` by clap; capped at one
@@ -209,47 +208,45 @@ pub fn ensure_screen_recording() -> bool {
     })
 }
 
-/// `shotori full`: non-interactive screen capture (all screens, focused screen,
-/// named output, region, or focused window) to clipboard, file, and/or stdout.
-pub fn run_full(args: &FullArgs) -> i32 {
-    sleep_delay(args.delay);
-
-    let target = args.target();
-    let snapshot = match target_snapshot(&target) {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            eprintln!("[shotori] {error:#}");
-            return 1;
-        }
-    };
-
-    let caps = match capture::capture_all_outputs() {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("[shotori] capture failed: {e:#}");
-            if !args.no_notify {
+// OCR and QR share full's targeting rules, but only full sends a
+// capture-failed notification. The caller owns all delivery decisions.
+fn capture_original(
+    delay: f32,
+    target: SelectionTarget,
+    notify_failure: bool,
+) -> anyhow::Result<(u32, u32, Vec<u8>)> {
+    sleep_delay(delay);
+    let snapshot = target_snapshot(&target)?;
+    let caps = capture::capture_all_outputs()
+        .inspect_err(|_| {
+            if notify_failure {
                 notification::send(
                     i18n::t!("notify.capture_failed.title").as_ref(),
                     i18n::t!("notify.capture_failed.body").as_ref(),
                 );
             }
-            return 1;
-        }
-    };
+        })
+        .context("capture failed")?;
     let mut session = ScreenshotSession::new(
         caps.into_iter().map(Arc::new).collect(),
         snapshot.rects.clone(),
     );
-    if let Err(err) = apply_target(&mut session, &target, &snapshot) {
-        eprintln!("[shotori] {err}");
-        return 1;
-    }
-    let Some((w, h, rgba)) = session
+    apply_target(&mut session, &target, &snapshot)?;
+    session
         .active_output_name()
         .and_then(|host| session.crop_original(host))
-    else {
-        eprintln!("[shotori] capture produced an empty region");
-        return 1;
+        .context("capture produced an empty region")
+}
+
+/// `shotori full`: non-interactive screen capture (all screens, focused screen,
+/// named output, region, or focused window) to clipboard, file, and/or stdout.
+pub fn run_full(args: &FullArgs) -> i32 {
+    let (w, h, rgba) = match capture_original(args.delay, args.target(), !args.no_notify) {
+        Ok(image) => image,
+        Err(error) => {
+            eprintln!("[shotori] {error:#}");
+            return 1;
+        }
     };
 
     let path_is_stdout = args.path.as_deref() == Some(Path::new("-"));
@@ -310,245 +307,6 @@ pub fn run_full(args: &FullArgs) -> i32 {
     i32::from(!ok)
 }
 
-#[derive(Clone, Copy)]
-enum CliTextKind {
-    Ocr,
-    Qr,
-}
-
-impl CliTextKind {
-    fn tag(self) -> &'static str {
-        match self {
-            Self::Ocr => "ocr",
-            Self::Qr => "qr",
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Ocr => "OCR",
-            Self::Qr => "QR",
-        }
-    }
-
-    fn notify_empty(self) {
-        match self {
-            Self::Ocr => notification::send(
-                i18n::t!("notify.ocr.empty.title").as_ref(),
-                i18n::t!("notify.ocr.empty.body").as_ref(),
-            ),
-            Self::Qr => notification::send(
-                i18n::t!("notify.qr.empty.title").as_ref(),
-                i18n::t!("notify.qr.empty.body").as_ref(),
-            ),
-        }
-    }
-
-    fn notify_copied(self, text: &str, preview: &str) {
-        match self {
-            Self::Ocr => notification::ocr_copied(text, preview),
-            Self::Qr => notification::qr_copied(text, preview),
-        }
-    }
-}
-
-fn load_or_capture_rgba(
-    cmd: &str,
-    image: Option<&Path>,
-    delay: f32,
-    target: SelectionTarget,
-) -> Result<(u32, u32, Vec<u8>), i32> {
-    if let Some(path) = image {
-        return load_rgba_path(path).map_err(|e| {
-            eprintln!("[shotori] {cmd}: {e:#}");
-            1
-        });
-    }
-    sleep_delay(delay);
-    let snapshot = target_snapshot(&target).map_err(|error| {
-        eprintln!("[shotori] {error:#}");
-        1
-    })?;
-    let caps = capture::capture_all_outputs().map_err(|e| {
-        eprintln!("[shotori] capture failed: {e:#}");
-        1
-    })?;
-    let mut session = ScreenshotSession::new(
-        caps.into_iter().map(Arc::new).collect(),
-        snapshot.rects.clone(),
-    );
-    if let Err(err) = apply_target(&mut session, &target, &snapshot) {
-        eprintln!("[shotori] {err}");
-        return Err(1);
-    }
-    let Some(crop) = session
-        .active_output_name()
-        .and_then(|host| session.crop_original(host))
-    else {
-        eprintln!("[shotori] {cmd}: capture produced an empty region");
-        return Err(1);
-    };
-    Ok(crop)
-}
-
-fn deliver_cli_text(
-    kind: CliTextKind,
-    text: &str,
-    clipboard: bool,
-    path: Option<&Path>,
-    stdout: bool,
-    no_notify: bool,
-) -> i32 {
-    let path_is_stdout = path == Some(Path::new("-"));
-    let file_dest = path.filter(|p| *p != Path::new("-"));
-    let to_stdout = stdout || path_is_stdout || (!clipboard && file_dest.is_none());
-
-    let mut ok = true;
-    if to_stdout {
-        let mut out = std::io::stdout().lock();
-        let res = if text.is_empty() {
-            out.flush()
-        } else {
-            out.write_all(text.as_bytes())
-                .and_then(|()| out.write_all(b"\n"))
-                .and_then(|()| out.flush())
-        };
-        if let Err(e) = res {
-            eprintln!("[shotori] stdout: {e}");
-            ok = false;
-        }
-    }
-
-    if clipboard {
-        if text.is_empty() {
-            if !no_notify {
-                kind.notify_empty();
-            }
-        } else if let Err(e) = clipboard::copy_text(text.to_owned()) {
-            eprintln!("[shotori] {} clipboard copy failed: {e:#}", kind.label());
-            ok = false;
-        } else if !no_notify {
-            let preview = notification::preview_snippet(text);
-            kind.notify_copied(text, &preview);
-        }
-    }
-
-    if let Some(file) = file_dest {
-        let payload = if text.is_empty() {
-            String::new()
-        } else {
-            format!("{text}\n")
-        };
-        if let Err(e) = std::fs::write(file, payload) {
-            eprintln!("[shotori] {} write {}: {e}", kind.tag(), file.display());
-            ok = false;
-        }
-    }
-
-    i32::from(!ok)
-}
-
-/// `shotori ocr`: recognize text from an image file / stdin or screen capture.
-pub fn run_ocr(args: &OcrArgs) -> i32 {
-    let (w, h, rgba) = match load_or_capture_rgba(
-        "ocr",
-        args.image.as_deref(),
-        args.delay,
-        args.screen_target(),
-    ) {
-        Ok(crop) => crop,
-        Err(code) => return code,
-    };
-
-    if args.download {
-        if let Err(e) = install_ocr_components_cli() {
-            eprintln!("[shotori] OCR component download failed: {e:#}");
-            return 1;
-        }
-    } else if ocr_service::components_missing() {
-        eprintln!(
-            "[shotori] OCR components are missing (stored in {}).\n\
-                 Pass `--download` to download them now, or open `shotori settings ocr`.",
-            ocr_service::model_dir_display()
-        );
-        return 1;
-    }
-
-    let text = match ocr_service::run_ocr(&rgba, w, h) {
-        Ok(t) => {
-            ocr_service::normalize_recognized_text(t, model::settings::current().ocr_join_lines())
-        }
-        Err(e) => {
-            eprintln!("[shotori] OCR failed: {e:#}");
-            return 1;
-        }
-    };
-
-    deliver_cli_text(
-        CliTextKind::Ocr,
-        &text,
-        args.clipboard,
-        args.path.as_deref(),
-        args.stdout,
-        args.no_notify,
-    )
-}
-
-/// `shotori qr`: scan and decode QR code(s) from an image file / stdin or screen capture.
-pub fn run_qr(args: &QrArgs) -> i32 {
-    let (w, h, rgba) = match load_or_capture_rgba(
-        "qr",
-        args.image.as_deref(),
-        args.delay,
-        args.screen_target(),
-    ) {
-        Ok(crop) => crop,
-        Err(code) => return code,
-    };
-
-    let payloads = match qr::scan_qr(&rgba, w, h) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("[shotori] QR scan failed: {e:#}");
-            return 1;
-        }
-    };
-    let text = qr::join_payloads(&payloads);
-    deliver_cli_text(
-        CliTextKind::Qr,
-        &text,
-        args.clipboard,
-        args.path.as_deref(),
-        args.stdout,
-        args.no_notify,
-    )
-}
-
-fn install_ocr_components_cli() -> anyhow::Result<()> {
-    let progress = Arc::new(ocr_service::DownloadProgress::default());
-    ocr_service::spawn_download(progress.clone());
-    let mut last_idx = 0u8;
-    while progress.is_running() {
-        let idx = progress.file_idx.load(Ordering::Relaxed);
-        if idx != 0 && idx != last_idx {
-            last_idx = idx;
-            eprintln!(
-                "[shotori] downloading OCR component {}/{}: {}…",
-                idx,
-                progress.file_count(),
-                progress.component_name(idx)
-            );
-        }
-        std::thread::sleep(Duration::from_millis(80));
-    }
-    if progress.finished_ok() {
-        eprintln!("[shotori] OCR component download complete");
-        Ok(())
-    } else {
-        anyhow::bail!("{}", progress.error())
-    }
-}
-
 /// `shotori pin`: float an image file / stdin, clipboard payload, history
 /// entry, or screen capture as an always-on-top desktop pin — or dispatch
 /// history/session management flags (`--history`, `--restore`, `--unlock`,
@@ -557,45 +315,32 @@ pub fn run_pin(args: &PinArgs) -> i32 {
     if args.history {
         return shotori_nsh::panels::run_history(HistoryTab::Pins);
     }
-    if args.unlock {
-        return match pin::send_control(pin::ControlCommand::UnlockAll) {
-            Ok(true) => {
-                eprintln!("[shotori] unlocked click-through pins");
-                0
-            }
-            Ok(false) => {
-                eprintln!("[shotori] no active pins on this display");
+    let command = if args.unlock {
+        Some((pin::ControlCommand::UnlockAll, "unlock"))
+    } else if args.toggle_hide {
+        Some((pin::ControlCommand::ToggleVisibility, "toggle-hide"))
+    } else if args.close_all {
+        Some((pin::ControlCommand::CloseAll, "close-all"))
+    } else {
+        None
+    };
+    if let Some((cmd, name)) = command {
+        return match pin::send_control(cmd) {
+            Ok(handled) => {
+                if !handled {
+                    eprintln!("[shotori] no active pins on this display");
+                } else if args.unlock {
+                    eprintln!("[shotori] unlocked click-through pins");
+                }
                 0
             }
             Err(e) => {
-                eprintln!("[shotori] pin unlock failed: {e:#}");
+                eprintln!("[shotori] pin {name} failed: {e:#}");
                 1
             }
         };
     }
-    if args.toggle_hide {
-        return match pin::send_control(pin::ControlCommand::ToggleVisibility) {
-            Ok(true) => 0,
-            Ok(false) => {
-                eprintln!("[shotori] no active pins on this display");
-                0
-            }
-            Err(e) => {
-                eprintln!("[shotori] pin toggle-hide failed: {e:#}");
-                1
-            }
-        };
-    }
-    if args.close_all {
-        return match pin::send_control(pin::ControlCommand::CloseAll) {
-            Ok(_) => 0,
-            Err(e) => {
-                eprintln!("[shotori] pin close-all failed: {e:#}");
-                1
-            }
-        };
-    }
-    if args.restore {
+    if args.restore && pin::SUPPORTS_CONTROLS {
         match pin::send_control(pin::ControlCommand::RestoreLast) {
             Ok(true) => {
                 eprintln!("[shotori] restored pin into active session");
@@ -684,557 +429,6 @@ fn pin_history_screenshot(id: &str) -> anyhow::Result<(pin::PinSpec, Vec<Display
     ))
 }
 
-#[cfg(windows)]
-mod record_signal {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use windows_sys::Win32::System::Console::*;
-    static STOP: AtomicBool = AtomicBool::new(false);
-    unsafe extern "system" fn handle(signal: u32) -> i32 {
-        if matches!(signal, CTRL_C_EVENT | CTRL_BREAK_EVENT) {
-            STOP.store(true, Ordering::Relaxed);
-            return 1;
-        }
-        0
-    }
-    pub fn install() {
-        if unsafe { SetConsoleCtrlHandler(Some(handle), 1) } == 0 {
-            eprintln!(
-                "[shotori] console handler unavailable: {}",
-                std::io::Error::last_os_error()
-            );
-        }
-    }
-    pub fn requested() -> bool {
-        STOP.load(Ordering::Relaxed)
-    }
-}
-
-#[cfg(unix)]
-mod record_signal {
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    const SIGINT: i32 = 2;
-    const SIGTERM: i32 = 15;
-    const SIG_IGN: usize = 1;
-    const SIG_ERR: usize = usize::MAX;
-    static STOP: AtomicBool = AtomicBool::new(false);
-
-    extern "C" fn on_signal(_: i32) {
-        STOP.store(true, Ordering::Relaxed);
-    }
-
-    unsafe extern "C" {
-        fn signal(sig: i32, handler: usize) -> usize;
-        fn siginterrupt(sig: i32, flag: i32) -> i32;
-    }
-
-    fn install_one(sig: i32) {
-        // Check previous disposition so backgrounded `SIG_IGN` stays ignored,
-        // and request SA_RESTART via POSIX siginterrupt (zero struct-ABI risk).
-        let handler = on_signal as *const () as usize;
-        let prev = unsafe { signal(sig, handler) };
-        if prev == SIG_IGN {
-            unsafe {
-                signal(sig, SIG_IGN);
-            }
-        } else if prev != SIG_ERR {
-            unsafe {
-                siginterrupt(sig, 0);
-            }
-        }
-    }
-
-    pub fn install() {
-        STOP.store(false, Ordering::Relaxed);
-        install_one(SIGINT);
-        install_one(SIGTERM);
-    }
-
-    pub fn requested() -> bool {
-        STOP.load(Ordering::Relaxed)
-    }
-}
-
-fn default_record_filename() -> String {
-    chrono::Local::now()
-        .format("shotori_%Y-%m-%d_%H-%M-%S.mp4")
-        .to_string()
-}
-
-fn resolve_record_path(path: Option<&Path>) -> RecordOutput {
-    let dir = match path {
-        Some(p) if p.is_dir() => p.to_path_buf(),
-        Some(p) => return RecordOutput::Exact(p.to_path_buf()),
-        None => std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
-    };
-    RecordOutput::Generated(dir.join(default_record_filename()))
-}
-
-fn dominant_output(infos: &[OutputInfo], bounds: Bounds<Pixels>) -> Option<&OutputInfo> {
-    let x1 = f32::from(bounds.left());
-    let y1 = f32::from(bounds.top());
-    let x2 = f32::from(bounds.right());
-    let y2 = f32::from(bounds.bottom());
-    infos
-        .iter()
-        .filter_map(|o| {
-            let ox1 = o.logical_pos.0 as f32;
-            let oy1 = o.logical_pos.1 as f32;
-            let ox2 = ox1 + o.logical_size.0 as f32;
-            let oy2 = oy1 + o.logical_size.1 as f32;
-            let iw = (x2.min(ox2) - x1.max(ox1)).max(0.);
-            let ih = (y2.min(oy2) - y1.max(oy1)).max(0.);
-            let area = iw * ih;
-            (area > 0.).then_some((area, o))
-        })
-        .max_by(|(a, _), (b, _)| a.total_cmp(b))
-        .map(|(_, o)| o)
-}
-
-fn resolve_record_target(
-    infos: &[OutputInfo],
-    explicit: Option<&SelectionTarget>,
-    snapshot: &CompositorSnapshot,
-) -> anyhow::Result<(String, platform::record::RecordRegion)> {
-    let pick_output = |name: &str| -> Result<&OutputInfo, TargetError> {
-        infos
-            .iter()
-            .find(|o| o.name == name)
-            .ok_or_else(|| TargetError::UnknownOutput {
-                requested: name.to_owned(),
-                available: infos.iter().map(|o| o.name.clone()).collect(),
-            })
-    };
-    let full_output = |info: &OutputInfo| {
-        let region = platform::record::RecordRegion {
-            x: 0,
-            y: 0,
-            width: info.logical_size.0,
-            height: info.logical_size.1,
-        };
-        anyhow::ensure!(
-            region.width >= platform::record::RecordRegion::MIN_DIM
-                && region.height >= platform::record::RecordRegion::MIN_DIM,
-            "output {} ({}x{}) is smaller than minimum recording size {}x{}",
-            info.name,
-            region.width,
-            region.height,
-            platform::record::RecordRegion::MIN_DIM,
-            platform::record::RecordRegion::MIN_DIM
-        );
-        Ok((info.name.clone(), region))
-    };
-
-    match explicit {
-        None => {
-            let info = snapshot
-                .focused_output
-                .as_deref()
-                .and_then(|name| pick_output(name).ok())
-                .or_else(|| {
-                    snapshot
-                        .focused_window()
-                        .and_then(|w| dominant_output(infos, model::windowsnap::bounds(w)))
-                })
-                .or_else(|| infos.first())
-                .ok_or(TargetError::NoOutputs)?;
-            full_output(info)
-        }
-        Some(SelectionTarget::Output(name)) => full_output(pick_output(name)?),
-        Some(SelectionTarget::FocusedScreen) => {
-            let info = snapshot
-                .focused_output
-                .as_deref()
-                .and_then(|name| pick_output(name).ok())
-                .or_else(|| {
-                    snapshot
-                        .focused_window()
-                        .and_then(|w| dominant_output(infos, model::windowsnap::bounds(w)))
-                })
-                .ok_or(TargetError::NoFocusedScreen)?;
-            full_output(info)
-        }
-        Some(SelectionTarget::AllScreens) => {
-            let info = infos.first().ok_or(TargetError::NoOutputs)?;
-            full_output(info)
-        }
-        Some(SelectionTarget::FocusedWindow) => {
-            let bounds = snapshot
-                .focused_window()
-                .map(model::windowsnap::bounds)
-                .ok_or(TargetError::NoFocusedWindow)?;
-            let info = dominant_output(infos, bounds).ok_or(TargetError::NoFocusedWindow)?;
-            let ox = info.logical_pos.0;
-            let oy = info.logical_pos.1;
-            let left = (f32::from(bounds.left()).round() as i32 - ox).clamp(0, info.logical_size.0);
-            let top = (f32::from(bounds.top()).round() as i32 - oy).clamp(0, info.logical_size.1);
-            let right =
-                (f32::from(bounds.right()).round() as i32 - ox).clamp(0, info.logical_size.0);
-            let bottom =
-                (f32::from(bounds.bottom()).round() as i32 - oy).clamp(0, info.logical_size.1);
-            let region = platform::record::RecordRegion {
-                x: left,
-                y: top,
-                width: (right - left).max(0),
-                height: (bottom - top).max(0),
-            };
-            anyhow::ensure!(
-                region.width >= platform::record::RecordRegion::MIN_DIM
-                    && region.height >= platform::record::RecordRegion::MIN_DIM,
-                "focused window region ({}x{}) is smaller than minimum recording size {}x{}",
-                region.width,
-                region.height,
-                platform::record::RecordRegion::MIN_DIM,
-                platform::record::RecordRegion::MIN_DIM
-            );
-            Ok((info.name.clone(), region))
-        }
-        Some(SelectionTarget::Region(spec)) => {
-            let left = spec.x.round() as i32;
-            let top = spec.y.round() as i32;
-            let right = (spec.x + spec.width).round() as i32;
-            let bottom = (spec.y + spec.height).round() as i32;
-            anyhow::ensure!(
-                right - left >= platform::record::RecordRegion::MIN_DIM
-                    && bottom - top >= platform::record::RecordRegion::MIN_DIM,
-                "region ({}x{}) is smaller than minimum recording size {}x{}",
-                right - left,
-                bottom - top,
-                platform::record::RecordRegion::MIN_DIM,
-                platform::record::RecordRegion::MIN_DIM
-            );
-            let containing: Vec<&OutputInfo> = infos
-                .iter()
-                .filter(|o| {
-                    let ox = o.logical_pos.0;
-                    let oy = o.logical_pos.1;
-                    left >= ox
-                        && top >= oy
-                        && right <= ox + o.logical_size.0
-                        && bottom <= oy + o.logical_size.1
-                })
-                .collect();
-            let info = match containing.as_slice() {
-                [single] => *single,
-                [] => {
-                    let overlapping = infos
-                        .iter()
-                        .filter(|o| {
-                            let ox = o.logical_pos.0;
-                            let oy = o.logical_pos.1;
-                            left < ox + o.logical_size.0
-                                && right > ox
-                                && top < oy + o.logical_size.1
-                                && bottom > oy
-                        })
-                        .count();
-                    anyhow::ensure!(
-                        overlapping <= 1,
-                        "recording region spans multiple monitors; specify a single-output region"
-                    );
-                    return Err(TargetError::OutOfBounds {
-                        region: *spec,
-                        desktop: None,
-                    }
-                    .into());
-                }
-                [first, ..] => *first,
-            };
-            let ox = info.logical_pos.0;
-            let oy = info.logical_pos.1;
-            Ok((
-                info.name.clone(),
-                platform::record::RecordRegion {
-                    x: left - ox,
-                    y: top - oy,
-                    width: right - left,
-                    height: bottom - top,
-                },
-            ))
-        }
-    }
-}
-
-fn send_record_stop(stream: &mut dyn platform::ipc::Stream) -> i32 {
-    if let Err(err) = stream.write_all(b"stop\n").and_then(|()| stream.flush()) {
-        eprintln!("[shotori] record stop failed: {err}");
-        return 1;
-    }
-    // Wait until the owner closes the stream after finalizing the output file.
-    let mut ack = [0u8; 16];
-    let deadline = std::time::Instant::now() + Duration::from_secs(15);
-    while std::time::Instant::now() < deadline {
-        match stream.read(&mut ack) {
-            Ok(0) => break,
-            Ok(_) => continue,
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    std::io::ErrorKind::WouldBlock
-                        | std::io::ErrorKind::TimedOut
-                        | std::io::ErrorKind::Interrupted
-                ) =>
-            {
-                continue;
-            }
-            Err(_) => break,
-        }
-    }
-    0
-}
-
-/// `shotori record`: hardware video recording CLI without overlay windows.
-pub fn run_record(args: &RecordArgs) -> i32 {
-    {
-        use platform::driver::Platform as _;
-        use platform::ipc::Channel;
-        use std::io::Read as _;
-
-        if args.stop {
-            return match desktop::backend().connect("record", Duration::from_secs(2)) {
-                Ok(Some(mut stream)) => send_record_stop(&mut *stream),
-                Ok(None) => {
-                    eprintln!("[shotori] no active recording session");
-                    0
-                }
-                Err(err) => {
-                    eprintln!("[shotori] record stop failed: {err:#}");
-                    1
-                }
-            };
-        }
-
-        // Using connect_or_bind directly eliminates the TOCTOU window where
-        // another instance binds between connect() and connect_or_bind().
-        let listener = match desktop::backend().connect_or_bind("record", Duration::from_secs(2)) {
-            Ok(Channel::Owner(listener)) => Some(listener),
-            Ok(Channel::LocalOnly) => None,
-            Ok(Channel::Peer(mut stream)) if args.toggle => {
-                return send_record_stop(&mut *stream);
-            }
-            Ok(Channel::Peer(_)) => {
-                eprintln!("[shotori] another recording session is already running");
-                return 1;
-            }
-            Err(err) => {
-                eprintln!("[shotori] record IPC error: {err:#}");
-                return 1;
-            }
-        };
-
-        let copy_only = args.clipboard && args.path.is_none();
-        // A rejected clipboard-only request still needs a regular filename.
-        let target = resolve_record_path(args.path.as_deref());
-        let destination = target.path();
-        if !copy_only
-            && let Some(parent) = destination.parent()
-            && !parent.as_os_str().is_empty()
-            && !parent.is_dir()
-        {
-            eprintln!(
-                "[shotori] output directory does not exist: {}",
-                parent.display()
-            );
-            return 1;
-        }
-
-        let cfg = model::settings::current();
-        let rec_cfg = cfg.record();
-        let fps = args.fps.unwrap_or(rec_cfg.fps);
-        let show_cursor = if args.no_cursor {
-            false
-        } else {
-            rec_cfg.show_cursor
-        };
-        let max_duration = args.duration.map(Duration::from_secs_f32).or_else(|| {
-            (rec_cfg.max_duration_secs > 0)
-                .then(|| Duration::from_secs(u64::from(rec_cfg.max_duration_secs)))
-        });
-
-        record_signal::install();
-
-        let recording_output = if copy_only || gif::is_gif(destination) {
-            RecordOutput::Exact(save_dialog::temp_video_path())
-        } else {
-            target.clone()
-        };
-        #[cfg(target_os = "linux")]
-        if args.portal {
-            use desktop::record::portal::{self, Codec};
-            let codec = match args.codec.unwrap_or(cli::PortalCodec::H264) {
-                cli::PortalCodec::H264 => Codec::H264,
-                cli::PortalCodec::Hevc => Codec::Hevc,
-                cli::PortalCodec::Av1 => Codec::Av1,
-            };
-            if gif::is_gif(destination) && (args.system_audio || args.microphone || args.hdr) {
-                eprintln!("[shotori] GIF cannot preserve audio or HDR");
-                return 1;
-            }
-            let mut peers = Vec::new();
-            let result = portal::record(
-                &recording_output,
-                portal::Options {
-                    fps,
-                    cursor: show_cursor,
-                    duration: max_duration,
-                    codec,
-                    hdr: args.hdr,
-                    microphone: args.microphone,
-                    system_audio: args.system_audio,
-                },
-                || {
-                    if let Some(listener) = &listener
-                        && let Ok(Some(mut stream)) = listener.try_accept()
-                    {
-                        let mut buf = [0; 64];
-                        if let Ok(n) = stream.read(&mut buf)
-                            && buf[..n].starts_with(b"stop")
-                        {
-                            peers.push(stream);
-                            return true;
-                        }
-                    }
-                    record_signal::requested()
-                },
-            );
-            return match result {
-                Ok(portal::Outcome::Finished(path)) => {
-                    recording::deliver(args, path, destination, None)
-                }
-                Ok(portal::Outcome::Interrupted { path, reason }) => {
-                    recording::deliver(args, path, destination, Some(&format!("{reason:#}")))
-                }
-                Err(err) => {
-                    eprintln!("[shotori] portal recording failed: {err:#}");
-                    1
-                }
-            };
-        }
-        let explicit = args.explicit_target();
-        let snapshot = match &explicit {
-            None => windowsnap::query_snapshot().unwrap_or_default(),
-            Some(target) => match target_snapshot(target) {
-                Ok(s) => s,
-                Err(err) => {
-                    eprintln!("[shotori] {err:#}");
-                    return 1;
-                }
-            },
-        };
-        let infos = match capture::probe_outputs() {
-            Ok(i) => i,
-            Err(err) => {
-                eprintln!("[shotori] failed to query outputs: {err:#}");
-                return 1;
-            }
-        };
-        let (output, region) = match resolve_record_target(&infos, explicit.as_ref(), &snapshot) {
-            Ok(pair) => pair,
-            Err(err) => {
-                eprintln!("[shotori] {err:#}");
-                return 1;
-            }
-        };
-
-        let (controls, events, start) = record::prepare_with(
-            record::RecordSpec {
-                output: recording_output,
-                max_duration,
-            },
-            move || {
-                desktop::record::open(
-                    &output,
-                    region,
-                    show_cursor,
-                    fps,
-                    desktop::record::Host::Cli,
-                )
-            },
-        );
-        start();
-
-        let stop_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let stop_done = stop_flag.clone();
-        let ipc_controls = controls.clone();
-        let ipc_thread = listener.map(|listener| {
-            std::thread::Builder::new()
-                .name("shotori-record-ipc".into())
-                .spawn(move || {
-                    let mut peers = Vec::new();
-                    while !stop_done.load(Ordering::Relaxed) {
-                        if let Ok(Some(mut stream)) = listener.try_accept() {
-                            let mut buf = [0u8; 64];
-                            if let Ok(n) = stream.read(&mut buf)
-                                && buf[..n].starts_with(b"stop")
-                            {
-                                peers.push(stream);
-                                ipc_controls.finish();
-                            }
-                        }
-                        std::thread::sleep(Duration::from_millis(25));
-                    }
-                    // Closing accepted stop peers here lets `--stop`/`--toggle`
-                    // return only after finalization and copy/save complete.
-                    drop(peers);
-                })
-                .ok()
-        });
-
-        let mut finish_sent = false;
-        let exit_code = loop {
-            if !finish_sent && record_signal::requested() {
-                finish_sent = true;
-                controls.finish();
-            }
-            match events.try_recv() {
-                Ok(record::RecordEvent::Finished {
-                    path,
-                    frames_written,
-                    bytes_written,
-                    duration,
-                }) => {
-                    eprintln!(
-                        "[shotori] recorded {} frames ({:.2}s, {} bytes)",
-                        frames_written,
-                        duration.as_secs_f32(),
-                        bytes_written
-                    );
-                    break recording::deliver(args, path, destination, None);
-                }
-                Ok(record::RecordEvent::Failed {
-                    reason,
-                    partial_path,
-                }) => {
-                    if let Some(path) = partial_path {
-                        break recording::deliver(args, path, destination, Some(&reason));
-                    }
-                    eprintln!("[shotori] record failed: {reason}");
-                    break 1;
-                }
-                Ok(record::RecordEvent::Unverified { reason, path }) => {
-                    eprintln!(
-                        "[shotori] record failed: {reason}. Unverified MP4 retained at {}",
-                        path.display()
-                    );
-                    break 1;
-                }
-                Ok(record::RecordEvent::Cancelled) => break 0,
-                Ok(record::RecordEvent::Phase(_) | record::RecordEvent::Stats(_)) => {}
-                Err(err) if err.is_empty() => {
-                    std::thread::sleep(Duration::from_millis(25));
-                }
-                Err(_) => break 1,
-            }
-        };
-
-        stop_flag.store(true, Ordering::Relaxed);
-        if let Some(Some(handle)) = ipc_thread {
-            drop(handle.join());
-        }
-        exit_code
-    }
-}
-
 /// Deliver after all capture surfaces have been dismissed, including the
 /// exclusive keyboard grab that would otherwise block a portal dialog.
 pub fn deliver(exit: shotori_nsh::Exit) -> anyhow::Result<()> {
@@ -1279,13 +473,7 @@ pub fn deliver(exit: shotori_nsh::Exit) -> anyhow::Result<()> {
                 ocr_service::deliver_text(w, h, ocr_service::run_ocr(&rgba, w, h));
             }
         }
-        "qr" => {
-            let text = qr::join_payloads(&qr::scan_qr(&rgba, w, h)?);
-            anyhow::ensure!(
-                deliver_cli_text(CliTextKind::Qr, &text, true, None, false, false) == 0,
-                "QR delivery failed"
-            );
-        }
+        "qr" => recognition::copy_qr(w, h, &rgba)?,
         _ => {
             let config = model::settings::current();
             let action = config
@@ -1792,93 +980,5 @@ mod tests {
         let (w, h, decoded) = decode_rgba_bytes(&png).unwrap();
         assert_eq!((w, h), (2, 2));
         assert_eq!(decoded, src);
-    }
-
-    #[test]
-    fn resolve_record_target_handles_implicit_strict_cross_monitor_and_min_dim() {
-        let outs = [
-            OutputInfo {
-                identity: ::platform::capture::OutputIdentity::Native,
-                name: "DP-1".into(),
-                description: String::new(),
-                make: String::new(),
-                model: String::new(),
-                logical_pos: (0, 0),
-                physical_size: (1920, 1080),
-                logical_size: (1920, 1080),
-                native_scale: 1.0,
-                transform: Transform::Normal,
-                refresh_mhz: None,
-            },
-            OutputInfo {
-                identity: ::platform::capture::OutputIdentity::Native,
-                name: "DP-2".into(),
-                description: String::new(),
-                make: String::new(),
-                model: String::new(),
-                logical_pos: (1920, 0),
-                physical_size: (1920, 1080),
-                logical_size: (1920, 1080),
-                native_scale: 1.0,
-                transform: Transform::Normal,
-                refresh_mhz: None,
-            },
-        ];
-        let empty = CompositorSnapshot::default();
-        // Implicit default falls back to first output when focus metadata is absent.
-        let (name, _) = super::resolve_record_target(&outs, None, &empty).unwrap();
-        assert_eq!(name, "DP-1");
-        // Explicit --screen refuses to substitute an unfocused display.
-        assert!(
-            super::resolve_record_target(&outs, Some(&SelectionTarget::FocusedScreen), &empty)
-                .is_err()
-        );
-        // Cross-monitor region is rejected instead of silently clamped.
-        let span = SelectionTarget::Region(RegionSpec {
-            x: 1800.,
-            y: 100.,
-            width: 300.,
-            height: 200.,
-        });
-        assert!(super::resolve_record_target(&outs, Some(&span), &empty).is_err());
-        // Region below MIN_DIM is rejected early.
-        let tiny = SelectionTarget::Region(RegionSpec {
-            x: 10.,
-            y: 10.,
-            width: 8.,
-            height: 8.,
-        });
-        assert!(super::resolve_record_target(&outs, Some(&tiny), &empty).is_err());
-        // Valid single-output region translates into output-local coordinates.
-        let ok = SelectionTarget::Region(RegionSpec {
-            x: 2000.,
-            y: 100.,
-            width: 640.,
-            height: 480.,
-        });
-        let (out_name, rect) = super::resolve_record_target(&outs, Some(&ok), &empty).unwrap();
-        assert_eq!(out_name, "DP-2");
-        assert_eq!(
-            (rect.x, rect.y, rect.width, rect.height),
-            (80, 100, 640, 480)
-        );
-    }
-
-    #[test]
-    fn resolve_record_path_keeps_explicit_file_and_appends_name_for_dir() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("custom.mp4");
-        assert!(
-            matches!(super::resolve_record_path(Some(&file)), record::RecordOutput::Exact(path) if path == file)
-        );
-        let cwd = std::env::current_dir().unwrap();
-        for directory in [None, Some(dir.path())] {
-            let record::RecordOutput::Generated(path) = super::resolve_record_path(directory)
-            else {
-                panic!("expected a generated recording name");
-            };
-            assert_eq!(path.parent(), Some(directory.unwrap_or(&cwd)));
-            assert!(path.extension().is_some_and(|e| e == "mp4"));
-        }
     }
 }

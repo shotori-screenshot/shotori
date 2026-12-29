@@ -40,7 +40,12 @@ if ! command -v dpkg-deb >/dev/null 2>&1; then
     exit 1
 fi
 
-REPO_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+if ! command -v dpkg-shlibdeps >/dev/null 2>&1; then
+    echo "error: install dpkg-dev to compute runtime dependencies with dpkg-shlibdeps" >&2
+    exit 1
+fi
+
+REPO_ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 # Allow backfill workflows to run this script from a newer ref while staging
 # LICENSE, desktop assets, and install-desktop.sh from the checked-out tag.
 SOURCE_ROOT=${SHOTORI_SOURCE_ROOT:-$REPO_ROOT}
@@ -57,7 +62,11 @@ install -Dm0644 "$SOURCE_ROOT/LICENSE" "$PKG_ROOT/usr/share/doc/shotori/copyrigh
 # The release runner builds layer-shell from source. Keep that library
 # private to Shotori and leave older release backfills unchanged.
 shlibs_args=()
-if [[ -n "${SHOTORI_LAYER_ROOT:-}" ]] && patchelf --print-needed "$BINARY" | grep -Fxq libgtk4-layer-shell.so.0; then
+needed=""
+if [[ -n "${SHOTORI_LAYER_ROOT:-}" ]]; then
+    needed=$(patchelf --print-needed "$BINARY")
+fi
+if grep -Fxq libgtk4-layer-shell.so.0 <<< "$needed"; then
     libdir="$PKG_ROOT/usr/lib/shotori"
     docdir="$PKG_ROOT/usr/share/doc/shotori"
     install -Dm0644 "$SHOTORI_LAYER_ROOT/layer/lib/libgtk4-layer-shell.so.0" "$libdir/libgtk4-layer-shell.so.0"
@@ -72,32 +81,31 @@ fi
 # Reuse the single source of truth for desktop entry + hicolor icons.
 DESTDIR="$PKG_ROOT" sh "$SOURCE_ROOT/scripts/install-desktop.sh" /usr
 
-# Compute exact shared-library dependencies via dpkg-shlibdeps when available
-# (always present on Debian/Ubuntu CI runners via dpkg-dev). This avoids
-# hardcoding distro-specific ABI package names (e.g. Ubuntu 24.04 t64 renames).
-SHLIBS_DEPENDS=""
-if command -v dpkg-shlibdeps >/dev/null 2>&1; then
-    mkdir -p "$WORK_DIR/debian"
-    cat > "$WORK_DIR/debian/control" <<EOF
+# Use the target distro's ABI package names. For bundled layer-shell the
+# local shlibs entry suppresses the self-dependency, but the library's
+# own dependencies must still be scanned.
+mkdir -p "$WORK_DIR/debian"
+cat > "$WORK_DIR/debian/control" <<EOF
 Source: shotori
 
 Package: shotori
-Architecture: ${DEB_ARCH}
+Architecture: $DEB_ARCH
 EOF
-    SHLIBS_LINE=$(cd "$WORK_DIR" && dpkg-shlibdeps -O "${shlibs_args[@]}" "$PKG_ROOT/usr/bin/shotori")
-    SHLIBS_DEPENDS=${SHLIBS_LINE#shlibs:Depends=}
-else
-    # Fallback when dpkg-shlibdeps is unavailable (non-Debian host with dpkg-deb).
-    SHLIBS_DEPENDS="libc6, libgcc-s1, libstdc++6, libxcb1, libxkbcommon0, libxkbcommon-x11-0"
+SHLIBS_LINE=$(cd "$WORK_DIR" && dpkg-shlibdeps -O "${shlibs_args[@]}" "$PKG_ROOT/usr/bin/shotori")
+if [[ "$SHLIBS_LINE" != shlibs:Depends=?* || "$SHLIBS_LINE" == *$'\n'* ]]; then
+    echo "error: dpkg-shlibdeps did not return a dependency list" >&2
+    exit 1
 fi
+SHLIBS_DEPENDS=${SHLIBS_LINE#shlibs:Depends=}
 
-# Runtime libraries loaded via dlopen (Wayland + Vulkan) plus icon theme base.
-EXTRA_DEPENDS="libwayland-client0, libvulkan1, hicolor-icon-theme"
-if [ -n "$SHLIBS_DEPENDS" ]; then
-    DEPENDS="${SHLIBS_DEPENDS}, ${EXTRA_DEPENDS}"
-else
-    DEPENDS="${EXTRA_DEPENDS}"
-fi
+# Include runtime-loaded libraries and the icon theme even when not linked.
+DEPENDS=$SHLIBS_DEPENDS
+for extra in libwayland-client0 libvulkan1 hicolor-icon-theme; do
+    case ", $DEPENDS," in
+        *", $extra,"*|*", $extra ("*) continue ;;
+    esac
+    DEPENDS+=", $extra"
+done
 
 INSTALLED_SIZE=$(du -sk "$PKG_ROOT/usr" | cut -f1)
 
@@ -112,10 +120,15 @@ Homepage: https://shotori.mengh04.top
 Installed-Size: ${INSTALLED_SIZE}
 Depends: ${DEPENDS}
 Recommends: xdg-desktop-portal, mesa-vulkan-drivers | vulkan-driver
+Suggests: ffmpeg, gstreamer1.0-tools, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-pulseaudio
 Description: Wayland-native screenshot tool with annotations, pins, and OCR
  Shotori freezes all Wayland outputs into pixel-accurate overlays with
  re-editable vector and optical annotations, floating always-on-top pins,
  live scrolling long-captures, QR decoding, and offline on-device OCR.
+ .
+ GIF export uses FFmpeg. Portal recording needs GStreamer tools, PipeWire,
+ a VA encoder and MP4 plugins. Audio also requires pulsesrc and fdkaacenc
+ where available.
 EOF
 
 OUT_DEB="${OUTPUT_DIR%/}/shotori_${VERSION}_${DEB_ARCH}.deb"

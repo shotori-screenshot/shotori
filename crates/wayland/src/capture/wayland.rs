@@ -4,7 +4,7 @@
 //! "wiring": one [`Dispatch`] impl per bound protocol object, output state
 //! keyed by registry index.
 
-use std::os::fd::AsFd;
+use super::{PreparedBuffer, ShmLayout};
 
 use anyhow::Context;
 
@@ -25,7 +25,7 @@ use super::Transform;
 
 /// Map the protocol's transform onto the platform-neutral enum (the
 /// word around `_90` semantics is preserved by pixels::rotate_rgba)
-fn transform_from_wayland(t: wl_output::Transform) -> Transform {
+pub(crate) fn transform_from_wayland(t: wl_output::Transform) -> Transform {
     use wl_output::Transform as T;
     match t {
         T::Normal => Transform::Normal,
@@ -86,48 +86,6 @@ pub(super) struct FrameState {
     copied: bool,
 }
 
-// The layout and mapping belong to the same accepted offer.
-struct PreparedBuffer {
-    proxy: wl_buffer::WlBuffer,
-    mmap: memmap2::MmapMut,
-    format: wl_shm::Format,
-    width: i32,
-    height: i32,
-    stride: i32,
-}
-
-impl PreparedBuffer {
-    fn allocate(
-        shm: Option<&wl_shm::WlShm>,
-        qh: &QueueHandle<App>,
-        format: wl_shm::Format,
-        width: i32,
-        height: i32,
-        stride: i32,
-        size: i32,
-    ) -> anyhow::Result<Self> {
-        let shm = shm.context("no wl_shm global")?;
-        let file = tempfile::tempfile().context("creating shm file")?;
-        file.set_len(size as u64).context("sizing shm file")?;
-        // SAFETY: the file is private and sized once. Only the compositor
-        // writes it, and we read the mapping only after Ready.
-        let mmap = unsafe { memmap2::MmapMut::map_mut(&file) }.context("mapping shm file")?;
-        let pool = shm.create_pool(file.as_fd(), size, qh, ());
-        let proxy = pool.create_buffer(0, width, height, stride, format, qh, ());
-        // wl_buffer keeps the pool storage alive, and mmap survives
-        // closing our local file descriptor.
-        pool.destroy();
-        Ok(Self {
-            proxy,
-            mmap,
-            format,
-            width,
-            height,
-            stride,
-        })
-    }
-}
-
 impl FrameState {
     pub(super) fn expire(&mut self) -> bool {
         if self.ready || self.failed {
@@ -146,14 +104,15 @@ impl FrameState {
     /// both the unrotated and rotated RGBA allocations.
     pub(super) fn into_rgba(self) -> anyhow::Result<(u32, u32, Vec<u8>)> {
         anyhow::ensure!(self.ready && !self.failed, "frame did not complete");
-        let PreparedBuffer {
-            mmap,
+        let PreparedBuffer { mmap, layout, .. } =
+            self.buffer.context("ready without a mapped buffer")?;
+        let ShmLayout {
             format,
             width,
             height,
             stride,
             ..
-        } = self.buffer.context("ready without a mapped buffer")?;
+        } = layout;
         let rgba = super::convert_to_rgba(&mmap, format, width, height, stride, self.y_invert);
         anyhow::ensure!(!rgba.is_empty(), "malformed pixels");
         Ok((width as u32, height as u32, rgba))
@@ -194,28 +153,16 @@ impl App {
         if frame.buffer.is_some() || frame.failed {
             return;
         }
-        let Some(bpp) = super::shm_bytes_per_pixel(fmt) else {
-            eprintln!(
-                "[shotori] capture: unsupported buffer format {fmt:?} ({w}x{h} stride {stride})"
-            );
-            return;
-        };
-        let min_stride = i64::from(w) * bpp as i64;
-        let size = i64::from(stride).saturating_mul(i64::from(h));
-        if w <= 0
-            || h <= 0
-            || i64::from(stride) < min_stride
-            || size <= 0
-            || size > i64::from(i32::MAX)
-        {
-            eprintln!(
-                "[shotori] capture: impossible buffer geometry {w}x{h} stride {stride} ({fmt:?})"
-            );
-            return;
-        }
         // A bad offer can be followed by a usable one. Allocation
         // failures, in contrast, are terminal for this output alone.
-        match PreparedBuffer::allocate(self.shm.as_ref(), qh, fmt, w, h, stride, size as i32) {
+        let layout = match ShmLayout::new(fmt, w, h, stride) {
+            Ok(layout) => layout,
+            Err(error) => {
+                eprintln!("[shotori] capture: {error}");
+                return;
+            }
+        };
+        match layout.allocate(self.shm.as_ref(), qh) {
             Ok(buffer) => frame.buffer = Some(buffer),
             Err(err) => {
                 eprintln!("[shotori] capture: {err:#}");
@@ -533,10 +480,7 @@ mod tests {
             buffer: Some(PreparedBuffer {
                 proxy: wl_buffer::WlBuffer::inert(conn.backend().downgrade()),
                 mmap,
-                format: wl_shm::Format::Xrgb8888,
-                width: 1,
-                height: 2,
-                stride: 4,
+                layout: super::ShmLayout::new(wl_shm::Format::Xrgb8888, 1, 2, 4)?,
             }),
             y_invert: true,
             ..FrameState::default()

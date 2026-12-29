@@ -92,16 +92,7 @@ pub(super) fn export_with(
 }
 
 fn writable_target(path: &Path) -> Result<bool> {
-    let meta = match std::fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(e.into()),
-    };
-    // Rename alone can replace a read-only file or unlink a symlink.
-    ensure!(meta.is_file(), "expected a regular GIF destination");
-    ensure!(!meta.permissions().readonly(), "read-only GIF destination");
-    File::options().write(true).open(path)?;
-    Ok(true)
+    Ok(system::replacement_metadata(path)?.is_some())
 }
 
 fn publish_new(mut output: NamedTempFile, target: &Path, unique: bool) -> Result<PathBuf> {

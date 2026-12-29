@@ -93,6 +93,9 @@ pub trait PacketSource {
     fn drain_packet(&mut self) -> anyhow::Result<Option<EncodedPacket>> {
         Ok(None)
     }
+    /// Resume on a fresh sample. Invalidate queued capture work as well as
+    /// requesting an IDR: an encoder can give old pixels a new timestamp.
+    /// This must also work before the first packet and on repeated resumes.
     fn request_keyframe(&mut self);
     fn next_packet(&mut self, timeout: Duration) -> anyhow::Result<Option<EncodedPacket>>;
 }

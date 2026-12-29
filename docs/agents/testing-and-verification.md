@@ -36,14 +36,14 @@ the real NSH and GTK surfaces on a private seat.
 Headless Wayland sessions (`WLR_LIBINPUT_NO_DEVICES=1`) start `seat0` with
 `capabilities: 0`. You have two ways to drive them:
 - **Interactive pointer & keyboard (`crates/vptr`)**: start
-  `vptr keep <width> <height> < input.fifo &` **before** launching `shotori` so
+  `vptr keep <width> <height> < input.fifo &` with positive dimensions **before** launching `shotori` so
   `seat0` acquires `capabilities: 3` (`keyboard | pointer`), then stream
   `move`, `click`/`dclick`/`rclick`, `drag`, `scroll`/`hscroll`, `mods`, and
   `key` commands over the FIFO ([`docs/headless-e2e.md`](../headless-e2e.md)).
 - **Deterministic scene/action seeds (`SHOTORI_DEBUG_*`)**: fast one-shot
   state injection in `crates/ui/src/e2e.rs` when pointer choreography is unnecessary.
 
-### Overlay & Capture Backdoors
+### Capture scenes and actions
 
 | Variable | Accepted Values | Behavior |
 | --- | --- | --- |
@@ -61,7 +61,6 @@ Headless Wayland sessions (`WLR_LIBINPUT_NO_DEVICES=1`) start `seat0` with
 | `SHOTORI_DEBUG_FPS` | `1` | Linux capture HUD with tool, presented FPS and P95/P99 intervals. Requires GDK presentation feedback. |
 | `SHOTORI_PERF_WARM` | `1` | Perf child only. Reopens an overlay in the same process to measure warm startup |
 | `SHOTORI_TEST_PIN_SOCKET` | socket path | Test child only. Connects to the isolated pin forwarding socket |
-| `SHOTORI_TEST_PALETTE_CHILD` | `1` | Internal marker for the palette test subprocess with an isolated config directory |
 | `SHOTORI_TEST_COLLAGE_CHILD` | `1` | Test-only child marker for Linux collage shortcuts and double-click with isolated settings |
 | `SHOTORI_TEST_HISTORY_CHILD` | worker number | Model test child writing both histories in a shared temporary working directory |
 | `SHOTORI_TEST_SAVE_CHILD` | temporary root path | Linux test child with isolated settings, export directory, fixed path and picker history |
@@ -97,7 +96,7 @@ inside the isolated session. In one 120 Hz run the NSH panel reported
 60 Hz alongside 116 drawn FPS. Use Wayland presentation feedback to
 verify delivery when the readings disagree.
 
-## 3. Mandatory Verification Gates by Change Type
+## 3. Checks by change type
 
 - **Lazy loading / external I/O (OCR models, config files, themes, IPC)**:
   - Test missing files, corrupt/truncated files, invalid TOML types,
@@ -120,8 +119,8 @@ verify delivery when the readings disagree.
   - Capture animations or async raster handoffs with a frame burst, never
     a single screenshot.
 - **Safety rules during headless runs**:
-  - Always write artifacts inside the repo (`target/headless/`); sandbox
-    `/tmp` is isolated per command and unreadable across shells.
+  - Store screenshots outside version control. The examples use
+    `target/headless/`, which the repository ignores.
   - Never run `pkill -f <pattern>` when `<pattern>` appears in your own
     shell command — kill exact PIDs (`kill $AP $SW`).
 

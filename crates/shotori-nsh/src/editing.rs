@@ -28,7 +28,7 @@ impl Field {
     pub fn render(self) -> impl IntoElement {
         use nsh_core::prelude::*;
         let [x, y, w, h] = self.rect;
-        let c = ui::theme::c();
+        let c = crate::appearance::current();
         let id = self.id;
         let sender = self.tx;
         nsh_base::input()
@@ -65,10 +65,10 @@ impl Field {
     }
 }
 impl Session {
-    pub(super) fn forward_key(&self, key: &str, shift: bool) -> bool {
+    pub(super) fn forward_key(&self, key: &str, modified: bool) -> bool {
         self.controls.native_menu
-            || (self.controls.picker.is_some() && key != "escape")
-            || (self.text.is_some() && key != "escape" && (key != "enter" || shift))
+            || (self.controls.picker.is_some() && (modified || key != "escape"))
+            || (self.text.is_some() && (modified || !matches!(key, "escape" | "enter")))
     }
     pub(super) fn field_hit(&self, index: usize, x: f32, y: f32) -> bool {
         // The input needs the remaining crop for wrapping. Only the shaped

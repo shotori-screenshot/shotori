@@ -24,7 +24,9 @@ Settings → OCR → Custom model:
   parameter set (thresholds, mean/std, image shapes — the part nobody
   can safely guess), with model paths pointing at the bundled cache.
   Edit the paths to your own ONNX files (and the dictionary) and the
-  status line re-validates on the next settings save.
+  status line checks them again when you return to the window or
+  reopen the OCR page. It checks file availability. Loading the actual
+  ONNX graph happens during recognition.
 - **Open config** (shown while a config is active) — opens the file
   in your system editor.
 - **Replace… / Clear** — point at a different file, or go back to the
@@ -43,13 +45,14 @@ custom_config = "~/models/my-ocr.toml"
   `model` choice entirely: the settings window's dropdown disables
   and the OCR page shows the config's path and status (ready, or the
   first problem found).
-- No download ever happens in this mode — the files are yours.
+- You supply all custom models and dictionaries. If ONNX Runtime is
+  missing, setup can still install it with your confirmation. For the
+  CLI, `ocr --download` allows that runtime installation.
 - Delete the key (or leave it empty) to go back to the bundled models
   (or press **Clear** in the settings window).
-- Reopen the settings window after editing `settings.toml` by hand:
-  the window reads the file once at open and writes its snapshot back
-  on every toggle, so a stale window would erase your edit. Changes
-  made through the window's own buttons are always picked up live.
+- Reopen the window after editing `settings.toml` externally. Conflicting
+  edits require reloading the file before saving. Editing the separate
+  custom model TOML or installing a dictionary needs no settings write.
 
 ## The config format
 

@@ -10,6 +10,12 @@ On Linux, [Add to collage](collage.md) materializes the marked pixels
 before the editor releases the frozen desktop. The final arrangement
 has its own physical extent and uses a fresh placement for pinning.
 
+`crates/model/src/session/export.rs` owns the native layer and export entry
+points. Neither starts the optional [software worker](preview.md).
+`moving_under_mosaic_rejoins_sampled_stack_on_contact` compares native
+backdrop pixels to the marked crop during successive drag samples, then
+runs the frozen copy job after cancelling the drag.
+
 The [example drag](selection.md) covers 20 logical units on each side.
 Let the left display be 1× and the right 2×. The output should preserve
 the right-hand detail whichever overlay receives the copy action.
@@ -34,12 +40,25 @@ a -> image: x = 0
 | Destination columns | [0,40) | [40,80) |
 | Sampling | triangle resize | direct placement |
 
-`crates/model/src/session/export.rs` intersects the selection with the screens.
-Take the union of participating intersections and the maximum participating
-pixel ratio. The ratio comes from captured width divided by actual logical
-width. A higher density screen outside the crop has no vote. Allocate an
-80 by 40 zero-filled RGBA image with checked byte counts. Gaps remain
-transparent. The single-screen path can crop directly.
+`crates/model/src/session/crop.rs` intersects the selection with the screens.
+Round each intersection's edges in that output's pixel grid. At 1× the
+first 0.35 logical pixels of a second screen contain no native column.
+Exclude this empty tile before choosing the union and highest pixel ratio.
+A single remaining tile can crop directly. A malformed RGBA buffer for
+a participating tile still fails the export.
+
+The ratio comes from captured width divided by actual logical width.
+For the example above, allocate an 80 by 40 zero-filled RGBA image with
+checked byte counts. Anchor the grid at the highest-density participating
+output, breaking ties by desktop position. Round both canvas and tile
+edges on this grid before subtracting offsets. For adjacent 1× screens
+at x = 0 and x = 100, [82.49, 100.51) covers 18 columns on the first
+and one on the second. Check
+`both_fractional_edges_keep_the_last_column_across_a_seam`.
+Gaps remain transparent. The dimension chip measures the same grid without
+copying pixels. Check `subpixel_seam_keeps_real_pixels_and_skips_empty_tiles`,
+`vertical_seam_ignores_a_subpixel_strip_above_the_crop` and
+`malformed_participating_capture_is_not_an_empty_seam`.
 
 For pin edits, clear pixels are drawable. The regular compositor still
 protects gaps in desktop captures. The pin compositor recovers source-over
@@ -86,7 +105,9 @@ access without truncating the target. On Unix preserve ownership, group
 and ordinary permission bits or fail the save. New files use the process
 umask. If a new destination appears during staging, refuse the collision.
 An explicit overwrite replaces the selected directory entry only.
-Other hard links still reference the old file.
+Other hard links still reference the old file. Images and [recording
+exports](record.md) share the destination check in
+`platform::system::replacement_metadata`.
 
 When the picker returns a name without an extension, the completed path
 has no overwrite confirmation. Publish that exact path with
@@ -106,8 +127,9 @@ and `concurrent_directory_exports_keep_every_image`.
 
 ## Why a one-pixel seam appears
 
-`crates/model/src/export.rs::crop` checks the buffer length and clamps independently
-rounded edges. At scale 1.25, logical x=2 with width 2 maps to [3,5).
+`PixelCrop` in `crates/model/src/export.rs` clamps each rounded edge.
+Live capture and the history editor use the same pixel bounds for copying.
+At scale 1.25, logical x=2 with width 2 maps to [3,5).
 Rounding the scaled width separately would give 3 pixels and end at 6.
 For the composite, round both edges relative to the shared extent so
 neighboring tiles use the same seam. Skip destination spans that round to

@@ -166,9 +166,7 @@ impl Component for Canvas {
         let crosshair = signal(None::<[f32; 2]>);
         let cfg = model::settings::current();
         let side = cfg.capture().loupe_size.side_px();
-        let c = ui::theme::c();
-        let loupe =
-            loupe::Mounted::new(loupe_frame, w, h, side, cfg.capture().loupe_zoom, c.chip_bg);
+        let loupe = loupe::Mounted::new(loupe_frame, w, h, side, cfg.capture().loupe_zoom);
         let loupe_rx = loupe.clone();
         let eraser = signal(None::<model::session::EraserChrome>);
         let lens_image = src.clone();
@@ -209,7 +207,7 @@ impl Component for Canvas {
                 layers.update(next.preview);
             }
         });
-        let shade = || view().absolute().bg(rgba(ui::theme::c().dim()));
+        let shade = || view().absolute().bg(crate::appearance::ink(|t| t.dim()));
         container
             .cursor(move || chrome.get().cursor)
             .child(image(src).w_full().h_full().object_fit(ResizeMode::Stretch))
@@ -270,7 +268,7 @@ impl Component for Canvas {
                                 .left(px(x))
                                 .w(px(1.))
                                 .h_full()
-                                .bg(rgba(c.accent)),
+                                .bg(crate::appearance::ink(|t| t.accent)),
                         )
                         .child(
                             view()
@@ -278,7 +276,7 @@ impl Component for Canvas {
                                 .top(px(y))
                                 .h(px(1.))
                                 .w_full()
-                                .bg(rgba(c.accent)),
+                                .bg(crate::appearance::ink(|t| t.accent)),
                         )
                 })
             }))
@@ -362,7 +360,6 @@ fn pin_view(
     actions: async_channel::Sender<super::pins::Command>,
 ) -> impl IntoElement {
     use super::pins::Command::*;
-    let c = ui::theme::c();
     let frame = signal(src);
     let ghost = signal(false);
     spawn(async move {
@@ -391,7 +388,7 @@ fn pin_view(
                     .w_full()
                     .h_full()
                     .border_1()
-                    .border_color(rgba(c.pin_border)),
+                    .border_color(crate::appearance::ink(|t| t.pin_border)),
             )
         } else {
             layer

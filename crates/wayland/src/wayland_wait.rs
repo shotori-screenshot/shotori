@@ -30,7 +30,7 @@ impl ObjectData for Sync {
     fn destroyed(&self, _: ObjectId) {}
 }
 
-pub(crate) fn roundtrip<S: 'static>(
+pub fn roundtrip<S: 'static>(
     conn: &Connection,
     queue: &mut EventQueue<S>,
     state: &mut S,
@@ -51,7 +51,7 @@ pub(crate) fn roundtrip<S: 'static>(
 }
 
 /// False means deadline expiry. Callers decide whether partial frames are usable.
-pub(crate) fn dispatch_until<S: 'static>(
+pub fn dispatch_until<S: 'static>(
     conn: &Connection,
     queue: &mut EventQueue<S>,
     state: &mut S,

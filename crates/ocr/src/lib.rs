@@ -185,58 +185,31 @@ fn load_custom_config(
 /// through [`custom_config`]. `None` = no custom config set;
 /// `Some(Err)` carries the first problem found (parse errors beat
 /// file checks — an unparseable config's paths are not trustworthy).
-/// `upright` is the live toggle: it can only turn the classifier off,
-/// never on. The mtime cache below keys on (path, mtime, upright), so
-/// callers with different settings values never collide.
+/// The settings page checks on mount or refocus. Neither a TOML mtime
+/// nor a parsed path list proves the referenced files still exist.
 pub fn custom_config_status(
     raw: Option<&str>,
     assume_upright: bool,
 ) -> Option<Result<PathBuf, String>> {
-    cached_custom_status(custom_config_from(raw)?, assume_upright)
+    let path = custom_config_from(raw)?;
+    Some(match check_custom_config(&path, assume_upright) {
+        Ok(()) => Ok(path),
+        Err(CustomConfigIssue::Config(error)) => Err(format!("{error:#}")),
+        Err(CustomConfigIssue::Asset(p)) => Err(format!("missing model file: {}", p.display())),
+    })
 }
 
-/// Last (path, mtime, upright) verdict of [`custom_config_status_for`].
-type StatusCacheEntry = (
-    PathBuf,
-    Option<std::time::SystemTime>,
-    bool,
-    Result<PathBuf, String>,
-);
-
-/// `custom_config_status_for` behind a (path, mtime, upright) cache:
-/// `page_ocr` renders on every settings-window interaction, and a
-/// full TOML parse + up to four stats per frame is wasteful. A
-/// changed mtime, different path or flipped toggle re-validates.
-fn cached_custom_status(path: PathBuf, assume_upright: bool) -> Option<Result<PathBuf, String>> {
-    static CACHE: std::sync::Mutex<Option<StatusCacheEntry>> = std::sync::Mutex::new(None);
-    let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-    // A poisoned lock only means "recompute"; losing the cache is
-    // never worth panicking over.
-    let Ok(mut slot) = CACHE.lock() else {
-        return custom_config_status_for(&path, assume_upright);
-    };
-    if let Some((cached_path, cached_mtime, cached_upright, cached)) = slot.as_ref()
-        && *cached_path == path
-        && *cached_mtime == mtime
-        && *cached_upright == assume_upright
-    {
-        return Some(cached.clone());
-    }
-    let fresh = custom_config_status_for(&path, assume_upright)?;
-    *slot = Some((path, mtime, assume_upright, fresh.clone()));
-    Some(fresh)
+/// Keep parser diagnostics out of translated status text.
+#[derive(Debug)]
+pub enum CustomConfigIssue {
+    Config(anyhow::Error),
+    Asset(PathBuf),
 }
 
-/// [`custom_config_status`]'s uncached core — the pure shape the
-/// tests drive. Only enabled stages are checked: rapidocr skips
-/// disabled stages entirely (their files never get opened), so a
-/// stale `[det]` section under `use_det = false` must not flag a
-/// working config broken.
-fn custom_config_status_for(path: &Path, assume_upright: bool) -> Option<Result<PathBuf, String>> {
-    let cfg = match load_custom_config(path, assume_upright) {
-        Ok(cfg) => cfg,
-        Err(e) => return Some(Err(format!("{e:#}"))),
-    };
+/// Only enabled stages open files. In particular, assuming upright text
+/// suppresses a classifier required by the unmodified configuration.
+pub fn check_custom_config(path: &Path, assume_upright: bool) -> Result<(), CustomConfigIssue> {
+    let cfg = load_custom_config(path, assume_upright).map_err(CustomConfigIssue::Config)?;
     let mut paths = Vec::new();
     if cfg.pipeline.use_det
         && let Some(det) = &cfg.det
@@ -256,10 +229,10 @@ fn custom_config_status_for(path: &Path, assume_upright: bool) -> Option<Result<
     }
     for p in paths {
         if !p.is_file() {
-            return Some(Err(format!("missing model file: {}", p.display())));
+            return Err(CustomConfigIssue::Asset(p.clone()));
         }
     }
-    Some(Ok(path.to_path_buf()))
+    Ok(())
 }
 
 /// Initialize cached models without starting an unconfirmed download.
@@ -1146,6 +1119,50 @@ mod tests {
         let cfg = super::load_custom_config(&full_path, true).unwrap();
         assert!(!cfg.pipeline.use_cls, "upright must drop the classifier");
         assert!(cfg.pipeline.use_det && cfg.pipeline.use_rec);
+        std::fs::remove_file(dir.path().join("cls.onnx")).unwrap();
+        let status = |upright| super::custom_config_status(full_path.to_str(), upright).unwrap();
+        assert!(status(false).unwrap_err().contains("cls.onnx"));
+        assert!(status(true).is_ok());
+        std::fs::write(dir.path().join("cls.onnx"), b"cls").unwrap();
+        assert!(status(false).is_ok());
+    }
+
+    #[test]
+    fn custom_config_status_rechecks_assets_without_a_config_edit() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = write_rec_only_config(dir.path(), "");
+        let status = || super::custom_config_status(path.to_str(), false).unwrap();
+        let mtime = path.metadata()?.modified()?;
+        for asset in ["dict.txt", "rec.onnx"] {
+            let item = dir.path().join(asset);
+            std::fs::remove_file(&item)?;
+            assert!(status().unwrap_err().contains(asset));
+            std::fs::write(&item, b"installed")?;
+            assert_eq!(status(), Ok(path.clone()));
+            std::fs::remove_file(&item)?;
+            assert!(status().unwrap_err().contains(asset));
+            std::fs::write(&item, b"restored")?;
+        }
+        assert_eq!(path.metadata()?.modified()?, mtime);
+        assert_eq!(status(), Ok(path));
+        Ok(())
+    }
+
+    #[test]
+    fn custom_config_status_rechecks_contents_with_preserved_timestamp() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = write_rec_only_config(dir.path(), "");
+        let status = || super::custom_config_status(path.to_str(), true).unwrap();
+        let mtime = path.metadata()?.modified()?;
+        assert_eq!(status(), Ok(path.clone()));
+        let edited = std::fs::read_to_string(&path)?.replace("rec.onnx", "new.onnx");
+        std::fs::write(&path, edited)?;
+        std::fs::File::options()
+            .write(true)
+            .open(&path)?
+            .set_modified(mtime)?;
+        assert!(status().unwrap_err().contains("new.onnx"));
+        Ok(())
     }
 
     #[test]
@@ -1154,13 +1171,13 @@ mod tests {
         let path = write_rec_only_config(dir.path(), "");
         std::fs::remove_file(dir.path().join("rec.onnx")).unwrap();
 
-        let status = super::custom_config_status_for(&path, false);
+        let status = super::custom_config_status(path.to_str(), false);
         let err = status.unwrap().unwrap_err();
         assert!(err.contains("rec.onnx"), "names the missing file: {err}");
 
         std::fs::write(dir.path().join("rec.onnx"), b"onnx").unwrap();
         assert!(
-            super::custom_config_status_for(&path, false)
+            super::custom_config_status(path.to_str(), false)
                 .unwrap()
                 .is_ok()
         );
@@ -1182,7 +1199,7 @@ mod tests {
              max_candidates = 1000\nunclip_ratio = 1.6\nmin_size = 3\n",
         );
         assert!(
-            super::custom_config_status_for(&path, false)
+            super::custom_config_status(path.to_str(), false)
                 .unwrap()
                 .is_ok(),
             "disabled det must not require its file"
@@ -1193,7 +1210,7 @@ mod tests {
             .unwrap()
             .replace("use_det = false", "use_det = true");
         std::fs::write(&path, text).unwrap();
-        let err = super::custom_config_status_for(&path, false)
+        let err = super::custom_config_status(path.to_str(), false)
             .unwrap()
             .unwrap_err();
         assert!(err.contains("gone.onnx"), "names the missing file: {err}");
@@ -1204,7 +1221,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("broken.toml");
         std::fs::write(&path, "not = a = valid = config").unwrap();
-        let err = super::custom_config_status_for(&path, false)
+        let err = super::custom_config_status(path.to_str(), false)
             .unwrap()
             .unwrap_err();
         assert!(

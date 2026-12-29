@@ -53,6 +53,14 @@ See [smart candidates](../../crates/model/src/session/smart.rs),
 [selection](../../crates/model/src/selection.rs) and
 [session transactions](../../crates/model/src/session.rs).
 
+### Editing a history image
+
+Fit the [image](../../crates/model/src/session/image_layer.rs) uniformly
+on its neutral backdrop. A very long image may be narrower than 16 points.
+Keep the selection movable on the backdrop. Hide the toolbar whenever
+the selection covers zero source pixels. Delivery shortcuts leave the
+editor and clipboard intact. Ctrl+A restores the whole image.
+
 ### Geometry on more than one display
 
 Keep one desktop-global pointer and selection. Translate by the receiving
@@ -94,11 +102,11 @@ rim over the patch. Keep the front buffer on a failed back-buffer load.
 **Existing differences.** The model's legacy `HANDLE_VIS` of 7 is not the
 NSH disc diameter. Use the HUD renderer for paint and `press_target` for
 input. The chip uses the vertical result of `label_anchor` and its own
-horizontal wrapper. Its physical mode rounds scaled dimensions and can
-differ by one pixel from an independently rounded export. For example,
-x = 2 with width 2 at 1.25× produces columns [3, 5) and a width estimate
-of 3. Verify export with the decoded image. Any new exact-size readout
-should share the raster edge calculation.
+horizontal wrapper. The logical and bounds modes use the selection's
+rounded edges. Physical mode shares the crop grid with export. For
+example, x = 2 with width 2 at 1.25× produces columns [3, 5), so the
+chip shows a width of 2 px. Hide the physical chip when the selection
+has no source pixels. Compare it with the decoded image after a zoom.
 
 ## Editing marks
 
@@ -128,9 +136,9 @@ release can target another mark. One edit or eraser sweep takes one undo.
 
 ### What each tool changes
 
-Read [size_spec](../../crates/annotation/src/lib.rs) for the slider and
-wheel range and [the parity matrix](../annotation-parity.md) for the full
-capability list. The following are acceptance criteria for each family.
+[`size_spec`](../../crates/annotation/src/lib.rs) defines the slider and
+wheel ranges. Use the [annotation checks](../agents/annotations.md#regression-checks)
+to compare live feedback, undo and export.
 
 | Family | Primary range | Live feedback and release |
 | --- | --- | --- |

@@ -9,7 +9,6 @@ pub const TRAY_KEYS: &[&str] = &[
     "restore_pin",
     "screenshot_history",
     "pin_history",
-    "unlock_pins",
     "settings",
     "quit",
 ];
@@ -40,7 +39,7 @@ pub const CAPTURE_KEYS: &[(&str, &str)] = &[
     ("pin", "ctrl-p"),
     ("ocr", "ctrl-o"),
     ("qr", "ctrl-q"),
-    // the fifth exit: fold the selection into a long screenshot as the
+    // Fold the selection into a long screenshot as the
     // user scrolls it (plain keys are all annotation tools, hence ctrl-l)
     ("scroll", "ctrl-l"),
     ("record", "ctrl-r"),
@@ -80,7 +79,7 @@ pub const ANNOTATION_KEYS: &[(&str, &str)] = &[
 /// convention (Ctrl+→ pushes the RIGHT edge out by 1 px). Shrink rides
 /// on Ctrl+Shift rather than bare Shift because Shift+arrows already
 /// nudge the whole selection by 10 px (fixed, see
-/// `bind_fixed_annotation_keys`), and that muscle memory must survive.
+/// the canvas fallback), and that muscle memory must survive.
 pub const SELECTION_KEYS: &[(&str, &str)] = &[
     ("expand_left", "ctrl-left"),
     ("shrink_left", "ctrl-shift-left"),
@@ -100,45 +99,22 @@ pub const SELECTION_KEYS: &[(&str, &str)] = &[
 /// (quit the overlay) and `enter` (secondary copy) stay fixed conventions
 /// and are deliberately not listed — the escape hatch must survive every
 /// rebinding, and the recorder refuses both anyway ([`RESERVED_KEYS`]).
-pub const CONFIGURABLE_KEYS: &[(&str, &str)] = &[
-    ("copy", "ctrl-c"),
-    ("save", "ctrl-s"),
-    ("pin", "ctrl-p"),
-    ("ocr", "ctrl-o"),
-    ("qr", "ctrl-q"),
-    ("scroll", "ctrl-l"),
-    ("record", "ctrl-r"),
-    #[cfg(target_os = "linux")]
-    ("collage", "ctrl-j"),
-    ("select_screen", "ctrl-a"),
-    ("settings", "ctrl-,"),
-    ("expand_left", "ctrl-left"),
-    ("shrink_left", "ctrl-shift-left"),
-    ("expand_right", "ctrl-right"),
-    ("shrink_right", "ctrl-shift-right"),
-    ("expand_top", "ctrl-up"),
-    ("shrink_top", "ctrl-shift-up"),
-    ("expand_bottom", "ctrl-down"),
-    ("shrink_bottom", "ctrl-shift-down"),
-    ("tool_select", "v"),
-    ("tool_rectangle", "r"),
-    ("tool_ellipse", "e"),
-    ("tool_line", "l"),
-    ("tool_polyline", "p"),
-    ("tool_arrow", "a"),
-    ("tool_number", "n"),
-    ("tool_pencil", "b"),
-    ("tool_highlighter", "h"),
-    ("tool_mosaic", "m"),
-    ("tool_magnifier", "g"),
-    ("tool_spotlight", "shift-h"),
-    ("tool_eraser", "d"),
-    ("tool_text", "t"),
-    ("undo", "ctrl-z"),
-    ("redo", "ctrl-y"),
-    ("delete", "delete"),
-    ("clear", "ctrl-shift-delete"),
-];
+pub const CONFIGURABLE_KEYS: &[(&str, &str)] = &{
+    let groups = [CAPTURE_KEYS, SELECTION_KEYS, ANNOTATION_KEYS];
+    let mut keys = [("", ""); CAPTURE_KEYS.len() + SELECTION_KEYS.len() + ANNOTATION_KEYS.len()];
+    let mut group = 0;
+    let mut pos = 0;
+    while group < groups.len() {
+        let mut index = 0;
+        while index < groups[group].len() {
+            keys[pos] = groups[group][index];
+            pos += 1;
+            index += 1;
+        }
+        group += 1;
+    }
+    keys
+};
 
 /// Keystrokes the shortcut editor refuses (the overlay's
 /// muscle-memory keys): escape must keep quitting the overlay — and is
@@ -229,11 +205,38 @@ pub fn parse_keystroke(source: &str) -> Result<Keystroke, InvalidKeystrokeError>
     if key.is_empty() || key.contains(char::is_whitespace) {
         return Err(InvalidKeystrokeError);
     }
-    Ok(Keystroke {
-        modifiers: m,
-        key: key.into(),
-    })
+    Ok(Keystroke::from_event(key, m))
 }
+impl Keystroke {
+    /// Match the settings recorder and native hosts even when one reports a
+    /// shifted punctuation glyph and another reports the unmodified key.
+    pub fn from_event(key: &str, modifiers: Modifiers) -> Self {
+        let lowered = key.to_lowercase();
+        let key = match lowered.as_str() {
+            " " => "space",
+            "arrowleft" => "left",
+            "arrowright" => "right",
+            "arrowup" => "up",
+            "arrowdown" => "down",
+            "return" | "kp_enter" => "enter",
+            "iso_left_tab" => "tab",
+            "page_up" => "pageup",
+            "page_down" => "pagedown",
+            "{" if modifiers.shift => "[",
+            "}" if modifiers.shift => "]",
+            "+" if modifiers.shift => "=",
+            "_" if modifiers.shift => "-",
+            "<" if modifiers.shift => ",",
+            ">" if modifiers.shift => ".",
+            other => other,
+        };
+        Self {
+            key: key.to_owned(),
+            modifiers,
+        }
+    }
+}
+
 pub fn keystroke_releases(chord: &str, keystroke: &Keystroke) -> bool {
     parse_keystroke(chord).is_ok_and(|parsed| parsed.key == keystroke.key)
 }
@@ -243,6 +246,11 @@ pub fn keystroke_valid(keystroke: &str) -> bool {
 
 pub fn normalized_chord(source: &str) -> Option<String> {
     let parsed = parse_keystroke(source).ok()?;
+    // Native sessions receive Ctrl (including Command on macOS), Alt and
+    // Shift. A binding requiring an unreported modifier can never fire.
+    if parsed.modifiers.function || parsed.modifiers.platform {
+        return None;
+    }
     let key = parsed.key.as_str();
     let valid = key.chars().count() == 1
         || key.strip_prefix('f').is_some_and(|n| {
@@ -303,7 +311,19 @@ pub fn resolve_keys(
     overrides: &BTreeMap<String, String>,
     errors: &mut Vec<String>,
 ) -> BTreeMap<String, String> {
-    resolve_keys_with_custom(path, overrides, std::iter::empty(), errors)
+    let mut issues = KeyDiagnostics::default();
+    let keys = resolve_keys_with_custom(path, overrides, std::iter::empty(), &mut issues);
+    errors.extend(issues.errors);
+    errors.extend(issues.warnings);
+    keys
+}
+
+/// A canvas override is intentional after confirmation. A rejected binding
+/// must stay editable and must never be silently written back as its fallback.
+#[derive(Default, Debug)]
+pub struct KeyDiagnostics {
+    pub errors: Vec<String>,
+    pub warnings: Vec<String>,
 }
 
 /// Consider custom commands when choosing a new shortcut for older profiles.
@@ -312,13 +332,14 @@ pub fn resolve_keys_with_custom<'a>(
     path: &Path,
     overrides: &BTreeMap<String, String>,
     custom: impl Iterator<Item = &'a str>,
-    errors: &mut Vec<String>,
+    issues: &mut KeyDiagnostics,
 ) -> BTreeMap<String, String> {
+    let KeyDiagnostics { errors, warnings } = issues;
     let mut keys = default_keys();
     let mut valid = Vec::new();
     for (id, keystroke) in overrides {
         let Some(&(static_id, shared)) = CONFIGURABLE_KEYS.iter().find(|(k, _)| *k == id) else {
-            errors.push(format!(
+            warnings.push(format!(
                 "{}: unknown shortcut {id:?} (skipped; known ids: {})",
                 path.display(),
                 known_key_ids()
@@ -403,7 +424,7 @@ pub fn resolve_keys_with_custom<'a>(
     }
     for (id, chord, _) in valid {
         if shadows_canvas_key(&chord) {
-            errors.push(format!(
+            warnings.push(format!(
                 "{}: shortcut {id} overrides canvas binding {chord:?}",
                 path.display()
             ));
@@ -547,6 +568,29 @@ mod tests {
             assert_eq!(pretty_keystroke("shift-h"), "Shift+H");
             assert_eq!(pretty_keystroke("ctrl-shift-delete"), "Ctrl+Shift+Delete");
         }
+    }
+
+    #[test]
+    fn recorded_modifiers_and_key_names_match_native_events() {
+        for (key, chord) in [
+            ("H", "shift-h"),
+            ("ArrowUp", "shift-up"),
+            ("{", "shift-["),
+            ("Enter", "shift-enter"),
+        ] {
+            let stroke = Keystroke::from_event(
+                key,
+                Modifiers {
+                    shift: true,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(canonical_chord(&stroke), chord);
+            assert_eq!(normalized_chord(chord).as_deref(), Some(chord));
+        }
+        assert!(normalized_chord("fn-h").is_none());
+        #[cfg(not(target_os = "macos"))]
+        assert!(normalized_chord("super-h").is_none());
     }
 
     #[test]
@@ -694,7 +738,7 @@ mod tests {
     #[test]
     fn selection_keys_never_collide_with_the_fixed_nudge_arrows() {
         // Plain and Shift-modified arrows belong to the fixed selection
-        // nudge (`bind_fixed_annotation_keys`); a configurable binding
+        // nudge (the canvas fallback); a configurable binding
         // registered later would silently shadow them and turn a 10 px
         // move into a 1 px resize.
         for (id, keystroke) in SELECTION_KEYS.iter().copied() {

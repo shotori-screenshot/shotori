@@ -32,6 +32,13 @@ the strip. The noninteractive `full --path DIR` command always uses the
 [directory export policy](export.md#publishing-a-complete-image), including
 suffixes for collisions. An explicit file path keeps its requested name.
 
+`ocr` and `qr` flatten the same `ScanCapture` arguments. An image or
+stdin conflicts with every capture flag, including delay. Screen inputs
+share `capture_original` with `full`. The default is all screens for
+these three commands. Bare interactive capture stays idle and recording
+keeps its focused-screen default. Only `full` requests a capture failure
+notification. See `recognition_commands_share_targets_conflicts_and_keep_operation_specific_help`.
+
 When the pin owner cannot supply a closed pin, `pin --restore` selects
 the newest decodable snapshot. `pin --restore-id` looks up only the
 requested ID. Both routes use the [history store](exits.md#history-transactions)
@@ -135,6 +142,15 @@ creating windows. The temporary session clones the existing `Arc<Capture>` handl
 so validation uses the same layout without copying pixels. An unknown output or entirely off-screen region fails early.
 A missing focused window warns and falls back to interactive selection.
 Noninteractive callers cannot rely on a later drag to repair a target.
+
+For [recording](record.md), parse seconds into a nonzero `Duration`
+before contacting an owner. Reject overflow and values that round to
+zero nanoseconds. Add logical region edges in double precision and check
+both the rounded coordinates and extents. Use 64-bit integers for output
+bounds and offsets until the region fits one output. This also preserves
+a small width next to a large negative origin. Check
+`record_rejects_unrepresentable_duration_or_region_before_opening_a_session`
+and `record_region_checks_wide_edges_before_output_local_conversion`.
 
 Interactive capture starts discovery alongside the screen freeze, before
 any overlay can take focus. Collect the result within the existing deadline
@@ -250,7 +266,11 @@ when `scale > 1` (which blurred both integer HiDPI and fractional outputs)
 and avoiding oversized GPU textures at high zoom. Two double-buffered
 image slots keep the visible patch mounted while a single coalesced
 background load completes (keyed by shifted offset and zoom), preventing
-rapid drags from canceling image loads until motion stops. Magnification
+rapid drags from canceling image loads until motion stops. The patch
+leaves out-of-bounds pixels transparent. The mounted background paints
+them once, even across a theme change with a stationary pointer. See
+`sample_patch_keeps_exact_blocks_and_transparent_edges_across_palettes`.
+Magnification
 spans `2..=16` (`LOUPE_ZOOM_MIN..=LOUPE_ZOOM_MAX`); `Ctrl + wheel` while
 the loupe is visible steps the live session zoom without canceling the
 gesture, updating the crosshair arms and the bottom-right `N×` readout

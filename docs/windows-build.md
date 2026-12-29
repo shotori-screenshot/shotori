@@ -1,7 +1,10 @@
 # Windows x64 packages
 
-Use 64-bit Windows, PowerShell 5.1 or newer, stable x64 MSVC Rust 1.100+
-and Visual Studio with Desktop development with C++, x64 redistributable
+Use 64-bit Windows, PowerShell 5.1 or newer and the x64 MSVC Rust toolchain.
+The [workspace minimum](../Cargo.toml) is Rust 1.97. The
+[release workflow](../.github/workflows/release-windows.yml) uses stable Rust.
+
+Install Visual Studio with Desktop development with C++, x64 redistributable
 files and the Windows SDK (including `rc.exe` and `fxc.exe`). Use the
 default Visual Studio and SDK installation directories. The Windows
 Installer service must be available for WiX validation.

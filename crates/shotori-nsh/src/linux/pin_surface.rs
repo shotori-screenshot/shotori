@@ -14,6 +14,25 @@ type Rect = Bounds<Pixels>;
 type Pos = Point<Pixels>;
 type Hit = (i32, i32, i32, i32);
 
+const MAX_CLOSED: usize = 24;
+const MAX_CLOSED_BYTES: usize = 128 * 1024 * 1024;
+
+// Shared by every output. Evict before cloning the frame and leave the
+// existing stack intact if one oversize snapshot cannot fit at all.
+fn reserve_closed(stack: &mut VecDeque<PinSpec>, bytes: usize) -> bool {
+    let Some(remaining) = MAX_CLOSED_BYTES.checked_sub(bytes) else {
+        return false;
+    };
+    let mut retained: usize = stack.iter().map(|p| p.rgba.len()).sum();
+    while stack.len() >= MAX_CLOSED || retained > remaining {
+        let Some(oldest) = stack.pop_front() else {
+            break;
+        };
+        retained -= oldest.rgba.len();
+    }
+    true
+}
+
 #[derive(Default)]
 struct Shared {
     editor: pin_edit::Slot,
@@ -252,7 +271,7 @@ impl Surface {
         let app = AppView::new(Default::default());
         win.set_child(Some(&app.widget()));
         let (updates, rx) = async_channel::bounded(1);
-        app.load(App::Rust(pin_board::root(rx)));
+        app.load(App::Rust(editor_root(pin_board::root(rx))));
         let output = Rc::new(Self {
             name,
             win,
@@ -326,10 +345,10 @@ impl Surface {
         match change {
             WindowChange::Close => {
                 let mut stack = self.shared.closed.borrow_mut();
-                if stack.len() >= 24 {
-                    stack.pop_front();
+                let retain = reserve_closed(&mut stack, pin.frame.rgba.len());
+                if let Some(spec) = pin.close_snapshot(rect, retain) {
+                    stack.push_back(spec);
                 }
-                stack.push_back(pin.snapshot(rect));
                 self.items.borrow_mut().retain(|p| p.id != item.id);
                 self.press.take();
             }
@@ -632,5 +651,34 @@ impl Surface {
             item.state.borrow().dismiss_badge();
             self.publish();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_restore_stack_enforces_byte_and_count_limits_before_cloning() {
+        let mut stack = VecDeque::new();
+        for x in -12..=12 {
+            let spec = PinSpec::new(
+                1,
+                1,
+                vec![0; 4],
+                Bounds::new(point(px(x as f32), px(0.)), size(px(1.), px(1.))),
+            );
+            assert!(reserve_closed(&mut stack, spec.rgba.len()));
+            stack.push_back(spec);
+        }
+        assert_eq!(stack.len(), MAX_CLOSED);
+        assert_eq!(stack.front().unwrap().rect.left(), px(-11.));
+        assert!(!reserve_closed(&mut stack, MAX_CLOSED_BYTES + 1));
+        assert_eq!(stack.len(), MAX_CLOSED);
+        assert!(reserve_closed(&mut stack, MAX_CLOSED_BYTES - 8));
+        assert_eq!(stack.len(), 2);
+        assert_eq!(stack.pop_back().unwrap().rect.left(), px(12.));
+        assert_eq!(stack.pop_back().unwrap().rect.left(), px(11.));
+        assert!(reserve_closed(&mut stack, MAX_CLOSED_BYTES));
     }
 }

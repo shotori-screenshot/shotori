@@ -137,6 +137,15 @@ impl Well {
     }
 }
 
+fn initial_update(axis: Axis, well: Option<&Well>) -> canvas::Update {
+    let mut update = canvas::Update::default();
+    update.horizontal = axis == Axis::Horizontal;
+    if let Some(well) = well {
+        well.publish(update.horizontal);
+    }
+    update
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Action {
     Copy,
@@ -184,7 +193,8 @@ pub struct Controller {
 
     controls: ScrollControls,
     events: async_channel::Receiver<ScrollEvent>,
-    paused: bool,
+    pause_pending: bool,
+    axis_pending: bool,
     stage: Stage,
     sheet: Option<Sheet>,
     viewport: (u32, u32),
@@ -209,14 +219,14 @@ impl Controller {
         }
     }
     pub fn begin_drag(&mut self) {
-        if matches!(self.stage, Stage::Sampling) {
+        if matches!(self.stage, Stage::Sampling) && !self.pause_pending && !self.update.paused {
             self.frame.begin(&self.controls);
         }
     }
     pub fn frame_changed(&mut self) -> bool {
         self.frame.tick(
             (matches!(self.stage, Stage::Sampling) || self.frame.drag.is_some())
-                && !self.paused
+                && !self.update.paused
                 && (!self.update.horizontal || !self.update.locked),
         )
     }
@@ -276,20 +286,26 @@ impl Controller {
             return;
         }
         match key {
-            "space" => {
-                self.paused = !self.paused;
-                self.controls.set_paused(self.paused);
-                self.notify();
+            "space" if !self.pause_pending => {
+                // A capture can still be in flight. Change the badge and
+                // grip together only once the worker confirms the transition.
+                self.pause_pending = self.controls.set_paused(!self.update.paused);
             }
-            "axis" if !self.update.locked => {
+            "axis" if !self.update.locked && !self.axis_pending => {
+                // The worker uses the new well for its first rotated slice.
                 if let Some(well) = &self.well {
                     well.publish(!self.update.horizontal);
                 }
-                self.controls.set_axis(if self.update.horizontal {
+                self.axis_pending = self.controls.set_axis(if self.update.horizontal {
                     Axis::Vertical
                 } else {
                     Axis::Horizontal
                 });
+                if !self.axis_pending
+                    && let Some(well) = &self.well
+                {
+                    well.publish(self.update.horizontal);
+                }
             }
             "follow" => {
                 self.pending.follow();
@@ -437,7 +453,6 @@ impl Controller {
         let Some(well) = &self.well else {
             return;
         };
-        self.update.paused = self.paused;
         self.update.finished = !matches!(self.stage, Stage::Sampling);
         self.update.busy = matches!(self.stage, Stage::Finishing(_) | Stage::Copying(_));
         self.update.status = match self.stage {
@@ -463,7 +478,7 @@ impl Controller {
             Stage::Retry(Problem::Copy) => i18n::t!("scroll.status.copy_failed").into_owned(),
             Stage::Retry(Problem::Save) => i18n::t!("scroll.status.save_failed").into_owned(),
             Stage::Retry(Problem::Pin) => i18n::t!("scroll.status.pin_failed").into_owned(),
-            _ if self.paused => i18n::t!("scroll.status.paused").into_owned(),
+            _ if self.update.paused => i18n::t!("scroll.status.paused").into_owned(),
             _ => match self.phase {
                 Phase::Following => i18n::t!("scroll.status.following").to_string(),
                 Phase::Waiting => i18n::t!("scroll.status.waiting").to_string(),
@@ -529,8 +544,20 @@ impl Controller {
                     self.terminal(ev);
                     return !matches!(self.stage, Stage::Copying(_) | Stage::Retry(_));
                 }
-                Ok(ScrollEvent::Started { width, height }) => {
+                Ok(ScrollEvent::Started {
+                    width,
+                    height,
+                    axis,
+                }) => {
                     self.seed = (width, height);
+                    self.viewport = (
+                        0,
+                        if axis == Axis::Horizontal {
+                            width
+                        } else {
+                            height
+                        },
+                    );
                     self.update.label = format!("{width} × {height}")
                 }
                 Ok(ScrollEvent::Progress { total, .. }) => {
@@ -584,7 +611,12 @@ impl Controller {
                         viewport_height,
                     );
                 }
+                Ok(ScrollEvent::Paused(paused)) => {
+                    self.pause_pending = false;
+                    self.update.paused = paused;
+                }
                 Ok(ScrollEvent::Axis { axis, locked }) => {
+                    self.axis_pending = false;
                     self.update.horizontal = axis == Axis::Horizontal;
                     self.viewport = (
                         0,
@@ -737,9 +769,7 @@ pub fn scroll(spec: ScrollSpec) -> Result<()> {
         scale: display.display_scale,
     };
     let well = target.map(make_well);
-    if let Some(well) = &well {
-        well.publish(spec.axis == Axis::Horizontal);
-    }
+    let update = initial_update(spec.axis, well.as_ref());
     let make_hud =
         |(display, p): (&platform::capture::DisplayGeometry, ScrollRect), rx, buttons| Hud {
             output: display.output_name.clone(),
@@ -769,10 +799,11 @@ pub fn scroll(spec: ScrollSpec) -> Result<()> {
         #[cfg(target_os = "linux")]
         input: buttons,
         buttons: commands,
-        update: Default::default(),
+        update,
         controls,
         events,
-        paused: false,
+        pause_pending: false,
+        axis_pending: false,
         stage: Stage::Sampling,
         sheet: None,
         frozen: None,
@@ -935,7 +966,8 @@ mod tests {
             input: _input,
             controls: ScrollControls::dead(),
             events: async_channel::unbounded().1,
-            paused: false,
+            pause_pending: false,
+            axis_pending: false,
             stage: Stage::Copying(rx),
             sheet: Some(Sheet {
                 width: 100,
@@ -993,6 +1025,113 @@ mod tests {
         }
     }
 
+    fn sampling_controller(
+        axis: Axis,
+    ) -> (
+        Controller,
+        async_channel::Sender<ScrollEvent>,
+        impl FnOnce(),
+    ) {
+        let (mut state, _tx) = pending_copy(false);
+        state.stage = Stage::Sampling;
+        // Keep the starter deferred and drive acknowledgements by hand.
+        let (controls, _events, start) = scroll_capture::prepare(
+            ScrollSpec {
+                output: state.frame.output.clone(),
+                rect: state.frame.shared.clone(),
+                axis,
+                preview: Default::default(),
+                effects: Default::default(),
+            },
+            Default::default(),
+        );
+        let (events, rx) = async_channel::unbounded();
+        state.controls = controls;
+        state.events = rx;
+        state.update = initial_update(axis, state.well.as_ref());
+        let (updates, view) = async_channel::bounded(1);
+        state.updates = updates;
+        (state, events, move || {
+            start();
+            drop(view);
+        })
+    }
+
+    #[test]
+    fn initial_scroll_axis_does_not_acknowledge_an_early_switch() {
+        for (axis, next) in [
+            (Axis::Horizontal, Axis::Vertical),
+            (Axis::Vertical, Axis::Horizontal),
+        ] {
+            let (mut state, events, _start) = sampling_controller(axis);
+            let well = state.well.as_ref().unwrap().geometry.clone();
+            let initial = well.get_box();
+            state.key("axis", false, false);
+            let desired = well.get_box();
+            assert_ne!(initial, desired);
+            events
+                .try_send(ScrollEvent::Started {
+                    width: 160,
+                    height: 120,
+                    axis,
+                })
+                .unwrap();
+            assert!(!state.done());
+            assert!(state.axis_pending);
+            assert_eq!(state.update.horizontal, axis == Axis::Horizontal);
+            assert_eq!(well.get_box(), desired);
+            events
+                .try_send(ScrollEvent::Axis {
+                    axis: next,
+                    locked: false,
+                })
+                .unwrap();
+            assert!(!state.done());
+            assert!(!state.axis_pending);
+            assert_eq!(state.update.horizontal, next == Axis::Horizontal);
+            assert_eq!(well.get_box(), desired);
+        }
+    }
+
+    #[test]
+    fn scroll_pause_waits_for_worker_before_changing_status_and_grip() {
+        let (mut state, events, _start) = sampling_controller(Axis::Vertical);
+        state.frame_changed();
+        for paused in [true, false] {
+            state.key("space", false, false);
+            state.key("space", false, false);
+            assert!(state.pause_pending);
+            assert_ne!(state.update.paused, paused);
+            assert_eq!(state.frame.grip.is_some(), paused);
+            state.begin_drag();
+            assert!(state.frame.drag.is_none());
+            events.try_send(ScrollEvent::Paused(paused)).unwrap();
+            assert!(!state.done());
+            assert!(!state.pause_pending);
+            assert_eq!(state.update.paused, paused);
+            assert_eq!(
+                state.update.status == i18n::t!("scroll.status.paused"),
+                paused
+            );
+            assert!(state.frame_changed());
+            assert_ne!(state.frame.grip.is_some(), paused);
+        }
+    }
+
+    #[test]
+    fn disconnected_scroll_worker_cannot_change_the_pause_badge_or_axis() {
+        let (mut state, _tx) = pending_copy(false);
+        state.stage = Stage::Sampling;
+        let well = state.well.as_ref().unwrap().geometry.clone();
+        let before = well.get_box();
+        state.key("space", false, false);
+        state.key("axis", false, false);
+        assert!(!state.pause_pending && !state.update.paused && !state.axis_pending);
+        assert_eq!(well.get_box(), before);
+        assert!(state.done());
+        assert!(matches!(state.stage, Stage::Failed(_)));
+    }
+
     #[test]
     fn rejected_sheet_copy_keeps_the_same_pixels_for_save_pin_or_cancel() {
         for partial in [false, true] {
@@ -1015,7 +1154,7 @@ mod tests {
                 assert!(state.frozen.is_some());
                 state.key("space", false, false);
                 state.key("axis", true, false);
-                assert!(!state.paused && !state.update.horizontal);
+                assert!(!state.update.paused && !state.update.horizontal);
                 if key == "p" {
                     press_pin(&mut state);
                 } else {

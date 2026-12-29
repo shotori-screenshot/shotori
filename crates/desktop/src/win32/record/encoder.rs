@@ -81,7 +81,6 @@ pub(super) struct Encoder {
     output: u32,
     credits: usize,
     pending: usize,
-    first: bool,
     pub drained: bool,
 }
 
@@ -144,7 +143,6 @@ impl Encoder {
                 output,
                 credits: 0,
                 pending: 0,
-                first: true,
                 drained: false,
             })
         }
@@ -250,7 +248,7 @@ impl Encoder {
         }
     }
 
-    fn packet(&mut self, sample: &IMFSample) -> Result<EncodedPacket> {
+    fn packet(&self, sample: &IMFSample) -> Result<EncodedPacket> {
         unsafe {
             let pts_ns = u64::try_from(sample.GetSampleTime()?)?
                 .checked_mul(100)
@@ -266,7 +264,16 @@ impl Encoder {
             };
             buffer.Unlock()?;
             ensure!(!data.is_empty(), "empty H.264 sample");
-            if self.first {
+            let nals = h264::split_annex_b(&data);
+            ensure!(
+                !nals.is_empty(),
+                "hardware encoder did not emit Annex-B H.264"
+            );
+            let has = |kind| nals.iter().any(|nal| h264::nal_type(nal) == Some(kind));
+            let keyframe = has(NAL_IDR);
+            // Resume can discard the encoder's very first IDR before it
+            // reaches the muxer. Keep each replacement IDR self-contained.
+            if keyframe && !(has(h264::NAL_SPS) && has(h264::NAL_PPS)) {
                 let t = self.transform.GetOutputCurrentType(self.output)?;
                 if let Ok(size) = t.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER)
                     && size != 0
@@ -276,14 +283,7 @@ impl Encoder {
                     header.append(&mut data);
                     data = header;
                 }
-                self.first = false;
             }
-            let nals = h264::split_annex_b(&data);
-            ensure!(
-                !nals.is_empty(),
-                "hardware encoder did not emit Annex-B H.264"
-            );
-            let keyframe = nals.iter().any(|nal| h264::nal_type(nal) == Some(NAL_IDR));
             Ok(EncodedPacket {
                 pts_ns,
                 keyframe,

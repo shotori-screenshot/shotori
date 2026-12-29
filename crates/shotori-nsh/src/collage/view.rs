@@ -322,7 +322,7 @@ fn footer(
     f: Frame,
     rotation: &nsh_core::element::AnimatedNode,
 ) -> impl IntoElement {
-    let c = ui::theme::c();
+    let c = crate::appearance::current();
     let mut row = view().flex_row().h(px(ROW as f32)).items_center().child(
         view()
             .w(px(GRIP_WIDTH as f32))
@@ -433,7 +433,7 @@ fn footer(
 }
 
 fn preview(tx: &Sender<Action>, f: &Frame, offset: Option<f32>) -> impl IntoElement {
-    let c = ui::theme::c();
+    let c = crate::appearance::current();
     let fg = rgba(c.toolbar_text);
     let row = || {
         view()

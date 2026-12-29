@@ -60,6 +60,8 @@ tray.workspace = true
 ui.workspace = true
 
 [dev-dependencies]
+proc-macro2 = "1"
+syn = "2"
 platform = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(windows)'.dependencies]

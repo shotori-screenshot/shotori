@@ -44,16 +44,15 @@ fn save(cfg: &mut Settings, old: Option<&str>, mut action: CustomAction, add: bo
         )
     );
     if let Some(key) = &action.shortcut {
-        let parsed = actions::parse_keystroke(key)
-            .map_err(|_| anyhow::anyhow!(tr("settings.custom_actions.error.invalid_shortcut")))?;
-        let normalized = actions::canonical_chord(&parsed);
+        let normalized = actions::normalized_chord(key)
+            .context(tr("settings.custom_actions.error.invalid_shortcut"))?;
         ensure!(
             !actions::RESERVED_KEYS.contains(&normalized.as_str()),
             "{}",
             tr("settings.keys_page.reserved")
         );
-        action.shortcut = Some(normalized);
-        let conflict = |s: &str| actions::parse_keystroke(s).is_ok_and(|k| k == parsed);
+        action.shortcut = Some(normalized.clone());
+        let conflict = |s: &str| s == normalized;
         if let Some(other) = cfg
             .custom_actions()
             .iter()
@@ -87,28 +86,52 @@ fn save(cfg: &mut Settings, old: Option<&str>, mut action: CustomAction, add: bo
     Ok(())
 }
 
-fn import_svg(path: &Path) -> Result<String> {
-    use std::io::Write;
-    let bytes =
-        ui::toolbar::read_svg(path)?.context(tr("settings.custom_actions.error.invalid_svg"))?;
-    let Some(dir) = settings::config_dir() else {
-        return Ok(path.display().to_string());
-    };
-    let icons = settings::icons_dir(&dir);
-    std::fs::create_dir_all(&icons)?;
-    // Multiple actions may reference the same basename. Never replace an
-    // existing icon while the user is still editing a draft.
-    let mut tmp = tempfile::Builder::new()
-        .prefix("custom-")
-        .suffix(".svg")
-        .tempfile_in(icons)?;
-    tmp.write_all(&bytes)?;
-    let (_, dest) = tmp.keep()?;
-    Ok(dest
-        .file_name()
-        .context("invalid icon path")?
-        .to_string_lossy()
-        .into_owned())
+#[derive(PartialEq)]
+struct IconDraft {
+    name: String,
+    bytes: Vec<u8>,
+}
+
+impl IconDraft {
+    fn read(path: &Path) -> Result<Self> {
+        let bytes = ui::toolbar::read_svg(path)?.context("invalid action SVG")?;
+        let name = path
+            .file_name()
+            .context("invalid icon path")?
+            .to_string_lossy()
+            .into_owned();
+        Ok(Self { name, bytes })
+    }
+
+    // Only Save touches the icons directory. Keep the bytes in the draft on
+    // failure so retrying never requires reopening the original file.
+    fn stage(&self, config: &Path, action: &mut CustomAction) -> Result<tempfile::TempPath> {
+        use std::io::Write;
+        let icons = settings::icons_dir(config);
+        std::fs::create_dir_all(&icons)?;
+        let mut tmp = tempfile::Builder::new()
+            .prefix("custom-")
+            .suffix(".svg")
+            .tempfile_in(icons)?;
+        tmp.write_all(&self.bytes)?;
+        tmp.as_file().sync_all()?;
+        action.icon = tmp
+            .path()
+            .file_name()
+            .context("invalid icon path")?
+            .to_string_lossy()
+            .into_owned();
+        Ok(tmp.into_temp_path())
+    }
+}
+
+fn keep_icon(icon: tempfile::TempPath) {
+    if let Err(mut error) = icon.keep() {
+        // The committed settings already reference this path. On Windows
+        // clearing its temporary attribute can fail even though it exists.
+        error.path.disable_cleanup(true);
+        eprintln!("shotori: retaining imported icon: {error}");
+    }
 }
 
 fn form(
@@ -119,6 +142,7 @@ fn form(
 ) -> AnyElement {
     let old = (!a.id.is_empty()).then(|| a.id.clone());
     let draft = signal(a.clone());
+    let icon = signal(None::<Rc<IconDraft>>);
     let add = signal(true);
     let timeout = signal(a.timeout_secs.to_string());
     let mut fields = view().gap_2().child(
@@ -186,7 +210,10 @@ fn form(
                 input()
                     .label(tr(key))
                     .value(move || draft.get().icon)
-                    .on_change(move |v: &str| draft.update(|a| a.icon = v.trim().to_owned()))
+                    .on_change(move |v: &str| {
+                        icon.set(None);
+                        draft.update(|a| a.icon = v.trim().to_owned());
+                    })
                     .flex_1()
                     .p_2()
                     .rounded(px(8.))
@@ -199,12 +226,20 @@ fn form(
                     let selection = nsh_core::element::file_dialog().open_file();
                     spawn(async move {
                         match selection.await {
-                            Ok(Some(path)) => match import_svg(&path) {
-                                Ok(name) => draft.update(|a| a.icon = name),
-                                Err(err) => status.set(err.to_string()),
+                            Ok(Some(path)) => match IconDraft::read(&path) {
+                                Ok(imported) => {
+                                    draft.update(|a| a.icon.clone_from(&imported.name));
+                                    icon.set(Some(Rc::new(imported)));
+                                }
+                                Err(err) => status.set(feedback(
+                                    &err,
+                                    "settings.custom_actions.error.invalid_svg",
+                                )),
                             },
                             Ok(None) => {}
-                            Err(err) => status.set(err),
+                            Err(err) => {
+                                status.set(feedback(&anyhow::Error::msg(err), "save.picker_failed"))
+                            }
                         }
                     });
                 },
@@ -292,15 +327,27 @@ fn form(
                 ))
                 .child(button(tr("settings.custom_actions.form.save"), move || {
                     let mut action = draft.get();
+                    let mut staged = None;
+                    let config = e.doc.borrow().path.parent().map(Path::to_owned);
                     e.modify(|cfg| {
+                        if let Some(imported) = icon.get() {
+                            staged = Some(imported.stage(
+                                config.as_deref().context("invalid settings path")?,
+                                &mut action,
+                            )?);
+                        }
                         action.timeout_secs = timeout
                             .get()
                             .trim()
                             .parse::<u16>()?
                             .clamp(settings::MIN_TIMEOUT_SECS, settings::MAX_TIMEOUT_SECS);
                         save(cfg, old.as_deref(), action, add.get())
+                            .map_err(|err| UserMessage(err.to_string()).into())
                     });
                     if e.status.get().is_empty() {
+                        if let Some(file) = staged {
+                            keep_icon(file);
+                        }
                         editing.set(None);
                     }
                 })),
@@ -309,8 +356,7 @@ fn form(
 }
 
 pub(super) fn card(e: &Editor, doc: &Document, p: &SettingsSurfaces) -> Result<AnyElement> {
-    let (cfg, errors) = Settings::load(Some(&doc.path));
-    ensure!(errors.is_empty(), "{}", errors.join("\n"));
+    let cfg = doc.settings()?;
     let editing = signal(None::<CustomAction>);
     let dir = settings::actions_dir(doc.path.parent().context("invalid settings path")?);
     let editor = e.clone();
@@ -344,7 +390,9 @@ pub(super) fn card(e: &Editor, doc: &Document, p: &SettingsSurfaces) -> Result<A
                     tr("settings.custom_actions.open_folder"),
                     move || match std::fs::create_dir_all(&dir) {
                         Ok(()) => open_path(dir.clone()),
-                        Err(err) => editor.status.set(err.to_string()),
+                        Err(err) => editor
+                            .status
+                            .set(feedback(&err.into(), "common.open_target_failed")),
                     },
                 )),
         );
@@ -420,6 +468,101 @@ pub(super) fn card(e: &Editor, doc: &Document, p: &SettingsSurfaces) -> Result<A
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancelled_replaced_or_failed_icon_drafts_never_overwrite_a_saved_icon() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let icons = settings::icons_dir(dir.path());
+        std::fs::create_dir(&icons)?;
+        let path = icons.join("sample.svg");
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>"#;
+        std::fs::write(&path, svg)?;
+        let count = || std::fs::read_dir(&icons).unwrap().count();
+        drop(IconDraft::read(&path)?);
+        let imported = IconDraft::read(&path)?;
+        assert_eq!(count(), 1);
+        let mut action = seed();
+        let staged = imported.stage(dir.path(), &mut action)?;
+        assert_eq!(count(), 2);
+        assert!(save(&mut Settings::default(), None, action.clone(), true).is_err());
+        drop(staged);
+        assert_eq!(count(), 1);
+        let retry = imported.stage(dir.path(), &mut action)?;
+        assert_ne!(action.icon, "sample.svg");
+        keep_icon(retry);
+        assert_eq!(std::fs::read_to_string(icons.join(action.icon))?, svg);
+        assert_eq!(std::fs::read_to_string(&path)?, svg);
+        assert_eq!(count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn extensions_follow_action_identity_through_edits_and_removal() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.toml");
+        let theme = dir.path().join("theme.toml");
+        std::fs::write(
+            &path,
+            r#"
+[[custom_actions]]
+id = "first"
+command = "true"
+future_field = "keep"
+shortcut = "ctrl-u"
+working_dir = "/tmp"
+[custom_actions.future]
+nested = 7
+[[custom_actions]]
+id = "second"
+command = "true"
+future_field = "other"
+[future]
+enabled = true
+"#,
+        )?;
+        let read =
+            || -> Result<toml::Table> { Ok(toml::from_str(&std::fs::read_to_string(&path)?)?) };
+        let mut doc = Document::open(path.clone(), theme.clone())?;
+        doc.set_value(PAGE_GENERAL, "language", "zh-CN".into())?;
+        doc.save()?;
+        assert_eq!(
+            read()?["custom_actions"][0]["future_field"].as_str(),
+            Some("keep")
+        );
+        let mut doc = Document::open(path.clone(), theme)?;
+        doc.modify(|cfg| {
+            let mut a = cfg.custom_action("first").unwrap().clone();
+            a.id = "renamed".into();
+            a.working_dir = None;
+            a.shortcut = None;
+            a.command = "echo".into();
+            save(cfg, Some("first"), a, false)
+        })?;
+        doc.save()?;
+        let table = read()?;
+        let entries = table["custom_actions"].as_array().unwrap();
+        let renamed = entries
+            .iter()
+            .find(|v| v["id"].as_str() == Some("renamed"))
+            .unwrap();
+        assert_eq!(renamed["future_field"].as_str(), Some("keep"));
+        assert_eq!(renamed["future"]["nested"].as_integer(), Some(7));
+        assert!(renamed.get("working_dir").is_none() && renamed.get("shortcut").is_none());
+        assert_eq!(renamed["command"].as_str(), Some("echo"));
+        doc.modify(|cfg| {
+            cfg.remove_custom_action("renamed");
+            Ok(())
+        })?;
+        doc.save()?;
+        let table = read()?;
+        assert_eq!(table["future"]["enabled"].as_bool(), Some(true));
+        assert_eq!(table["custom_actions"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            table["custom_actions"][0]["future_field"].as_str(),
+            Some("other")
+        );
+        Ok(())
+    }
+
     #[test]
     fn rename_persists_the_toolbar_slot_and_delete_removes_it() -> Result<()> {
         let dir = tempfile::tempdir()?;

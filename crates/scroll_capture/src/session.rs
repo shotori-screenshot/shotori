@@ -99,10 +99,10 @@ pub(super) fn run(
         sheet.height_limit(),
         spec.output
     );
-    drop(events.try_send(ScrollEvent::Started { width, height }));
-    drop(events.try_send(ScrollEvent::Axis {
+    drop(events.try_send(ScrollEvent::Started {
+        width,
+        height,
         axis,
-        locked: false,
     }));
     run_session(
         sheet,
@@ -531,17 +531,16 @@ fn run_session(
                 break finished(sheet);
             }
             Ok(Cmd::Cancel) => break ScrollEvent::Cancelled,
-            Ok(Cmd::Pause) => {
-                paused = true;
-                println!("[shotori] scroll: paused");
-                continue;
-            }
-            Ok(Cmd::Resume) => {
-                paused = false;
-                // A deliberate pause is not idle neglect: give the user
-                // a fresh idle budget from the moment sampling resumes.
-                last_accept = Instant::now();
-                println!("[shotori] scroll: resumed");
+            Ok(command @ (Cmd::Pause | Cmd::Resume)) => {
+                paused = matches!(command, Cmd::Pause);
+                if !paused {
+                    // Give the user a fresh idle budget from the moment
+                    // sampling resumes, even after a long deliberate pause.
+                    last_accept = Instant::now();
+                }
+                if events.try_send(ScrollEvent::Paused(paused)).is_err() {
+                    return;
+                }
                 continue;
             }
             Ok(Cmd::SetAxis(next)) => {
@@ -922,7 +921,8 @@ mod tests {
             events.recv_blocking().unwrap(),
             ScrollEvent::Started {
                 width: 160,
-                height: 120
+                height: 120,
+                axis: Axis::Vertical,
             }
         ));
         let mut partial = None;
@@ -976,14 +976,8 @@ mod tests {
             events.recv_blocking().unwrap(),
             ScrollEvent::Started {
                 width: 160,
-                height: 120
-            }
-        ));
-        assert!(matches!(
-            events.recv_blocking().unwrap(),
-            ScrollEvent::Axis {
+                height: 120,
                 axis: Axis::Horizontal,
-                locked: false
             }
         ));
         let mut failures = 0;
@@ -1054,6 +1048,47 @@ mod tests {
             }
             assert!(events.recv_blocking().is_err());
         }
+    }
+
+    #[test]
+    fn scrub_burst_cannot_displace_pause_axis_or_finish() {
+        let (controls, events, start) =
+            crate::prepare_with(spec(Axis::Vertical), SheetLimits::default(), |_| {
+                Ok(ScriptedFrames::new([frame_at(0), frame_at(24)]))
+            });
+        // Hold the worker at startup so all inputs arrive between samples.
+        let mut input = PreviewRequest::default();
+        for id in 1..=100 {
+            input.seek(id as f32 / 100., id);
+            controls.flush_preview(&mut input);
+        }
+        assert_eq!(controls.tx.len(), 1);
+        assert!(controls.set_paused(true));
+        assert!(controls.set_axis(Axis::Horizontal));
+        assert!(controls.set_paused(false));
+        assert!(controls.set_paused(true));
+        controls.finish();
+        start();
+        let events: Vec<_> = std::iter::from_fn(|| events.recv_blocking().ok()).collect();
+        let acknowledgements: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                ScrollEvent::Paused(paused) => Some(*paused),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(acknowledgements, [true, false, true]);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ScrollEvent::Axis {
+                axis: Axis::Horizontal,
+                ..
+            }
+        )));
+        assert!(
+            matches!(events.last(), Some(ScrollEvent::Finished { rgba, .. })
+            if **rgba == frame_at(0))
+        );
     }
 
     #[test]
@@ -1583,7 +1618,7 @@ mod tests {
         let (tx, rx) = async_channel::bounded(1);
         let controls = super::super::ScrollControls { tx };
         let (events, frames) = async_channel::unbounded();
-        controls.set_paused(true);
+        assert!(controls.set_paused(true));
         let mut request = PreviewRequest::default();
         request.seek(0.75, 1);
         controls.flush_preview(&mut request);

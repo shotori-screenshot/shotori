@@ -9,7 +9,7 @@ use std::{
         ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
-        process::{ChildExt, CommandExt},
+        process::CommandExt,
     },
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus},
@@ -125,6 +125,90 @@ fn owned(raw: HANDLE) -> io::Result<OwnedHandle> {
     }
     Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
 }
+// CREATE_SUSPENDED adds exactly one suspension. A different count means
+// we cannot guarantee the child is running under the intended job.
+fn resume(thread: &impl AsRawHandle) -> io::Result<()> {
+    match unsafe { ResumeThread(thread.as_raw_handle()) } {
+        1 => Ok(()),
+        u32::MAX => Err(io::Error::last_os_error()),
+        _ => Err(io::Error::other(
+            "unexpected initial thread suspension count",
+        )),
+    }
+}
+
+#[rustversion::since(1.100)]
+#[clippy::msrv = "1.100"]
+fn resume_child(child: &Child) -> io::Result<()> {
+    use std::os::windows::process::ChildExt;
+    resume(&child.main_thread_handle())
+}
+
+// Until ChildExt is stable at the workspace MSRV, ask Windows for just
+// this suspended child's sole thread. Reject ambiguity instead of guessing
+// which thread to resume or letting a shell run before job assignment.
+#[rustversion::before(1.100)]
+fn resume_child(child: &Child) -> io::Result<()> {
+    use windows_sys::Win32::{
+        Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS},
+        System::Diagnostics::ProcessSnapshotting::*,
+    };
+
+    fn check(status: u32) -> io::Result<()> {
+        match status {
+            ERROR_SUCCESS => Ok(()),
+            code => Err(io::Error::from_raw_os_error(code as i32)),
+        }
+    }
+
+    fn initial_thread(snapshot: HPSS, marker: HPSSWALK) -> io::Result<u32> {
+        let mut entry = PSS_THREAD_ENTRY::default();
+        let next = |entry: &mut PSS_THREAD_ENTRY| unsafe {
+            PssWalkSnapshot(
+                snapshot,
+                PSS_WALK_THREADS,
+                marker,
+                std::ptr::from_mut(entry).cast(),
+                size_of::<PSS_THREAD_ENTRY>() as u32,
+            )
+        };
+        check(next(&mut entry))?;
+        let thread = entry.ThreadId;
+        match next(&mut entry) {
+            ERROR_NO_MORE_ITEMS => Ok(thread),
+            ERROR_SUCCESS => Err(io::Error::other("multiple threads in suspended child")),
+            code => Err(io::Error::from_raw_os_error(code as i32)),
+        }
+    }
+
+    // PSS handles belong to the caller. Release both even on a failed walk.
+    let mut snapshot = null_mut();
+    check(unsafe {
+        PssCaptureSnapshot(child.as_raw_handle(), PSS_CAPTURE_THREADS, 0, &mut snapshot)
+    })?;
+    let mut marker = null_mut();
+    let id = check(unsafe { PssWalkMarkerCreate(null(), &mut marker) }).and_then(|()| {
+        let result = initial_thread(snapshot, marker);
+        check(unsafe { PssWalkMarkerFree(marker) })?;
+        result
+    });
+    check(unsafe { PssFreeSnapshot(GetCurrentProcess(), snapshot) })?;
+    let thread = owned(unsafe {
+        OpenThread(
+            THREAD_SUSPEND_RESUME | THREAD_QUERY_LIMITED_INFORMATION,
+            0,
+            id?,
+        )
+    })?;
+    // A thread ID can be reused if the child exits between the walk and open.
+    if unsafe { GetProcessIdOfThread(thread.as_raw_handle()) } != child.id() {
+        return Err(io::Error::other(
+            "initial thread no longer belongs to child",
+        ));
+    }
+    resume(&thread)
+}
+
 impl ProcessBackend for System {
     fn spawn_group(cmd: &mut Command) -> io::Result<Child> {
         let job = owned(unsafe { CreateJobObjectW(null(), null()) })?;
@@ -132,11 +216,14 @@ impl ProcessBackend for System {
         let mut child = cmd
             .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW)
             .spawn()?;
-        if unsafe {
-            AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) == 0
-                || ResumeThread(child.main_thread_handle().as_raw_handle()) == u32::MAX
-        } {
-            let err = io::Error::last_os_error();
+        let started =
+            if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0
+            {
+                Err(io::Error::last_os_error())
+            } else {
+                resume_child(&child)
+            };
+        if let Err(err) = started {
             child.kill()?;
             child.wait()?;
             return Err(err);
@@ -264,6 +351,18 @@ mod tests {
                 .kind(),
             io::ErrorKind::TimedOut
         );
+    }
+
+    #[test]
+    fn failed_spawn_leaves_the_next_job_usable() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut missing = Command::new(dir.path().join("missing.exe"));
+        assert!(System::spawn_group(&mut missing).is_err());
+        let child = System::spawn_group(&mut System::shell("exit /b 7")).unwrap();
+        let pid = child.id();
+        let status = System::wait_group(child, Duration::from_secs(5)).unwrap();
+        assert_eq!(status.code(), Some(7));
+        assert!(!JOBS.lock().unwrap().contains_key(&pid));
     }
 
     #[test]

@@ -1,7 +1,9 @@
 mod about;
 mod advanced;
+mod appearance;
 mod controls;
 mod custom;
+mod pages;
 mod sidebar;
 mod tools;
 use super::palette::*;
@@ -33,6 +35,7 @@ struct Editor {
     login: Signal<desktop::login::State>,
     notice: Signal<Option<String>>,
     revision: Signal<u32>,
+    ocr_refresh: Signal<u32>,
     tray_draft: Signal<Option<String>>,
     #[cfg(target_os = "linux")]
     bus: Signal<Option<desktop::a11y::A11yBusStatus>>,
@@ -49,12 +52,29 @@ impl Editor {
     }
     fn commit(&self, change: impl FnOnce(&mut Document) -> Result<()>, refresh: bool) {
         let mut d = self.doc.borrow_mut();
-        let previous = (d.sections.clone(), d.palette.clone());
+        let previous = d.clone();
         let result = change(&mut d).and_then(|()| d.save());
         if let Err(e) = result {
-            (d.sections, d.palette) = previous;
+            *d = previous;
+            let partial = e.is::<fs::RollbackFailed>();
+            if partial {
+                match Document::open(d.path.clone(), d.theme_path.clone()) {
+                    Ok(current) => *d = current,
+                    Err(error) => eprintln!("shotori: reloading after partial save: {error:#}"),
+                }
+            }
             drop(d);
-            self.status.set(e.to_string());
+            if partial {
+                self.revision.update(|n| *n += 1);
+            }
+            self.status.set(feedback(
+                &e,
+                if partial {
+                    "native_shell.partial_save"
+                } else {
+                    "native_shell.save_failed"
+                },
+            ));
             return;
         }
         drop(d);
@@ -81,6 +101,9 @@ impl Editor {
             if path.starts_with("tray_keys.") {
                 self.tray_draft.set(None);
             }
+            if path == "ocr.assume_upright" {
+                self.ocr_refresh.update(|n| *n = n.wrapping_add(1));
+            }
             if lang.is_some() || path.starts_with("tray_keys.") || path == "capture.reduce_motion" {
                 self.revision.update(|n| *n += 1);
             }
@@ -100,7 +123,12 @@ impl Editor {
             && let Ok(t) = toml::from_str(&self.doc.borrow().palette)
         {
             let errors = theme::reinstall(&t);
-            self.status.set(errors.join("\n"));
+            if !errors.is_empty() {
+                self.status.set(feedback(
+                    &anyhow::Error::msg(errors.join("\n")),
+                    "native_shell.invalid_settings",
+                ));
+            }
             self.revision.update(|n| *n += 1);
         }
     }
@@ -288,7 +316,7 @@ fn control(
                     match result {
                         Ok(state) => login.set(state),
                         Err(error) => {
-                            e.status.set(error.to_string());
+                            e.status.set(feedback(&error, "native_shell.login_failed"));
                             match desktop::login::state() {
                                 Ok(state) => login.set(state),
                                 Err(read) => eprintln!("[shotori] login item: {read}"),
@@ -438,550 +466,8 @@ fn color_button(value: u32, change: impl Fn(String) + 'static) -> impl IntoEleme
                 .child(color_field().text_color(rgba(t.toolbar_text)).h(px(30.))),
         )
 }
-fn gallery(e: &Editor, t: &load::ThemeFile, p: &SettingsSurfaces) -> impl IntoElement {
-    let animate = e.motion_enabled();
-    let mut list = view().gap(px(10.));
-    let halves: &[Option<load::Half>] = if t.follow_system {
-        &[Some(load::Half::Light), Some(load::Half::Dark)]
-    } else {
-        &[None]
-    };
-    for &half in halves {
-        let selected = if let Some(h) = half {
-            let key = match h {
-                load::Half::Light => "settings.appearance.light_appearance",
-                load::Half::Dark => "settings.appearance.dark_appearance",
-            };
-            list = list.child(text(tr(key)).text_sm().text_color(p.sidebar_text));
-            t.half_base(h)
-        } else {
-            t.base.as_deref().unwrap_or("shotori-dark")
-        };
-        #[cfg(target_os = "macos")]
-        let selected = if theme::native::unnamed(t, half) {
-            "system"
-        } else {
-            selected
-        };
-        let selected = match selected {
-            "shotori" | "auto" => "shotori-dark",
-            v => v,
-        };
-        let mut choices = vec![
-            ("shotori-light", tr("settings.appearance.shotori_light")),
-            ("shotori-dark", tr("settings.appearance.shotori_dark")),
-        ];
-        #[cfg(target_os = "macos")]
-        choices.insert(0, ("system", tr("settings.appearance.system_palette")));
-        choices.extend(
-            load::BUILT_INS
-                .iter()
-                .map(|it| (it.name, it.display.to_owned())),
-        );
-        // Cap at three columns inside the 840 pt page and wrap before
-        // long palette names collide with the check mark.
-        let mut row = view().flex_row().flex_wrap().gap(px(10.));
-        for (name, display) in choices {
-            let palette = match name {
-                #[cfg(target_os = "macos")]
-                "system" => Ok(theme::native::preview()),
-                _ => load::built_in(name),
-            };
-            let Ok(t) = palette else {
-                continue;
-            };
-            let active = name == selected;
-            let editor = e.clone();
-            let hover = p.pill_hover;
-            let over = signal(false);
-            let mut card = nsh_base::button()
-                .accessibility_label(display.clone())
-                .selected(active)
-                .focus_visible({
-                    let primary = p.primary;
-                    move |s| s.outline(px(2.)).outline_color(primary)
-                })
-                .active(|s| s.opacity(0.72))
-                .group()
-                .flex_1()
-                .flex_row()
-                .items_center()
-                .gap(px(12.))
-                .h(px(58.))
-                .px_3()
-                .rounded(px(14.))
-                .border_1()
-                .border_color(if active { p.primary } else { p.hairline })
-                .bg(if active {
-                    p.selected_card_bg
-                } else {
-                    p.card_bg
-                })
-                .hover(move |s| s.bg(hover))
-                .when(animate, |b| {
-                    b.transition_colors()
-                        .duration(crate::capsule::HOVER_MS)
-                        .ease_out()
-                })
-                .on_press(move || {
-                    editor.theme(|file| {
-                        let base = (name != "system").then(|| name.into());
-                        if let Some(h) = half {
-                            file.set_half_base(h, base)
-                        } else {
-                            file.base = base
-                        }
-                    })
-                })
-                .child(
-                    view()
-                        .when(animate, capsule::press_child)
-                        .child(theme_preview(&t, p, over, animate)),
-                )
-                .child(text(display).text_color(p.sidebar_text).text_sm().flex_1());
-            if active {
-                card = card.child(
-                    view()
-                        .size(px(20.))
-                        .bg(p.primary)
-                        .rounded(px(10.))
-                        .items_center()
-                        .justify_center()
-                        .child(icon("check", 14.)),
-                )
-            }
-            row = row.child(
-                view()
-                    .flex_1()
-                    .min_w(px(208.))
-                    .on_mouse_enter(move |_: &MouseEvent| over.set(true))
-                    .on_mouse_leave(move |_: &MouseEvent| over.set(false))
-                    .child(card),
-            );
-        }
-        list = list.child(row);
-    }
-    let mut custom = view().gap_3().p_4().rounded(px(16.)).bg(p.card_bg);
-    for key in theme::ColorKey::ALL {
-        let editor = e.clone();
-        let reset = e.clone();
-        custom = custom.child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap_3()
-                .child(
-                    text(key.label().into_owned())
-                        .text_color(p.sidebar_text)
-                        .text_sm()
-                        .flex_1(),
-                )
-                .child(color_button(key.get(&theme::c()), move |s| {
-                    editor.theme(|t| t.set_color(key, Some(s)))
-                }))
-                .child(
-                    icon_button(
-                        "rotate-ccw",
-                        format!(
-                            "{} · {}",
-                            tr("settings.appearance.reset_colors"),
-                            key.label()
-                        ),
-                    )
-                    .on_press(move || reset.theme(|t| t.set_color(key, None))),
-                ),
-        );
-    }
-    let editor = e.clone();
-    list.child(
-        view()
-            .flex_row()
-            .items_center()
-            .child(
-                text(tr("settings.preferences.custom_colors"))
-                    .text_color(p.muted)
-                    .flex_1(),
-            )
-            .child(button(tr("settings.appearance.reset_colors"), move || {
-                editor.theme(|t| {
-                    for key in theme::ColorKey::ALL {
-                        t.set_color(key, None)
-                    }
-                })
-            })),
-    )
-    .child(custom)
-}
-fn theme_preview(
-    t: &theme::Theme,
-    p: &SettingsSurfaces,
-    over: Signal<bool>,
-    animate: bool,
-) -> impl IntoElement {
-    let line = |width, height, color| {
-        view()
-            .w(px(width))
-            .h(px(height))
-            .rounded(px(2.))
-            .bg(rgba(color))
-    };
-    view()
-        .w(px(48.))
-        .h(px(36.))
-        .rounded(px(7.))
-        .overflow_hidden()
-        .when(animate, |v| {
-            v.transition_transform()
-                .duration(crate::capsule::RESPONSE_MS)
-                .ease_out()
-                .scale(move || if over.get() { 1.07_f32 } else { 1_f32 })
-        })
-        .border_1()
-        .border_color(p.hairline)
-        .bg(rgba(t.toolbar_bg | 255))
-        .flex_row()
-        .child(
-            view()
-                .w(px(12.))
-                .h_full()
-                .bg(rgba(t.chip_bg | 255))
-                .items_center()
-                .justify_center()
-                .gap(px(4.))
-                .child(line(6., 3., t.accent))
-                .child(line(6., 2., theme::alpha(t.toolbar_text, 100)))
-                .child(line(6., 2., theme::alpha(t.toolbar_text, 100))),
-        )
-        .child(
-            view()
-                .flex_1()
-                .pl(px(5.))
-                .justify_center()
-                .gap(px(4.))
-                .child(line(16., 2.5, t.toolbar_text))
-                .child(line(23., 2., theme::alpha(t.toolbar_text, 110)))
-                .child(line(13., 5., t.accent)),
-        )
-}
-
-fn page_view(e: &Editor, index: usize, p: &SettingsSurfaces) -> Result<AnyElement> {
-    let mut body = view()
-        .w_full()
-        .max_w(px(840.))
-        .gap(px(20.))
-        .pt(px(12.))
-        .pb(px(40.));
-    if let Some(key) = match index {
-        PAGE_CAPTURE => Some("settings.capture.reset"),
-        PAGE_ANNOTATION => Some("settings.annotation.reset"),
-        PAGE_EXPORT => Some("settings.export.reset"),
-        PAGE_PIN => Some("settings.pin.reset"),
-        PAGE_NOTIFY => Some("settings.notify.reset"),
-        PAGE_KEYS => Some("settings.keys_page.reset"),
-        PAGE_OCR => Some("settings.ocr_page.reset"),
-        PAGE_VIDEO => Some("settings.record.reset"),
-        _ => None,
-    } {
-        let editor = e.clone();
-        body = body.child(view().flex_row().child(button(tr(key), move || {
-            editor.modify(move |cfg| {
-                match index {
-                    PAGE_CAPTURE => cfg.reset_capture_defaults(),
-                    PAGE_ANNOTATION => cfg.reset_annotation_defaults(),
-                    PAGE_EXPORT => *cfg.export_mut() = Default::default(),
-                    PAGE_PIN => *cfg.pin_mut() = Default::default(),
-                    PAGE_NOTIFY => *cfg.notify_mut() = Default::default(),
-                    PAGE_KEYS => cfg.reset_keys(),
-                    PAGE_OCR => cfg.reset_ocr_defaults(),
-                    PAGE_VIDEO => *cfg.record_mut() = Default::default(),
-                    _ => {}
-                }
-                Ok(())
-            });
-            if index == PAGE_CAPTURE && editor.status.get().is_empty() {
-                editor.theme(|t| t.dim_opacity = None);
-            }
-            if index == PAGE_KEYS {
-                editor.tray_draft.set(None);
-            }
-        })));
-    }
-    let doc = e.doc.borrow();
-    let t: load::ThemeFile = toml::from_str(&doc.palette)?;
-    let mut all = toml::Table::new();
-    for part in &doc.sections {
-        all.extend(toml::from_str::<toml::Table>(part)?);
-    }
-    let animate = motion_enabled(&all);
-    if index == PAGE_CAPTURE {
-        body = body
-            .child(tools::layout(e, &all, p)?)
-            .child(custom::card(e, &doc, p)?);
-    }
-    if index == PAGE_ANNOTATION {
-        body = body.child(tools::swatches(e, &all, p)?);
-    }
-    if index == PAGE_EXPORT {
-        body = body.child(controls::directory(e, &all, p));
-    }
-    if index == PAGE_OCR {
-        let (cfg, errors) = Settings::load(Some(&doc.path));
-        ensure!(errors.is_empty(), "{}", errors.join("\n"));
-        body = body
-            .child(controls::ocr_config(e, &cfg, p))
-            .child(controls::models(e, &all, p));
-    }
-    for group in GROUPS
-        .iter()
-        .filter(|g| g.page == index && g.heading != "settings.ocr_page.group.models")
-    {
-        if group.heading == "settings.export.group.naming" {
-            let (cfg, errors) = Settings::load(Some(&doc.path));
-            ensure!(errors.is_empty(), "{}", errors.join("\n"));
-            body = body.child(controls::filename(e, cfg.export().clone(), p));
-            continue;
-        }
-        let native = theme::uses_native();
-        let mut card = view()
-            .rounded(px(if native { 12. } else { 16. }))
-            .bg(p.card_bg)
-            .shadow(p.card_shadow.clone())
-            .px(px(18.))
-            .border_1()
-            .border_color(p.hairline);
-        let tray = group.heading == "settings.keys_page.tray";
-        let unassigned = |path: &str| field(&all, path).and_then(toml::Value::as_str) == Some("");
-        if tray {
-            let available: Vec<_> = group
-                .rows
-                .iter()
-                .filter(|(path, _, _)| unassigned(path))
-                .map(|&(path, key, _)| SelectItem::new(path, tr(key)))
-                .collect();
-            if !available.is_empty() {
-                let draft = e.tray_draft;
-                let add = tr("settings.keys_page.add_global");
-                card = card.child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .py_2()
-                        .child(
-                            text(tr("settings.keys_page.tray_hint"))
-                                .text_sm()
-                                .text_color(p.muted)
-                                .flex_1(),
-                        )
-                        .child(selection(p, add.clone(), available, add, move |path| {
-                            draft.set(Some(path));
-                            false
-                        })),
-                );
-            }
-        }
-        for (i, &(path, key, hint)) in group.rows.iter().enumerate() {
-            if tray && unassigned(path) && e.tray_draft.get().as_deref() != Some(path) {
-                continue;
-            }
-            #[cfg(target_os = "macos")]
-            let key = if path == "follow_system" {
-                "settings.appearance.separate_palettes"
-            } else {
-                key
-            };
-            // Snap-to-pins documents the bypass modifier as Alt; macOS names
-            // that key Option.
-            #[cfg(target_os = "macos")]
-            let hint = if hint == "settings.pin.snap_to_pins.body" {
-                "settings.pin.snap_to_pins.body_mac"
-            } else {
-                hint
-            };
-            let label = tr(key);
-            let mut row = view()
-                .h(px(if native { 48. } else { 55. }))
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .flex_shrink_0();
-            if i != 0 || tray {
-                row = row.border_t_1().border_color(p.divider);
-            }
-            row = row.child(text(label.clone()).text_sm().text_color(p.sidebar_text));
-            if !hint.is_empty() {
-                row = row.child(
-                    view().child(icon("info", 14.)).tooltip(
-                        view()
-                            .max_w(px(340.))
-                            .bg(p.well_bg)
-                            .rounded(px(8.))
-                            .p_2()
-                            .child(text(tr(hint)).text_sm().text_color(p.sidebar_text)),
-                    ),
-                );
-            }
-            let follow = toml::Value::Boolean(t.follow_system);
-            let opacity = toml::Value::Integer((theme::c().dim_opacity * 100.).round() as i64);
-            let value = if path == "dim_opacity" {
-                &opacity
-            } else if path == "follow_system" {
-                &follow
-            } else {
-                field(&all, path).context(path)?
-            };
-            #[cfg(target_os = "linux")]
-            if path == "capture.a11y_region" {
-                let bus = e.bus;
-                row = row.child(
-                    text(move || {
-                        use desktop::a11y::A11yBusStatus::*;
-                        match bus.get() {
-                            Some(Enabled) => tr("settings.capture.a11y_region.enabled"),
-                            Some(Disabled) => tr("settings.capture.a11y_region.disabled"),
-                            Some(Unavailable) => tr("settings.capture.a11y_region.unavailable"),
-                            None => String::new(),
-                        }
-                    })
-                    .text_sm()
-                    .text_color(p.sidebar_text),
-                );
-            }
-            row = row.child(view().flex_1());
-            #[cfg(target_os = "macos")]
-            if path == "launch_at_login" {
-                let login = e.login;
-                row = row.child(when(
-                    move || login.get() == desktop::login::State::RequiresApproval,
-                    || {
-                        button(
-                            tr("settings.general.launch_at_login.approval"),
-                            desktop::login::open_settings,
-                        )
-                    },
-                ));
-            }
-            if path.starts_with("record.")
-                && let Some(number) = value.as_integer()
-            {
-                let (field, error) =
-                    controls::record_number(e.clone(), path, label, number, p, animate);
-                card = card.child(row.child(field)).child(error);
-                continue;
-            }
-            if index == PAGE_KEYS {
-                row = row.child(controls::shortcut(
-                    e.clone(),
-                    path,
-                    value.as_str().unwrap_or_default(),
-                    p,
-                ));
-            } else if path.ends_with("_color_index") {
-                let selected = signal(value.as_integer());
-                let mut colors = view().flex_row().gap_2();
-                if let Some(values) = field(&all, "toolbar.colors").and_then(toml::Value::as_array)
-                {
-                    for (n, c) in values.iter().enumerate() {
-                        let color = Hsla::from(rgba(swatch_color(c)?));
-                        let editor = e.clone();
-                        let index = n as i64;
-                        let checked = move || selected.get() == Some(index);
-                        let check = image(ImageSrc::svg_markup(
-                            &ui::toolbar::glyph("check")
-                                .replace("currentColor", &color.readable_text().to_hex()),
-                        ))
-                        .size(px(16.))
-                        .when(animate, |v| {
-                            v.transition_opacity()
-                                .duration(capsule::HOVER_MS)
-                                .ease_out()
-                        })
-                        .opacity(move || if checked() { 1_f32 } else { 0. });
-                        let swatch = view()
-                            .size(px(26.))
-                            .rounded(px(13.))
-                            .border_1()
-                            .border_color(p.hairline)
-                            .bg(color)
-                            .items_center()
-                            .justify_center()
-                            .child(check);
-                        let primary = p.primary;
-                        colors = colors.child(
-                            capsule::pressable(animate, swatch)
-                                .accessibility_label(format!(
-                                    "{} {} · {}",
-                                    label,
-                                    n + 1,
-                                    color.to_hex()
-                                ))
-                                .selected(checked)
-                                .focus_visible(move |s| s.outline(px(2.)).outline_color(primary))
-                                .hover(move |s| s.outline(px(1.)).outline_color(primary))
-                                .size(px(26.))
-                                .rounded(px(13.))
-                                .on_press(move || {
-                                    editor.set(path, index);
-                                    if editor.status.get().is_empty() {
-                                        selected.set(Some(index));
-                                    }
-                                }),
-                        );
-                    }
-                }
-                row = row.child(colors);
-            } else {
-                row = row.child(control(e.clone(), path, label, value, p, animate));
-            }
-            card = card.child(row);
-        }
-        body = body.child(
-            view()
-                .gap_2()
-                .child(text(tr(group.heading)).text_xs().text_color(p.muted))
-                .child(card),
-        );
-    }
-    match index {
-        PAGE_APPEARANCE => {
-            body = body
-                .child(
-                    text(tr("settings.appearance.base_palette"))
-                        .text_color(p.muted)
-                        .text_xs(),
-                )
-                .child(gallery(e, &t, p))
-        }
-        PAGE_PIN => {
-            body = body.child(
-                view()
-                    .flex_row()
-                    .child(button(tr("settings.pin.open_history_btn"), || {
-                        launcher::launch_detached_args(&["pin", "--history"])
-                    })),
-            );
-        }
-        PAGE_NOTIFY => {
-            let secs = field(&all, "notify.timeout_secs")
-                .and_then(toml::Value::as_integer)
-                .unwrap_or(10) as u8;
-            body = body.child(view().flex_row().child(button(
-                tr("settings.notify.test_btn"),
-                move || {
-                    notification::send_test(
-                        &tr("settings.notify.test_title"),
-                        &i18n::t!("settings.notify.test_body", secs = secs),
-                        secs,
-                    )
-                },
-            )));
-        }
-        PAGE_ADVANCED => body = body.child(advanced::system(e, &doc, p, animate)),
-        _ => {}
-    }
-    Ok(body.into_element())
-}
 pub(super) fn body() -> impl IntoElement {
+    crate::appearance::current();
     let doc = match Document::load() {
         Ok(d) => Rc::new(RefCell::new(d)),
         Err(e) => {
@@ -995,25 +481,32 @@ pub(super) fn body() -> impl IntoElement {
                         .text_xl()
                         .text_color(p.sidebar_text),
                 ))
-                .child(text(e.to_string()).text_color(p.sidebar_text));
+                .child(text(feedback(&e, "native_shell.open_failed")).text_color(p.sidebar_text));
         }
     };
     let current = signal(INITIAL.get().copied().unwrap_or(SettingsPage::General) as usize);
     let (login, error) = match desktop::login::state() {
         Ok(state) => (state, String::new()),
-        Err(error) => (desktop::login::State::Off, error.to_string()),
+        Err(error) => (
+            desktop::login::State::Off,
+            feedback(&error, "native_shell.login_failed"),
+        ),
     };
-    let status = signal(error);
+    let status = signal(doc.borrow().problem.map(tr).unwrap_or(error));
     let login = signal(login);
     // Returning from System Settings can change consent without a file edit.
     let focused = nsh_core::element::computed(|| {
         nsh_core::element::desktop::window_state().is_some_and(|w| w.focused)
     });
+    // Refresh file status without replacing the download buttons and
+    // their cancellation handles when returning from an external editor.
+    let ocr_refresh = signal(0_u32);
     effect(move || {
         if focused.get() {
+            ocr_refresh.set(ocr_refresh.get_untracked().wrapping_add(1));
             match desktop::login::state() {
                 Ok(state) => login.set(state),
-                Err(error) => status.set(error.to_string()),
+                Err(error) => status.set(feedback(&error, "native_shell.login_failed")),
             }
         }
     });
@@ -1059,6 +552,7 @@ pub(super) fn body() -> impl IntoElement {
         status,
         notice,
         revision,
+        ocr_refresh,
         palette_hover: signal(false),
         tray_draft: signal(None),
     };
@@ -1069,6 +563,20 @@ pub(super) fn body() -> impl IntoElement {
         crate::macos::refresh_appearance();
         revision.set(revision.get_untracked().wrapping_add(1));
     });
+    #[cfg(not(target_os = "macos"))]
+    {
+        // A sibling can install the new palette first. Track the half
+        // rendered by this window separately from the process-wide cache.
+        let previous_half = std::cell::Cell::new(theme::current_appearance());
+        effect(move || {
+            revision.get();
+            crate::appearance::current();
+            let half = theme::current_appearance();
+            if previous_half.replace(half) != half && theme::follows_system() {
+                revision.set(revision.get_untracked().wrapping_add(1));
+            }
+        });
+    }
     // Native caption buttons need the same contrast as the live preview.
     effect(move || {
         revision.get();
@@ -1134,8 +642,8 @@ pub(super) fn body() -> impl IntoElement {
                                         if i == PAGE_ABOUT {
                                             return about::page(&editor, &p, height).into_element();
                                         }
-                                        page_view(&editor, i, &p).unwrap_or_else(|err| {
-                                            text(err.to_string())
+                                        pages::page_view(&editor, i, &p).unwrap_or_else(|err| {
+                                            text(feedback(&err, "native_shell.invalid_settings"))
                                                 .text_color(p.sidebar_text)
                                                 .into_element()
                                         })

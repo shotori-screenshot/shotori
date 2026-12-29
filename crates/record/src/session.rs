@@ -16,6 +16,9 @@ use crate::{Cmd, PacketSource, RecordEvent, RecordOutput, RecordPhase, RecordSpe
 
 const POLL_TIMEOUT: Duration = Duration::from_millis(50);
 const STATS_INTERVAL: Duration = Duration::from_millis(100);
+// A static screen is legitimate once the file has a sample. Until then
+// even an uncapped session needs a bound on a silent capture source.
+const FIRST_PACKET_TIMEOUT: Duration = Duration::from_secs(5);
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -164,7 +167,7 @@ fn finalize(
     let path = match output {
         RecordOutput::Generated(_) => part,
         RecordOutput::Exact(path) => {
-            if let Err(err) = fs::rename(&part, path) {
+            if let Err(err) = platform::system::rename_export(&part, path) {
                 return RecordEvent::Failed {
                     reason: format!("moving recording to {}: {err}", path.display()),
                     partial_path: Some(part),
@@ -228,9 +231,8 @@ pub(crate) fn run<S: PacketSource>(
     let frame_interval_ns = 1_000_000_000u64.div_ceil(u64::from(config.max_fps.max(1)));
     let mut clock = VfrClock::new();
     let mut phase = RecordPhase::Recording;
-    let mut awaiting_resume_idr = false;
-    let mut last_raw_pts_ns: Option<u64> = None;
-    let mut paused_at_raw: Option<u64> = None;
+    let mut resume_min_pts = None;
+    let mut last_sample: Option<(u64, Instant)> = None;
     let mut pause_wall: Option<Instant> = None;
     let mut pending_paused_ns: u64 = 0;
     let mut last_stats_emit = Instant::now();
@@ -242,17 +244,6 @@ pub(crate) fn run<S: PacketSource>(
     let active_wall = |base: Duration, since: Option<Instant>| {
         base.saturating_add(since.map_or(Duration::ZERO, |t| t.elapsed()))
     };
-    let emit_stats = |clock: &VfrClock,
-                      muxer: &Fmp4Muxer<BufWriter<File>>,
-                      base: Duration,
-                      since: Option<Instant>| {
-        drop(ev_tx.try_send(RecordEvent::Stats(RecordStats {
-            elapsed: clock.elapsed().max(active_wall(base, since)),
-            frames_written: muxer.frames_written(),
-            bytes_written: muxer.bytes_written(),
-        })));
-    };
-
     loop {
         if ev_tx.is_closed() {
             drop(muxer);
@@ -260,6 +251,7 @@ pub(crate) fn run<S: PacketSource>(
             return RecordEvent::Cancelled;
         }
 
+        let mut finish_requested = false;
         while phase != RecordPhase::Finalizing
             && let Ok(cmd) = cmd_rx.try_recv()
         {
@@ -271,27 +263,37 @@ pub(crate) fn run<S: PacketSource>(
                             recording_wall = recording_wall.saturating_add(since.elapsed());
                         }
                         pause_wall = Some(Instant::now());
-                        paused_at_raw = last_raw_pts_ns;
-                        clock.pause(last_raw_pts_ns.unwrap_or(0));
+                        clock.pause(last_sample.map_or(0, |(pts, _)| pts));
                         drop(ev_tx.try_send(RecordEvent::Phase(phase)));
                     }
                 }
                 Cmd::Resume => {
                     if phase == RecordPhase::Paused {
                         phase = RecordPhase::Recording;
-                        recording_since = Some(Instant::now());
-                        pending_paused_ns = pause_wall.take().map_or(0, |t| {
-                            t.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
-                        });
-                        awaiting_resume_idr = last_raw_pts_ns.is_some();
+                        let now = Instant::now();
+                        recording_since = Some(now);
+                        let elapsed_ns = |since| {
+                            now.duration_since(since)
+                                .as_nanos()
+                                .min(u128::from(u64::MAX)) as u64
+                        };
+                        // A second pause may precede the first resumed IDR. Only
+                        // paused time is removed from the output timeline.
+                        pending_paused_ns = pending_paused_ns
+                            .saturating_add(pause_wall.take().map_or(0, elapsed_ns));
+                        // Include idle time *before* Pause when rejecting queued
+                        // packets. Receipt follows sampling, so this is a lower
+                        // bound in the source clock, independent of its epoch.
+                        resume_min_pts = Some(last_sample.map_or(0, |(pts, received)| {
+                            pts.saturating_add(elapsed_ns(received))
+                        }));
                         source.request_keyframe();
                         drop(ev_tx.try_send(RecordEvent::Phase(phase)));
                     }
                 }
                 Cmd::Finish => {
-                    drop(ev_tx.try_send(RecordEvent::Phase(RecordPhase::Finalizing)));
-                    phase = RecordPhase::Finalizing;
-                    recording_wall = active_wall(recording_wall, recording_since.take());
+                    finish_requested = true;
+                    break;
                 }
                 Cmd::Cancel => {
                     drop(muxer);
@@ -301,60 +303,62 @@ pub(crate) fn run<S: PacketSource>(
             }
         }
 
-        if phase == RecordPhase::Paused {
-            std::thread::sleep(POLL_TIMEOUT);
-            continue;
+        // Check before every poll, including after an empty poll or a packet
+        // rejected by the resume gate. Drain can still yield the first IDR.
+        let active = active_wall(recording_wall, recording_since);
+        let elapsed = clock.elapsed().max(active);
+        let mut limit = spec.max_duration.unwrap_or(Duration::MAX);
+        if muxer.frames_written() == 0 {
+            limit = limit.min(FIRST_PACKET_TIMEOUT);
+        }
+        let remaining = limit.saturating_sub(elapsed);
+        if phase != RecordPhase::Finalizing && (finish_requested || remaining.is_zero()) {
+            phase = RecordPhase::Finalizing;
+            recording_wall = elapsed.min(limit);
+            recording_since = None;
+            drop(ev_tx.try_send(RecordEvent::Phase(phase)));
         }
 
-        let draining = phase == RecordPhase::Finalizing;
-        let next = if draining {
+        let next = if phase == RecordPhase::Finalizing {
             source.drain_packet()
+        } else if phase == RecordPhase::Paused {
+            std::thread::sleep(POLL_TIMEOUT);
+            continue;
         } else {
-            source.next_packet(POLL_TIMEOUT)
+            if last_stats_emit.elapsed() >= STATS_INTERVAL {
+                drop(ev_tx.try_send(RecordEvent::Stats(RecordStats {
+                    elapsed,
+                    frames_written: muxer.frames_written(),
+                    bytes_written: muxer.bytes_written(),
+                })));
+                last_stats_emit = Instant::now();
+            }
+            source.next_packet(POLL_TIMEOUT.min(remaining))
         };
         let packet = match next {
-            Ok(None) if draining => {
+            Ok(None) if phase == RecordPhase::Finalizing => {
                 return finalize(muxer, part_path, &spec.output, Ok(recording_wall));
             }
             Ok(Some(pkt)) => pkt,
-            Ok(None) => {
-                if last_stats_emit.elapsed() >= STATS_INTERVAL {
-                    emit_stats(&clock, &muxer, recording_wall, recording_since);
-                    last_stats_emit = Instant::now();
-                }
-                if muxer.frames_written() > 0
-                    && let Some(max_duration) = spec.max_duration
-                    && clock
-                        .elapsed()
-                        .max(active_wall(recording_wall, recording_since))
-                        >= max_duration
-                {
-                    drop(ev_tx.try_send(RecordEvent::Phase(RecordPhase::Finalizing)));
-                    phase = RecordPhase::Finalizing;
-                    recording_wall = active_wall(recording_wall, recording_since.take());
-                }
-                continue;
-            }
+            Ok(None) => continue,
             Err(err) => {
                 return finalize(muxer, part_path, &spec.output, Err(err));
             }
         };
 
-        if awaiting_resume_idr {
+        if let Some(min_pts) = resume_min_pts {
             if !packet.keyframe {
                 continue;
             }
-            if let Some(prev) = paused_at_raw
-                && packet.pts_ns < prev.saturating_add(pending_paused_ns)
-            {
+            if packet.pts_ns < min_pts {
                 // This frame was already in flight before or during the pause;
                 // re-request an IDR because encoding it consumed the flag.
                 source.request_keyframe();
                 continue;
             }
             let min_step = frame_interval_ns;
-            let resume_at = match paused_at_raw.take() {
-                Some(prev) => {
+            let resume_at = match last_sample {
+                Some((prev, _)) => {
                     let by_wall = prev.saturating_add(pending_paused_ns);
                     let max_resume = packet.pts_ns.saturating_sub(min_step).max(prev);
                     by_wall.clamp(prev, max_resume)
@@ -364,11 +368,11 @@ pub(crate) fn run<S: PacketSource>(
             pending_paused_ns = 0;
             clock.resume(resume_at);
             clock.clear_keyframe_request();
-            awaiting_resume_idr = false;
+            resume_min_pts = None;
         } else if clock.is_paused() {
             // A stop while paused may still have samples submitted before
             // the pause. Preserve their original spacing through drain.
-            let resume_at = paused_at_raw.take().unwrap_or(packet.pts_ns);
+            let resume_at = last_sample.map_or(packet.pts_ns, |(pts, _)| pts);
             pending_paused_ns = 0;
             clock.resume(resume_at);
             clock.clear_keyframe_request();
@@ -377,35 +381,19 @@ pub(crate) fn run<S: PacketSource>(
         let Some(pts_ticks) = clock.map_pts(packet.pts_ns) else {
             continue;
         };
-        if draining
-            && spec
-                .max_duration
-                .is_some_and(|limit| clock.elapsed() > limit)
+        if spec
+            .max_duration
+            .is_some_and(|limit| clock.elapsed() > limit)
         {
             // The encoder can have several submissions beyond the cap.
             continue;
         }
-        last_raw_pts_ns = Some(last_raw_pts_ns.map_or(packet.pts_ns, |p| p.max(packet.pts_ns)));
+        if last_sample.is_none_or(|(pts, _)| packet.pts_ns > pts) {
+            last_sample = Some((packet.pts_ns, Instant::now()));
+        }
 
         if let Err(err) = muxer.write_sample(&packet.data, pts_ticks) {
             return finalize(muxer, part_path, &spec.output, Err(err));
-        }
-
-        if last_stats_emit.elapsed() >= STATS_INTERVAL {
-            emit_stats(&clock, &muxer, recording_wall, recording_since);
-            last_stats_emit = Instant::now();
-        }
-
-        if phase != RecordPhase::Finalizing
-            && let Some(max_duration) = spec.max_duration
-            && clock
-                .elapsed()
-                .max(active_wall(recording_wall, recording_since))
-                >= max_duration
-        {
-            drop(ev_tx.try_send(RecordEvent::Phase(RecordPhase::Finalizing)));
-            phase = RecordPhase::Finalizing;
-            recording_wall = active_wall(recording_wall, recording_since.take());
         }
     }
 }
@@ -681,6 +669,30 @@ mod tests {
     }
 
     #[test]
+    fn exact_mp4_refuses_read_only_target_and_keeps_sealed_recording() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let output = RecordOutput::Exact(dir.path().join("clip.mp4"));
+        let (part, file) = open_part_file(output.path())?;
+        let mut muxer = Fmp4Muxer::new(BufWriter::new(file), MuxConfig::new(64, 64, 30))?;
+        muxer.write_sample(&idr(0).data, 0)?;
+        // The destination can become read-only after the recording starts.
+        fs::write(output.path(), b"previous")?;
+        let original = output.path().metadata()?.permissions();
+        let mut read_only = original.clone();
+        read_only.set_readonly(true);
+        fs::set_permissions(output.path(), read_only)?;
+        let event = finalize(muxer, part.clone(), &output, Ok(Duration::from_secs(1)));
+        fs::set_permissions(output.path(), original)?;
+        assert!(matches!(
+            event,
+            RecordEvent::Failed { partial_path: Some(path), .. } if path == part
+        ));
+        assert_eq!(fs::read(output.path())?, b"previous");
+        assert!(fs::read(part)?.windows(4).any(|w| w == b"mdat"));
+        Ok(())
+    }
+
+    #[test]
     fn generated_recording_stays_staged_after_a_late_collision() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
         let output = RecordOutput::Generated(dir.path().join("clip.mp4"));
@@ -840,6 +852,113 @@ mod tests {
     }
 
     #[test]
+    fn resume_rejects_an_in_flight_idr_after_a_static_interval() {
+        struct IdleSource {
+            source: ScriptedSource,
+            commands: async_channel::Sender<Cmd>,
+            idle: bool,
+        }
+        impl PacketSource for IdleSource {
+            fn config(&self) -> VideoConfig {
+                self.source.config()
+            }
+            fn request_keyframe(&mut self) {
+                self.source.request_keyframe();
+            }
+            fn next_packet(&mut self, timeout: Duration) -> anyhow::Result<Option<EncodedPacket>> {
+                if self.idle {
+                    self.idle = false;
+                    // The outstanding IDR was sampled during the idle gap. Even
+                    // an immediate Pause + Resume must reject that request.
+                    std::thread::sleep(Duration::from_millis(30));
+                    self.commands.try_send(Cmd::Pause).unwrap();
+                    self.commands.try_send(Cmd::Resume).unwrap();
+                    return Ok(None);
+                }
+                let packet = self.source.next_packet(timeout)?;
+                if self.source.items.is_empty() {
+                    self.commands.try_send(Cmd::Finish).unwrap();
+                } else if self.source.items.len() == 2 {
+                    self.idle = true;
+                }
+                Ok(packet)
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("idle-resume.mp4");
+        let mut stale = idr(15_000_000);
+        stale.data.extend_from_slice(b"stale");
+        let (source, requests) =
+            ScriptedSource::new(vec![Ok(idr(0)), Ok(stale), Ok(idr(1_000_000_000))]);
+        let (commands, rx) = async_channel::unbounded();
+        let (events, _keep) = async_channel::unbounded();
+        let result = run(
+            IdleSource {
+                source,
+                commands,
+                idle: false,
+            },
+            &RecordSpec {
+                output: RecordOutput::Exact(path.clone()),
+                max_duration: None,
+            },
+            &events,
+            &rx,
+        );
+        assert!(
+            matches!(
+                result,
+                RecordEvent::Finished {
+                    frames_written: 2,
+                    ..
+                }
+            ),
+            "{result:?}"
+        );
+        assert!(!fs::read(path).unwrap().windows(5).any(|w| w == b"stale"));
+        assert_eq!(requests.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn resume_before_first_sample_still_waits_for_an_idr() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut source, _) = ScriptedSource::new(vec![]);
+        source
+            .tail
+            .extend([Ok(pframe(500_000_000)), Ok(idr(1_000_000_000))]);
+        let (commands, rx) = async_channel::unbounded();
+        for cmd in [
+            Cmd::Pause,
+            Cmd::Resume,
+            Cmd::Pause,
+            Cmd::Resume,
+            Cmd::Finish,
+        ] {
+            commands.try_send(cmd).unwrap();
+        }
+        let (events, _keep) = async_channel::unbounded();
+        let result = run(
+            source,
+            &RecordSpec {
+                output: RecordOutput::Exact(dir.path().join("early.mp4")),
+                max_duration: None,
+            },
+            &events,
+            &rx,
+        );
+        assert!(
+            matches!(
+                result,
+                RecordEvent::Finished {
+                    frames_written: 1,
+                    ..
+                }
+            ),
+            "{result:?}"
+        );
+    }
+
+    #[test]
     fn stop_while_paused_preserves_pre_pause_encoder_spacing() {
         struct Delayed(ScriptedSource, async_channel::Sender<Cmd>);
         impl PacketSource for Delayed {
@@ -906,6 +1025,127 @@ mod tests {
         assert_eq!(frames, 3);
         assert!(output.exists());
         assert!(no_leftover_parts(dir.path()));
+    }
+
+    #[test]
+    fn duration_limit_before_first_packet_drains_or_cleans_up() {
+        let dir = tempfile::tempdir().unwrap();
+        for delayed in [false, true] {
+            let path = dir.path().join(format!("delayed-{delayed}.mp4"));
+            let (mut source, _) = ScriptedSource::new(Vec::new());
+            if delayed {
+                source.tail.push_back(Ok(idr(0)));
+            }
+            let (control, events, start) = prepare_with(
+                RecordSpec {
+                    output: RecordOutput::Exact(path.clone()),
+                    max_duration: Some(Duration::from_millis(30)),
+                },
+                move || Ok(source),
+            );
+            start();
+            let mut finalizing = 0;
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let event = loop {
+                if Instant::now() >= deadline {
+                    control.cancel();
+                    panic!("worker still waiting for the first packet");
+                }
+                match events.try_recv() {
+                    Ok(RecordEvent::Phase(RecordPhase::Finalizing)) => finalizing += 1,
+                    Ok(RecordEvent::Phase(_) | RecordEvent::Stats(_)) => {}
+                    Ok(event) => break event,
+                    Err(async_channel::TryRecvError::Empty) => {
+                        std::thread::sleep(Duration::from_millis(2))
+                    }
+                    Err(async_channel::TryRecvError::Closed) => panic!("missing terminal event"),
+                }
+            };
+            assert_eq!(finalizing, 1);
+            if delayed {
+                assert!(matches!(
+                    event,
+                    RecordEvent::Finished {
+                        frames_written: 1,
+                        ..
+                    }
+                ));
+            } else {
+                assert!(matches!(
+                    event,
+                    RecordEvent::Failed {
+                        partial_path: None,
+                        ..
+                    }
+                ));
+            }
+            assert_eq!(path.exists(), delayed);
+            assert!(no_leftover_parts(dir.path()));
+        }
+    }
+
+    #[test]
+    fn duration_limit_applies_while_rejecting_packets_after_resume() {
+        struct WaitingForIdr {
+            commands: Sender<Cmd>,
+            first: bool,
+            stale_idr: bool,
+            started: Instant,
+        }
+        impl PacketSource for WaitingForIdr {
+            fn config(&self) -> VideoConfig {
+                ScriptedSource::new(Vec::new()).0.cfg
+            }
+            fn request_keyframe(&mut self) {}
+            fn next_packet(&mut self, timeout: Duration) -> anyhow::Result<Option<EncodedPacket>> {
+                if std::mem::take(&mut self.first) {
+                    self.commands.try_send(Cmd::Pause)?;
+                    self.commands.try_send(Cmd::Resume)?;
+                    return Ok(Some(idr(0)));
+                }
+                ensure!(
+                    self.started.elapsed() < Duration::from_secs(1),
+                    "polling beyond the cap"
+                );
+                std::thread::sleep(timeout.min(Duration::from_millis(2)));
+                Ok(Some(if self.stale_idr {
+                    idr(0)
+                } else {
+                    pframe(100_000_000)
+                }))
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        for stale_idr in [true, false] {
+            let (commands, rx) = async_channel::unbounded();
+            let (events, _keep) = async_channel::unbounded();
+            let result = run(
+                WaitingForIdr {
+                    commands,
+                    first: true,
+                    stale_idr,
+                    started: Instant::now(),
+                },
+                &RecordSpec {
+                    output: RecordOutput::Exact(
+                        dir.path().join(format!("waiting-{stale_idr}.mp4")),
+                    ),
+                    max_duration: Some(Duration::from_millis(40)),
+                },
+                &events,
+                &rx,
+            );
+            assert!(
+                matches!(
+                    result,
+                    RecordEvent::Finished {
+                        frames_written: 1,
+                        ..
+                    }
+                ),
+                "{result:?}"
+            );
+        }
     }
 
     #[test]
@@ -1108,12 +1348,12 @@ mod tests {
         let (controls, events, start) = prepare_with(
             RecordSpec {
                 output: RecordOutput::Exact(output),
-                max_duration: None,
+                max_duration: Some(Duration::from_millis(60)),
             },
             move || Ok(CountingSource { polls: polls_src }),
         );
-        start();
         controls.pause();
+        start();
         while let Ok(ev) = events.recv_blocking() {
             if matches!(ev, RecordEvent::Phase(RecordPhase::Paused)) {
                 break;
@@ -1122,7 +1362,12 @@ mod tests {
         let after_pause = polls.load(Ordering::SeqCst);
         std::thread::sleep(Duration::from_millis(120));
         let after_wait = polls.load(Ordering::SeqCst);
+        assert!(
+            events.is_empty() && !events.is_closed(),
+            "pause used the first-packet budget"
+        );
         controls.cancel();
+        assert!(matches!(events.recv_blocking(), Ok(RecordEvent::Cancelled)));
         assert_eq!(
             after_wait, after_pause,
             "paused session must not poll source"

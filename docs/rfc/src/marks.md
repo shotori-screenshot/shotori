@@ -290,11 +290,15 @@ Blur uses a box radius of at least one, normally half the integer strength.
 A horizontal sliding sum feeds a vertical sliding sum. Retain at most
 2r + 1 horizontal rows in a ring so writing the destination does not
 destroy a future input. Work is linear in the filtered area. A brush or
-ellipse restricts which pixels receive the result.
+ellipse restricts which pixels receive the result. Both masks first copy
+the clipped area, run the same rectangular filter in pixel coordinates
+and blend RGB by coverage while preserving destination alpha. Keep
+capsule coverage separate from the ellipse's eight vertical samples.
+Check `masked_filters_preserve_clipped_transparency_at_fractional_scales`.
 
 ## What a drag can reuse
 
-`crates/model/src/session/export.rs` pads ink bounds for strokes and filter fringes.
+`crates/model/src/session/raster_preview/replay.rs` pads ink bounds for strokes and filter fringes.
 A source-over group can be baked as a small straight-alpha sprite.
 Overlapping marks above it must still appear above it. Operations that
 read destination pixels require replay with the correct background.

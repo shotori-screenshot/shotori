@@ -63,6 +63,11 @@ impl ScreenshotSession {
         if !self.selection.is_selected() || !self.active_on(name) {
             return None;
         }
+        // A drag on the history backdrop is still movable, but has no
+        // source pixels to annotate or deliver until it meets the image.
+        if let Some(src) = &self.image_source {
+            src.crop(self.selection)?;
+        }
         let ws = self.overlay_size(name)?;
         let sel = self
             .pin_anchor

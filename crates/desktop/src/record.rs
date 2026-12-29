@@ -1,6 +1,7 @@
 //! Resolve the native capture and encoder pair on the recording worker.
 #[cfg(target_os = "linux")]
 pub mod portal;
+pub mod stop;
 use platform::record::RecordRegion;
 use record::{CropUpdate, PacketSource};
 

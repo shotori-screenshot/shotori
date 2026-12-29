@@ -6,13 +6,15 @@ Read before modifying `crates/platform/`, `crates/wayland/`, `crates/desktop/src
 
 ## Windows
 
-Build the application with Rust 1.100 or newer on x64 Windows using MSVC,
-the C++ Build Tools and a Windows SDK with `fxc.exe`. Use
-`cargo build --locked -p shotori`. The workspace also contains Wayland
+Follow the [Windows packaging guide](../windows-build.md) for the MSVC
+toolchain and SDK. Use `cargo build --locked -p shotori` to omit Wayland
 development tools. The pinned ONNX Runtime download targets MSVC.
-Check runtime behavior on Windows after cross-compilation.
-For the x64 ZIP and per-user MSI, follow the [Windows packaging guide](../windows-build.md).
-Keep the ZIP payload and WiX file list in sync, including app-local runtime DLLs.
+Check runtime behavior on Windows after cross-compilation. Keep the ZIP
+payload and WiX file list in sync, including app-local runtime DLLs.
+
+When changing [process startup](../../crates/system/src/win32.rs), check
+both [thread handle paths](../rfc/src/exits.md#windows-services).
+Windows CI tests the fallback with `cargo +1.97.0 test --locked -p system win32`.
 
 Keep GDI capture and DWM discovery on the same logical layout. Match the captured device name directly. Native popup placement uses the
 monitor handle, while the editor uses the logical coordinates in the
@@ -87,6 +89,8 @@ below are relative to `crates/wayland/src/` unless qualified.
 
 - A Wayland recording source may go idle after an early repaint. Keep
   the latest matched buffer and crop until replacement, idle or final drain.
+  Resume invalidates old requests. Renew the ext session or ask wlr
+  for one immediate copy so a paused repaint cannot exhaust all damage.
 
 - **Wayland protocol state machine (`capture/wayland.rs`)**:
   - Uses `zwlr_screencopy_manager_v1` + `wl_shm` + `zxdg_output_v1`.
@@ -250,7 +254,9 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
   Preserve the distinction between `Ok(None)` and a picker error all the
   way through delivery. Only cancellation permits discarding a recording.
   Use `save_dialog::video` for editor recording destinations. Check the
-  final extension before the MP4 fast move. Both the HUD and CLI use
+  final extension before the MP4 fast move. Check explicit destinations
+  with `platform::system::replacement_metadata` before replacing an entry,
+  including after a cross-device copy. Both the HUD and CLI use
   `save_dialog::gif` to convert the temporary MP4 after capture stops.
   For both MP4 and GIF, wait for the file offer to succeed before deleting
   the source or pruning older clipboard recordings. Both formats share
@@ -350,10 +356,10 @@ and owns the D-Bus request, escaping, action wait and watchdog.
   Notification summaries are plain text. Escape markup in the body.
 - Missing/failing notification daemons log/ignore silently — notifications
   must never fail a capture exit.
-- On macOS, [`crates/macos/src/lib.rs`](../../../crates/macos/src/lib.rs)
-  posts through `UNUserNotificationCenter` so notifications are attributed
-  to Shotori (`top.mengh04.shotori`). The
-  disposable `--notify` helper waits on semaphores for the authorization
+- On macOS, the [Rust backend](../../crates/macos/src/lib.rs) calls
+  [`shotori_notify`](../../crates/macos/src/native.m) to post through
+  `UNUserNotificationCenter` under Shotori's bundle ID (`top.mengh04.shotori`).
+  The disposable `--notify` helper waits on semaphores for the authorization
   and delivery callbacks because it has no running NSApplication; the
   system daemon retains the request after the helper exits. First use
   prompts for notification permission. Binaries without a bundle identity
@@ -389,6 +395,14 @@ and owns the D-Bus request, escaping, action wait and watchdog.
   the native event-loop thread via NSH. Dispatch on the engine thread
   through the same `invoke` as the menu. Keep overlay `[keys]` separate.
   On Wayland, configure command bindings in the compositor.
+
+## Recording control
+
+Use `desktop::record::stop::StopChannel` for recording stop requests in
+the HUD, CLI and portal. Poll with nonblocking streams and keep partial
+requests across ticks. Hold accepted peers through automatic delivery
+and release them before any interactive picker or retry. Other protocols
+can still use blocking accepted streams with inactivity timeouts.
 
 ## Optional Linux recording pipeline
 

@@ -16,8 +16,14 @@ canvas retains its frozen pixels.
 Wayland source repeatedly captures one output-local rectangle. The
 manual loop spends the remainder of a 28 ms budget sleeping after capture
 and matching. A 40 ms iteration therefore adds no further scheduled wait.
+The `scroll: frame #` log reports elapsed time through the fold for changed
+frames. It excludes subsequent preview work and sleep. Measure the interval
+between polls separately when diagnosing a missed overlap.
 
 `crates/stitch/src/lib.rs` compares against the last accepted position.
+`composition.rs` applies a verified placement. The viewport transition
+carries the new position, the growth direction and the row count together
+through the height check and the canvas update.
 An unusable frame writes nothing and cannot become the next anchor.
 If the user jumps a full page, scrolling back into overlap can recover.
 Before the first motion, moving the frame can replace the seed. After
@@ -59,6 +65,11 @@ requires its logical size. A negative origin, nonpositive extent or edge
 outside that output fails before sampling. Quarter turns, including
 reflected quarter turns, swap the axes and are rejected here even though
 [one-shot capture](capture.md) can normalize them.
+
+The editor checks the original [selection](selection.md) for single-output
+containment before rounding its four logical edges. Measuring an intersection
+and comparing its width to the original can spuriously reject a zoomed crop.
+Both live exits require at least 16 logical pixels on each axis.
 
 The UI prepares channels before opening the controls. The host defers the worker
 until the editor requests overlay teardown, so opening the controls cannot
@@ -106,7 +117,7 @@ partial: Failure with the last canvas
 native -> sample: capture_region
 sample -> seed: First frame
 seed -> fail: Rejected
-seed -> loop: Started and Axis
+seed -> loop: Started with size and axis
 sample -> loop: Later frames
 loop -> partial: Capture lost
 ```
@@ -149,6 +160,10 @@ and `cargo test --workspace startup_failure_never_announces`.
    a small positive margin has one additional check below.
 4. `matcher/subpixel.rs` compares vertically blended phases and compensates
    for the smoothing that would otherwise lower costs artificially.
+   Both scorers share the phase grid, normalization and tie-breaking
+   (prefer smaller absolute motion, then the first equal candidate).
+   The foreground scorer also excludes zero offsets and candidates that
+   round to zero so stationary backdrop pixels cannot win the search.
    Accumulate fractional motion before rounding placement. For example,
    four successive 2.25-row shifts amount to nine rows. Rounding every
    step in isolation would produce eight.
@@ -233,10 +248,15 @@ The viewport moves in both directions while the sheet extent only grows.
 
 - `alignment.rs` bounds lateral correction to 16 pixels and requires
   coherent translation and observed empty margins. A reflow should not
-  overwrite the canvas as if the entire page moved sideways.
+  overwrite the canvas as if the entire page moved sideways. A cheap
+  row check can skip recovery altogether, leaving the original refusal.
+  Once recovery starts, compare all viable offsets, up to 32 alternatives.
+  Dropping one plausible runner-up could make an ambiguous shift look safe.
 - `sticky.rs` looks for persistent edge rows that stay still while
   disagreeing with document motion. A late sticky title should appear
   at its original document location only. A bottom band follows the end.
+  A collapsing toolbar keeps its tallest extent, so the sheet can omit
+  rows exposed only after the toolbar shrinks.
 - `sidebar.rs` can carry a separated right column at a different scroll
   position. An observed gutter supplies padding. A later full-width
   section can terminate that column. A narrow column of digits may lack
@@ -319,7 +339,18 @@ rows. Texture resolution is independent of both. The thumb spans the
 sheet length minus the displayed rows. A window showing the entire
 sheet has no slider. Follow clears the manual position.
 
-Space pauses or resumes. Enter and Ctrl+C copy, Ctrl+S saves, Ctrl+P pins,
+Space requests pause or resume. The worker sends `ScrollEvent::Paused`
+between samples. Keep the old badge and grip until this acknowledgement
+and ignore duplicate toggles and grip presses in the meantime. On a closed
+command channel, drain the terminal event without showing a fictitious pause.
+Check `scroll_pause_waits_for_worker_before_changing_status_and_grip` and
+`disconnected_scroll_worker_cannot_change_the_pause_badge_or_axis`.
+Seed the preview with the configured direction. `Started` carries that
+direction with the seed dimensions. A switch queued during startup stays
+pending until `Axis` reports the outcome or locks the sheet. Check
+`initial_scroll_axis_does_not_acknowledge_an_early_switch`.
+
+Enter and Ctrl+C copy, Ctrl+S saves, Ctrl+P pins,
 and Escape cancels. On partial failure the host tries to copy the partial image
 and reports the reason. The preview carries the latest image, phase, pause state and axis lock
 together. Its NSH toolbar uses the same pause, cancel and finish commands
@@ -356,6 +387,11 @@ saved -> retry: Picker or pin setup failed
 saved -> end: Saved, canceled or pin accepted
 retry -> end: Discard
 ```
+
+A successful clipboard offer can exceed the [history limits](exits.md#copy-and-paste).
+For example, a 200 by 90,000 pixel strip fits the byte budget but exceeds
+the 80,000 pixel edge limit. Report the skipped history entry with
+the copy confirmation. A cache failure never triggers copy recovery.
 
 A failed copy with a working preview writes no recovery image. The same panel offers Copy,
 Save, Pin and Cancel even with notifications disabled. If no panel
@@ -421,18 +457,31 @@ Check `automatic_saves_ignore_picker_history_and_honor_fixed_paths` and
 
 ## Limits and preview
 
-Horizontal capture transposes the problem into row motion. Budget eight
-bytes per sheet pixel for that sheet and its final transpose. Vertical
+Horizontal capture transposes each viewport in 32 × 32 tiles to reuse the
+row matcher. It skips right-column detection and lateral correction, which
+assume a vertical page. Budget eight bytes per sheet pixel for the canvas
+and its final transpose back to display orientation. Vertical
 growth budgets four bytes per body pixel and nine per detected sidebar
 pixel. The 512 MiB ceiling covers growing sheet buffers. Process memory
 also includes viewports, temporary work and encoders.
 
+At the length cap the panel shows `Phase::MaxLength`. Without a panel,
+the worker delivers a partial result with a notice.
+
 `preview.rs` box-filters the visible slice. A 1180-point page fitted
 to 236 points moves through the strip at one fifth of document speed.
 The panel publishes logical well dimensions and physical sample width
-together. Backpressure can skip preview images while control and terminal
-events still need delivery. Accepted folds and resume reset the ten-minute
-idle clock. Resume still requires overlap.
+together. Preview bitmaps throttle themselves by queue depth so phase
+changes and terminal events can use the same unbounded event channel.
+`Preview::report` records a phase only after delivery succeeds. Accepted
+folds and resume reset the ten-minute idle clock. Resume still requires
+overlap.
+
+`crates/shotori-nsh/src/canvas/scroll.rs` mounts the image, camera, drag
+and release signals once per progress window. The dimension row, status
+line, sampled image, rail and command row read those signals. Changing
+the system palette updates the activity indicator without dropping the
+current texture or a pending release.
 
 ### Dragging the preview rail
 
@@ -457,9 +506,11 @@ takes ownership immediately. Clip the viewport to the intersection with
 the window so a partial outline stays at the edge on release.
 
 `PreviewRequest` retains the last absolute target and subsequent wheel
-motion, including when a full control queue delays delivery. Follow
-supersedes an earlier position while preserving its acknowledgement.
-Terminal controls retain their priority. Check
+motion while a command awaits processing. The UI queues a new preview
+only when the command queue is empty. Follow supersedes an earlier
+position while preserving its acknowledgement. Pause, resume, axis, frame
+hold and terminal commands use the same FIFO without evicting earlier
+commands. Check `scrub_burst_cannot_displace_pause_axis_or_finish`,
 `scrub_preserves_the_grab_point_and_reverses_without_easing`,
 `scrub_waits_for_the_latest_release_and_its_texture`,
 `overview_is_lazy_and_reused_until_the_live_sheet_moves`,
@@ -468,6 +519,45 @@ Terminal controls retain their priority. Check
 `viewport_outline_remains_clipped_when_a_drag_settles` and
 `preview_release_preserves_later_input_even_if_the_queue_was_full`.
 
-Run `cargo test -p stitch` and `cargo test -p scroll_capture`.
-The scene tests cover stationary panes, sticky edges and recovery. See
-`docs/long-capture.md` for remaining trade-offs and measurement recipes.
+## Checking stitching changes
+
+Run `cargo test -p stitch` for placement and pixel comparisons and
+`cargo test -p scroll_capture` for the sampling loop, pause and delivery.
+In `crates/stitch/src/tests.rs`, `scroll_and_check_prefix` compares the
+result of a downward walk byte for byte with the corresponding prefix
+of the source page. A refused step leaves the sheet unchanged. The next
+accepted step must still align with the last accepted viewport.
+
+| Scenario | Regression test |
+| --- | --- |
+| Every step of a smooth flick fits | `a_smooth_flick_of_a_real_page_folds_every_frame` |
+| Blank bands leave little evidence | `a_sparse_page_stays_exact_whatever_the_matcher_refuses` |
+| A 640-row step exceeds the overlap budget of a 700-row viewport | `a_fast_flick_beyond_the_window_refuses_instead_of_shifting` |
+| Scrolling back into range recovers the skipped rows | `a_stalled_session_resumes_exactly_after_one_nudge_back` |
+
+Earlier failures explain the strict comparison. Re-anchoring on a refused
+frame corrupted 475 of 1,864 rows in one probe. A fast flick corrupted
+41% of a canvas. On sparse text a 272-row scroll once matched at −474.
+
+### Measuring matcher cost
+
+Run `cargo run --release -- --bench stitch` without a compositor.
+`crates/shotori/src/bench/stitch.rs` prepares 1200 × 700 noise frames
+outside the timed loop. The 198-row step falls on the three-row search
+grid because adjacent noise rows have no useful correlation. Compare
+short and tall sheet revisits, horizontal matching, preview sampling
+and rejection with and without blank side margins. These walks revisit
+known positions. Growing at the top also shifts the existing canvas.
+
+An earlier 1200 × 700 run measured 2.8 ms per frame before evidence
+weighting and 4.4 ms after it in release mode, versus 94–124 ms in debug.
+Use those numbers as historical context. Measure the current build on
+the same inputs before drawing performance conclusions.
+
+On a private desktop, measure the costs the benchmark omits, including
+capture latency and preview uploads under load. Compare horizontal and
+vertical sessions to investigate the extra transpose work. Try pages
+with lazy-loaded images, animation and video alongside the static fixtures.
+For the rail and grip checks in `docs/headless-e2e.md`, compare the full
+export against a known page with a sparse numeric column, including the
+rows exposed after moving the frame.

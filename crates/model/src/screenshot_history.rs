@@ -28,12 +28,7 @@ pub struct ScreenshotHistoryEntry {
 
 impl ScreenshotHistoryEntry {
     pub fn formatted_timestamp(&self) -> String {
-        use chrono::{Local, TimeZone as _};
-        Local
-            .timestamp_millis_opt(self.created_at_ms)
-            .single()
-            .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
-            .unwrap_or_else(|| "—".to_owned())
+        crate::history::formatted_timestamp(self.created_at_ms)
     }
 }
 
@@ -63,6 +58,11 @@ impl Entry for ScreenshotHistoryEntry {
 pub type ScreenshotHistoryStore = Store<ScreenshotHistoryEntry>;
 
 impl ScreenshotHistoryStore {
+    /// Physical RGBA dimensions, independent of scroll capture's logical limit.
+    pub fn supports_dimensions(width: u32, height: u32) -> bool {
+        crate::history::supports_dimensions(width, height)
+    }
+
     pub fn default_store() -> anyhow::Result<Self> {
         Ok(Self::at(default_history_dir()?))
     }

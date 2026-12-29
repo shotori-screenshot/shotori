@@ -53,7 +53,7 @@ impl Chrome {
         result
     }
     pub(super) fn render(&self) -> impl IntoElement {
-        let t = theme::c();
+        let t = crate::appearance::current();
         let mut layer = view().absolute().left_0().top_0().w_full().h_full();
         if let Some(b) = self.marquee {
             layer = layer.child(
@@ -120,7 +120,7 @@ impl CropChrome {
     }
 
     pub(super) fn render(&self) -> impl IntoElement {
-        let t = theme::c();
+        let t = crate::appearance::current();
         let mut layer = view().absolute().left_0().top_0().w_full().h_full();
         if let Some(b) = self.bounds {
             layer = layer
@@ -177,7 +177,7 @@ fn dot(p: Pt<Pixels>, r: f32, color: u32, offset: f32) -> impl IntoElement {
 }
 
 pub(super) fn hover_frame(rect: Signal<[f32; 4]>) -> impl IntoElement {
-    let t = theme::c();
+    let t = crate::appearance::current();
     view()
         .absolute()
         .left(move || px(rect.get()[0]))
@@ -211,7 +211,7 @@ pub(super) fn selection_label(
     let (_, label_y) =
         model::placement::label_anchor(&b, geometry::size(geometry::px(w), geometry::px(h)));
     const WRAP_W: f32 = 240.;
-    let t = theme::c();
+    let t = crate::appearance::current();
     let mid_x = (l + r) * 0.5;
     let wrap_x = (mid_x - WRAP_W * 0.5).clamp(6., (w - WRAP_W - 6.).max(6.));
     let wrapper = view()

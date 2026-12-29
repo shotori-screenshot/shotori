@@ -5,10 +5,8 @@ description: Design, implement or review native Shotori UI with the Capsule desi
 
 # Shotori Capsule
 
-Work from the repository root. Read [AGENTS.md](../../../AGENTS.md)
-and [DESIGN.md](../../../DESIGN.md). All decisions and numbers live in
-the repository. Use this skill for routing even if the request mentions
-only a new command.
+For visible changes, see [AGENTS.md](../../../AGENTS.md)
+and [DESIGN.md](../../../DESIGN.md).
 
 1. Find the closest existing surface in the
    [guide](../../../docs/design/capsule.md) and read its implementation.

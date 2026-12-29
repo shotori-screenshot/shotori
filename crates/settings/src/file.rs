@@ -70,6 +70,20 @@ struct OcrFile {
     custom_config: Option<String>,
 }
 
+/// The runtime uses all fallbacks. Editors must preserve rejected values until
+/// they can be corrected, and may save confirmed canvas overrides.
+pub struct SettingsReport {
+    pub settings: Settings,
+    pub errors: Vec<String>,
+    pub shortcuts: actions::KeyDiagnostics,
+}
+
+impl SettingsReport {
+    pub fn is_valid(&self) -> bool {
+        self.errors.is_empty() && self.shortcuts.errors.is_empty()
+    }
+}
+
 impl Settings {
     /// Load from `path` (missing file → factory row, silently). Errors
     /// are returned, never fatal: a broken file must not take the
@@ -78,16 +92,26 @@ impl Settings {
         let Some(path) = path else {
             return (Self::default(), Vec::new());
         };
-        let file: File = match ::fs::config_text(path) {
-            Ok(text) => match toml::from_str(&text) {
-                Ok(file) => file,
-                Err(e) => return (Self::default(), vec![format!("{}: {e}", path.display())]),
-            },
-            // Drop-in actions can be the only source of custom shortcuts.
-            // Resolve them together with the defaults even on a clean install.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => File::default(),
+        let text = match ::fs::config_text(path) {
+            Ok(text) => text,
+            // A clean install may have drop-in shortcuts before the first save.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(e) => return (Self::default(), vec![format!("{}: {e}", path.display())]),
         };
+        match Self::parse_document(path, &text) {
+            Ok(mut report) => {
+                report.errors.extend(report.shortcuts.errors);
+                report.errors.extend(report.shortcuts.warnings);
+                (report.settings, report.errors)
+            }
+            Err(e) => (Self::default(), vec![e]),
+        }
+    }
+
+    /// Resolve a snapshot or proposed edit against the real adjacent actions/
+    /// directory. Reading the path again would validate the previous version.
+    pub fn parse_document(path: &Path, text: &str) -> Result<SettingsReport, String> {
+        let file: File = toml::from_str(text).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut errors = Vec::new();
         let row = if let Some(items) = file.toolbar.items {
             let mut row = Vec::with_capacity(items.len());
@@ -189,6 +213,7 @@ impl Settings {
         let pin = file.pin.resolve(path, &mut errors);
         let scroll = file.scroll.resolve(path, &mut errors);
         let record = file.record.resolve(path, &mut errors);
+        let mut shortcuts = actions::KeyDiagnostics::default();
         let mut tray_keys = actions::default_tray_keys();
         let mut claimed = std::collections::BTreeSet::new();
         for &id in actions::TRAY_KEYS {
@@ -197,7 +222,7 @@ impl Settings {
                 None if raw == Some("") => String::new(),
                 Some(key) if claimed.insert(key.clone()) => key,
                 _ => {
-                    errors.push(format!(
+                    shortcuts.errors.push(format!(
                         "{}: invalid or duplicate tray_keys.{id} (disabled)",
                         path.display()
                     ));
@@ -222,11 +247,11 @@ impl Settings {
             path,
             &file.keys.unwrap_or_default(),
             custom_actions.iter().filter_map(|a| a.shortcut.as_deref()),
-            &mut errors,
+            &mut shortcuts,
         );
-        custom_action::validate_shortcuts(&mut custom_actions, &keys, path, &mut errors);
-        (
-            Self {
+        custom_action::validate_shortcuts(&mut custom_actions, &keys, path, &mut shortcuts);
+        Ok(SettingsReport {
+            settings: Self {
                 row,
                 ocr_model,
                 ocr_assume_upright,
@@ -249,40 +274,39 @@ impl Settings {
                 keys,
                 tray_keys,
                 custom_actions,
+                renamed_actions: Default::default(),
             },
             errors,
-        )
+            shortcuts,
+        })
     }
 
-    /// Write through to `path`. The existing document is parsed and
-    /// re-serialized so unknown keys/sections (written by a newer
-    /// shotori) survive the edit; a corrupt existing file is replaced
-    /// outright — it was unusable, and the editor is the recovery
-    /// path. Comments do not survive (Value-level round-trip). The
-    /// legacy `hidden` key is removed: `items` supersedes it.
+    /// Keep unknown sections and keys. An unreadable original cannot safely
+    /// be merged. Comments do not survive a TOML value round trip.
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        // toml::from_str, not str::parse: Value's FromStr accepts a
-        // single VALUE expression ("[a]\nx=1" parses as an array then
-        // chokes on the rest) — a document needs the serde path.
-        let mut doc: toml::Value = match ::fs::config_text(path) {
-            Ok(text) => Some(text),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        let lock =
+            ::fs::ConfigLock::acquire(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let raw = match ::fs::config_text(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(e) => return Err(format!("{}: {e}", path.display())),
-        }
-        .and_then(|text| toml::from_str(&text).ok())
-        .unwrap_or_else(|| toml::Value::Table(toml::map::Map::new()));
+        };
+        let table = self.expanded_table(path, &raw)?;
+        write_document(&lock, path, &toml::Value::Table(table))
+    }
+
+    /// Expand known fields without creating a scratch file or changing the
+    /// base directory used for adjacent action manifests.
+    pub fn expanded_table(&self, path: &Path, raw: &str) -> Result<toml::Table, String> {
+        let mut doc: toml::Table =
+            toml::from_str(raw).map_err(|e| format!("{}: {e}", path.display()))?;
+        let table = &mut doc;
         let items = toml::Value::Array(
             self.row
                 .iter()
                 .map(|item| toml::Value::from(item.id().into_owned()))
                 .collect(),
         );
-        let Some(table) = doc.as_table_mut() else {
-            return Err(format!(
-                "{}: not a settings table — refusing to overwrite",
-                path.display()
-            ));
-        };
         {
             let toolbar = table
                 .entry("toolbar")
@@ -370,14 +394,15 @@ impl Settings {
                 keys.insert(id.clone(), toml::Value::from(keystroke.as_str()));
             }
         }
-        custom_action::write_toml(&self.custom_actions, table);
-        write_document(path, &doc)
+        custom_action::write_toml(&self.custom_actions, &self.renamed_actions, table);
+        Ok(doc)
     }
 }
 
 // A pin board can outlive several settings windows. Patch only its edited
 // slot in the current document, never save a stale snapshot over newer keys.
 pub(super) fn save_swatch(path: &Path, ix: usize, colors: &[u32; PALETTE]) -> Result<(), String> {
+    let lock = ::fs::ConfigLock::acquire(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut doc: toml::Table = match ::fs::config_text(path) {
         Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
@@ -402,21 +427,16 @@ pub(super) fn save_swatch(path: &Path, ix: usize, colors: &[u32; PALETTE]) -> Re
         .filter(|v| v.len() == PALETTE)
         .ok_or("invalid toolbar palette")?;
     slots[ix] = toml::Value::from(format!("#{:08X}", colors[ix]));
-    write_document(path, &toml::Value::Table(doc))
+    write_document(&lock, path, &toml::Value::Table(doc))
 }
 
-fn write_document(path: &Path, doc: &toml::Value) -> Result<(), String> {
+fn write_document(lock: &::fs::ConfigLock, path: &Path, doc: &toml::Value) -> Result<(), String> {
     let body = toml::to_string(doc).map_err(|e| format!("{}: {e}", path.display()))?;
     let text = format!(
         "# Shotori settings — managed by `shotori settings`; unknown keys are preserved.\n{body}"
     );
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-    }
-    if text.len() as u64 > ::fs::MAX_CONFIG_BYTES {
-        return Err(format!("{}: settings exceed 2 MiB", path.display()));
-    }
-    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+    lock.write(path, &text)
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Parse the `[toolbar] colors` array: exactly [`PALETTE`] opaque hex
@@ -515,5 +535,32 @@ mod tests {
         let (loaded, errors) = Settings::load(Some(&file));
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(loaded.keys(), cfg.keys());
+    }
+}
+
+#[cfg(test)]
+mod concurrent_writes {
+    use super::*;
+
+    #[test]
+    fn simultaneous_swatch_writes_preserve_both_slots() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for (slot, value) in [(0, 0x123456ff), (1, 0x654321ff)] {
+                let (barrier, path) = (&barrier, &path);
+                scope.spawn(move || {
+                    let (mut cfg, errors) = Settings::load(Some(path));
+                    assert!(errors.is_empty());
+                    cfg.set_swatch_color(slot, value);
+                    barrier.wait();
+                    save_swatch(path, slot, cfg.annotation_colors()).unwrap();
+                });
+            }
+        });
+        let (cfg, errors) = Settings::load(Some(&path));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(&cfg.annotation_colors()[..2], &[0x123456ff, 0x654321ff]);
     }
 }

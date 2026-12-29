@@ -38,6 +38,7 @@ pub mod color;
 mod custom_action;
 mod export;
 mod file;
+pub use file::SettingsReport;
 mod history;
 mod ocr;
 mod toolbar;
@@ -136,6 +137,9 @@ pub struct Settings {
     /// User-defined custom toolbar actions (inline `[[custom_actions]]` in
     /// `settings.toml` followed by drop-in manifests in `<config_dir>/actions/`).
     custom_actions: Vec<CustomAction>,
+    // Only needed between a rename and serialization. Matching by array
+    // position would transfer future fields to the wrong action after a move.
+    renamed_actions: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -163,6 +167,7 @@ impl Default for Settings {
             keys: actions::default_keys(),
             tray_keys: actions::default_tray_keys(),
             custom_actions: Vec::new(),
+            renamed_actions: Default::default(),
         }
     }
 }
@@ -468,6 +473,13 @@ impl Settings {
                     *item = ToolbarItem::Custom(action.id.clone());
                 }
             }
+            let original = self
+                .renamed_actions
+                .remove(prev)
+                .unwrap_or_else(|| prev.to_owned());
+            if original != action.id {
+                self.renamed_actions.insert(action.id.clone(), original);
+            }
             self.custom_actions.retain(|a| a.id != prev);
         }
         if let Some(slot) = self
@@ -489,6 +501,7 @@ impl Settings {
 
     /// Delete an inline custom action and remove its slot from the toolbar row.
     pub fn remove_custom_action(&mut self, id: &str) {
+        self.renamed_actions.remove(id);
         self.custom_actions
             .retain(|a| !(a.id == id && !a.origin.is_drop_in()));
         self.row
@@ -519,12 +532,15 @@ impl Settings {
         let drop_ins = custom_action::discover_drop_in(&dir, &inline_ids, &mut errors);
         self.custom_actions.extend(drop_ins);
         let settings_path = config_dir.join(FILE_NAME);
+        let mut issues = actions::KeyDiagnostics::default();
         custom_action::validate_shortcuts(
             &mut self.custom_actions,
             &self.keys,
             &settings_path,
-            &mut errors,
+            &mut issues,
         );
+        errors.extend(issues.errors);
+        errors.extend(issues.warnings);
         errors
     }
 

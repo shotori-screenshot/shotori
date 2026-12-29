@@ -1,20 +1,20 @@
 //! # scrollprobe — minimal screencopy / virtual-pointer repro tool
 //!
 //! Standalone diagnosis for the long-screenshot engine. Modes:
-//! - `region [OUT] [x y w h]` — one capture_output_region, event trace
+//! - `region [OUT [x y w h]]` — one capture_output_region, event trace
 //! - `full [OUT]` — one capture_output, event trace
 //! - `lib` — call the production capture_all_outputs
-//! - `ptr [gx gy]` — engine's exact pointer-mapping math +
+//! - `ptr [gx gy]` — logical desktop union +
 //!   motion_absolute; verify with `grim -c`
 //!
 //! Born from the e2e chase where the engine timed out where grim
 //! succeeded (the flush-after-dispatch deadlock + the v3 buffer_done
 //! handshake).
 
-use std::os::fd::AsFd;
-use std::time::{Duration, Instant};
-
-use wayland_client::globals::{Global, GlobalListContents, registry_queue_init};
+use anyhow::{Context, Result, bail, ensure};
+use std::time::Duration;
+use wayland::capture::{PreparedBuffer, ShmLayout, record_name};
+use wayland::diagnostics::{PointerSpace, dispatch_until, roundtrip};
 use wayland_client::protocol::{wl_buffer, wl_output, wl_registry, wl_shm, wl_shm_pool};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1, zxdg_output_v1};
@@ -39,12 +39,11 @@ struct State {
     outputs: Vec<Out>,
     xdg: Option<zxdg_output_manager_v1::ZxdgOutputManagerV1>,
     vptr: Option<zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1>,
-    geometry: Option<(wl_shm::Format, i32, i32, i32)>,
     ready: bool,
     failed: bool,
     y_invert: bool,
-    announced: bool,
-    buffer: Option<wl_buffer::WlBuffer>,
+    copied: bool,
+    buffer: Option<PreparedBuffer>,
 }
 
 macro_rules! noop {
@@ -64,15 +63,46 @@ noop!(
     zxdg_output_manager_v1::ZxdgOutputManagerV1,
 );
 
-impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
+impl Dispatch<wl_registry::WlRegistry, ()> for State {
     fn event(
-        _: &mut Self,
-        _: &wl_registry::WlRegistry,
-        _: wl_registry::Event,
-        _: &GlobalListContents,
+        state: &mut Self,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        _: &(),
         _: &Connection,
-        _: &QueueHandle<Self>,
+        qh: &QueueHandle<Self>,
     ) {
+        let wl_registry::Event::Global {
+            name,
+            interface,
+            version,
+        } = event
+        else {
+            return;
+        };
+        match interface.as_str() {
+            "wl_shm" => state.shm = Some(registry.bind(name, 1, qh, ())),
+            "zwlr_screencopy_manager_v1" => {
+                println!("probe: screencopy manager advertised v{version}");
+                state.manager = Some(registry.bind(name, version.min(3), qh, ()));
+            }
+            "zwlr_virtual_pointer_manager_v1" => {
+                state.vptr = Some(registry.bind(name, version.min(2), qh, ()));
+            }
+            "zxdg_output_manager_v1" => {
+                state.xdg = Some(registry.bind(name, version.min(3), qh, ()));
+            }
+            "wl_output" => {
+                let idx = state.outputs.len();
+                state.outputs.push(Out {
+                    output: registry.bind(name, version.min(4), qh, idx),
+                    name: String::new(),
+                    pos: (0, 0),
+                    logical: None,
+                });
+            }
+            _ => {}
+        }
     }
 }
 
@@ -89,7 +119,7 @@ impl Dispatch<wl_output::WlOutput, usize> for State {
             return;
         };
         match e {
-            wl_output::Event::Name { name } => o.name = name,
+            wl_output::Event::Name { name } => record_name(&mut o.name, name, true),
             wl_output::Event::Geometry { x, y, .. } => o.pos = (x, y),
             _ => {}
         }
@@ -109,6 +139,7 @@ impl Dispatch<zxdg_output_v1::ZxdgOutputV1, usize> for State {
             return;
         };
         match e {
+            zxdg_output_v1::Event::Name { name } => record_name(&mut o.name, name, false),
             zxdg_output_v1::Event::LogicalPosition { x, y } => o.pos = (x, y),
             zxdg_output_v1::Event::LogicalSize { width, height } => {
                 o.logical = Some((width, height));
@@ -128,18 +159,38 @@ impl State {
         stride: i32,
     ) {
         println!("probe: Buffer {w}x{h} stride {stride} fmt {fmt:?}");
-        self.geometry = Some((fmt, w, h, stride));
-        if self.buffer.is_none() {
-            let size = stride as i64 * h as i64;
-            let file = tempfile::tempfile().expect("tempfile");
-            file.set_len(size as u64).expect("set_len");
-            let mmap = unsafe { memmap2::MmapMut::map_mut(&file) }.expect("mmap");
-            let shm = self.shm.as_ref().expect("wl_shm");
-            let pool = shm.create_pool(file.as_fd(), size as i32, qh, ());
-            let buffer = pool.create_buffer(0, w, h, stride, fmt, qh, ());
-            std::mem::forget((file, mmap)); // keep alive for the process
-            self.buffer = Some(buffer);
-            println!("probe: buffer created");
+        if self.buffer.is_some() || self.failed {
+            return;
+        }
+        let layout = match ShmLayout::new(fmt, w, h, stride) {
+            Ok(layout) => layout,
+            Err(error) => {
+                eprintln!("probe: skipped {error}");
+                return;
+            }
+        };
+        match layout.allocate(self.shm.as_ref(), qh) {
+            Ok(buffer) => {
+                self.buffer = Some(buffer);
+                println!("probe: buffer created");
+            }
+            Err(error) => {
+                eprintln!("probe: {error:#}");
+                self.failed = true;
+            }
+        }
+    }
+
+    fn copy(&mut self, frame: &zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1) {
+        if self.failed || self.copied {
+            return;
+        }
+        if let Some(buffer) = &self.buffer {
+            frame.copy(&buffer.proxy);
+            self.copied = true;
+        } else {
+            eprintln!("probe: no supported SHM offer");
+            self.failed = true;
         }
     }
 }
@@ -160,8 +211,16 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, ()> for State {
                 height,
                 stride,
             } => {
-                let fmt = format.into_result().unwrap_or(wl_shm::Format::Xrgb8888);
-                state.handle_buffer(qh, fmt, width as i32, height as i32, stride as i32);
+                match format.into_result() {
+                    Ok(fmt) => {
+                        state.handle_buffer(qh, fmt, width as i32, height as i32, stride as i32)
+                    }
+                    Err(raw) => eprintln!("probe: unknown format {raw:?}"),
+                }
+                // v1 and v2 do not send BufferDone.
+                if frame.version() < 3 {
+                    state.copy(frame);
+                }
             }
             zwlr_screencopy_frame_v1::Event::Flags { flags } => {
                 println!("probe: Flags {flags:?}");
@@ -171,10 +230,7 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, ()> for State {
             }
             zwlr_screencopy_frame_v1::Event::BufferDone => {
                 println!("probe: BufferDone — copying now");
-                state.announced = true;
-                if let Some(buffer) = &state.buffer {
-                    frame.copy(buffer);
-                }
+                state.copy(frame);
             }
             zwlr_screencopy_frame_v1::Event::Ready { .. } => {
                 println!("probe: Ready");
@@ -189,153 +245,163 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, ()> for State {
     }
 }
 
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let mode = args.first().map(String::as_str).unwrap_or("region");
-    if mode == "lib" {
-        match platform::capture::capture_with(&wayland::capture::BACKEND) {
-            Ok(caps) => println!(
-                "probe: lib capture OK: {}",
-                caps.iter()
-                    .map(|c| format!("{} {}x{}", c.output_name, c.width, c.height))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-            Err(e) => println!("probe: lib capture FAILED: {e:#}"),
+#[derive(Debug, PartialEq, Eq)]
+enum Command<'a> {
+    Pointer(i32, i32),
+    Capture {
+        output: &'a str,
+        region: Option<(i32, i32, i32, i32)>,
+    },
+}
+
+fn parse<'a>(args: &[&'a str]) -> Result<Command<'a>> {
+    const DEFAULT_OUTPUT: &str = "HDMI-A-1";
+    const DEFAULT_REGION: (i32, i32, i32, i32) = (1000, 160, 900, 600);
+    let (output, region) = match args {
+        ["ptr"] => return Ok(Command::Pointer(1450, 460)),
+        ["ptr", x, y] => return Ok(Command::Pointer(x.parse()?, y.parse()?)),
+        ["full"] => (DEFAULT_OUTPUT, None),
+        ["full", output] => (*output, None),
+        [] | ["region"] => (DEFAULT_OUTPUT, Some(DEFAULT_REGION)),
+        ["region", output] => (*output, Some(DEFAULT_REGION)),
+        ["region", output, x, y, w, h] => {
+            let (w, h) = (w.parse()?, h.parse()?);
+            ensure!(w > 0 && h > 0, "region size must be positive");
+            (*output, Some((x.parse()?, y.parse()?, w, h)))
         }
-        return;
+        _ => bail!("usage: scrollprobe lib | ptr [gx gy] | full [OUT] | region [OUT [x y w h]]"),
+    };
+    ensure!(!output.is_empty(), "empty output name");
+    Ok(Command::Capture { output, region })
+}
+
+fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    if args == ["lib"] {
+        let caps = platform::capture::capture_with(&wayland::capture::BACKEND)
+            .context("probe: lib capture FAILED")?;
+        println!(
+            "probe: lib capture OK: {}",
+            caps.iter()
+                .map(|c| format!("{} {}x{}", c.output_name, c.width, c.height))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        return Ok(());
     }
 
-    let conn = Connection::connect_to_env().expect("connect");
-    let (globals, mut queue) = registry_queue_init::<State>(&conn).expect("registry");
+    let command = parse(&args)?;
+    let conn = Connection::connect_to_env().context("connecting to Wayland")?;
+    let mut queue = conn.new_event_queue();
     let qh = queue.handle();
+    conn.display().get_registry(&qh, ());
     let mut state = State::default();
-    for Global {
-        name,
-        interface,
-        version,
-    } in globals.contents().clone_list()
-    {
-        match interface.as_str() {
-            "wl_shm" => state.shm = Some(globals.bind(&qh, version.min(1)..=1, ()).unwrap()),
-            "zwlr_screencopy_manager_v1" => {
-                println!("probe: screencopy manager advertised v{version}");
-                state.manager = Some(globals.bind(&qh, version.min(3)..=3, ()).unwrap())
-            }
-            "zwlr_virtual_pointer_manager_v1" => {
-                state.vptr = Some(globals.bind(&qh, version.min(2)..=2, ()).unwrap())
-            }
-            "zxdg_output_manager_v1" => {
-                state.xdg = Some(globals.bind(&qh, version.min(3)..=3, ()).unwrap())
-            }
-            "wl_output" => {
-                let idx = state.outputs.len();
-                let o = globals
-                    .registry()
-                    .bind::<wl_output::WlOutput, usize, State>(name, version.min(4), &qh, idx);
-                state.outputs.push(Out {
-                    output: o,
-                    name: String::new(),
-                    pos: (0, 0),
-                    logical: None,
-                });
-            }
-            _ => {}
-        }
-    }
-    queue.roundtrip(&mut state).expect("roundtrip");
-    if let Some(xdg) = state.xdg.clone() {
+    roundtrip(&conn, &mut queue, &mut state).context("Wayland registry")?;
+    if let Some(xdg) = state.xdg.as_ref() {
         for (i, o) in state.outputs.iter().enumerate() {
             xdg.get_xdg_output(&o.output, &qh, i);
         }
     }
-    queue.roundtrip(&mut state).expect("geometry roundtrip");
+    roundtrip(&conn, &mut queue, &mut state).context("output geometry")?;
 
-    if mode == "ptr" {
-        let cx: i32 = args.get(1).and_then(|v| v.parse().ok()).unwrap_or(1450);
-        let cy: i32 = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(460);
-        let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
-        for o in &state.outputs {
+    let frame = match command {
+        Command::Pointer(cx, cy) => {
+            let space = PointerSpace::from_outputs(state.outputs.iter().filter_map(|o| {
+                println!(
+                    "probe: output {} pos {:?} logical {:?}",
+                    o.name, o.pos, o.logical
+                );
+                let (w, h) = o.logical?;
+                Some((o.pos.0, o.pos.1, w.try_into().ok()?, h.try_into().ok()?))
+            }))
+            .context("no usable logical output layout")?;
+            let (fx, fy) = space
+                .target(f64::from(cx), f64::from(cy))
+                .context("pointer target outside desktop")?;
             println!(
-                "probe: output {} pos {:?} logical {:?}",
-                o.name, o.pos, o.logical
+                "probe: {space:?} → motion_absolute({fx},{fy},{},{})",
+                space.width, space.height
             );
-            if let Some((w, h)) = o.logical {
-                x0 = x0.min(o.pos.0);
-                y0 = y0.min(o.pos.1);
-                x1 = x1.max(o.pos.0 + w);
-                y1 = y1.max(o.pos.1 + h);
+            let mgr = state.vptr.as_ref().context("no virtual pointer manager")?;
+            let ptr = mgr.create_virtual_pointer(None, &qh, ());
+            ptr.motion_absolute(1000, fx, fy, space.width, space.height);
+            ptr.frame();
+            roundtrip(&conn, &mut queue, &mut state).context("moving pointer")?;
+            println!("probe: pointer motion sent (verify with grim -c)");
+            return Ok(());
+        }
+        Command::Capture { output, region } => {
+            let manager = state.manager.as_ref().context("no screencopy manager")?;
+            let out = state
+                .outputs
+                .iter()
+                .find(|o| o.name == output)
+                .with_context(|| {
+                    let names: Vec<_> = state.outputs.iter().map(|o| o.name.as_str()).collect();
+                    format!("output {output} not found among {names:?}")
+                })?;
+            if let Some((x, y, w, h)) = region {
+                println!("probe: mode=region region {x},{y} {w}x{h} on {output}");
+                manager.capture_output_region(0, &out.output, x, y, w, h, &qh, ())
+            } else {
+                println!("probe: mode=full on {output}");
+                manager.capture_output(0, &out.output, &qh, ())
             }
         }
-        let (uw, uh) = ((x1 - x0) as u32, (y1 - y0) as u32);
-        let (fx, fy) = ((cx - x0) as u32, (cy - y0) as u32);
-        println!("probe: union {x0}+{uw} × {y0}+{uh} → motion_absolute({fx},{fy},{uw},{uh})");
-        let mgr = state.vptr.clone().expect("no virtual pointer manager");
-        let ptr = mgr.create_virtual_pointer(None, &qh, ());
-        ptr.motion_absolute(1000, fx, fy, uw, uh);
-        ptr.frame();
-        queue.roundtrip(&mut state).expect("ptr roundtrip");
-        println!("probe: pointer motion sent (verify with grim -c)");
-        return;
-    }
-
-    let output_name = args.get(1).cloned().unwrap_or_else(|| "HDMI-A-1".into());
-    let nums: Vec<i32> = args[2..].iter().filter_map(|v| v.parse().ok()).collect();
-    let (x, y, w, h) = match nums.as_slice() {
-        [x, y, w, h] => (*x, *y, *w, *h),
-        _ => (1000, 160, 900, 600),
-    };
-    let manager = state.manager.clone().expect("no screencopy manager");
-    let names: Vec<&str> = state.outputs.iter().map(|o| o.name.as_str()).collect();
-    let output = state
-        .outputs
-        .iter()
-        .find(|o| o.name == output_name)
-        .map(|o| o.output.clone())
-        .unwrap_or_else(|| panic!("output {output_name} not found among {names:?}"));
-    println!("probe: mode={mode} region {x},{y} {w}x{h} on {output_name}");
-    let _frame = match mode {
-        "full" => manager.capture_output(0, &output, &qh, ()),
-        _ => manager.capture_output_region(0, &output, x, y, w, h, &qh, ()),
     };
 
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !state.ready && !state.failed {
-        if Instant::now() > deadline {
-            println!("probe: TIMEOUT — geometry {:?}", state.geometry);
-            return;
-        }
-        conn.flush().unwrap();
-        queue.dispatch_pending(&mut state).unwrap();
-        // Load-bearing: handlers queue the copy request; it must reach
-        // the wire before poll() blocks.
-        conn.flush().unwrap();
-        if state.ready || state.failed {
-            break;
-        }
-        let remain = deadline.saturating_duration_since(Instant::now());
-        let ts = rustix::event::Timespec {
-            tv_sec: remain.as_secs() as _,
-            tv_nsec: remain.subsec_nanos() as _,
-        };
-        let fd = conn.as_fd();
-        let mut fds = [rustix::event::PollFd::new(
-            &fd,
-            rustix::event::PollFlags::IN,
-        )];
-        match rustix::event::poll(&mut fds, Some(&ts)) {
-            Err(rustix::io::Errno::INTR) => continue,
-            Err(e) => panic!("poll {e}"),
-            Ok(_) => {}
-        }
-        if let Some(guard) = queue.prepare_read()
-            && guard.read().is_err()
-        {
-            continue; // EAGAIN: readable was consumed by dispatch_pending
-        }
-    }
+    let settled = dispatch_until(&conn, &mut queue, &mut state, Duration::from_secs(5), |s| {
+        s.ready || s.failed
+    });
+    frame.destroy();
+    ensure!(settled?, "probe: TIMEOUT (copy requested={})", state.copied);
     println!(
         "probe: done (ready={}, failed={}, y_invert={})",
         state.ready, state.failed, state.y_invert
     );
+    ensure!(
+        state.ready && !state.failed && state.copied,
+        "probe: capture failed"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_do_not_slice_past_missing_arguments() {
+        assert_eq!(parse(&[]).unwrap(), parse(&["region"]).unwrap());
+        assert_eq!(
+            parse(&["full", "HEADLESS-1"]).unwrap(),
+            Command::Capture {
+                output: "HEADLESS-1",
+                region: None
+            }
+        );
+        assert_eq!(parse(&["ptr", "-3", "4"]).unwrap(), Command::Pointer(-3, 4));
+        assert_eq!(
+            parse(&["region", "A", "3", "4", "5", "6"]).unwrap(),
+            Command::Capture {
+                output: "A",
+                region: Some((3, 4, 5, 6))
+            }
+        );
+    }
+
+    #[test]
+    fn malformed_regions_and_partial_targets_never_use_defaults() {
+        for args in [
+            &["ptr", "4"][..],
+            &["ptr", "bad", "3"],
+            &["region", "x", "2"],
+            &["region", "x", "3", "4", "0", "1"],
+            &["region", "x", "3", "4", "5", "-1"],
+            &["other"],
+        ] {
+            assert!(parse(args).is_err(), "{args:?}");
+        }
+    }
 }

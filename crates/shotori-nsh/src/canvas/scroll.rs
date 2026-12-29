@@ -261,34 +261,85 @@ impl Component for Progress {
     type Props = Native<Subscriber>;
     type Event = NoEvent;
     fn view(Native(Subscriber(rx, tx, w, h)): Self::Props, _: Scope<NoEvent>) -> impl IntoElement {
-        let c = ui::theme::c();
-        let label = signal(String::new());
-        let status = signal(String::new());
-        let hint = signal("");
-        let animate = capsule::enabled();
-        let paused = signal(false);
-        let finished = signal(false);
-        let busy = signal(false);
-        let horizontal = signal(false);
-        let locked = signal(false);
-        let peeking = signal(false);
-        let sample = preview::Mounted::new();
-        let fit = signal((0f32, 0f32, 0f32));
-        let camera = signal(Camera::default());
-        let drag = signal(None::<Scrub>);
-        let issued = signal(0u64);
-        let applied = signal(0u64);
-        let overview = signal(None::<Overview>);
-        let ready = signal(false);
-        effect(move || {
-            if let Some(scrub) = drag.get()
-                && scrub.settled(applied.get(), sample.loading())
-            {
-                drag.set(None);
-            }
-        });
         let (iw, ih) = preview_size(w, h);
         let (iw, ih) = (iw as f32, ih as f32);
+        let state = Panel::new();
+        state.subscribe(rx, (iw, ih));
+        let (dimensions, status_height) = header(w, h);
+        let mut panel = live::surface()
+            .flex_1()
+            .p(px((INSET - 1) as f32))
+            .when(ih == 0., |v| v.justify_center());
+        if dimensions > 0 {
+            panel = panel.child(state.dimensions(dimensions, status_height));
+        }
+        if status_height > 0 {
+            panel = panel.child(state.status_line(status_height));
+        }
+        panel
+            .child(state.viewport(iw, ih, tx.clone()))
+            .child(state.commands(w, ih, dimensions, tx))
+    }
+}
+
+type Commands = Option<async_channel::Sender<PreviewCommand>>;
+
+// One mount owns the texture, the drag and its acknowledgement. The
+// view helpers below only project those signals into stable children.
+#[derive(Clone, Copy)]
+struct Panel {
+    sample: preview::Mounted,
+    animate: bool,
+    label: Signal<String>,
+    status: Signal<String>,
+    hint: Signal<&'static str>,
+    paused: Signal<bool>,
+    finished: Signal<bool>,
+    busy: Signal<bool>,
+    horizontal: Signal<bool>,
+    locked: Signal<bool>,
+    peeking: Signal<bool>,
+    fit: Signal<(f32, f32, f32)>,
+    camera: Signal<Camera>,
+    drag: Signal<Option<Scrub>>,
+    issued: Signal<u64>,
+    applied: Signal<u64>,
+    overview: Signal<Option<Overview>>,
+    ready: Signal<bool>,
+}
+
+impl Panel {
+    fn new() -> Self {
+        Self {
+            label: signal(String::new()),
+            status: signal(String::new()),
+            hint: signal(""),
+            animate: capsule::enabled(),
+            paused: signal(false),
+            finished: signal(false),
+            busy: signal(false),
+            horizontal: signal(false),
+            locked: signal(false),
+            peeking: signal(false),
+            sample: preview::Mounted::new(),
+            fit: signal((0f32, 0f32, 0f32)),
+            camera: signal(Camera::default()),
+            drag: signal(None::<Scrub>),
+            issued: signal(0u64),
+            applied: signal(0u64),
+            overview: signal(None::<Overview>),
+            ready: signal(false),
+        }
+    }
+
+    fn subscribe(self, rx: Option<async_channel::Receiver<Update>>, (iw, ih): (f32, f32)) {
+        effect(move || {
+            if let Some(scrub) = self.drag.get()
+                && scrub.settled(self.applied.get(), self.sample.loading())
+            {
+                self.drag.set(None);
+            }
+        });
         if let Some(rx) = rx {
             spawn(async move {
                 // Each RGBA source has a fresh texture key. Keep the last
@@ -296,29 +347,29 @@ impl Component for Progress {
                 let mut previous = None;
                 while let Ok(update) = rx.recv().await {
                     if !update.scrollable() {
-                        drag.set(None);
+                        self.drag.set(None);
                     }
-                    if overview.get_untracked() != update.overview {
-                        ready.set(false);
-                        overview.set(update.overview);
+                    if self.overview.get_untracked() != update.overview {
+                        self.ready.set(false);
+                        self.overview.set(update.overview);
                     }
-                    camera.set(update.camera);
-                    label.set(update.label);
-                    status.set(update.status);
-                    if update.finished != finished.get_untracked()
-                        || update.paused != paused.get_untracked()
-                        || update.horizontal != horizontal.get_untracked()
-                        || update.locked != locked.get_untracked()
-                        || update.peeking != peeking.get_untracked()
+                    self.camera.set(update.camera);
+                    self.label.set(update.label);
+                    self.status.set(update.status);
+                    if update.finished != self.finished.get_untracked()
+                        || update.paused != self.paused.get_untracked()
+                        || update.horizontal != self.horizontal.get_untracked()
+                        || update.locked != self.locked.get_untracked()
+                        || update.peeking != self.peeking.get_untracked()
                     {
-                        hint.set("");
+                        self.hint.set("");
                     }
-                    paused.set(update.paused);
-                    finished.set(update.finished);
-                    busy.set(update.busy);
-                    horizontal.set(update.horizontal);
-                    locked.set(update.locked);
-                    peeking.set(update.peeking);
+                    self.paused.set(update.paused);
+                    self.finished.set(update.finished);
+                    self.busy.set(update.busy);
+                    self.horizontal.set(update.horizontal);
+                    self.locked.set(update.locked);
+                    self.peeking.set(update.peeking);
                     if let Some((w, h, bytes)) = update.image
                         && !previous
                             .as_ref()
@@ -326,101 +377,191 @@ impl Component for Progress {
                     {
                         previous = Some(bytes.clone());
                         let (layers, layout) = preview::Layers::scroll((iw, ih), w, h, bytes);
-                        sample.update(layers);
-                        fit.set(layout);
+                        self.sample.update(layers);
+                        self.fit.set(layout);
                     }
                     // A failed picker can remount the view mid-session.
                     // Continue numbering releases after its last reply.
-                    issued.set(issued.get_untracked().max(update.seek_id));
-                    applied.set(update.seek_id);
+                    self.issued
+                        .set(self.issued.get_untracked().max(update.seek_id));
+                    self.applied.set(update.seek_id);
                 }
             });
         }
-        let (dimensions, status_height) = header(w, h);
-        let mut panel = live::surface()
-            .flex_1()
-            .p(px((INSET - 1) as f32))
-            .when(ih == 0., |v| v.justify_center());
-        if dimensions > 0 {
-            panel = panel.child(
+    }
+
+    fn dimensions(self, dimensions: i32, status_height: i32) -> impl IntoElement {
+        view()
+            .h(px(dimensions as f32))
+            .flex_row()
+            .items_center()
+            .gap(px(6.))
+            .child(
                 view()
-                    .h(px(dimensions as f32))
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.))
+                    .size(px(6.))
+                    .rounded(px(3.))
+                    .when(self.animate, |v| {
+                        v.transition_colors().duration(capsule::HOVER_MS).ease_out()
+                    })
+                    .bg(move || {
+                        let c = crate::appearance::current();
+                        rgba(if self.paused.get() || self.finished.get() {
+                            c.hint_text
+                        } else {
+                            c.accent
+                        })
+                    }),
+            )
+            .child(
+                text(move || {
+                    if status_height == 0 && self.finished.get() {
+                        self.status.get()
+                    } else {
+                        self.label.get()
+                    }
+                })
+                .truncate()
+                .text_color(crate::appearance::ink(|c| c.toolbar_text))
+                .text_size(px(capsule::LABEL)),
+            )
+            .child(
+                text(move || {
+                    let key = self.hint.get();
+                    if key.is_empty() || (status_height == 0 && self.finished.get()) {
+                        String::new()
+                    } else {
+                        i18n::t!(key).into_owned()
+                    }
+                })
+                .flex_1()
+                .truncate()
+                .text_size(px(capsule::HINT))
+                .text_color(crate::appearance::ink(|c| c.hint_text)),
+            )
+    }
+
+    fn status_line(self, status_height: i32) -> impl IntoElement {
+        view()
+            .h(px(status_height as f32))
+            .overflow_hidden()
+            .child(dynamic(move || {
+                let current = self.status.get();
+                view()
+                    .when(self.animate, |v| {
+                        v.bind_motion(&motion().entering(capsule::enter()))
+                    })
                     .child(
-                        view()
-                            .size(px(6.))
-                            .rounded(px(3.))
-                            .when(animate, |v| {
-                                v.transition_colors().duration(capsule::HOVER_MS).ease_out()
-                            })
-                            .bg(move || {
-                                rgba(if paused.get() || finished.get() {
-                                    c.hint_text
-                                } else {
-                                    c.accent
-                                })
-                            }),
+                        text(current)
+                            .number_of_lines(if status_height > LINE { 2u32 } else { 1u32 })
+                            .text_color(crate::appearance::ink(|c| c.toolbar_text))
+                            .text_size(px(capsule::HINT)),
                     )
-                    .child(
-                        text(move || {
-                            if status_height == 0 && finished.get() {
-                                status.get()
-                            } else {
-                                label.get()
-                            }
-                        })
-                        .truncate()
-                        .text_color(rgba(c.toolbar_text))
-                        .text_size(px(capsule::LABEL)),
-                    )
-                    .child(
-                        text(move || {
-                            let key = hint.get();
-                            if key.is_empty() || (status_height == 0 && finished.get()) {
-                                String::new()
-                            } else {
-                                i18n::t!(key).into_owned()
-                            }
-                        })
-                        .flex_1()
-                        .truncate()
-                        .text_size(px(capsule::HINT))
-                        .text_color(rgba(c.hint_text)),
-                    ),
-            );
-        }
-        if status_height > 0 {
-            panel = panel.child(view().h(px(status_height as f32)).overflow_hidden().child(
-                dynamic(move || {
-                    let current = status.get();
-                    view()
-                        .when(animate, |v| {
-                            v.bind_motion(&motion().entering(capsule::enter()))
-                        })
-                        .child(
-                            text(current)
-                                .number_of_lines(if status_height > LINE { 2u32 } else { 1u32 })
-                                .text_color(rgba(c.toolbar_text))
-                                .text_size(px(capsule::HINT)),
-                        )
-                }),
-            ));
-        }
+            }))
+    }
+
+    fn viewport(self, iw: f32, ih: f32, tx: Commands) -> impl IntoElement {
         let wheel = tx.clone();
-        let scrub = tx.clone();
-        let thumb = move || (ih * camera.get().fraction).clamp(ih.min(MIN_THUMB as f32), ih);
-        let ratio = move || drag.get().map_or_else(|| camera.get().ratio, |d| d.ratio);
+        view()
+            .w(px(iw + RAIL as f32))
+            .when(ih == 0., |v| v.hidden())
+            .h(px(ih))
+            .flex_row()
+            .overflow_hidden()
+            .on_wheel(move |event: &WheelEvent| {
+                let delta = event.delta.points(px(40.));
+                let d = if delta.x.0.abs() > delta.y.0.abs() {
+                    delta.x.0
+                } else {
+                    delta.y.0
+                };
+                let step = (d * 18. / 40.).round() as i32;
+                if step != 0
+                    && self.fit.get().2 > 0.
+                    && let Some(tx) = &wheel
+                    && let Err(e) = tx.try_send(PreviewCommand::Wheel(step))
+                {
+                    eprintln!("[shotori] scroll wheel: {e}");
+                }
+            })
+            .child(self.image(iw, ih))
+            .child(self.rail(ih, tx))
+    }
+
+    fn image(self, iw: f32, ih: f32) -> impl IntoElement {
+        view()
+            .w(px(iw))
+            .h(px(ih))
+            .items_center()
+            .rounded(px(capsule::CONTROL_RADIUS))
+            .bg(crate::appearance::ink(|c| c.capsule_hover()))
+            .overflow_hidden()
+            .child(self.sample.render())
+            .child(dynamic(move || {
+                self.overview.get().map(|strip| {
+                    strip.render(
+                        self.fit.get_untracked(),
+                        self.horizontal.get_untracked(),
+                        iw,
+                        self.drag,
+                        self.ready,
+                    )
+                })
+            }))
+            .child(
+                view()
+                    .w(move || px(self.fit.get().0))
+                    .h(move || px(self.fit.get().1))
+                    .overflow_hidden()
+                    .child(dynamic(move || {
+                        let (sw, sh, scale) = self.fit.get();
+                        let horizontal = self.horizontal.get();
+                        let along = if horizontal { sw } else { sh };
+                        let (o, n) = if let Some(d) = self.drag.get()
+                            && self.ready.get()
+                        {
+                            self.overview.get()?.outline(d.ratio, along)?
+                        } else {
+                            let (o, n) = self.camera.get().viewport?;
+                            (o as f32 * scale, n as f32 * scale)
+                        };
+                        if n + 1. >= along {
+                            return None;
+                        }
+                        // On a cold horizontal drag the first clipped border
+                        // stalled presentation (91 ms to submit on headless
+                        // Sway, versus 33 ms with four solid edges).
+                        let edge = || view().absolute().bg(crate::appearance::ink(|c| c.accent));
+                        let mark = view()
+                            .absolute()
+                            .child(edge().top_0().w_full().h(px(1.)))
+                            .child(edge().bottom_0().w_full().h(px(1.)))
+                            .child(edge().left_0().h_full().w(px(1.)))
+                            .child(edge().right_0().h_full().w(px(1.)));
+                        Some(if horizontal {
+                            mark.left(px(o)).w(px(n)).h_full()
+                        } else {
+                            mark.top(px(o)).h(px(n)).w_full()
+                        })
+                    })),
+            )
+    }
+
+    fn rail(self, ih: f32, tx: Commands) -> impl IntoElement {
+        let thumb = move || (ih * self.camera.get().fraction).clamp(ih.min(MIN_THUMB as f32), ih);
+        let ratio = move || {
+            self.drag
+                .get()
+                .map_or_else(|| self.camera.get().ratio, |d| d.ratio)
+        };
         // A drag can start during a live fold or after a texture error.
         // Keep offering the worker a position until local sampling is ready.
         let fallback = tx.clone();
         let last_request = signal(None::<std::time::Instant>);
         let move_to = move |y: f32| {
-            if let Some(d) = drag.get_untracked() {
+            if let Some(d) = self.drag.get_untracked() {
                 let d = d.at(y, ih - thumb());
-                drag.set(Some(d));
-                if !ready.get_untracked()
+                self.drag.set(Some(d));
+                if !self.ready.get_untracked()
                     && last_request
                         .get_untracked()
                         .is_none_or(|t| t.elapsed().as_millis() >= 50)
@@ -433,261 +574,175 @@ impl Component for Progress {
                 }
             }
         };
-        panel
-            .child(
+        when(
+            move || self.camera.get().fraction > 0. && self.camera.get().fraction < 1.,
+            move || {
+                let send = tx.clone();
+                let move_to = move_to.clone();
                 view()
-                    .w(px(iw + RAIL as f32))
-                    .when(ih == 0., |v| v.hidden())
+                    .w(px(RAIL as f32))
                     .h(px(ih))
-                    .flex_row()
-                    .overflow_hidden()
-                    .on_wheel(move |event: &WheelEvent| {
-                        let delta = event.delta.points(px(40.));
-                        let d = if delta.x.0.abs() > delta.y.0.abs() {
-                            delta.x.0
-                        } else {
-                            delta.y.0
+                    .items_center()
+                    .rounded(px(7.))
+                    .when(self.animate, |v| {
+                        v.transition_colors().duration(capsule::HOVER_MS).ease_out()
+                    })
+                    .hover(move |s| s.bg(crate::appearance::ink(|c| c.capsule_hover())))
+                    .when(self.animate, |v| {
+                        let fade = MotionSpec::new(KeyframeTiming::new(capsule::HOVER_MS)).track(
+                            MotionChannel::Opacity,
+                            [Keyframe::new(0.35), Keyframe::new(1.)],
+                        );
+                        v.bind_motion(&motion().entering(fade))
+                    })
+                    .claim_touches(TouchClaim::on_start().ask(|r: &ClaimRequest| r.claim()))
+                    .keep_touches(true)
+                    .on_responder_grant(move |e: &ResponderEvent| {
+                        self.drag
+                            .set(Scrub::start(e.location.y.0, ih, thumb(), ratio()));
+                    })
+                    .on_responder_move(move |e: &ResponderEvent| move_to(e.location.y.0))
+                    .on_responder_terminate(move |_: &ResponderEvent| self.drag.set(None))
+                    .on_responder_release(move |e: &ResponderEvent| {
+                        let Some(d) = self.drag.get_untracked() else {
+                            return;
                         };
-                        let step = (d * 18. / 40.).round() as i32;
-                        if step != 0
-                            && fit.get().2 > 0.
-                            && let Some(tx) = &wheel
-                            && let Err(e) = tx.try_send(PreviewCommand::Wheel(step))
+                        let mut d = d.at(e.location.y.0, ih - thumb());
+                        let id = self.issued.get_untracked().saturating_add(1);
+                        self.issued.set(id);
+                        d.released = Some(id);
+                        self.drag.set(Some(d));
+                        if let Some(tx) = &send
+                            && let Err(error) = tx.try_send(PreviewCommand::Seek(d.ratio, id))
                         {
-                            eprintln!("[shotori] scroll wheel: {e}");
+                            eprintln!("[shotori] scroll seek: {error}");
+                            self.drag.set(None);
                         }
                     })
                     .child(
                         view()
-                            .w(px(iw))
-                            .h(px(ih))
-                            .items_center()
-                            .rounded(px(capsule::CONTROL_RADIUS))
-                            .bg(rgba(c.capsule_hover()))
-                            .overflow_hidden()
-                            .child(sample.render())
-                            .child(dynamic(move || {
-                                overview.get().map(|strip| {
-                                    strip.render(
-                                        fit.get_untracked(),
-                                        horizontal.get_untracked(),
-                                        iw,
-                                        drag,
-                                        ready,
-                                    )
-                                })
-                            }))
-                            .child(
-                                view()
-                                    .w(move || px(fit.get().0))
-                                    .h(move || px(fit.get().1))
-                                    .overflow_hidden()
-                                    .child(dynamic(move || {
-                                        let (sw, sh, scale) = fit.get();
-                                        let horizontal = horizontal.get();
-                                        let along = if horizontal { sw } else { sh };
-                                        let (o, n) = if let Some(d) = drag.get()
-                                            && ready.get()
-                                        {
-                                            overview.get()?.outline(d.ratio, along)?
-                                        } else {
-                                            let (o, n) = camera.get().viewport?;
-                                            (o as f32 * scale, n as f32 * scale)
-                                        };
-                                        if n + 1. >= along {
-                                            return None;
-                                        }
-                                        // On a cold horizontal drag the first clipped border
-                                        // stalled presentation (91 ms to submit on headless
-                                        // Sway, versus 33 ms with four solid edges).
-                                        let edge = || view().absolute().bg(rgba(c.accent));
-                                        let mark = view()
-                                            .absolute()
-                                            .child(edge().top_0().w_full().h(px(1.)))
-                                            .child(edge().bottom_0().w_full().h(px(1.)))
-                                            .child(edge().left_0().h_full().w(px(1.)))
-                                            .child(edge().right_0().h_full().w(px(1.)));
-                                        Some(if horizontal {
-                                            mark.left(px(o)).w(px(n)).h_full()
-                                        } else {
-                                            mark.top(px(o)).h(px(n)).w_full()
-                                        })
-                                    })),
-                            ),
+                            .pointer_events(PointerEvents::None)
+                            .w(px(4.))
+                            .h_full()
+                            .rounded(px(2.))
+                            .bg(crate::appearance::ink(|c| c.capsule_border())),
                     )
-                    .child(when(
-                        move || camera.get().fraction > 0. && camera.get().fraction < 1.,
-                        move || {
-                            let send = scrub.clone();
-                            let move_to = move_to.clone();
-                            view()
-                                .w(px(RAIL as f32))
-                                .h(px(ih))
-                                .items_center()
-                                .rounded(px(7.))
-                                .when(animate, |v| {
-                                    v.transition_colors().duration(capsule::HOVER_MS).ease_out()
-                                })
-                                .hover(move |s| s.bg(rgba(c.capsule_hover())))
-                                .when(animate, |v| {
-                                    let fade =
-                                        MotionSpec::new(KeyframeTiming::new(capsule::HOVER_MS))
-                                            .track(
-                                                MotionChannel::Opacity,
-                                                [Keyframe::new(0.35), Keyframe::new(1.)],
-                                            );
-                                    v.bind_motion(&motion().entering(fade))
-                                })
-                                .claim_touches(
-                                    TouchClaim::on_start().ask(|r: &ClaimRequest| r.claim()),
-                                )
-                                .keep_touches(true)
-                                .on_responder_grant(move |e: &ResponderEvent| {
-                                    drag.set(Scrub::start(e.location.y.0, ih, thumb(), ratio()));
-                                })
-                                .on_responder_move(move |e: &ResponderEvent| {
-                                    move_to(e.location.y.0)
-                                })
-                                .on_responder_terminate(move |_: &ResponderEvent| drag.set(None))
-                                .on_responder_release(move |e: &ResponderEvent| {
-                                    let Some(d) = drag.get_untracked() else {
-                                        return;
-                                    };
-                                    let mut d = d.at(e.location.y.0, ih - thumb());
-                                    let id = issued.get_untracked().saturating_add(1);
-                                    issued.set(id);
-                                    d.released = Some(id);
-                                    drag.set(Some(d));
-                                    if let Some(tx) = &send
-                                        && let Err(error) =
-                                            tx.try_send(PreviewCommand::Seek(d.ratio, id))
-                                    {
-                                        eprintln!("[shotori] scroll seek: {error}");
-                                        drag.set(None);
-                                    }
-                                })
-                                .child(
-                                    view()
-                                        .pointer_events(PointerEvents::None)
-                                        .w(px(4.))
-                                        .h_full()
-                                        .rounded(px(2.))
-                                        .bg(rgba(c.capsule_border())),
-                                )
-                                .child(
-                                    view()
-                                        .absolute()
-                                        .pointer_events(PointerEvents::None)
-                                        .w(px(8.))
-                                        .h(move || px(thumb()))
-                                        .top(move || px(ratio() * (ih - thumb())))
-                                        .rounded(px(4.))
-                                        .bg(rgba(c.accent)),
-                                )
-                        },
-                    )),
-            )
-            .child({
-                use live::Icon;
-                let (side, gap) = cells(w);
-                let controls = live::Controls {
-                    side,
-                    hint: Some(hint),
+                    .child(
+                        view()
+                            .absolute()
+                            .pointer_events(PointerEvents::None)
+                            .w(px(8.))
+                            .h(move || px(thumb()))
+                            .top(move || px(ratio() * (ih - thumb())))
+                            .rounded(px(4.))
+                            .bg(crate::appearance::ink(|c| c.accent)),
+                    )
+            },
+        )
+    }
+
+    fn commands(self, w: i32, ih: f32, dimensions: i32, tx: Commands) -> impl IntoElement {
+        use live::Icon;
+        let (side, gap) = cells(w);
+        let controls = live::Controls {
+            side,
+            hint: Some(self.hint),
+        };
+        let mut row = nsh_base::toolbar()
+            .flex_row()
+            .when(ih > 0., |v| v.mt(px(COMMAND_GAP as f32)))
+            .h(px(BTN_SIZE))
+            .gap(px(gap))
+            .items_center()
+            .justify_center();
+        if let Some(tx) = tx {
+            // Keep the slots fixed through first growth and scrubbing.
+            // Disappearing controls can put Save under a held pointer.
+            let pause = controls
+                .toggle(
+                    self.paused,
+                    Icon("pause", "scroll.action.pause"),
+                    Icon("play", "scroll.action.resume"),
+                )
+                .disabled(move || self.finished.get());
+            let axis = controls
+                .toggle(
+                    self.horizontal,
+                    Icon("arrow-right", "scroll.action.axis_horizontal"),
+                    Icon("arrow-down", "scroll.action.axis_vertical"),
+                )
+                .disabled(move || self.finished.get() || self.locked.get());
+            let follow = controls
+                .command(Icon("eye", "scroll.action.follow"))
+                .disabled(move || {
+                    self.busy.get()
+                        || !self.peeking.get()
+                        || (dimensions == 0 && self.finished.get())
+                });
+            for (cmd, button) in [
+                ("space", pause),
+                ("axis", axis),
+                ("follow", follow),
+                ("pin", controls.command(Icon("pin", "toolbar.pin"))),
+                ("save", controls.command(Icon("save", "toolbar.save"))),
+                ("copy", controls.command(Icon("copy", "toolbar.copy"))),
+                (
+                    "escape",
+                    controls.command(Icon("x", "scroll.action.cancel")),
+                ),
+            ] {
+                let send = tx.clone();
+                let button = button.on_press(move || {
+                    self.hint.set("");
+                    if let Err(e) = send.try_send(PreviewCommand::Key(cmd)) {
+                        eprintln!("[shotori] scroll command: {e}")
+                    }
+                });
+                row = match cmd {
+                    "pin" | "save" | "copy" | "escape" => {
+                        row.child(button.disabled(move || self.busy.get()))
+                    }
+                    // Disabled styling overrides the button's opacity.
+                    // Hide the whole slot so its glyph cannot bleed
+                    // through the compact failure label.
+                    _ if dimensions == 0 => row.child(
+                        view()
+                            .size(px(side))
+                            .opacity(move || if self.finished.get() { 0_f32 } else { 1. })
+                            .child(button),
+                    ),
+                    _ => row.child(button),
                 };
-                let mut row = nsh_base::toolbar()
-                    .flex_row()
-                    .when(ih > 0., |v| v.mt(px(COMMAND_GAP as f32)))
-                    .h(px(BTN_SIZE))
-                    .gap(px(gap))
-                    .items_center()
-                    .justify_center();
-                if let Some(tx) = tx {
-                    // Keep the slots fixed through first growth and scrubbing.
-                    // Disappearing controls can put Save under a held pointer.
-                    let pause = controls
-                        .toggle(
-                            paused,
-                            Icon("pause", "scroll.action.pause"),
-                            Icon("play", "scroll.action.resume"),
-                        )
-                        .disabled(move || finished.get());
-                    let axis = controls
-                        .toggle(
-                            horizontal,
-                            Icon("arrow-right", "scroll.action.axis_horizontal"),
-                            Icon("arrow-down", "scroll.action.axis_vertical"),
-                        )
-                        .disabled(move || finished.get() || locked.get());
-                    let follow = controls
-                        .command(Icon("eye", "scroll.action.follow"))
-                        .disabled(move || {
-                            busy.get() || !peeking.get() || (dimensions == 0 && finished.get())
-                        });
-                    for (cmd, button) in [
-                        ("space", pause),
-                        ("axis", axis),
-                        ("follow", follow),
-                        ("pin", controls.command(Icon("pin", "toolbar.pin"))),
-                        ("save", controls.command(Icon("save", "toolbar.save"))),
-                        ("copy", controls.command(Icon("copy", "toolbar.copy"))),
-                        (
-                            "escape",
-                            controls.command(Icon("x", "scroll.action.cancel")),
-                        ),
-                    ] {
-                        let send = tx.clone();
-                        let button = button.on_press(move || {
-                            hint.set("");
-                            if let Err(e) = send.try_send(PreviewCommand::Key(cmd)) {
-                                eprintln!("[shotori] scroll command: {e}")
-                            }
-                        });
-                        row = match cmd {
-                            "pin" | "save" | "copy" | "escape" => {
-                                row.child(button.disabled(move || busy.get()))
-                            }
-                            // Disabled styling overrides the button's opacity.
-                            // Hide the whole slot so its glyph cannot bleed
-                            // through the compact failure label.
-                            _ if dimensions == 0 => row.child(
-                                view()
-                                    .size(px(side))
-                                    .opacity(move || if finished.get() { 0_f32 } else { 1. })
-                                    .child(button),
-                            ),
-                            _ => row.child(button),
-                        };
-                    }
-                    // A command-only strip has no header. Reuse the three
-                    // inactive slots without moving the four exit targets.
-                    if dimensions == 0 {
-                        let span = side * 3. + gap * 2.;
-                        let inset = ((w - 2 * INSET) as f32 - side * 7. - gap * 6.) / 2.;
-                        row = row.child(when(
-                            move || finished.get(),
-                            move || {
-                                view()
-                                    .absolute()
-                                    .left(px(inset))
-                                    .w(px(span))
-                                    .h(px(BTN_SIZE))
-                                    .justify_center()
-                                    .pointer_events(PointerEvents::None)
-                                    .when(animate, |v| {
-                                        v.bind_motion(&motion().entering(capsule::enter()))
-                                    })
-                                    .child(
-                                        text(move || status.get())
-                                            .truncate()
-                                            .text_size(px(capsule::HINT))
-                                            .text_color(rgba(c.toolbar_text)),
-                                    )
-                            },
-                        ));
-                    }
-                }
-                row
-            })
+            }
+            // A command-only strip has no header. Reuse the three
+            // inactive slots without moving the four exit targets.
+            if dimensions == 0 {
+                let span = side * 3. + gap * 2.;
+                let inset = ((w - 2 * INSET) as f32 - side * 7. - gap * 6.) / 2.;
+                row = row.child(when(
+                    move || self.finished.get(),
+                    move || {
+                        view()
+                            .absolute()
+                            .left(px(inset))
+                            .w(px(span))
+                            .h(px(BTN_SIZE))
+                            .justify_center()
+                            .pointer_events(PointerEvents::None)
+                            .when(self.animate, |v| {
+                                v.bind_motion(&motion().entering(capsule::enter()))
+                            })
+                            .child(
+                                text(move || self.status.get())
+                                    .truncate()
+                                    .text_size(px(capsule::HINT))
+                                    .text_color(crate::appearance::ink(|c| c.toolbar_text)),
+                            )
+                    },
+                ));
+            }
+        }
+        row
     }
 }
 

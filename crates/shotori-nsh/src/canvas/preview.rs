@@ -1083,16 +1083,26 @@ mod tests {
         assert_eq!(s.preview.backdrop.shapes.len(), 1);
         s.input(0, Input::Motion, 160., 120.)?;
         assert!(Arc::ptr_eq(&pixels, &s.preview.backdrop.layers));
-        s.input(0, Input::Motion, 160., 240.)?;
-        assert!(s.preview.moving.is_none() && s.preview.draft.layers.is_empty());
-        let Content::Pixels { rgba, .. } = &s.preview.backdrop.layers[0].content else {
-            panic!("expected ordered composite");
-        };
-        assert_eq!(rgba.as_slice(), s.editor.crop("display-0").unwrap().2);
+        let mut frozen = None;
+        for x in [160., 172., 149.] {
+            s.input(0, Input::Motion, x, 240.)?;
+            assert!(s.preview.moving.is_none() && s.preview.draft.layers.is_empty());
+            let Content::Pixels { rgba, .. } = &s.preview.backdrop.layers[0].content else {
+                panic!("expected ordered composite");
+            };
+            assert_eq!(rgba.as_slice(), s.editor.crop("display-0").unwrap().2);
+            assert!(!s.editor.is_preview_busy());
+            // Dispatch a copy while the mosaic reads the moving shape.
+            // Later drag samples and cancellation cannot change that snapshot.
+            frozen.get_or_insert_with(|| (s.editor.crop_job("display-0", true), rgba.clone()));
+        }
         s.input(0, Input::Motion, 175., 120.)?;
         assert!(s.preview.moving.is_some());
         s.key("escape", false, false, false)?;
         assert!(s.preview.moving.is_none());
+        let (copy, expected) = frozen.unwrap();
+        assert_eq!(copy().unwrap().rgba, *expected);
+        assert_ne!(s.editor.crop("display-0").unwrap().2, *expected);
         assert_eq!(
             s.preview.backdrop.shapes,
             s.editor.annotations().committed()

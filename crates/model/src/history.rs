@@ -36,6 +36,15 @@ pub struct Store<E> {
     entry: PhantomData<E>,
 }
 
+pub(super) fn formatted_timestamp(created_at_ms: i64) -> String {
+    use chrono::{Local, TimeZone as _};
+    Local
+        .timestamp_millis_opt(created_at_ms)
+        .single()
+        .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
+        .unwrap_or_else(|| "—".to_owned())
+}
+
 fn identity() -> (i64, String) {
     static NEXT: AtomicU32 = AtomicU32::new(1);
     let ms = SystemTime::now()
@@ -74,12 +83,16 @@ fn stage(dir: &Path, bytes: &[u8]) -> Result<NamedTempFile> {
     Ok(tmp)
 }
 
+pub(super) fn supports_dimensions(w: u32, h: u32) -> bool {
+    w > 0
+        && h > 0
+        && w.max(h) <= image_codec::MAX_IMAGE_SIDE
+        && u64::from(w) * u64::from(h) <= image_codec::HISTORY_PIXEL_BUDGET / 4
+}
+
 fn check_size(w: u32, h: u32) -> Result<()> {
     ensure!(
-        w > 0
-            && h > 0
-            && w.max(h) <= image_codec::MAX_IMAGE_SIDE
-            && u64::from(w) * u64::from(h) <= image_codec::HISTORY_PIXEL_BUDGET / 4,
+        supports_dimensions(w, h),
         "unsupported history dimensions {w}x{h}"
     );
     Ok(())

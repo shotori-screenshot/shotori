@@ -2,24 +2,6 @@
 use super::*;
 use ::desktop::diagnostics;
 
-impl Document {
-    fn reset(&mut self) -> Result<()> {
-        // Run the usual merge against a scratch file so a future client's
-        // unrecognized settings survive a reset as well as a regular save.
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("settings.toml");
-        if let Some(body) = &self.before {
-            std::fs::write(&path, body)?;
-        }
-        Settings::default()
-            .save(&path)
-            .map_err(anyhow::Error::msg)?;
-        let defaults = Self::open(path, dir.path().join("theme.toml"))?;
-        self.sections = defaults.sections;
-        self.palette = defaults.palette;
-        Ok(())
-    }
-}
 pub(super) fn restore_environment(doc: &Document) -> Result<()> {
     let t: load::ThemeFile = toml::from_str(&doc.palette)?;
     let table: toml::Table = toml::from_str(&doc.sections[PAGE_GENERAL])?;
@@ -51,7 +33,7 @@ pub(super) fn copy_diagnostics(e: &Editor) -> impl Fn() + use<> {
                 .unwrap_or_default()
                 .to_owned(),
             Err(err) => {
-                status.set(err.to_string());
+                status.set(feedback(&err.into(), "native_shell.invalid_settings"));
                 return;
             }
         };
@@ -77,7 +59,7 @@ fn copy_text(status: Signal<String>, notice: Signal<Option<String>>, report: Str
     };
     // A Wayland offer needs our clipboard child to survive the panel.
     if cfg!(target_os = "linux") {
-        finish(clipboard::copy_text(report).map_err(|e| e.to_string()));
+        finish(clipboard::copy_text(report).map_err(|e| feedback(&e, "common.copy_failed")));
     } else {
         let result = nsh_core::element::set_clipboard_text(report);
         spawn(async move {
@@ -127,12 +109,17 @@ fn files(e: &Editor, doc: &Document, p: &SettingsSurfaces) -> impl IntoElement {
             Ok(d)
         }) {
             Ok(d) => {
+                let problem = d.problem;
                 editor.doc.replace(d);
                 editor.revision.update(|n| *n += 1);
-                editor.status.set(String::new());
-                editor.notice.set(Some(tr("settings.advanced.reloaded")));
+                editor.status.set(problem.map(tr).unwrap_or_default());
+                if problem.is_none() {
+                    editor.notice.set(Some(tr("settings.advanced.reloaded")));
+                }
             }
-            Err(err) => editor.status.set(err.to_string()),
+            Err(err) => editor
+                .status
+                .set(feedback(&err, "native_shell.open_failed")),
         },
     );
     let mut group = card(p);
@@ -302,7 +289,7 @@ fn storage(e: &Editor, p: &SettingsSurfaces) -> impl IntoElement {
                                 move || {
                                     if ocr {
                                         if let Err(e) = ocr_service::clear_model_cache() {
-                                            status.set(e.to_string());
+                                            status.set(feedback(&e, "native_shell.cache_failed"));
                                             return;
                                         }
                                     } else {
@@ -317,6 +304,7 @@ fn storage(e: &Editor, p: &SettingsSurfaces) -> impl IntoElement {
             .child(divider(p));
     }
     let revision = e.revision;
+    let status = e.status;
     let last = settings::read_last_save_dir();
     list = list.child(
         row()
@@ -342,9 +330,11 @@ fn storage(e: &Editor, p: &SettingsSurfaces) -> impl IntoElement {
                 p,
                 "settings.advanced.last_dir.clear",
                 last.is_some(),
-                move || {
-                    settings::clear_last_save_dir();
-                    revision.update(|v| *v += 1);
+                move || match settings::clear_last_save_dir() {
+                    Ok(()) => revision.update(|v| *v += 1),
+                    Err(error) => {
+                        status.set(feedback(&error, "native_shell.clear_directory_failed"))
+                    }
                 },
             )),
     );
@@ -523,7 +513,8 @@ fn reset_panel(e: &Editor, p: &SettingsSurfaces) -> impl IntoElement {
                             ed.commit(Document::reset, false);
                             if ed.status.get().is_empty() {
                                 if let Err(err) = restore_environment(&ed.doc.borrow()) {
-                                    ed.status.set(err.to_string())
+                                    ed.status
+                                        .set(feedback(&err, "native_shell.invalid_settings"))
                                 }
                                 ed.revision.update(|v| *v += 1);
                             }

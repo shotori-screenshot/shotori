@@ -31,6 +31,10 @@ jobs:
         run: cargo build --locked -p shotori
       - name: Check native helpers
         run: cargo test --locked -p system --features dialogs win32
+      - name: Test suspended job startup on the minimum Rust version
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal --no-self-update
+          cargo +1.97.0 test --locked -p system win32
       - name: Verify executable startup
         run: .\target\debug\shotori.exe --version
 
@@ -99,7 +103,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config libfontconfig1-dev libfreetype-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgtk-4-dev meson ninja-build wayland-protocols
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgtk-4-dev meson ninja-build wayland-protocols \
+            dpkg-dev patchelf glslc spirv-tools
+
+      - name: Rebuild and validate the recording shader
+        run: bash scripts/check-record-shader.sh
 
       - name: Build GTK 4 layer shell for the NSH host
         working-directory: ${{ runner.temp }}
@@ -111,6 +119,11 @@ jobs:
           meson install -C build-layer
           echo "PKG_CONFIG_PATH=$RUNNER_TEMP/layer/lib/pkgconfig" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$RUNNER_TEMP/layer/lib" >> "$GITHUB_ENV"
+
+      - name: Check Debian dependencies and private layer-shell staging
+        env:
+          SHOTORI_LAYER_ROOT: ${{ runner.temp }}
+        run: bash scripts/check-deb.sh
 
       - name: Check the minimum supported Rust version
         run: |

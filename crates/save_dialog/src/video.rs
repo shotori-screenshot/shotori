@@ -3,7 +3,6 @@
 use super::{FIXED_PATH, Picker, gif, picker_dir};
 use anyhow::{Context, Result, ensure};
 use model::settings;
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use system::{DirectoryBackend, System, clipboard_files};
 
@@ -15,6 +14,7 @@ pub enum RecordingFormat {
 }
 
 impl RecordingFormat {
+    const MAX_FORMAT_BYTES: u64 = 16;
     const STATE_FILE: &'static str = "last-record-format";
 
     /// Editor state is independent of explicit CLI destinations, one-off
@@ -27,17 +27,14 @@ impl RecordingFormat {
     }
 
     fn read_from(dir: &Path) -> Self {
-        let Ok(file) = System::open_history(&dir.join(Self::STATE_FILE)) else {
-            return Self::default();
-        };
-        let mut value = String::new();
-        if file.take(17).read_to_string(&mut value).is_ok()
-            && value.len() <= 16
-            && value.trim().eq_ignore_ascii_case("gif")
-        {
-            Self::Gif
-        } else {
-            Self::Mp4
+        let path = dir.join(Self::STATE_FILE);
+        match fs::state_text(&path, Self::MAX_FORMAT_BYTES) {
+            Ok(Some(value)) if value.trim().eq_ignore_ascii_case("gif") => Self::Gif,
+            Ok(_) => Self::Mp4,
+            Err(error) => {
+                eprintln!("[shotori] reading {}: {error}", path.display());
+                Self::Mp4
+            }
         }
     }
 
@@ -46,11 +43,11 @@ impl RecordingFormat {
     }
 
     fn write_to(self, dir: &Path) -> Result<()> {
-        std::fs::create_dir_all(dir)?;
-        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-        temp.write_all(self.extension().as_bytes())?;
-        temp.persist(dir.join(Self::STATE_FILE))
-            .map_err(|e| e.error)?;
+        fs::write_state_text(
+            &dir.join(Self::STATE_FILE),
+            self.extension(),
+            Self::MAX_FORMAT_BYTES,
+        )?;
         Ok(())
     }
 
@@ -119,7 +116,7 @@ impl VideoDestination {
         let moved = if self.implicit {
             std::fs::hard_link(source, &self.path)
         } else {
-            std::fs::rename(source, &self.path)
+            system::rename_export(source, &self.path)
         };
         match moved {
             Ok(()) => {
@@ -275,6 +272,34 @@ mod tests {
         assert!(VideoDestination::chosen(PathBuf::new(), Gif).is_err());
         assert!(Gif.suggested_name().ends_with(".gif"));
         assert!(Mp4.suggested_name().ends_with(".mp4"));
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn explicit_mp4_picker_rejects_read_only_files_and_links_on_both_paths() -> Result<()> {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("source.mp4");
+        let target = dir.path().join("target.mp4");
+        let alias = dir.path().join("alias.mp4");
+        fs::write(&source, b"recording")?;
+        let reject = |path: &Path| -> Result<()> {
+            let dest = VideoDestination::chosen(path.to_owned(), RecordingFormat::Mp4)?;
+            assert!(dest.try_move(&source).is_err());
+            assert!(dest.save(&source, |_, _| {}).is_err());
+            assert_eq!(fs::read(&source)?, b"recording");
+            Ok(())
+        };
+        symlink(&target, &alias)?;
+        reject(&alias)?;
+        assert!(!target.exists());
+        fs::write(&target, b"previous")?;
+        reject(&alias)?;
+        assert!(alias.is_symlink());
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o444))?;
+        reject(&target)?;
+        assert_eq!(fs::read(target)?, b"previous");
         Ok(())
     }
 

@@ -23,9 +23,11 @@
 //! - Integer upscaling (plus a 3x3 sharpen retry for antialiased ~2 px modules)
 //!   is strictly gated to crops `<= 640x640` (`<= ~1.65 MP` upscaled), so full-
 //!   screen 1080p/4K captures never allocate large upscaled buffers.
-//! - Red/Blue single-channel fallback only runs when prior passes found zero
-//!   codes AND the image actually contains non-trivial chroma, downsampling
-//!   large captures to `<= ~1.64 MP`. Because BT.601 luma satisfies
+//! - Red and blue passes cover the bounding box of visible chroma even
+//!   when luma found a neighbor. Each plane stays within ~1.64 MP.
+//!   A small color-only edge region also gets a local threshold retry
+//!   when the channel adds no new payload.
+//!   Because BT.601 luma satisfies
 //!   `77 dR + 150 dG + 29 dB = 0` on iso-luminant pairs, `max(|dR|, |dB|) >=
 //!   (150 / 106) |dG|`, so Red and Blue channels mathematically span every
 //!   iso-luminant color pair in RGB space.
@@ -65,7 +67,16 @@ const MAX_CHROMA_FULLRES_PIXELS: usize = 1280 * 1280;
 struct RgbaScan {
     luma_over_white: GrayImage,
     has_transparency: bool,
-    has_chroma: bool,
+    chroma: Option<ChromaBounds>,
+}
+
+/// Exclusive right and bottom edges in source pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ChromaBounds {
+    left: u32,
+    top: u32,
+    right: u32,
+    bottom: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -114,16 +125,29 @@ pub fn scan_qr(rgba: &[u8], w: u32, h: u32) -> anyhow::Result<Vec<String>> {
         scan_luma_plane(&luma_over_black, 1.0, &mut hits);
     }
 
-    if hits.is_empty() && scan.has_chroma {
-        let step = chroma_downsample_step(w, h);
-        let base_scale = 1.0 / (step as f64);
-
-        let red = extract_channel_over_white(rgba, w, h, step, ColorChannel::Red);
-        scan_luma_plane(&red, base_scale, &mut hits);
-
-        if hits.is_empty() {
-            let blue = extract_channel_over_white(rgba, w, h, step, ColorChannel::Blue);
-            scan_luma_plane(&blue, base_scale, &mut hits);
+    if let Some(area) = scan.chroma {
+        let step = chroma_downsample_step(area.right - area.left, area.bottom - area.top);
+        // Color planes can each reveal a different code. Keep one plane
+        // alive at a time and restore source coordinates before sorting.
+        for channel in [ColorChannel::Red, ColorChannel::Blue] {
+            let plane = extract_channel_over_white(rgba, w, area, step, channel);
+            if plane.as_raw().windows(2).all(|p| p[0] == p[1]) {
+                continue;
+            }
+            let first = hits.len();
+            scan_luma_plane(&plane, 1.0 / f64::from(step), &mut hits);
+            // A color box may include a neighbor already read in grayscale.
+            // Avoid sharpening two entire planes just to rediscover it.
+            if step == 1
+                && choose_upscale_factor(plane.width(), plane.height()).is_some()
+                && !has_new_payload(&hits, first)
+            {
+                retry_chroma(&plane, &scan.luma_over_white, area, &mut hits);
+            }
+            for hit in &mut hits[first..] {
+                hit.cx += f64::from(area.left);
+                hit.cy += f64::from(area.top);
+            }
         }
     }
 
@@ -138,33 +162,46 @@ pub fn join_payloads(payloads: &[String]) -> String {
 fn rgba_to_luma_over_white(rgba: &[u8], w: u32, h: u32) -> RgbaScan {
     let mut out = GrayImage::new(w, h);
     let mut has_transparency = false;
-    let mut has_chroma = false;
+    let (mut left, mut top, mut right, mut bottom) = (w, h, 0, 0);
     let (chunks, _) = rgba.as_chunks::<4>();
 
-    for (pixel, px) in out.pixels_mut().zip(chunks) {
-        let a = px[3] as u32;
-        if a < 255 {
-            has_transparency = true;
-        }
-        let inv_a = 255 - a;
-        let r = (px[0] as u32 * a + 255 * inv_a) / 255;
-        let g = (px[1] as u32 * a + 255 * inv_a) / 255;
-        let b = (px[2] as u32 * a + 255 * inv_a) / 255;
-        if !has_chroma {
-            let max_c = r.max(g).max(b);
-            let min_c = r.min(g).min(b);
-            if max_c - min_c >= CHROMA_THRESHOLD {
-                has_chroma = true;
+    for (y, (row, src)) in out
+        .rows_mut()
+        .zip(chunks.chunks_exact(w as usize))
+        .enumerate()
+    {
+        let mut start = w;
+        let mut end = 0;
+        for (x, (pixel, px)) in row.zip(src).enumerate() {
+            let a = u32::from(px[3]);
+            has_transparency |= a < 255;
+            let white = 255 * (255 - a);
+            let r = (u32::from(px[0]) * a + white) / 255;
+            let g = (u32::from(px[1]) * a + white) / 255;
+            let b = (u32::from(px[2]) * a + white) / 255;
+            if r.max(g).max(b) - r.min(g).min(b) >= CHROMA_THRESHOLD {
+                start = start.min(x as u32);
+                end = x as u32 + 1;
             }
+            *pixel = Luma([((77 * r + 150 * g + 29 * b + 128) >> 8) as u8]);
         }
-        let luma = ((77 * r + 150 * g + 29 * b + 128) >> 8) as u8;
-        *pixel = Luma([luma]);
+        if start < end {
+            left = left.min(start);
+            right = right.max(end);
+            top = top.min(y as u32);
+            bottom = y as u32 + 1;
+        }
     }
-
+    let chroma = (left < right).then_some(ChromaBounds {
+        left,
+        top,
+        right,
+        bottom,
+    });
     RgbaScan {
         luma_over_white: out,
         has_transparency,
-        has_chroma,
+        chroma,
     }
 }
 
@@ -192,19 +229,25 @@ fn chroma_downsample_step(w: u32, h: u32) -> u32 {
     if (step as usize).saturating_mul(step as usize) < ratio {
         step = step.saturating_add(1);
     }
-    step.max(1)
+    // Rounding the two axes up independently can exceed the area
+    // budget, particularly for a narrow strip on a long screenshot.
+    while (w.div_ceil(step) as usize).saturating_mul(h.div_ceil(step) as usize)
+        > MAX_CHROMA_FULLRES_PIXELS
+    {
+        step += 1;
+    }
+    step
 }
 
 fn extract_channel_over_white(
     rgba: &[u8],
     w: u32,
-    h: u32,
+    area: ChromaBounds,
     step: u32,
     channel: ColorChannel,
 ) -> GrayImage {
-    let step = step.max(1);
-    let dw = w.div_ceil(step);
-    let dh = h.div_ceil(step);
+    let dw = (area.right - area.left).div_ceil(step);
+    let dh = (area.bottom - area.top).div_ceil(step);
     let mut out = GrayImage::new(dw, dh);
     let idx = match channel {
         ColorChannel::Red => 0,
@@ -213,10 +256,10 @@ fn extract_channel_over_white(
 
     let row_stride = (w as usize) * 4;
     for dy in 0..dh {
-        let sy = (dy * step) as usize;
+        let sy = (area.top + dy * step) as usize;
         let row_start = sy * row_stride;
         for dx in 0..dw {
-            let sx = (dx * step) as usize;
+            let sx = (area.left + dx * step) as usize;
             let offset = row_start + sx * 4;
             let c = rgba[offset + idx] as u32;
             let a = rgba[offset + 3] as u32;
@@ -225,6 +268,114 @@ fn extract_channel_over_white(
         }
     }
     out
+}
+
+fn has_new_payload(hits: &[DecodedHit], first: usize) -> bool {
+    let (previous, current) = hits.split_at(first);
+    current
+        .iter()
+        .any(|hit| !previous.iter().any(|old| old.payload == hit.payload))
+}
+
+// A finder ring has horizontal transitions even when rotated. Look for
+// edges lost in grayscale (at most 1/4 of our minimum channel contrast).
+// Ignore flat colored backgrounds and unrelated black-on-white text.
+fn color_detail(plane: &GrayImage, luma: &GrayImage, area: ChromaBounds) -> Option<ChromaBounds> {
+    let (w, h) = plane.dimensions();
+    let mut bounds = ChromaBounds {
+        left: w,
+        top: h,
+        right: 0,
+        bottom: 0,
+    };
+    for (y, row) in plane.as_raw().chunks_exact(w as usize).enumerate() {
+        let start = (area.top as usize + y) * luma.width() as usize + area.left as usize;
+        let gray = &luma.as_raw()[start..start + w as usize];
+        for (x, (pair, brightness)) in row.windows(2).zip(gray.windows(2)).enumerate() {
+            if u32::from(pair[0].abs_diff(pair[1])) >= CHROMA_THRESHOLD
+                && u32::from(brightness[0].abs_diff(brightness[1])) <= CHROMA_THRESHOLD / 4
+            {
+                bounds.left = bounds.left.min(x as u32);
+                bounds.right = bounds.right.max(x as u32 + 2);
+                bounds.top = bounds.top.min(y as u32);
+                bounds.bottom = y as u32 + 1;
+                if bounds.right - bounds.left > SMALL_CROP_DIM_PX
+                    || bounds.bottom - bounds.top > SMALL_CROP_DIM_PX
+                {
+                    return None;
+                }
+            }
+        }
+    }
+    (bounds.left < bounds.right && bounds.top < bounds.bottom).then_some(bounds)
+}
+
+fn retry_chroma(
+    plane: &GrayImage,
+    luma: &GrayImage,
+    area: ChromaBounds,
+    hits: &mut Vec<DecodedHit>,
+) {
+    let Some(detail) = color_detail(plane, luma, area) else {
+        return;
+    };
+    let w = detail.right - detail.left;
+    let h = detail.bottom - detail.top;
+    let crop = image::imageops::crop_imm(plane, detail.left, detail.top, w, h).to_image();
+    let Some((&lo, &hi)) = crop.as_raw().iter().min().zip(crop.as_raw().iter().max()) else {
+        return;
+    };
+    let first = hits.len();
+    // rqrr's row threshold sees unrelated pixels in the same row.
+    // Try the local midpoint and a small bias in either direction.
+    let thresholds = [4, 3, 5].map(|eighths| lo + (u32::from(hi - lo) * eighths / 8) as u8);
+    // At 4x, nearest preserves hard edges down to one source pixel.
+    // Blurred finder rings benefit from sharpening at a different pitch.
+    // Both passes stay local, at most (180 * 4 + 32)^2 pixels with padding.
+    decode_thresholds(&upscale_nearest(&crop, 4), 4, thresholds, hits);
+    if !has_new_payload(hits, first) {
+        decode_thresholds(&upscale_sharpened(&crop, 3), 3, thresholds, hits);
+    }
+    for hit in &mut hits[first..] {
+        hit.cx += f64::from(detail.left);
+        hit.cy += f64::from(detail.top);
+    }
+}
+
+fn decode_thresholds(
+    sample: &GrayImage,
+    zoom: u32,
+    thresholds: [u8; 3],
+    hits: &mut Vec<DecodedHit>,
+) {
+    let first = hits.len();
+    let pad = QUIET_ZONE_PX as usize;
+    let width = sample.width() as usize;
+    let height = sample.height() as usize;
+    for threshold in thresholds {
+        for inverted in [false, true] {
+            let mut prepared = rqrr::PreparedImage::prepare_from_bitmap(
+                width + 2 * pad,
+                height + 2 * pad,
+                |x, y| {
+                    if !(pad..pad + width).contains(&x) || !(pad..pad + height).contains(&y) {
+                        return false;
+                    }
+                    let index = (y - pad) * width + (x - pad);
+                    (sample.as_raw()[index] < threshold) != inverted
+                },
+            );
+            decode_grids(
+                prepared.detect_grids(),
+                QUIET_ZONE_PX,
+                f64::from(zoom),
+                hits,
+            );
+        }
+        if has_new_payload(hits, first) {
+            break;
+        }
+    }
 }
 
 fn invert_luma(img: &GrayImage) -> GrayImage {
@@ -316,6 +467,15 @@ fn sharpen_3x3(img: &GrayImage) -> GrayImage {
     GrayImage::from_raw(img.width(), img.height(), dst).unwrap_or_else(|| img.clone())
 }
 
+fn upscale_sharpened(img: &GrayImage, factor: u32) -> GrayImage {
+    image::imageops::resize(
+        &sharpen_3x3(img),
+        img.width().saturating_mul(factor),
+        img.height().saturating_mul(factor),
+        FilterType::CatmullRom,
+    )
+}
+
 fn scan_luma_plane(plane: &GrayImage, base_scale: f64, hits: &mut Vec<DecodedHit>) {
     let w = plane.width();
     let h = plane.height();
@@ -356,12 +516,7 @@ fn scan_luma_plane(plane: &GrayImage, base_scale: f64, hits: &mut Vec<DecodedHit
                 // bicubic upscale restores ring separation within the same
                 // `<= ~1.65 MP` upscale budget.
                 for src in [&normal_padded, &inverted_padded] {
-                    let sharpened = sharpen_3x3(src);
-                    let uw = sharpened.width().saturating_mul(factor);
-                    let uh = sharpened.height().saturating_mul(factor);
-                    let resized =
-                        image::imageops::resize(&sharpened, uw, uh, FilterType::CatmullRom);
-                    decode_padded_into(resized, up_pad, up_scale, hits);
+                    decode_padded_into(upscale_sharpened(src, factor), up_pad, up_scale, hits);
                 }
             }
         }
@@ -373,8 +528,15 @@ fn scan_luma_plane(plane: &GrayImage, base_scale: f64, hits: &mut Vec<DecodedHit
 
 fn decode_padded_into(padded: GrayImage, pad_px: u32, scale: f64, hits: &mut Vec<DecodedHit>) {
     let mut prepared = rqrr::PreparedImage::prepare(padded);
-    let grids = prepared.detect_grids();
+    decode_grids(prepared.detect_grids(), pad_px, scale, hits);
+}
 
+fn decode_grids(
+    grids: Vec<rqrr::Grid<impl rqrr::BitGrid>>,
+    pad_px: u32,
+    scale: f64,
+    hits: &mut Vec<DecodedHit>,
+) {
     let mut raw = Vec::new();
     for grid in grids {
         raw.clear();
@@ -739,6 +901,163 @@ mod tests {
         assert_eq!(
             scan_qr(&rgba_b, wb, hb).expect("scan succeeds"),
             vec!["isoluminant-blue-axis"]
+        );
+    }
+
+    #[test]
+    fn chroma_scans_only_visible_color_and_caps_thin_strips() {
+        let mut pixels = [WHITE, BLACK, [255, 0, 0, 0], WHITE, WHITE, WHITE];
+        assert!(
+            rgba_to_luma_over_white(pixels.as_flattened(), 3, 2)
+                .chroma
+                .is_none()
+        );
+        pixels[4] = BLUE_FG;
+        assert_eq!(
+            rgba_to_luma_over_white(pixels.as_flattened(), 3, 2).chroma,
+            Some(ChromaBounds {
+                left: 1,
+                top: 1,
+                right: 2,
+                bottom: 2
+            })
+        );
+        for (w, h) in [(3840, 2160), (81_921, 80), (1, 7_000_000)] {
+            let step = chroma_downsample_step(w, h);
+            assert!(w.div_ceil(step) * h.div_ceil(step) <= MAX_CHROMA_FULLRES_PIXELS as u32);
+        }
+    }
+
+    type Sample<'a> = (&'a [u8], [u8; 4], [u8; 4]);
+
+    fn decode_row(codes: &[Sample<'_>]) -> Vec<String> {
+        let images: Vec<_> = codes
+            .iter()
+            .map(|(payload, fg, bg)| render_qr_rgba(payload, 6, 4, *fg, *bg))
+            .collect();
+        let side = images[0].1;
+        let width = side * images.len() as u32;
+        let mut row = Vec::with_capacity((width * side * 4) as usize);
+        let stride = (side * 4) as usize;
+        for y in 0..side as usize {
+            for (pixels, w, h) in &images {
+                assert_eq!((*w, *h), (side, side));
+                row.extend_from_slice(&pixels[y * stride..(y + 1) * stride]);
+            }
+        }
+        scan_qr(&row, width, side).unwrap()
+    }
+
+    const BLACK: [u8; 4] = [0, 0, 0, 255];
+    const WHITE: [u8; 4] = [255; 4];
+    const BLUE_FG: [u8; 4] = [50, 48, 0, 255];
+    const BLUE_BG: [u8; 4] = [50, 0, 248, 255];
+
+    #[test]
+    fn luma_hit_does_not_hide_a_chromatic_neighbor() {
+        assert_eq!(
+            decode_row(&[
+                (b"normal-qr", BLACK, WHITE),
+                (b"chromatic", BLUE_FG, BLUE_BG),
+            ]),
+            ["normal-qr", "chromatic"]
+        );
+    }
+
+    #[test]
+    fn color_retries_reject_large_or_high_luma_edges() {
+        let w = SMALL_CROP_DIM_PX + 1;
+        let mut channel = GrayImage::from_pixel(w, 2, Luma([255]));
+        channel.put_pixel(0, 0, Luma([0]));
+        let luma = GrayImage::new(w, 2);
+        let area = ChromaBounds {
+            left: 0,
+            top: 0,
+            right: w,
+            bottom: 2,
+        };
+        assert_eq!(color_detail(&channel, &channel, area), None);
+        assert_eq!(
+            color_detail(&channel, &luma, area),
+            Some(ChromaBounds {
+                right: 2,
+                bottom: 1,
+                ..area
+            })
+        );
+        channel.put_pixel(w - 1, 1, Luma([0]));
+        assert_eq!(color_detail(&channel, &luma, area), None);
+    }
+
+    #[test]
+    fn luma_hit_preserves_color_retries_for_small_antialiased_neighbors() {
+        use image::{Rgba, RgbaImage, imageops};
+
+        let (regular, w, h) = render_qr_rgba(b"regular", 5, 4, BLACK, WHITE);
+        let regular = RgbaImage::from_raw(w, h, regular).unwrap();
+        for (payload, side, wide) in [
+            ("mini", 47, false),
+            ("mini", 56, false),
+            ("mini", 49, true),
+            ("mini", 58, true),
+            ("mini", 62, false),
+            ("https://example.com/scan", 48, false),
+            ("https://example.com/scan", 52, false),
+            ("https://example.com/scan", 53, false),
+            ("https://example.com/scan", 55, false),
+        ] {
+            let (mini, width, height) = render_qr_rgba(payload.as_bytes(), 6, 4, BLUE_FG, BLUE_BG);
+            let source = RgbaImage::from_raw(width, height, mini).unwrap();
+            let small = imageops::resize(&source, side, side, FilterType::Triangle);
+            let mut row = RgbaImage::from_pixel(400, 200, Rgba(BLUE_BG));
+            imageops::replace(
+                &mut row,
+                &RgbaImage::from_pixel(200, 200, Rgba(WHITE)),
+                0,
+                0,
+            );
+            imageops::replace(
+                &mut row,
+                &small,
+                300 - i64::from(side / 2),
+                i64::from((200 - side) / 2),
+            );
+            // An unrelated icon can extend the chroma box over the regular
+            // code. A duplicate from that code must not suppress sharpening.
+            if wide {
+                row.put_pixel(0, 0, Rgba([218, 10, 10, 255]));
+            }
+            assert_eq!(scan_qr(&row, 400, 200).unwrap(), [payload]);
+            imageops::replace(&mut row, &regular, 20, i64::from((200 - h) / 2));
+            assert_eq!(
+                scan_qr(&row, 400, 200).unwrap(),
+                ["regular", payload],
+                "side {side}"
+            );
+        }
+    }
+
+    #[test]
+    fn red_and_blue_only_codes_keep_reading_order_across_passes() {
+        // Equal blue, and 77 * 150 == 150 * 77, so only red has contrast.
+        assert_eq!(
+            decode_row(&[
+                (b"blue", BLUE_FG, BLUE_BG),
+                (b"red", [0, 77, 50, 255], [150, 0, 50, 255]),
+            ]),
+            ["blue", "red"]
+        );
+    }
+
+    #[test]
+    fn duplicate_payload_uses_first_position_even_when_decoded_last() {
+        assert_eq!(
+            decode_row(&[
+                (b"repeated", BLUE_FG, BLUE_BG),
+                (b"middle", BLACK, WHITE),
+                (b"repeated", BLACK, WHITE),
+            ]),
+            ["repeated", "middle"]
         );
     }
 

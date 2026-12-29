@@ -24,30 +24,52 @@ pub fn crop(
     bounds: Bounds<Pixels>,
     scale: f32,
 ) -> Option<(u32, u32, Vec<u8>)> {
-    // The row loop indexes rgba as cap_w×cap_h; a short buffer would
-    // panic mid-copy — assert the contract where it's cheap.
-    debug_assert_eq!(
-        rgba.len(),
-        cap_w as usize * cap_h as usize * 4,
-        "crop buffer is not a tightly packed rgba8 capture"
-    );
-    let clamp = |v: f32, max: u32| v.round().clamp(0., max as f32) as u32;
-    let x0 = clamp(f32::from(bounds.left()) * scale, cap_w);
-    let y0 = clamp(f32::from(bounds.top()) * scale, cap_h);
-    let x1 = clamp(f32::from(bounds.right()) * scale, cap_w);
-    let y1 = clamp(f32::from(bounds.bottom()) * scale, cap_h);
-    let (w, h) = (x1.saturating_sub(x0), y1.saturating_sub(y0));
-    if w == 0 || h == 0 {
-        return None;
+    let area = PixelCrop::new(cap_w, cap_h, bounds, scale)?;
+    Some((area.width, area.height, area.copy_from(rgba)?))
+}
+
+/// Keep the rounded origin with the crop. The image editor needs it for
+/// native-resolution ink and can check for an empty crop before allocating.
+pub(crate) struct PixelCrop {
+    pub(crate) x: u32,
+    pub(crate) y: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    source: (u32, u32),
+}
+
+impl PixelCrop {
+    pub(crate) fn new(cap_w: u32, cap_h: u32, bounds: Bounds<Pixels>, scale: f32) -> Option<Self> {
+        let clamp =
+            |edge: Pixels, max: u32| (f32::from(edge) * scale).round().clamp(0., max as f32) as u32;
+        let x = clamp(bounds.left(), cap_w);
+        let y = clamp(bounds.top(), cap_h);
+        let width = clamp(bounds.right(), cap_w).saturating_sub(x);
+        let height = clamp(bounds.bottom(), cap_h).saturating_sub(y);
+        (width > 0 && height > 0).then_some(Self {
+            x,
+            y,
+            width,
+            height,
+            source: (cap_w, cap_h),
+        })
     }
-    let mut out = vec![0u8; (w * h * 4) as usize];
-    let cap_stride = cap_w as usize * 4;
-    for row in 0..h as usize {
-        let src = (y0 as usize + row) * cap_stride + x0 as usize * 4;
-        let dst = row * (w as usize * 4);
-        out[dst..dst + w as usize * 4].copy_from_slice(&rgba[src..src + w as usize * 4]);
+
+    pub(crate) fn copy_from(&self, rgba: &[u8]) -> Option<Vec<u8>> {
+        let stride = (self.source.0 as usize).checked_mul(4)?;
+        if stride.checked_mul(self.source.1 as usize)? != rgba.len() {
+            return None;
+        }
+        let row_bytes = self.width as usize * 4;
+        let mut out = Vec::new();
+        out.try_reserve_exact(self.height as usize * row_bytes)
+            .ok()?;
+        for row in 0..self.height as usize {
+            let start = (self.y as usize + row) * stride + self.x as usize * 4;
+            out.extend_from_slice(&rgba[start..start + row_bytes]);
+        }
+        Some(out)
     }
-    Some((w, h, out))
 }
 
 pub use ::fs::save_png;

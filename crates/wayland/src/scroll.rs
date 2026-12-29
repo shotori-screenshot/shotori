@@ -3,7 +3,6 @@
 //! Connects a dedicated Wayland queue for the scroll thread, validates
 //! output orientation and bounds, and samples the supplied rectangle.
 
-use std::os::fd::AsFd;
 use std::time::Duration;
 
 use anyhow::{Context as _, anyhow, bail};
@@ -15,7 +14,7 @@ use wayland_protocols_wlr::screencopy::v1::client::{
 };
 use wl_shm::Format;
 
-use crate::capture::{convert_to_rgba, shm_bytes_per_pixel};
+use crate::capture::{PreparedBuffer, ShmLayout, convert_to_rgba};
 
 use platform::BackendError;
 
@@ -133,7 +132,7 @@ impl FrameSource for WaylandCapturer {
         if cur.failed {
             bail!("screencopy frame failed");
         }
-        let (fmt, w, h, stride) = cur
+        let layout = cur
             .geometry
             .ok_or_else(|| anyhow!("frame ready without buffer info"))?;
         let bcx = self
@@ -141,7 +140,14 @@ impl FrameSource for WaylandCapturer {
             .buffer
             .as_ref()
             .ok_or_else(|| anyhow!("no shm buffer was created for the frame"))?;
-        if (fmt, w, h, stride) != (bcx.fmt, bcx.w, bcx.h, bcx.stride) {
+        let ShmLayout {
+            format: fmt,
+            width: w,
+            height: h,
+            stride,
+            ..
+        } = layout;
+        if layout != bcx.layout {
             bail!("region buffer geometry changed mid-session ({fmt:?} {w}x{h} s{stride})");
         }
         let rgba = convert_to_rgba(&bcx.mmap[..], fmt, w, h, stride, cur.y_invert);
@@ -176,7 +182,7 @@ struct EngineState {
     outputs: Vec<OutputInfo>,
     /// The persistent region buffer (created on the first Buffer event,
     /// reused for every frame — one tempfile + one mmap per session).
-    buffer: Option<BufferCtx>,
+    buffer: Option<PreparedBuffer>,
     /// The in-flight frame's flags; reset before every capture.
     cur: Option<FrameCapture>,
 }
@@ -204,20 +210,11 @@ impl OutputInfo {
 
 #[derive(Default)]
 struct FrameCapture {
-    geometry: Option<(wl_shm::Format, i32, i32, i32)>,
+    geometry: Option<ShmLayout>,
     y_invert: bool,
     copied: bool,
     ready: bool,
     failed: bool,
-}
-
-struct BufferCtx {
-    mmap: memmap2::MmapMut,
-    buffer: wl_buffer::WlBuffer,
-    fmt: Format,
-    w: i32,
-    h: i32,
-    stride: i32,
 }
 
 impl EngineState {
@@ -235,76 +232,29 @@ impl EngineState {
         {
             return;
         }
-        let Some(bpp) = shm_bytes_per_pixel(fmt) else {
-            eprintln!(
-                "[shotori] scroll: unsupported buffer format {fmt:?} ({w}x{h} stride {stride})"
-            );
-            return;
+        let layout = match ShmLayout::new(fmt, w, h, stride) {
+            Ok(layout) => layout,
+            Err(error) => {
+                // v3 may still announce a usable alternative before buffer_done.
+                eprintln!("[shotori] scroll: {error}");
+                return;
+            }
         };
-        let reusable = self
-            .buffer
-            .as_ref()
-            .is_some_and(|b| (fmt, w, h, stride) == (b.fmt, b.w, b.h, b.stride));
-        let min_stride = i64::from(w) * bpp as i64;
-        let size = i64::from(stride).saturating_mul(i64::from(h));
-        if !reusable
-            && (w <= 0
-                || h <= 0
-                || i64::from(stride) < min_stride
-                || size <= 0
-                || size > i64::from(i32::MAX))
-        {
-            self.fail_cur();
-            eprintln!(
-                "[shotori] scroll: impossible buffer geometry {w}x{h} stride {stride} ({fmt:?})"
-            );
-            return;
-        }
-        if !reusable {
-            let size = size as u64;
-            let file = match tempfile::tempfile() {
-                Ok(f) => f,
-                Err(e) => {
-                    eprintln!("[shotori] scroll: temp file failed: {e}");
+        if self.buffer.as_ref().is_none_or(|b| b.layout != layout) {
+            let buffer = match layout.allocate(self.shm.as_ref(), qh) {
+                Ok(buffer) => buffer,
+                Err(error) => {
+                    eprintln!("[shotori] scroll: {error:#}");
                     self.fail_cur();
                     return;
                 }
             };
-            if let Err(e) = file.set_len(size) {
-                eprintln!("[shotori] scroll: setting file length failed: {e}");
-                self.fail_cur();
-                return;
+            if let Some(previous) = self.buffer.replace(buffer) {
+                previous.proxy.destroy();
             }
-            let mmap = match unsafe { memmap2::MmapMut::map_mut(&file) } {
-                Ok(m) => m,
-                Err(e) => {
-                    eprintln!("[shotori] scroll: mmap failed: {e}");
-                    self.fail_cur();
-                    return;
-                }
-            };
-            let Some(shm) = self.shm.as_ref() else {
-                eprintln!("[shotori] scroll: no wl_shm global");
-                self.fail_cur();
-                return;
-            };
-            let pool = shm.create_pool(file.as_fd(), size as i32, qh, ());
-            let buffer = pool.create_buffer(0, w, h, stride, fmt, qh, ());
-            pool.destroy();
-            if let Some(previous) = self.buffer.take() {
-                previous.buffer.destroy();
-            }
-            self.buffer = Some(BufferCtx {
-                mmap,
-                buffer,
-                fmt,
-                w,
-                h,
-                stride,
-            });
         }
         if let Some(c) = self.cur.as_mut() {
-            c.geometry = Some((fmt, w, h, stride));
+            c.geometry = Some(layout);
         }
     }
 
@@ -319,7 +269,7 @@ impl EngineState {
             && let Some(bcx) = self.buffer.as_ref()
         {
             c.copied = true;
-            frame.copy(&bcx.buffer);
+            frame.copy(&bcx.proxy);
         } else {
             c.failed = true;
         }

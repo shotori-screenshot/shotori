@@ -1,6 +1,7 @@
 //! Pixel filters with rectangular or brush masks, applied in annotation order.
 use super::{Shape, ShapeKind};
 use ::geometry::{Pixels, Point};
+use std::ops::Range;
 
 pub(super) fn rasterize(
     shape: &Shape,
@@ -10,7 +11,7 @@ pub(super) fn rasterize(
     origin: Point<Pixels>,
     scale: f32,
 ) {
-    match shape.filter_area() {
+    let diameter = match shape.filter_area() {
         None | Some(super::FilterArea::Rectangle) => {
             rasterize_rect(shape, rgba, w, h, origin, scale);
             return;
@@ -19,10 +20,7 @@ pub(super) fn rasterize(
             rasterize_ellipse(shape, rgba, w, h, origin, scale);
             return;
         }
-        Some(super::FilterArea::Brush { .. }) => {}
-    }
-    let Some(super::FilterArea::Brush { diameter }) = shape.filter_area() else {
-        return;
+        Some(super::FilterArea::Brush { diameter }) => diameter,
     };
     let bounds = shape.ink_bounds();
     let left = (f32::from(bounds.left() - origin.x) * scale)
@@ -37,31 +35,21 @@ pub(super) fn rasterize(
     let bottom = (f32::from(bounds.bottom() - origin.y) * scale)
         .ceil()
         .clamp(0., h as f32) as u32;
-    if right <= left || bottom <= top {
+    let Some(Tile {
+        width,
+        height,
+        pixels: filtered,
+    }) = filtered_tile(shape, rgba, w, scale, left..right, top..bottom)
+    else {
         return;
-    }
-    let (width, height) = (right - left, bottom - top);
+    };
+    // Stream the exact capsule union coverage directly into destination pixels
+    // without allocating a full-bbox mask image or scanning uncovered background.
     let local_origin = origin
         + ::geometry::point(
             ::geometry::px(left as f32 / scale),
             ::geometry::px(top as f32 / scale),
         );
-    let mut filtered = Vec::with_capacity((width * height * 4) as usize);
-    for y in top..bottom {
-        let start = ((y * w + left) * 4) as usize;
-        filtered.extend_from_slice(&rgba[start..start + (width * 4) as usize]);
-    }
-    let mut region = shape.clone();
-    region.bounds = ::geometry::Bounds::new(
-        local_origin,
-        ::geometry::size(
-            ::geometry::px(width as f32 / scale),
-            ::geometry::px(height as f32 / scale),
-        ),
-    );
-    rasterize_rect(&region, &mut filtered, width, height, local_origin, scale);
-    // Stream the exact capsule union coverage directly into destination pixels
-    // without allocating a full-bbox mask image or scanning uncovered background.
     let mut stroke = shape.clone();
     stroke.kind = ShapeKind::Pencil;
     stroke.parameters = super::ShapeParameters::new(ShapeKind::Pencil, diameter);
@@ -72,20 +60,11 @@ pub(super) fn rasterize(
         local_origin,
         scale,
         |source, cov| {
-            let pix_idx = source / 4;
-            let x = pix_idx as u32 % width;
-            let y = pix_idx as u32 / width;
-            let target = (((y + top) * w + x + left) * 4) as usize;
-            if rgba[target + 3] == 0 {
-                return;
-            }
-            let coverage = (cov * 255.).round() as u32;
-            for channel in 0..3 {
-                rgba[target + channel] = ((filtered[source + channel] as u32 * coverage
-                    + rgba[target + channel] as u32 * (255 - coverage)
-                    + 127)
-                    / 255) as u8;
-            }
+            let pixel = source / 4;
+            let x = pixel % width as usize + left as usize;
+            let y = pixel / width as usize + top as usize;
+            let target = (y * w as usize + x) * 4;
+            blend(&mut rgba[target..][..4], &filtered[source..][..4], cov);
         },
     );
 }
@@ -109,29 +88,14 @@ fn rasterize_ellipse(
     let right = (cx + rx).ceil().clamp(0., w as f32) as u32;
     let top = (cy - ry).floor().clamp(0., h as f32) as u32;
     let bottom = (cy + ry).ceil().clamp(0., h as f32) as u32;
-    if right <= left || bottom <= top {
+    let Some(Tile {
+        width,
+        height,
+        pixels: filtered,
+    }) = filtered_tile(shape, rgba, w, scale, left..right, top..bottom)
+    else {
         return;
-    }
-    let (width, height) = (right - left, bottom - top);
-    let local_origin = origin
-        + ::geometry::point(
-            ::geometry::px(left as f32 / scale),
-            ::geometry::px(top as f32 / scale),
-        );
-    let mut filtered = Vec::with_capacity((width * height * 4) as usize);
-    for y in top..bottom {
-        let start = ((y * w + left) * 4) as usize;
-        filtered.extend_from_slice(&rgba[start..start + (width * 4) as usize]);
-    }
-    let mut region = shape.clone();
-    region.bounds = ::geometry::Bounds::new(
-        local_origin,
-        ::geometry::size(
-            ::geometry::px(width as f32 / scale),
-            ::geometry::px(height as f32 / scale),
-        ),
-    );
-    rasterize_rect(&region, &mut filtered, width, height, local_origin, scale);
+    };
     let mut row_cov = vec![0_f32; width as usize];
     for y in 0..height {
         row_cov.fill(0.);
@@ -154,20 +118,64 @@ fn rasterize_ellipse(
             if cov <= 0. {
                 continue;
             }
-            let source = ((y * width + ix as u32) * 4) as usize;
-            let target = ((global_row * w + left + ix as u32) * 4) as usize;
-            if rgba[target + 3] == 0 {
-                continue;
-            }
-            let coverage = (cov.min(1.) * 255.).round() as u32;
-            for channel in 0..3 {
-                rgba[target + channel] = ((filtered[source + channel] as u32 * coverage
-                    + rgba[target + channel] as u32 * (255 - coverage)
-                    + 127)
-                    / 255) as u8;
-            }
+            let source = (y as usize * width as usize + ix) * 4;
+            let target = (global_row as usize * w as usize + left as usize + ix) * 4;
+            blend(&mut rgba[target..][..4], &filtered[source..][..4], cov);
         }
     }
+}
+
+fn blend(dest: &mut [u8], filtered: &[u8], coverage: f32) {
+    if dest[3] == 0 {
+        return;
+    }
+    let weight = (coverage.clamp(0., 1.) * 255.).round() as u32;
+    for channel in 0..3 {
+        dest[channel] =
+            ((filtered[channel] as u32 * weight + dest[channel] as u32 * (255 - weight) + 127)
+                / 255) as u8;
+    }
+}
+
+struct Tile {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+}
+
+// The mask reads the untouched crop. Filter the smallest clipped rectangle
+// once, without copying the stroke path or rounding local edges again.
+fn filtered_tile(
+    shape: &Shape,
+    rgba: &[u8],
+    stride: u32,
+    scale: f32,
+    x: Range<u32>,
+    y: Range<u32>,
+) -> Option<Tile> {
+    if x.is_empty() || y.is_empty() {
+        return None;
+    }
+    let (width, height) = (x.end - x.start, y.end - y.start);
+    let row_bytes = width as usize * 4;
+    let mut pixels = Vec::with_capacity(row_bytes * height as usize);
+    for row in y {
+        let start = (row as usize * stride as usize + x.start as usize) * 4;
+        pixels.extend_from_slice(&rgba[start..start + row_bytes]);
+    }
+    apply_rect(
+        shape,
+        &mut pixels,
+        width as usize,
+        scale,
+        0..width as usize,
+        0..height as usize,
+    );
+    Some(Tile {
+        width,
+        height,
+        pixels,
+    })
 }
 
 fn rasterize_rect(
@@ -194,11 +202,22 @@ fn rasterize_rect(
         y(shape.bounds.top()),
         y(shape.bounds.bottom()),
     );
-    if right <= left || bottom <= top {
+    apply_rect(shape, rgba, w as usize, scale, left..right, top..bottom);
+}
+
+fn apply_rect(
+    shape: &Shape,
+    rgba: &mut [u8],
+    stride: usize,
+    scale: f32,
+    x: Range<usize>,
+    y: Range<usize>,
+) {
+    if x.is_empty() || y.is_empty() {
         return;
     }
-    let (width, height) = (right - left, bottom - top);
-    let stride = w as usize;
+    let (left, right, top, bottom) = (x.start, x.end, y.start, y.end);
+    let (width, height) = (x.len(), y.len());
     let strength = (shape.size() * scale).round().max(1.) as usize;
     if shape.kind == ShapeKind::Mosaic {
         for y in (top..bottom).step_by(strength) {
@@ -324,6 +343,54 @@ mod tests {
             color: 0,
             parameters: crate::ShapeParameters::new(kind, 4.),
             points: vec![],
+        }
+    }
+
+    #[test]
+    fn masked_filters_preserve_clipped_transparency_at_fractional_scales() {
+        use crate::{FilterArea, ShapeParameters};
+        let origin = point(px(-12.25), px(8.5));
+        let before = (0..23 * 19)
+            .flat_map(|i| {
+                [
+                    (i * 53 % 251) as u8,
+                    (i * 23 % 257) as u8,
+                    (i * 19 % 241) as u8,
+                    [0, 64, 128, 200, 255][i % 5],
+                ]
+            })
+            .collect::<Vec<_>>();
+        for kind in [ShapeKind::Blur, ShapeKind::Mosaic] {
+            for area in [FilterArea::Brush { diameter: 7.25 }, FilterArea::Ellipse] {
+                for scale in [1., 1.25, 1.73, 2.] {
+                    let mut mark = shape(kind);
+                    mark.bounds = Bounds::new(
+                        origin + point(px(-2.25), px(-0.625)),
+                        size(px(15.25), px(14.5)),
+                    );
+                    mark.parameters = ShapeParameters::Filter {
+                        strength: 4.5,
+                        area,
+                    };
+                    if matches!(area, FilterArea::Brush { .. }) {
+                        mark.points = vec![mark.bounds.origin, mark.bounds.bottom_right()];
+                    }
+                    let mut pixels = before.clone();
+                    rasterize(&mark, &mut pixels, 23, 19, origin, scale);
+                    assert_ne!(pixels, before);
+                    for (a, b) in before
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(pixels.as_chunks::<4>().0)
+                    {
+                        assert_eq!(a[3], b[3]);
+                        if a[3] == 0 {
+                            assert_eq!(a, b);
+                        }
+                    }
+                }
+            }
         }
     }
 
