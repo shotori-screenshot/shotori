@@ -444,12 +444,15 @@ fn install_menus(history: bool) {
 const HEADER_HEIGHT: f32 = 56.;
 
 fn panel_window() -> nsh_core::element::desktop::Window {
+    panel_window_with(TitleBarOptions::default())
+}
+
+fn panel_window_with(mut bar: TitleBarOptions) -> nsh_core::element::desktop::Window {
     // Each standalone panel is a one-window process. Explicit NSH windows
     // follow the platform default (macOS keeps a windowless process alive),
     // which would leave `shotori settings` hidden after its close button and
     // let Launch Services reuse it instead of starting a new tray.
     nsh_core::element::desktop::set_quit_mode(nsh_core::desktop::QuitMode::LastWindowClosed);
-    let mut bar = TitleBarOptions::default();
     bar.style = TitleBarStyle::Hidden;
     bar.controls = TitleBarControls::System;
     bar.height = Some(px(HEADER_HEIGHT));
@@ -466,7 +469,16 @@ fn header(content: impl IntoElement) -> impl IntoElement {
 
 #[component]
 fn Preferences() -> impl IntoElement {
-    panel_window()
+    #[cfg(target_os = "macos")]
+    let bar = {
+        let (x, y) = preferences::controls_offset();
+        let mut bar = TitleBarOptions::default();
+        bar.controls_offset = Some(point(px(x), px(y)));
+        bar
+    };
+    #[cfg(not(target_os = "macos"))]
+    let bar = TitleBarOptions::default();
+    panel_window_with(bar)
         .title(i18n::t!("settings.title").into_owned())
         .default_size(nsh_core::Size::new(px(1120.), px(780.)))
         .content(preferences::body)

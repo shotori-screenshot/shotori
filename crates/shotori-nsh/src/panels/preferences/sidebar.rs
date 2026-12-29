@@ -1,6 +1,29 @@
 use super::*;
 
 const ISLAND_INSET: f32 = 12.;
+const ISLAND_RADIUS: f32 = 18.;
+const PADDING: f32 = 11.;
+const EXPANDED_WIDTH: f32 = 232.;
+/// The collapsed rail keeps the original 60-point content box. macOS widens
+/// it by 24 points so all three native traffic lights, shifted into the
+/// floating card, clear its rounded corner and right edge.
+#[cfg(target_os = "macos")]
+const COLLAPSED_WIDTH: f32 = 84.;
+#[cfg(not(target_os = "macos"))]
+const COLLAPSED_WIDTH: f32 = 60.;
+
+/// Where AppKit's traffic lights sit in window coordinates. Each button is
+/// a 14-point square with 23-point spacing. The first starts one sidebar
+/// inset in from the card's left edge and the row centers in the header, so
+/// the card's rounded corner never crosses a button.
+#[cfg(target_os = "macos")]
+pub(super) fn controls_offset() -> (f32, f32) {
+    const BUTTON: f32 = 14.;
+    (
+        ISLAND_INSET + 12.,
+        (crate::panels::HEADER_HEIGHT - BUTTON) / 2.,
+    )
+}
 
 fn toggle(editor: &Editor, collapsed: Signal<bool>, progress: Signal<f32>) {
     let next = !collapsed.get_untracked();
@@ -102,7 +125,7 @@ pub(super) fn navigation(
                 ),
             );
         let nav = view()
-            .w(move || px(60. + 172. * progress.get()))
+            .w(move || px(COLLAPSED_WIDTH + (EXPANDED_WIDTH - COLLAPSED_WIDTH) * progress.get()))
             .flex_shrink_0()
             .bg(p.sidebar_bg)
             .when(cfg!(target_os = "macos"), |s| {
@@ -115,12 +138,13 @@ pub(super) fn navigation(
             .ml(px(ISLAND_INSET))
             .my(px(ISLAND_INSET))
             .shadow(p.card_shadow.clone())
-            .rounded(px(18.))
+            .rounded(px(ISLAND_RADIUS))
             .border_1()
             .border_color(p.hairline)
-            .px(px(11.))
-            .pb(px(11.))
-            // Left-side system buttons can be wider than the collapsed rail.
+            // Keep the collapsed content box centered as the card widens for
+            // the macOS traffic lights, easing back to the normal gutter.
+            .px(move || px(PADDING + (COLLAPSED_WIDTH - 60.) * 0.5 * (1. - progress.get())))
+            .pb(px(PADDING))
             .pt(|| {
                 let area = nsh_core::element::desktop::title_bar();
                 // The outer margin already contributes to title-bar clearance.
@@ -275,6 +299,28 @@ pub(super) fn navigation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn traffic_lights_clear_the_floating_card_corner() {
+        // AppKit's standard button frames: 14-point squares spaced 23 points.
+        const BUTTON: f32 = 14.;
+        const SPACING: f32 = 23.;
+        let (x, y) = controls_offset();
+        let card_right = ISLAND_INSET + COLLAPSED_WIDTH;
+        let lights_right = x + 2. * SPACING + BUTTON;
+        assert_eq!(x - ISLAND_INSET, 12.);
+        assert_eq!(card_right - lights_right, 12.);
+        assert_eq!(y + BUTTON / 2., HEADER_HEIGHT / 2.);
+        // The first button's top-left corner must sit inside the rounded
+        // corner arc centered at (inset + radius, inset + radius).
+        let corner = ISLAND_INSET + ISLAND_RADIUS;
+        let distance = (corner - x).hypot(corner - y);
+        assert!(
+            distance <= ISLAND_RADIUS,
+            "traffic light overlaps card corner: {distance} > {ISLAND_RADIUS}"
+        );
+    }
 
     #[test]
     fn search_routes_language_startup_and_palette_to_their_pages() {

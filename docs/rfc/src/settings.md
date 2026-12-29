@@ -10,8 +10,13 @@ The settings heading stays outside the scroll view. The sidebar floats
 12 points from the left, top and bottom edges with 18-point corners,
 a theme border and a card shadow except in the System palette. Only the sidebar has these margins so
 the heading stays aligned with the native title bar. The top margin counts
-toward the space reserved for left-side system buttons, which can span
-the collapsed sidebar. In private Sway, drag
+toward the space reserved for left-side system buttons. On macOS the window
+moves the native traffic lights into the card's top-left corner, 12 points
+from its left edge and centered vertically in the same header, so the
+rounded corner and border never cross a button. The collapsed rail is 84
+points wide there while keeping the original 60-point content box centered;
+its horizontal padding eases back to the normal 11-point gutter as the
+sidebar expands to the shared 232-point width. In private Sway, drag
 the heading, collapse the sidebar and switch pages. The title should
 follow the page and the toggle should stay clear of the system buttons.
 
