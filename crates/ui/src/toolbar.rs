@@ -252,6 +252,12 @@ pub fn meta_for(button: model::settings::ToolbarButton) -> Option<&'static Butto
 impl ButtonMeta {
     /// The localized button name (settings palette, drag ghost).
     pub fn label(&self) -> std::borrow::Cow<'static, str> {
+        // Eraser guidance names the modifier key: macOS calls Alt "Option",
+        // so the hint must match the key cap on the user's keyboard.
+        #[cfg(target_os = "macos")]
+        if self.button == ToolbarButton::Eraser {
+            return i18n::t!("toolbar.eraser_mac");
+        }
         i18n::t!(self.label_key)
     }
 
@@ -420,6 +426,24 @@ mod tests {
             "Enter / Ctrl+C"
         };
         assert_eq!(copy, expected);
+    }
+
+    #[test]
+    fn eraser_label_names_the_platform_modifier() {
+        let label = super::meta_for(model::settings::ToolbarButton::Eraser)
+            .expect("eraser")
+            .label();
+        let expected = if cfg!(target_os = "macos") {
+            i18n::t!("toolbar.eraser_mac")
+        } else {
+            i18n::t!("toolbar.eraser")
+        };
+        assert_eq!(label, expected);
+        if cfg!(target_os = "macos") {
+            assert!(label.contains("Option"), "{label}");
+        } else {
+            assert!(label.contains("Alt"), "{label}");
+        }
     }
 
     #[test]

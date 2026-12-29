@@ -6926,6 +6926,17 @@ toolbar:
     de: "Radierer (Alt trennt durchgezogene Striche)"
     pt: "Borracha (Alt para cortar traços contínuos)"
     ru: "Ластик (Alt для разрезания сплошных линий)"
+  eraser_mac:
+    en: Eraser (Option to cut solid pencil strokes)
+    zh-CN: 橡皮擦（按住 Option 局部擦除实线画笔）
+    zh-TW: 橡皮擦（按住 Option 局部擦除實線畫筆）
+    ja: "消しゴム（Option で鉛筆の実線を分割）"
+    ko: "지우개(Option으로 연필 실선 자르기)"
+    es: Borrador (Option para cortar trazos sólidos)
+    fr: Gomme (Option pour couper les traits pleins)
+    de: Radierer (Option trennt durchgezogene Striche)
+    pt: Borracha (Option para cortar traços contínuos)
+    ru: "Ластик (Option для разрезания сплошных линий)"
   swatch:
     red:
       en: Red
