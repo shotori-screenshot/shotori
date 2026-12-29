@@ -192,8 +192,13 @@ static void *openSurface(void *view, NSRect frame, int slot, int mode) {
         w.backgroundColor = NSColor.clearColor;
     }
     [w setFrame:frame display:NO];
-    [w makeKeyAndOrderFront:nil];
+    // Activate before ordering the window front. A pin opens right after
+    // the capture overlay closes; ordering it front while the accessory
+    // app has no key window can leave it non-key after activation, so
+    // Escape and shortcuts never reach the pin event loop.
     [NSApp activateIgnoringOtherApps:YES];
+    [w makeKeyAndOrderFront:nil];
+    [w makeKeyWindow];
     return (__bridge_retained void *)w;
 }
 
