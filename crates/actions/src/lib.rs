@@ -332,7 +332,7 @@ pub fn resolve_keys_with_custom<'a>(
             valid.push((static_id, String::new(), factory));
             continue;
         }
-        let Some(mut keystroke) = normalized_chord(keystroke) else {
+        let Some(keystroke) = normalized_chord(keystroke) else {
             errors.push(format!(
                 "{}: shortcut {id} = {keystroke:?} is not a valid keystroke (using {factory:?})",
                 path.display()
@@ -344,9 +344,11 @@ pub fn resolve_keys_with_custom<'a>(
         // Option default instead of pinning the user to keys AppKit
         // owns; any other override stays as written.
         #[cfg(target_os = "macos")]
-        if keystroke == shared && shared != factory {
-            keystroke = factory.to_owned();
-        }
+        let keystroke = if keystroke == shared && shared != factory {
+            factory.to_owned()
+        } else {
+            keystroke
+        };
         if RESERVED_KEYS.contains(&keystroke.as_str()) {
             errors.push(format!(
                 "{}: shortcut {id} = {keystroke:?} is reserved (using {factory:?})",

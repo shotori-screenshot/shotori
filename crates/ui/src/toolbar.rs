@@ -172,7 +172,6 @@ pub const BUTTONS: [ButtonMeta; model::settings::ToolbarButton::ALL.len()] = [
         debug_id: "tb-collage",
         label_key: "toolbar.collage",
         key_id: Some("collage"),
-        shortcut: "ctrl-j",
         icon: include_str!("../../../assets/icons/collage.svg"),
     },
     ButtonMeta {
