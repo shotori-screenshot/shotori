@@ -16,6 +16,11 @@ type Doc = Rc<RefCell<Document>>;
 fn tr(k: &str) -> String {
     i18n::t!(k).into_owned()
 }
+/// macOS moves the native traffic lights into the floating sidebar card.
+#[cfg(target_os = "macos")]
+pub(super) fn controls_offset() -> (f32, f32) {
+    sidebar::controls_offset()
+}
 pub(super) fn icon(name: &str, size: f32) -> impl IntoElement {
     image(ImageSrc::svg_markup(&ui::toolbar::glyph(name).replace(
         "currentColor",

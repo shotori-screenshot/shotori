@@ -380,11 +380,13 @@ fn commands(a: Actions) -> impl IntoElement {
                 .text_color(ink(|c| c.hint_text)),
         )
     };
+    let ocr_hint = actions::factory_key("ocr").unwrap_or("ctrl-o");
+    let qr_hint = actions::factory_key("qr").unwrap_or("ctrl-q");
     for (cmd, name, key, hint) in [
         (Copy, "copy", "toolbar.copy", "ctrl-c"),
         (Save, "save", "toolbar.save", "ctrl-s"),
-        (Ocr, "scan-text", "pin.menu.ocr", "ctrl-o"),
-        (Qr, "qr", "pin.menu.qr", "ctrl-q"),
+        (Ocr, "scan-text", "pin.menu.ocr", ocr_hint),
+        (Qr, "qr", "pin.menu.qr", qr_hint),
         (Paste, "paste", "pin.menu.paste", "ctrl-v"),
     ] {
         body = body.child(view().flex_row().child(row(cmd, name, key, hint)));
@@ -392,7 +394,12 @@ fn commands(a: Actions) -> impl IntoElement {
     body = body.child(
         view()
             .flex_row()
-            .child(row(History, "history", "pin.menu.history", "ctrl-h"))
+            .child(row(
+                History,
+                "history",
+                "pin.menu.history",
+                super::history_chord(),
+            ))
             .child(tool(Restore, "restore", "pin.menu.restore_closed", false)),
     );
     #[cfg(target_os = "linux")]

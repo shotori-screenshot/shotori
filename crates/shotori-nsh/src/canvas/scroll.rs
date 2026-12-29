@@ -683,9 +683,9 @@ impl Panel {
                 ("space", pause),
                 ("axis", axis),
                 ("follow", follow),
-                ("p", controls.command(Icon("pin", "toolbar.pin"))),
-                ("s", controls.command(Icon("save", "toolbar.save"))),
-                ("c", controls.command(Icon("copy", "toolbar.copy"))),
+                ("pin", controls.command(Icon("pin", "toolbar.pin"))),
+                ("save", controls.command(Icon("save", "toolbar.save"))),
+                ("copy", controls.command(Icon("copy", "toolbar.copy"))),
                 (
                     "escape",
                     controls.command(Icon("x", "scroll.action.cancel")),
@@ -699,7 +699,7 @@ impl Panel {
                     }
                 });
                 row = match cmd {
-                    "p" | "s" | "c" | "escape" => {
+                    "pin" | "save" | "copy" | "escape" => {
                         row.child(button.disabled(move || self.busy.get()))
                     }
                     // Disabled styling overrides the button's opacity.

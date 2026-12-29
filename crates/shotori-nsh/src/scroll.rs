@@ -230,12 +230,23 @@ impl Controller {
                 && (!self.update.horizontal || !self.update.locked),
         )
     }
-    pub fn key(&mut self, key: &str, ctrl: bool) {
-        let action = match (key, ctrl) {
-            ("escape", _) => Some(Action::Cancel),
-            ("enter", _) | ("c", true) => Some(Action::Copy),
-            ("s", true) => Some(Action::Save),
-            ("p", true) => Some(Action::Pin),
+    pub fn key(&mut self, key: &str, ctrl: bool, alt: bool) {
+        // HUD buttons send action names; a real Option+P (macOS) or
+        // Ctrl+P (elsewhere) is the pin exit, with ⌘P left to Print on
+        // macOS like the overlay's pin default.
+        let pin = key == "pin"
+            || if cfg!(target_os = "macos") {
+                key == "p" && alt && !ctrl
+            } else {
+                key == "p" && ctrl
+            };
+        let action = match key {
+            "escape" => Some(Action::Cancel),
+            "enter" | "copy" => Some(Action::Copy),
+            "save" => Some(Action::Save),
+            _ if pin => Some(Action::Pin),
+            "c" if ctrl => Some(Action::Copy),
+            "s" if ctrl => Some(Action::Save),
             _ => None,
         };
         match self.stage {
@@ -274,13 +285,13 @@ impl Controller {
             self.notify();
             return;
         }
-        match (key, ctrl) {
-            ("space", _) if !self.pause_pending => {
+        match key {
+            "space" if !self.pause_pending => {
                 // A capture can still be in flight. Change the badge and
                 // grip together only once the worker confirms the transition.
                 self.pause_pending = self.controls.set_paused(!self.update.paused);
             }
-            ("axis", _) if !self.update.locked && !self.axis_pending => {
+            "axis" if !self.update.locked && !self.axis_pending => {
                 // The worker uses the new well for its first rotated slice.
                 if let Some(well) = &self.well {
                     well.publish(!self.update.horizontal);
@@ -296,7 +307,7 @@ impl Controller {
                     well.publish(self.update.horizontal);
                 }
             }
-            ("follow", _) => {
+            "follow" => {
                 self.pending.follow();
             }
             _ => {}
@@ -488,7 +499,7 @@ impl Controller {
     pub fn done(&mut self) -> bool {
         while let Ok(key) = self.buttons.try_recv() {
             match key {
-                canvas::PreviewCommand::Key(key) => self.key(key, true),
+                canvas::PreviewCommand::Key(key) => self.key(key, false, false),
                 canvas::PreviewCommand::Seek(ratio, id) => self.pending.seek(ratio, id),
                 canvas::PreviewCommand::Wheel(step) => {
                     if self.update.scrollable() {
@@ -800,10 +811,11 @@ pub fn scroll(spec: ScrollSpec) -> Result<()> {
         peek_end: None,
     }));
     // The scroll preview's own keys stay fixed; format them for the
-    // platform so macOS users see Command glyphs.
+    // platform so macOS users see Command/Option glyphs (the pin exit
+    // follows the overlay's Option default there).
     let copy_hint = actions::pretty_keystroke("ctrl-c");
     let save_hint = actions::pretty_keystroke("ctrl-s");
-    let pin_hint = actions::pretty_keystroke("ctrl-p");
+    let pin_hint = actions::pretty_keystroke(actions::factory_key("pin").unwrap_or("ctrl-p"));
     notification::send(
         &i18n::t!("scroll.notify.running.title"),
         &i18n::t!(
@@ -970,6 +982,49 @@ mod tests {
         (state, tx)
     }
 
+    /// The preview's pin chord follows the overlay's platform default:
+    /// Option+P on macOS, Ctrl+P elsewhere.
+    fn press_pin(state: &mut Controller) {
+        if cfg!(target_os = "macos") {
+            state.key("p", false, true);
+        } else {
+            state.key("p", true, false);
+        }
+    }
+
+    #[test]
+    fn preview_pin_uses_option_on_macos_and_ctrl_elsewhere() {
+        let (mut state, _tx) = pending_copy(false);
+        state.stage = Stage::Sampling;
+        if cfg!(target_os = "macos") {
+            state.key("p", true, false);
+            assert!(
+                matches!(state.stage, Stage::Sampling),
+                "Command+P stays a system key on macOS"
+            );
+            state.key("p", false, true);
+        } else {
+            state.key("p", false, true);
+            assert!(matches!(state.stage, Stage::Sampling));
+            state.key("p", true, false);
+        }
+        assert!(matches!(state.stage, Stage::Finishing(Action::Pin)));
+    }
+
+    #[test]
+    fn hud_action_buttons_work_without_modifiers() {
+        for (key, expected) in [
+            ("pin", Action::Pin),
+            ("save", Action::Save),
+            ("copy", Action::Copy),
+        ] {
+            let (mut state, _tx) = pending_copy(false);
+            state.stage = Stage::Sampling;
+            state.key(key, false, false);
+            assert!(matches!(state.stage, Stage::Finishing(a) if a == expected));
+        }
+    }
+
     fn sampling_controller(
         axis: Axis,
     ) -> (
@@ -1011,7 +1066,7 @@ mod tests {
             let (mut state, events, _start) = sampling_controller(axis);
             let well = state.well.as_ref().unwrap().geometry.clone();
             let initial = well.get_box();
-            state.key("axis", false);
+            state.key("axis", false, false);
             let desired = well.get_box();
             assert_ne!(initial, desired);
             events
@@ -1043,8 +1098,8 @@ mod tests {
         let (mut state, events, _start) = sampling_controller(Axis::Vertical);
         state.frame_changed();
         for paused in [true, false] {
-            state.key("space", false);
-            state.key("space", false);
+            state.key("space", false, false);
+            state.key("space", false, false);
             assert!(state.pause_pending);
             assert_ne!(state.update.paused, paused);
             assert_eq!(state.frame.grip.is_some(), paused);
@@ -1069,8 +1124,8 @@ mod tests {
         state.stage = Stage::Sampling;
         let well = state.well.as_ref().unwrap().geometry.clone();
         let before = well.get_box();
-        state.key("space", false);
-        state.key("axis", false);
+        state.key("space", false, false);
+        state.key("axis", false, false);
         assert!(!state.pause_pending && !state.update.paused && !state.axis_pending);
         assert_eq!(well.get_box(), before);
         assert!(state.done());
@@ -1088,7 +1143,7 @@ mod tests {
                 let (mut state, tx) = pending_copy(partial);
                 let original = state.sheet.as_ref().unwrap().rgba.clone();
                 for key in ["s", "p", "enter", "escape"] {
-                    state.key(key, true);
+                    state.key(key, true, false);
                 }
                 assert!(!state.done());
                 tx.try_send(Err(anyhow::anyhow!("clipboard refused")))
@@ -1097,10 +1152,14 @@ mod tests {
                 assert!(matches!(state.stage, Stage::Retry(Problem::Copy)));
                 assert!(state.update.finished && !state.update.busy);
                 assert!(state.frozen.is_some());
-                state.key("space", false);
-                state.key("axis", true);
+                state.key("space", false, false);
+                state.key("axis", true, false);
                 assert!(!state.update.paused && !state.update.horizontal);
-                state.key(key, true);
+                if key == "p" {
+                    press_pin(&mut state);
+                } else {
+                    state.key(key, true, false);
+                }
                 assert!(state.done());
                 assert!(matches!(state.stage, Stage::Closed(chosen) if chosen == expected));
                 assert!(Arc::ptr_eq(&state.sheet.as_ref().unwrap().rgba, &original));
@@ -1123,7 +1182,7 @@ mod tests {
                 let original = state.sheet.as_ref().unwrap().rgba.as_ptr();
                 drop(tx);
                 assert!(!state.done());
-                state.key("p", true);
+                press_pin(&mut state);
                 assert!(state.done());
                 let controller = RefCell::new(state);
                 let origin = (-640, 20);
@@ -1151,7 +1210,11 @@ mod tests {
                 } else {
                     assert_eq!(update.status, i18n::t!("common.hud_pin_failed"));
                 }
-                state.key(key, true);
+                if key == "p" {
+                    press_pin(&mut state);
+                } else {
+                    state.key(key, true, false);
+                }
                 assert!(state.done());
                 assert!(matches!(state.stage, Stage::Closed(a) if a == action));
                 drop(state);
@@ -1216,7 +1279,7 @@ mod tests {
             drop(tx);
             assert!(!state.done());
             assert_eq!(state.update.status, i18n::t!("common.hud_copy_failed"));
-            state.key("s", true);
+            state.key("s", true, false);
             assert!(state.done());
             assert!(matches!(state.stage, Stage::Closed(Action::Save)));
         }

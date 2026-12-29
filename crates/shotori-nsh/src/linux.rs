@@ -623,9 +623,11 @@ pub fn scroll(
                 .map(|n| n.to_ascii_lowercase())
                 .unwrap_or_default(),
         };
-        input
-            .borrow_mut()
-            .key(&id, mods.contains(gdk::ModifierType::CONTROL_MASK));
+        input.borrow_mut().key(
+            &id,
+            mods.contains(gdk::ModifierType::CONTROL_MASK),
+            mods.contains(gdk::ModifierType::ALT_MASK),
+        );
         glib::Propagation::Stop
     });
     win.add_controller(keys);

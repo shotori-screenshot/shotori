@@ -118,7 +118,10 @@ controls. Route writes by TOML key even when the visible page differs.
 Use `panels::panel_window` and `header` for standalone windows. NSH reserves
 space for native buttons inside the title bar. Keep its drag region outside
 the page scroll and sync the host appearance with the Shotori palette so
-native buttons retain contrast. Check both GTK decoration layouts.
+native buttons retain contrast. On macOS the settings window offsets its
+traffic lights into the floating sidebar card; keep that offset derived from
+the sidebar inset, header height and native button size. Check both GTK
+decoration layouts.
 
 Use `alert_dialog` for confirmations in standalone panels. Commit only
 the affirmative action. Use `open_path`, `open_url` and `reveal_path`

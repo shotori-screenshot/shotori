@@ -10,8 +10,13 @@ The settings heading stays outside the scroll view. The sidebar floats
 12 points from the left, top and bottom edges with 18-point corners,
 a theme border and a card shadow except in the System palette. Only the sidebar has these margins so
 the heading stays aligned with the native title bar. The top margin counts
-toward the space reserved for left-side system buttons, which can span
-the collapsed sidebar. In private Sway, drag
+toward the space reserved for left-side system buttons. On macOS the window
+moves the native traffic lights into the card's top-left corner, 12 points
+from its left edge and centered vertically in the same header, so the
+rounded corner and border never cross a button. The collapsed rail is 84
+points wide there while keeping the original 60-point content box centered;
+its horizontal padding eases back to the normal 11-point gutter as the
+sidebar expands to the shared 232-point width. In private Sway, drag
 the heading, collapse the sidebar and switch pages. The title should
 follow the page and the toggle should stay clear of the system buttons.
 
@@ -270,6 +275,21 @@ Ctrl+Enter can invoke Save without accepting a polyline. Pin editing
 uses the same configured annotation group, including Shift+H for Spotlight,
 while capture-only actions stay unavailable. Test the exact command and
 shape in configured_chords_reach_save_and_remapped_pin_tools.
+
+On macOS the factory shortcuts for pin, OCR, QR and scroll are ⌥P, ⌥O,
+⌥Q and ⌥L. The recorder uses the key code for Option symbols such as π
+so the binding matches the letter the capture window receives.
+Older editors wrote all defaults into `[keys]`. When the original capture
+group is complete, `upgrade_macos_keys` replaces literal old defaults only
+if the Option chord is free across built-ins, inline actions and drop-ins.
+If an omitted exit's new chord is taken, use the free old chord instead.
+Explicit duplicates still go through the usual validation.
+
+Loading never writes the file. The expanded settings document carries
+`macos_shortcuts_migrated = true` before the editor validates its first
+change. Saving persists that marker so a user can rebind to Command.
+Check partial tables and collisions in
+`macos_partial_tables_and_drop_ins_keep_their_shortcuts`.
 
 Linux adds the [collage](collage.md) button between Record and Save in
 the factory row. Explicit toolbar lists keep their order. When

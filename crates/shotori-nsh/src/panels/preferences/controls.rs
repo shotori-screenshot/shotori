@@ -92,8 +92,11 @@ fn chord(event: &KeyEvent, global: bool) -> Option<String> {
     if matches!(key, "Control" | "Shift" | "Alt" | "Meta" | "AltGraph") {
         return None;
     }
-    // Option and Shift can turn the physical shortcut into a symbol.
-    let key = if global {
+    // AppKit reports the character typed with Option (e.g. π for ⌥P)
+    // to NSH, but the overlay matches the unmodified key. Use the tray's
+    // physical fallback for symbols only, keeping ordinary layout letters.
+    let option_symbol = cfg!(target_os = "macos") && m.alt && !key.is_ascii();
+    let key = if global || option_symbol {
         event
             .code
             .strip_prefix("Key")
@@ -113,6 +116,16 @@ fn chord(event: &KeyEvent, global: bool) -> Option<String> {
         },
     ));
     actions::normalized_chord(&value)
+}
+
+/// The recorder guidance names the modifier keys; macOS calls them
+/// Command (⌘) and Option instead of Ctrl and Alt.
+fn tray_invalid() -> String {
+    tr(if cfg!(target_os = "macos") {
+        "settings.keys_page.tray_invalid_mac"
+    } else {
+        "settings.keys_page.tray_invalid"
+    })
 }
 
 fn shortcut_label(value: &str) -> String {
@@ -200,7 +213,7 @@ pub(super) fn shortcut(
                                 m.cmd
                             }))
                     {
-                        e.status.set(tr("settings.keys_page.tray_invalid"));
+                        e.status.set(tray_invalid());
                         return;
                     }
                     let Some(value) = chord(event, global) else {
@@ -221,7 +234,7 @@ pub(super) fn shortcut(
                         return;
                     }
                     if global && actions::tray_chord(&value).is_none() {
-                        e.status.set(tr("settings.keys_page.tray_invalid"));
+                        e.status.set(tray_invalid());
                         return;
                     }
                     if actions::RESERVED_KEYS.contains(&value.as_str()) {
@@ -750,7 +763,46 @@ pub(super) fn ocr_config(
 
 #[cfg(test)]
 mod tests {
-    use super::recording_value;
+    use super::{KeyEvent, chord, recording_value};
+
+    #[test]
+    fn option_chords_record_the_base_letter_on_macos() {
+        let mut event = KeyEvent::default();
+        event.modifiers.alt = true;
+        for (code, symbol, expected) in [
+            ("KeyP", "π", "alt-p"),
+            ("KeyO", "ø", "alt-o"),
+            ("KeyQ", "œ", "alt-q"),
+            ("KeyL", "¬", "alt-l"),
+            ("Digit1", "¡", "alt-1"),
+        ] {
+            event.code = code.into();
+            event.key = symbol.into();
+            assert_eq!(chord(&event, true).as_deref(), Some(expected));
+            if cfg!(target_os = "macos") {
+                assert_eq!(chord(&event, false).as_deref(), Some(expected));
+            } else {
+                assert_eq!(chord(&event, false), Some(format!("alt-{symbol}")));
+            }
+        }
+    }
+
+    #[test]
+    fn local_shortcuts_keep_layout_letters_and_named_keys() {
+        let mut event = KeyEvent::default();
+        event.key = "q".into();
+        event.code = "KeyA".into();
+        event.modifiers.alt = true;
+        assert_eq!(chord(&event, false).as_deref(), Some("alt-q"));
+        assert_eq!(chord(&event, true).as_deref(), Some("alt-a"));
+        event.key = "ArrowLeft".into();
+        event.code = "ArrowLeft".into();
+        assert_eq!(chord(&event, false).as_deref(), Some("alt-left"));
+        event.modifiers.alt = false;
+        event.key = "π".into();
+        event.code = "KeyP".into();
+        assert_eq!(chord(&event, false).as_deref(), Some("π"));
+    }
 
     #[test]
     fn recording_drafts_keep_zero_duration_but_reject_zero_fps_and_bad_numbers() {
