@@ -46,7 +46,7 @@ On Linux, run `sh scripts/install-desktop.sh` from the checkout to install the l
 
 ## Your first capture
 
-Run `shotori` and drag to select a region. Press `A` to draw an arrow, then `Ctrl+C` to copy the image. Use `V` to move an annotation. On macOS, use Command (`⌘`) in place of `Ctrl` in every shortcut.
+Run `shotori` and drag to select a region. Press `A` to draw an arrow, then `Ctrl+C` to copy the image. Use `V` to move an annotation. On macOS, use Command (`⌘`) in place of `Ctrl` in every shortcut, except the exit/history keys that belong to macOS menus and use Option (`⌥`) instead: `⌥P` pin, `⌥L` scroll, `⌥O` OCR, `⌥Q` QR, and `⌥H` pin history.
 
 | Shortcut | Action |
 | --- | --- |

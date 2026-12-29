@@ -435,7 +435,7 @@ impl Settings {
 
     /// Restore a single shortcut to its factory keystroke.
     pub fn reset_key(&mut self, id: &str) {
-        if let Some(&(_, factory)) = actions::CONFIGURABLE_KEYS.iter().find(|&&(k, _)| k == id) {
+        if let Some(factory) = actions::factory_key(id) {
             self.keys.insert(id.to_owned(), factory.to_owned());
         }
     }

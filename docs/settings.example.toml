@@ -279,16 +279,20 @@ join_lines = false
 [keys]
 # Configurable overlay shortcuts (`escape` and `enter` stay reserved).
 # On macOS the primary modifier is Command (⌘); `cmd` and `ctrl` are aliases.
+# The exit family `pin`/`ocr`/`qr`/`scroll` defaults to Option (⌥) there
+# (`alt-p`/`alt-o`/`alt-q`/`alt-l`) because ⌘O/⌘P/⌘Q/⌘L are menu conventions;
+# pin history rides on ⌥H for the same reason. Older files that still carry
+# the old Command defaults are upgraded to the Option chords on load.
 # Arrow keys (also with Shift), Ctrl+D and [ or ] (plain, Ctrl or
 # Ctrl+Shift) override canvas operations. Settings asks for confirmation.
 # File overrides, including custom actions, take effect with a warning.
 # Backspace, Ctrl+Shift+Backspace and Ctrl+Shift+Z are replaceable aliases.
 copy = "ctrl-c"
 save = "ctrl-s"
-pin = "ctrl-p"
-ocr = "ctrl-o"
-qr = "ctrl-q"
-scroll = "ctrl-l"
+pin = "ctrl-p"    # macOS default: "alt-p" (⌥P)
+ocr = "ctrl-o"    # macOS default: "alt-o" (⌥O)
+qr = "ctrl-q"     # macOS default: "alt-q" (⌥Q)
+scroll = "ctrl-l" # macOS default: "alt-l" (⌥L)
 record = "ctrl-r"
 # Linux only. Add this selection to a collage without copying it.
 # When omitted, keep existing shortcuts and try Ctrl+J with Shift, Alt,

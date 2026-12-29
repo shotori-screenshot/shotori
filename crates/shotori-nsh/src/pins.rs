@@ -55,6 +55,15 @@ fn stepped_opacity(current: u8, delta: i16) -> u8 {
     i16::from(current).saturating_add(delta).clamp(20, 100) as u8
 }
 
+/// Pin-window history shortcut: Option+H on macOS because ⌘H is
+/// AppKit's Hide command (same convention as the overlay's Option exits).
+pub(super) fn history_chord() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "alt-h"
+    } else {
+        "ctrl-h"
+    }
+}
 pub struct Pin {
     pub menu: bool,
     commands: Option<async_channel::WeakSender<Command>>,
@@ -270,7 +279,26 @@ impl Pin {
     }
     pub fn shortcut(&self, key: &str, ctrl: bool, shift: bool, alt: bool) -> Option<Command> {
         use Command::*;
-        if alt || self.menu || self.editing.is_some() {
+        if self.menu || self.editing.is_some() {
+            return None;
+        }
+        // macOS rides the exit/history family on Option because the
+        // Command forms belong to AppKit menus (⌘O Open, ⌘P Print, ⌘Q
+        // Quit, ⌘H Hide); this mirrors the overlay's Option defaults.
+        #[cfg(target_os = "macos")]
+        if alt {
+            if ctrl || shift {
+                return None;
+            }
+            return match key {
+                "h" => Some(History),
+                "o" => Some(Ocr),
+                "q" => Some(Qr),
+                _ => None,
+            };
+        }
+        #[cfg(not(target_os = "macos"))]
+        if alt {
             return None;
         }
         let step = if shift { 10 } else { 1 };
@@ -285,8 +313,11 @@ impl Pin {
             (true, _, "c") => Copy,
             (true, _, "s") => Save,
             (true, _, "v") => Paste,
+            #[cfg(not(target_os = "macos"))]
             (true, _, "h") => History,
+            #[cfg(not(target_os = "macos"))]
             (true, _, "o") => Ocr,
+            #[cfg(not(target_os = "macos"))]
             (true, _, "q") => Qr,
             (_, _, "0") => Reset,
             (_, _, "l") => Ghost,
@@ -1018,6 +1049,74 @@ mod tests {
             shortcut(&pin, "left", false)?,
             Command::Nudge(-1, 0)
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn exit_and_history_keys_ride_option_on_macos() -> Result<()> {
+        let pixels = [1, 2, 3, 255].repeat(2);
+        let mut spec = PinSpec::new(
+            2,
+            1,
+            pixels,
+            Bounds::new(point(px(0.), px(0.)), geometry::size(px(2.), px(1.))),
+        );
+        spec.history_id = Some("test".into());
+        let mut pin = Pin::new(
+            &mut spec,
+            &[DisplayGeometry {
+                output_name: "a".into(),
+                identity: OutputIdentity::Native,
+                logical_pos: (0, 0),
+                logical_size: (2., 1.),
+                display_scale: 1.,
+            }],
+        )?;
+        pin.history_id = None;
+        #[cfg(target_os = "macos")]
+        {
+            assert!(matches!(
+                pin.shortcut("h", false, false, true),
+                Some(Command::History)
+            ));
+            assert!(matches!(
+                pin.shortcut("o", false, false, true),
+                Some(Command::Ocr)
+            ));
+            assert!(matches!(
+                pin.shortcut("q", false, false, true),
+                Some(Command::Qr)
+            ));
+            for key in ["h", "o", "q", "p"] {
+                assert!(
+                    pin.shortcut(key, true, false, false).is_none(),
+                    "{key}: Command must not fire"
+                );
+            }
+            assert_eq!(history_chord(), "alt-h");
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert!(matches!(
+                pin.shortcut("h", true, false, false),
+                Some(Command::History)
+            ));
+            assert!(matches!(
+                pin.shortcut("o", true, false, false),
+                Some(Command::Ocr)
+            ));
+            assert!(matches!(
+                pin.shortcut("q", true, false, false),
+                Some(Command::Qr)
+            ));
+            for key in ["h", "o", "q"] {
+                assert!(
+                    pin.shortcut(key, false, false, true).is_none(),
+                    "{key}: Option must not fire"
+                );
+            }
+            assert_eq!(history_chord(), "ctrl-h");
+        }
         Ok(())
     }
 }

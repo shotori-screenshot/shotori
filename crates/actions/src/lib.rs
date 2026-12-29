@@ -92,13 +92,14 @@ pub const SELECTION_KEYS: &[(&str, &str)] = &[
     ("shrink_bottom", "ctrl-shift-down"),
 ];
 
-/// Every configurable overlay command: `(settings id, factory
-/// keystroke)`, in display order (`CAPTURE_KEYS`, `SELECTION_KEYS`,
+/// Every configurable overlay command: `(settings id, shared
+/// factory keystroke)`, in display order (`CAPTURE_KEYS`, `SELECTION_KEYS`,
 /// then `ANNOTATION_KEYS`). The settings page lists these; settings.toml
-/// `[keys]` overrides entries by id. `escape` (quit the overlay) and
-/// `enter` (secondary copy) stay fixed conventions and are deliberately
-/// not listed — the escape hatch must survive every rebinding, and the
-/// recorder refuses both anyway ([`RESERVED_KEYS`]).
+/// `[keys]` overrides entries by id. macOS replaces the exit family's
+/// shared Command chords with Option through [`factory_key`]. `escape`
+/// (quit the overlay) and `enter` (secondary copy) stay fixed conventions
+/// and are deliberately not listed — the escape hatch must survive every
+/// rebinding, and the recorder refuses both anyway ([`RESERVED_KEYS`]).
 pub const CONFIGURABLE_KEYS: &[(&str, &str)] = &[
     ("copy", "ctrl-c"),
     ("save", "ctrl-s"),
@@ -145,10 +146,43 @@ pub const CONFIGURABLE_KEYS: &[(&str, &str)] = &[
 /// trigger. Bare modifier presses never reach this check (the recorder
 /// waits them out while a chord is being typed).
 pub const RESERVED_KEYS: &[&str] = &["escape", "enter"];
+
+/// macOS factory keystrokes for the exits whose Command form belongs
+/// to AppKit's standard menus: ⌘O Open, ⌘P Print, ⌘Q Quit, plus ⌘L.
+/// The Option family replaces them so the overlay never steals a
+/// system convention; every other factory chord is shared.
+#[cfg(target_os = "macos")]
+const MACOS_KEYS: &[(&str, &str)] = &[
+    ("pin", "alt-p"),
+    ("ocr", "alt-o"),
+    ("qr", "alt-q"),
+    ("scroll", "alt-l"),
+];
+
+fn shared_factory_key(id: &str) -> Option<&'static str> {
+    CONFIGURABLE_KEYS
+        .iter()
+        .find(|(key, _)| *key == id)
+        .map(|(_, key)| *key)
+}
+
+/// Platform factory keystroke for `id`: Option chords for the exit
+/// family on macOS, the shared table elsewhere.
+pub fn factory_key(id: &str) -> Option<&'static str> {
+    #[cfg(target_os = "macos")]
+    if let Some(&(_, key)) = MACOS_KEYS.iter().find(|(key, _)| *key == id) {
+        return Some(key);
+    }
+    shared_factory_key(id)
+}
+
 pub fn default_keys() -> BTreeMap<String, String> {
     CONFIGURABLE_KEYS
         .iter()
-        .map(|(id, key)| ((*id).to_owned(), (*key).to_owned()))
+        .map(|&(id, shared)| {
+            let factory = factory_key(id).unwrap_or(shared);
+            (id.to_owned(), factory.to_owned())
+        })
         .collect()
 }
 
@@ -283,7 +317,7 @@ pub fn resolve_keys_with_custom<'a>(
     let mut keys = default_keys();
     let mut valid = Vec::new();
     for (id, keystroke) in overrides {
-        let Some(&(static_id, factory)) = CONFIGURABLE_KEYS.iter().find(|(k, _)| *k == id) else {
+        let Some(&(static_id, shared)) = CONFIGURABLE_KEYS.iter().find(|(k, _)| *k == id) else {
             errors.push(format!(
                 "{}: unknown shortcut {id:?} (skipped; known ids: {})",
                 path.display(),
@@ -291,19 +325,28 @@ pub fn resolve_keys_with_custom<'a>(
             ));
             continue;
         };
+        let factory = factory_key(static_id).unwrap_or(shared);
         // If every alternative was taken during migration, a saved empty
         // binding keeps the toolbar action available without stealing a key.
         if static_id == "collage" && keystroke.is_empty() {
             valid.push((static_id, String::new(), factory));
             continue;
         }
-        let Some(keystroke) = normalized_chord(keystroke) else {
+        let Some(mut keystroke) = normalized_chord(keystroke) else {
             errors.push(format!(
                 "{}: shortcut {id} = {keystroke:?} is not a valid keystroke (using {factory:?})",
                 path.display()
             ));
             continue;
         };
+        // Older macOS builds wrote the Command factory into every
+        // settings.toml. Upgrade an untouched factory chord to the
+        // Option default instead of pinning the user to keys AppKit
+        // owns; any other override stays as written.
+        #[cfg(target_os = "macos")]
+        if keystroke == shared && shared != factory {
+            keystroke = factory.to_owned();
+        }
         if RESERVED_KEYS.contains(&keystroke.as_str()) {
             errors.push(format!(
                 "{}: shortcut {id} = {keystroke:?} is reserved (using {factory:?})",
@@ -334,8 +377,9 @@ pub fn resolve_keys_with_custom<'a>(
     // an earlier override. Recheck until stable so cycles (swaps) still work.
     loop {
         let mut claimed = BTreeMap::new();
-        for &(id, factory) in CONFIGURABLE_KEYS {
+        for &(id, shared) in CONFIGURABLE_KEYS {
             if !valid.iter().any(|(vid, _, _)| *vid == id) {
+                let factory = factory_key(id).unwrap_or(shared);
                 claimed.insert(factory.to_owned(), id);
             }
         }
@@ -514,8 +558,16 @@ mod tests {
         let keys = resolve_keys(Path::new("s.toml"), &overrides, &mut errors);
         assert_eq!(keys.get("copy").unwrap(), "ctrl-b");
         assert_eq!(keys.get("save").unwrap(), "ctrl-s", "invalid → default");
-        assert_eq!(keys.get("ocr").unwrap(), "ctrl-o", "reserved → default");
-        assert_eq!(keys.get("pin").unwrap(), "ctrl-p", "untouched → default");
+        assert_eq!(
+            keys.get("ocr").unwrap(),
+            factory_key("ocr").unwrap(),
+            "reserved → default"
+        );
+        assert_eq!(
+            keys.get("pin").unwrap(),
+            factory_key("pin").unwrap(),
+            "untouched → default"
+        );
         assert_eq!(errors.len(), 3, "one warning per degraded entry");
     }
 
@@ -572,11 +624,12 @@ mod tests {
     #[test]
     fn rejected_overrides_reclaim_their_factory_chords() {
         let mut errors = Vec::new();
+        let pin_factory = factory_key("pin").expect("pin factory");
         let keys = resolve_keys(
             Path::new("s.toml"),
             &[
                 ("copy".into(), "ctrl-s".into()),
-                ("save".into(), "ctrl-p".into()),
+                ("save".into(), pin_factory.into()),
             ]
             .into(),
             &mut errors,
@@ -587,17 +640,53 @@ mod tests {
 
     #[test]
     fn every_factory_keystroke_parses_and_is_free_of_reserved_clashes() {
-        for (id, keystroke) in CONFIGURABLE_KEYS {
+        let keys = default_keys();
+        for (id, keystroke) in &keys {
             assert!(keystroke_valid(keystroke), "{id}: factory {keystroke:?}");
             assert!(
-                !RESERVED_KEYS.contains(keystroke),
+                !RESERVED_KEYS.contains(&keystroke.as_str()),
                 "{id}: factory {keystroke:?} is reserved"
             );
         }
         // and no two factories collide with each other
-        let keys = default_keys();
         let unique: std::collections::BTreeSet<_> = keys.values().collect();
         assert_eq!(unique.len(), keys.len());
+    }
+
+    #[test]
+    fn macos_exits_use_option_and_upgrade_legacy_command_defaults() {
+        #[cfg(target_os = "macos")]
+        {
+            for (id, chord) in [
+                ("pin", "alt-p"),
+                ("ocr", "alt-o"),
+                ("qr", "alt-q"),
+                ("scroll", "alt-l"),
+            ] {
+                assert_eq!(factory_key(id), Some(chord), "{id}");
+                assert_eq!(default_keys().get(id).map(String::as_str), Some(chord));
+            }
+            // A settings.toml written by an older build stores every
+            // factory chord; those upgrades silently, real overrides
+            // and unrelated chords stay untouched.
+            let mut overrides = default_keys();
+            overrides.insert("ocr".into(), "ctrl-o".into());
+            overrides.insert("pin".into(), "alt-p".into());
+            overrides.insert("save".into(), "ctrl-p".into());
+            let mut errors = Vec::new();
+            let keys = resolve_keys(Path::new("s.toml"), &overrides, &mut errors);
+            assert!(errors.is_empty(), "{errors:?}");
+            assert_eq!(keys["ocr"], "alt-o", "legacy factory migrates");
+            assert_eq!(keys["pin"], "alt-p");
+            assert_eq!(keys["save"], "ctrl-p", "explicit override survives");
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert_eq!(factory_key("ocr"), Some("ctrl-o"));
+            assert_eq!(factory_key("pin"), Some("ctrl-p"));
+            assert_eq!(factory_key("qr"), Some("ctrl-q"));
+            assert_eq!(factory_key("scroll"), Some("ctrl-l"));
+        }
     }
 
     #[test]
