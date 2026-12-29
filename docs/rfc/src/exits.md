@@ -20,7 +20,9 @@ With `--no-config`, the tray uses the system language and skips this watcher.
 On Windows and macOS the resident process registers `[tray_keys]` with
 `global-hotkey` on the native event-loop thread. Only press events cross
 to the NSH engine. Menu clicks and shortcuts share the command dispatcher,
-including explicit quit. Settings changes retain unchanged registrations
+including explicit quit. The menu shows registered chords and updates them
+when the bindings change. Settings and Quit fall back to their standard
+menu shortcuts if no global key is active. Settings changes retain unchanged registrations
 and release removed chords. A failed registration marks the affected chord in the menu
 and leaves the menu and other bindings available. The manager is dropped
 when the host returns. Native mapping tests require no desktop.

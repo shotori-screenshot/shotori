@@ -11,6 +11,11 @@
 # This does not change the OCR model or recognition languages.
 language = "auto"
 
+# Written automatically on macOS after upgrading old shortcut defaults.
+# Set this before [keys] to keep every explicit Command binding in a full
+# legacy configuration, even if it matches an old default exactly.
+# macos_shortcuts_migrated = true
+
 # Remember the requested tray startup at sign-in. Use the settings switch
 # to register or remove the current user's login item. Editing this key
 # alone never changes the OS registration.
@@ -287,8 +292,9 @@ join_lines = false
 # On macOS the primary modifier is Command (⌘); `cmd` and `ctrl` are aliases.
 # The exit family `pin`/`ocr`/`qr`/`scroll` defaults to Option (⌥) there
 # (`alt-p`/`alt-o`/`alt-q`/`alt-l`) because ⌘O/⌘P/⌘Q/⌘L are menu conventions;
-# pin history rides on ⌥H for the same reason. Older files that still carry
-# the old Command defaults are upgraded to the Option chords on load.
+# pin history uses ⌥H. For old files with the full capture group, only
+# literal old defaults with a free Option chord change on load. A partial
+# [keys] table or an explicit "cmd-p" spelling keeps your chosen shortcut.
 # Arrow keys (also with Shift), Ctrl+D and [ or ] (plain, Ctrl or
 # Ctrl+Shift) override canvas operations. Settings asks for confirmation.
 # File overrides, including custom actions, take effect with a warning.

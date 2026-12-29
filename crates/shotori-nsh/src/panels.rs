@@ -257,7 +257,7 @@ fn page(key: &str) -> usize {
         "export" | "history" => PAGE_EXPORT,
         "pin" => PAGE_PIN,
         "notify" => PAGE_NOTIFY,
-        "keys" | "tray_keys" => PAGE_KEYS,
+        "keys" | "tray_keys" | "macos_shortcuts_migrated" => PAGE_KEYS,
         "ocr" => PAGE_OCR,
         "record" => PAGE_VIDEO,
         _ => PAGE_ADVANCED,
@@ -606,6 +606,52 @@ mod tests {
             assert!(errors.is_empty());
             assert_eq!(settings.tray_keys()["capture"], chord);
         }
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn legacy_shortcuts_upgrade_without_stealing_or_rewriting_an_edit() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.toml");
+        let open = || Document::open(path.clone(), dir.path().join("theme.toml"));
+        let old = r#"
+future = 42
+[keys]
+copy = "ctrl-c"
+save = "ctrl-s"
+pin = "ctrl-p"
+ocr = "ctrl-o"
+qr = "ctrl-q"
+scroll = "ctrl-l"
+select_screen = "ctrl-a"
+settings = "ctrl-,"
+[[custom_actions]]
+id = "existing"
+command = "echo"
+shortcut = "Option-O"
+"#;
+        std::fs::write(&path, old)?;
+        let mut doc = open()?;
+        let cfg = doc.settings()?;
+        assert_eq!(cfg.keys()["pin"], "alt-p");
+        assert_eq!(cfg.keys()["ocr"], "ctrl-o");
+        assert_eq!(
+            cfg.custom_action("existing").unwrap().shortcut.as_deref(),
+            Some("alt-o")
+        );
+        assert_eq!(std::fs::read_to_string(&path)?, old);
+        doc.set_value(PAGE_KEYS, "keys.pin", "ctrl-p".into())?;
+        assert_eq!(doc.settings()?.keys()["pin"], "ctrl-p");
+        doc.save()?;
+        let reopened = open()?;
+        assert_eq!(reopened.table()?["future"].as_integer(), Some(42));
+        let mut cfg = reopened.settings()?;
+        assert_eq!(cfg.keys()["pin"], "ctrl-p");
+        assert_eq!(cfg.keys()["ocr"], "ctrl-o");
+        assert_eq!(cfg.keys()["qr"], "alt-q");
+        cfg.reset_key("pin");
+        assert_eq!(cfg.keys()["pin"], "alt-p");
         Ok(())
     }
 

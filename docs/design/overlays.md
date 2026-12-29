@@ -205,8 +205,8 @@ failure leave the last valid image visible.
   Ignore another toggle or grip press while waiting. A burst of preview
   movements must leave pause, axis changes and finish available.
 - Fixed keys are Space for pause or resume, Enter or Ctrl+C for copy,
-  Ctrl+S for save, Ctrl+P for pin and Escape for cancel. Format the
-  primary modifier for the platform. Cancel publishes nothing. A failure
+  Ctrl+S for save, Ctrl+P for pin and Escape for cancel. On macOS use
+  ⌘C, ⌘S and ⌥P. Cancel publishes nothing. A failure
   with a usable partial sheet tries to copy it and reports the reason.
   Keep the preview mounted until copying succeeds. Save and Pin close
   the preview before opening a native window. If the picker fails or

@@ -151,12 +151,36 @@ fn menu_keystroke(chord: &str) -> Option<String> {
     Some(parts.join("+"))
 }
 
+// Registration completes asynchronously. A failure belongs to the exact
+// chord we tried, and must not become an active menu accelerator or mark a
+// newer binding unavailable. Settings and Quit keep their local defaults.
+fn menu_binding<'a>(
+    configured: Option<&'a str>,
+    failed: Option<&str>,
+    default: &str,
+) -> (String, Option<&'a str>) {
+    if let Some(chord) = configured.filter(|chord| !chord.is_empty()) {
+        if failed == Some(chord) {
+            return (default.to_owned(), Some(chord));
+        }
+        if let Some(shortcut) = menu_keystroke(chord) {
+            return (shortcut, None);
+        }
+    }
+    (default.to_owned(), None)
+}
+
 fn install_tray(
     unavailable: &std::collections::BTreeMap<String, String>,
     keys: &std::collections::BTreeMap<String, String>,
 ) {
     let launch = |label: String, id: &'static str, default: &str| {
-        let label = if let Some(chord) = unavailable.get(id) {
+        let (keystroke, failed) = menu_binding(
+            keys.get(id).map(String::as_str),
+            unavailable.get(id).map(String::as_str),
+            default,
+        );
+        let label = if let Some(chord) = failed {
             i18n::t!(
                 "tray.unavailable",
                 action = label,
@@ -167,14 +191,6 @@ fn install_tray(
             label
         };
         let item = MenuItem::new(label).on_select(move || invoke(id));
-        // The configured global key (or the built-in menu accelerator for
-        // Settings/Quit) shows right-aligned, as NSH lays menu shortcuts on
-        // the trailing edge on every backend.
-        let keystroke = keys
-            .get(id)
-            .filter(|chord| !chord.is_empty())
-            .and_then(|chord| menu_keystroke(chord))
-            .unwrap_or_else(|| default.to_owned());
         if keystroke.is_empty() {
             item
         } else {
@@ -292,6 +308,24 @@ mod instance_lock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unavailable_global_shortcuts_only_label_the_failed_binding() {
+        let failed = Some("alt-p");
+        assert_eq!(menu_binding(failed, failed, ""), (String::new(), failed));
+        assert_eq!(
+            menu_binding(failed, failed, "mod+,"),
+            ("mod+,".into(), failed)
+        );
+        assert_eq!(
+            menu_binding(Some("alt-o"), failed, ""),
+            ("alt+o".into(), None)
+        );
+        assert_eq!(
+            menu_binding(Some(""), failed, "mod+q"),
+            ("mod+q".into(), None)
+        );
+    }
 
     #[test]
     fn menu_keystroke_maps_chords_to_nsh_syntax() {

@@ -82,7 +82,7 @@ CJK baselines, descenders and the last line after wrapping.
 
 | Part | Current geometry | Review |
 | --- | --- | --- |
-| Sidebar | 12 inset on left, top and bottom, 18 radius, 1 rim, 11 horizontal padding. Width 232 open and 60 collapsed. | Title controls may span the collapsed rail. Count the existing top inset toward clearance. Keep the toggle reachable. |
+| Sidebar | 12 inset on left, top and bottom, 18 radius, 1 rim, 11 horizontal padding. Width 232 open and 60 collapsed. On macOS the collapsed width is 84 with 23 horizontal padding. | Keep the macOS window buttons centered vertically in the 56-point header with 12 points to either side when collapsed. Check clearance and toggle access throughout the transition. |
 | Toggle and search | 34 square toggle with 16 glyph. Search occupies 208 × 28 inside a 40-high slot, radius 9 and 14 glyph. | Keep the query on collapse. Remove the hidden field from keyboard navigation. |
 | Navigation | Rows 36 high, 4 gap, radius 10, horizontal inset 10, gap 10, 16 glyph. About follows flexible space. | One selection background sits behind the labels. Filtering can hide the selected row without changing the page. |
 | Header and page | 32 horizontal insets. Title and body share a centered maximum width of 840. Body starts 12 below the header, groups are 20 apart, bottom space 40. | Keep the page heading outside the scroll container. A shorter window must still reach the last control. |

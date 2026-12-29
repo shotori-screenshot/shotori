@@ -276,6 +276,21 @@ uses the same configured annotation group, including Shift+H for Spotlight,
 while capture-only actions stay unavailable. Test the exact command and
 shape in configured_chords_reach_save_and_remapped_pin_tools.
 
+On macOS the factory shortcuts for pin, OCR, QR and scroll are ⌥P, ⌥O,
+⌥Q and ⌥L. The recorder uses the key code for Option symbols such as π
+so the binding matches the letter the capture window receives.
+Older editors wrote all defaults into `[keys]`. When the original capture
+group is complete, `upgrade_macos_keys` replaces literal old defaults only
+if the Option chord is free across built-ins, inline actions and drop-ins.
+If an omitted exit's new chord is taken, use the free old chord instead.
+Explicit duplicates still go through the usual validation.
+
+Loading never writes the file. The expanded settings document carries
+`macos_shortcuts_migrated = true` before the editor validates its first
+change. Saving persists that marker so a user can rebind to Command.
+Check partial tables and collisions in
+`macos_partial_tables_and_drop_ins_keep_their_shortcuts`.
+
 Linux adds the [collage](collage.md) button between Record and Save in
 the factory row. Explicit toolbar lists keep their order. When
 `keys.collage` is absent, `resolve_keys_with_custom` checks overrides,

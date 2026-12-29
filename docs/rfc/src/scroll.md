@@ -350,8 +350,10 @@ direction with the seed dimensions. A switch queued during startup stays
 pending until `Axis` reports the outcome or locks the sheet. Check
 `initial_scroll_axis_does_not_acknowledge_an_early_switch`.
 
-Enter and Ctrl+C copy, Ctrl+S saves, Ctrl+P pins,
-and Escape cancels. On partial failure the host tries to copy the partial image
+Enter and Ctrl+C copy, Ctrl+S saves, Ctrl+P pins and Escape cancels.
+On macOS the corresponding chords are ⌘C, ⌘S and ⌥P. Preview buttons
+send action names directly so they require no keyboard modifiers.
+On partial failure the host tries to copy the partial image
 and reports the reason. The preview carries the latest image, phase, pause state and axis lock
 together. Its NSH toolbar uses the same pause, cancel and finish commands
 as the keyboard. The axis can change until the first accepted frame.

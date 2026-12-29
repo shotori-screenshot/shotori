@@ -258,7 +258,8 @@ at the same point. Do not synthesize a missing tick in the app.
 A separate one-slot channel carries feedback without evicting a pending
 frame. Repeated zoom updates reuse the mounted badge and extend its
 deadline to 1.2 seconds after the latest update.
-Ctrl+O and Ctrl+Q run recognition on worker threads. T shows a center-cropped
+Ctrl+O and Ctrl+Q run recognition on worker threads. On macOS use ⌥O for
+OCR, ⌥Q for QR codes and ⌥H for pin history. T shows a center-cropped
 thumbnail while keeping the full raster and zoom. A quarter turn while
 collapsed swaps the saved dimensions. Double-click uses the pin preference.
 

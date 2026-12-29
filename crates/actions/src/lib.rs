@@ -127,7 +127,7 @@ pub const RESERVED_KEYS: &[&str] = &["escape", "enter"];
 /// to AppKit's standard menus: ⌘O Open, ⌘P Print, ⌘Q Quit, plus ⌘L.
 /// The Option family replaces them so the overlay never steals a
 /// system convention; every other factory chord is shared.
-#[cfg(target_os = "macos")]
+#[cfg(any(test, target_os = "macos"))]
 const MACOS_KEYS: &[(&str, &str)] = &[
     ("pin", "alt-p"),
     ("ocr", "alt-o"),
@@ -140,6 +140,57 @@ fn shared_factory_key(id: &str) -> Option<&'static str> {
         .iter()
         .find(|(key, _)| *key == id)
         .map(|(_, key)| *key)
+}
+
+/// Older settings writers expanded every default into the file. A partial
+/// table, an alias such as "cmd-p", or a chord saved by the new editor is
+/// an explicit choice. Only upgrade the literal defaults in a legacy set.
+#[cfg(any(test, target_os = "macos"))]
+pub fn upgrade_macos_keys<'a>(
+    keys: &mut BTreeMap<String, String>,
+    custom: impl Iterator<Item = &'a str>,
+    migrated: bool,
+) {
+    // Match the capture group written before recording shipped. Using the
+    // current registry here would stop matching old files as we add actions.
+    let legacy = !migrated
+        && [
+            "copy",
+            "save",
+            "pin",
+            "ocr",
+            "qr",
+            "scroll",
+            "select_screen",
+            "settings",
+        ]
+        .iter()
+        .all(|id| keys.contains_key(*id));
+    if !legacy && MACOS_KEYS.iter().all(|(id, _)| keys.contains_key(*id)) {
+        return;
+    }
+    let claimed: std::collections::BTreeSet<_> = keys
+        .iter()
+        .filter(|(id, _)| shared_factory_key(id).is_some())
+        .filter_map(|(_, chord)| normalized_chord(chord))
+        .chain(custom.filter_map(normalized_chord))
+        .collect();
+    for &(id, option) in MACOS_KEYS {
+        let Some(command) = shared_factory_key(id) else {
+            continue;
+        };
+        match keys.get(id) {
+            Some(key) if legacy && key == command && !claimed.contains(option) => {
+                keys.insert(id.to_owned(), option.to_owned());
+            }
+            // Even a profile with no [keys] can have an actions/ manifest.
+            // Keep the old default available unless both choices are taken.
+            None if claimed.contains(option) && !claimed.contains(command) => {
+                keys.insert(id.to_owned(), command.to_owned());
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Platform factory keystroke for `id`: Option chords for the exit
@@ -359,16 +410,6 @@ pub fn resolve_keys_with_custom<'a>(
                 path.display()
             ));
             continue;
-        };
-        // Older macOS builds wrote the Command factory into every
-        // settings.toml. Upgrade an untouched factory chord to the
-        // Option default instead of pinning the user to keys AppKit
-        // owns; any other override stays as written.
-        #[cfg(target_os = "macos")]
-        let keystroke = if keystroke == shared && shared != factory {
-            factory.to_owned()
-        } else {
-            keystroke
         };
         if RESERVED_KEYS.contains(&keystroke.as_str()) {
             errors.push(format!(
@@ -700,39 +741,79 @@ mod tests {
     }
 
     #[test]
-    fn macos_exits_use_option_and_upgrade_legacy_command_defaults() {
-        #[cfg(target_os = "macos")]
-        {
-            for (id, chord) in [
-                ("pin", "alt-p"),
-                ("ocr", "alt-o"),
-                ("qr", "alt-q"),
-                ("scroll", "alt-l"),
-            ] {
-                assert_eq!(factory_key(id), Some(chord), "{id}");
-                assert_eq!(default_keys().get(id).map(String::as_str), Some(chord));
-            }
-            // A settings.toml written by an older build stores every
-            // factory chord; those upgrades silently, real overrides
-            // and unrelated chords stay untouched.
-            let mut overrides = default_keys();
-            overrides.insert("ocr".into(), "ctrl-o".into());
-            overrides.insert("pin".into(), "alt-p".into());
-            overrides.insert("save".into(), "ctrl-p".into());
-            let mut errors = Vec::new();
-            let keys = resolve_keys(Path::new("s.toml"), &overrides, &mut errors);
-            assert!(errors.is_empty(), "{errors:?}");
-            assert_eq!(keys["ocr"], "alt-o", "legacy factory migrates");
-            assert_eq!(keys["pin"], "alt-p");
-            assert_eq!(keys["save"], "ctrl-p", "explicit override survives");
+    fn exit_defaults_and_explicit_command_bindings_are_distinct() {
+        let mut overrides = BTreeMap::new();
+        for (id, letter) in [("pin", "p"), ("ocr", "o"), ("qr", "q"), ("scroll", "l")] {
+            let modifier = if cfg!(target_os = "macos") {
+                "alt"
+            } else {
+                "ctrl"
+            };
+            let expected = format!("{modifier}-{letter}");
+            assert_eq!(factory_key(id), Some(expected.as_str()));
+            assert_eq!(default_keys()[id], expected);
+            overrides.insert(id.to_owned(), format!("ctrl-{letter}"));
         }
-        #[cfg(not(target_os = "macos"))]
-        {
-            assert_eq!(factory_key("ocr"), Some("ctrl-o"));
-            assert_eq!(factory_key("pin"), Some("ctrl-p"));
-            assert_eq!(factory_key("qr"), Some("ctrl-q"));
-            assert_eq!(factory_key("scroll"), Some("ctrl-l"));
+        let mut errors = Vec::new();
+        let keys = resolve_keys(Path::new("s.toml"), &overrides, &mut errors);
+        assert!(errors.is_empty(), "{errors:?}");
+        for (id, value) in overrides {
+            assert_eq!(keys[&id], value);
         }
+    }
+
+    #[test]
+    fn macos_upgrade_preserves_aliases_explicit_keys_and_claimed_options() {
+        let mut keys: BTreeMap<String, String> = CONFIGURABLE_KEYS
+            .iter()
+            .map(|&(id, chord)| (id.to_owned(), chord.to_owned()))
+            .collect();
+        let original = keys.clone();
+        upgrade_macos_keys(&mut keys, std::iter::empty(), false);
+        for &(id, value) in MACOS_KEYS {
+            assert_eq!(keys[id], value);
+        }
+
+        let mut saved = original.clone();
+        upgrade_macos_keys(&mut saved, std::iter::empty(), true);
+        assert_eq!(saved, original);
+
+        let mut legacy = original;
+        legacy.insert("save".into(), "Option-P".into());
+        legacy.insert("qr".into(), "cmd-q".into());
+        upgrade_macos_keys(&mut legacy, ["ALT-o"].into_iter(), false);
+        assert_eq!(legacy["save"], "Option-P");
+        assert_eq!(legacy["pin"], "ctrl-p");
+        assert_eq!(legacy["ocr"], "ctrl-o");
+        assert_eq!(legacy["qr"], "cmd-q");
+        assert_eq!(legacy["scroll"], "alt-l");
+        let mut errors = Vec::new();
+        legacy.insert("qr".into(), "ctrl-q".into());
+        let resolved = resolve_keys(Path::new("s.toml"), &legacy, &mut errors);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(resolved["pin"], "ctrl-p");
+        assert_eq!(resolved["save"], "alt-p");
+    }
+
+    #[test]
+    fn macos_partial_tables_and_drop_ins_keep_their_shortcuts() {
+        let mut explicit: BTreeMap<_, _> = MACOS_KEYS
+            .iter()
+            .map(|&(id, _)| (id.to_owned(), shared_factory_key(id).unwrap().to_owned()))
+            .collect();
+        let original = explicit.clone();
+        upgrade_macos_keys(&mut explicit, std::iter::empty(), false);
+        assert_eq!(explicit, original);
+
+        let mut keys = BTreeMap::from([
+            ("pin".into(), "ctrl-p".into()),
+            ("save".into(), "alt-o".into()),
+        ]);
+        upgrade_macos_keys(&mut keys, ["option-q"].into_iter(), false);
+        assert_eq!(keys["pin"], "ctrl-p");
+        assert_eq!(keys["ocr"], "ctrl-o");
+        assert_eq!(keys["qr"], "ctrl-q");
+        assert!(!keys.contains_key("scroll"));
     }
 
     #[test]

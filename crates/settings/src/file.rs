@@ -20,6 +20,10 @@ struct File {
     /// Per-command keystroke overrides (`[keys]`, id → keystroke —
     /// see `actions::CONFIGURABLE_KEYS`). Absent = all factory.
     keys: Option<std::collections::BTreeMap<String, String>>,
+    /// Old writers expanded all Command defaults. Once saved on macOS,
+    /// the same spelling may be a deliberate rebind in the editor.
+    #[cfg(target_os = "macos")]
+    macos_shortcuts_migrated: bool,
     tray_keys: toml::Table,
     /// Inline user-defined custom toolbar actions (`[[custom_actions]]`).
     custom_actions: Vec<custom_action::CustomActionFile>,
@@ -243,12 +247,19 @@ impl Settings {
             );
             custom_actions.extend(drop_ins);
         }
-        let keys = actions::resolve_keys_with_custom(
-            path,
-            &file.keys.unwrap_or_default(),
-            custom_actions.iter().filter_map(|a| a.shortcut.as_deref()),
-            &mut shortcuts,
-        );
+        let overrides = file.keys.unwrap_or_default();
+        let custom_keys = custom_actions.iter().filter_map(|a| a.shortcut.as_deref());
+        #[cfg(target_os = "macos")]
+        let overrides = {
+            let mut keys = overrides;
+            actions::upgrade_macos_keys(
+                &mut keys,
+                custom_keys.clone(),
+                file.macos_shortcuts_migrated,
+            );
+            keys
+        };
+        let keys = actions::resolve_keys_with_custom(path, &overrides, custom_keys, &mut shortcuts);
         custom_action::validate_shortcuts(&mut custom_actions, &keys, path, &mut shortcuts);
         Ok(SettingsReport {
             settings: Self {
@@ -378,6 +389,13 @@ impl Settings {
                 }
             }
         }
+        // The editor reparses this expanded document before writing it.
+        // Mark it here so even the very first edit can restore Command.
+        #[cfg(target_os = "macos")]
+        table.insert(
+            "macos_shortcuts_migrated".into(),
+            toml::Value::Boolean(true),
+        );
         // [keys]: overwrite the known ids, keep unknown ones (the same
         // forward-compat contract as every other section)
         for (section, bindings) in [("keys", &self.keys), ("tray_keys", &self.tray_keys)] {
