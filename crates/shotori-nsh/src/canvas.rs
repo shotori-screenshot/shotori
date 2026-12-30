@@ -180,7 +180,7 @@ impl Component for Canvas {
             let mut target = [0.; 4];
             let mut motion: Option<Spawned<()>> = None;
             while let Ok(next) = rx.recv().await {
-                field.set(next.field);
+                let paint = field.set(next.field);
                 crop.set(next.chrome.crop);
                 chrome.set(next.chrome);
                 label.set(next.label);
@@ -204,7 +204,7 @@ impl Component for Canvas {
                 }
                 bar.update(next.bar);
                 draft.set(next.lens);
-                layers.update(next.preview);
+                layers.update_editor(next.preview, paint);
             }
         });
         let shade = || view().absolute().bg(crate::appearance::ink(|t| t.dim()));
@@ -331,10 +331,10 @@ fn pin_editor(src: ImageSrc, rx: async_channel::Receiver<Scene>) -> impl IntoEle
         while let Ok(scene) = rx.recv().await {
             crop.set(scene.chrome.crop);
             chrome.set(scene.chrome);
-            field.set(scene.field);
+            let paint = field.set(scene.field);
             eraser.set(scene.eraser);
             bar.update(scene.bar);
-            layers.update(scene.preview);
+            layers.update_editor(scene.preview, paint);
         }
     });
     view()

@@ -159,7 +159,11 @@ to compare live feedback, undo and export.
   Let the input method handle Enter and Escape first. Clicking to move
   the caret or switching tools discards unconfirmed text.
   Use a 1.35 line-height multiplier, an accent caret
-  and selection fill at 80/255 alpha. Shift+Enter inserts a line break.
+  and selection fill at 80/255 alpha. Round the one-point stroke width
+  once per output scale. Round its position independently so consecutive
+  letters cannot change the stroke width. Keep the last rendered text
+  and its caret visible until the next frame is ready.
+  Shift+Enter inserts a line break.
   Clicking away from text commits once and consumes that press.
 - Native number fields select on focus, use at least 68 points of width
   and display text at 55% of badge width. A number field uses an 8-point

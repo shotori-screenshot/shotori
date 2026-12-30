@@ -200,7 +200,7 @@ The frozen frame stays mounted. A separate image composites the ordered
 marks through the last filter, spotlight, multiply highlight or lens.
 During rapid spotlight drags, replacing that image before each native
 load finishes can expose the undimmed capture for the entire gesture.
-`Backdrops` keeps the visible image mounted while a second slot loads.
+`DoubleBuffer` keeps the visible image mounted while a second slot loads.
 Further motion replaces only the queued request. A successful load swaps
 the visible slot, and a failed load leaves the previous image visible.
 Clearing the effect or changing the clip or output origin drops both
@@ -209,6 +209,20 @@ The [scroll preview](scroll.md#dragging-the-preview-rail) also reads
 the pending slot to keep its drag image visible during the swap.
 Check `spotlight_drag_keeps_loaded_frame_and_coalesces_motion` and
 sample a point outside all cutouts throughout a second drag.
+
+An editable text sprite has its own pair of image slots. Keep the
+original stacking order when editing an existing label. A filter above
+the label may already include its pixels in the sampled backdrop. In
+that case the backdrop swap also presents the text decorations.
+The IME and clipboard use the latest input immediately. The visible
+caret, selection and underline follow the matching loaded image.
+A cursor move that reuses the same image updates the decorations
+without waiting for another load callback. Check
+`text_and_caret_swap_together_even_when_inputs_outpace_image_loads`.
+
+The toolbar can draw its inline SVG icons synchronously. Use the NSH
+SVG element in `bar/render.rs` so changing tools never leaves a row of
+empty buttons while images load.
 
 ### Incremental ink and sampled effects
 

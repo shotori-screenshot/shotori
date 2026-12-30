@@ -5,7 +5,7 @@ use geometry::Point;
 use model::session::InlineText;
 
 mod field;
-pub(super) use field::{Field, Mounted};
+pub(super) use field::{Field, Mounted, Paint};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Event {

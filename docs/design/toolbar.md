@@ -29,7 +29,9 @@ These captures show the same selection with motion enabled and disabled.
 
 Use the snapped values from the row model at fractional scales. The
 specification lists nominal dimensions. The renderer subtracts the panel
-rim once when painting a cell.
+rim once when painting a cell. Draw inline SVG icons in the first frame
+of a tool change. The primary row must keep its icons visible while the
+options row changes, including when motion is reduced.
 
 ## Interaction contract
 

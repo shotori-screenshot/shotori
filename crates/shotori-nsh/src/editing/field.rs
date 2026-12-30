@@ -18,6 +18,7 @@ pub(crate) struct Field {
 #[derive(Clone, Default, PartialEq)]
 struct Layout {
     revision: u64,
+    crop: Rect<Pixels>,
     caret: Rect<Pixels>,
     highlights: Vec<Rect<Pixels>>,
     preedit: Vec<Rect<Pixels>>,
@@ -70,6 +71,7 @@ impl Session {
                 let editor = &text.editor;
                 field.layout = Layout {
                     revision: edit.revision,
+                    crop: self.editor.backdrop_bounds(name)?,
                     caret: project(editor.caret()),
                     highlights: editor.highlights().into_iter().map(project).collect(),
                     preedit: editor.underlines().into_iter().map(project).collect(),
@@ -94,6 +96,27 @@ impl PartialEq for Field {
 pub(crate) struct Mounted {
     field: Signal<Option<Field>>,
     layout: Signal<Layout>,
+    displayed: Signal<Layout>,
+}
+
+// Keep focus, the IME and clipboard operations on the latest input. The
+// visible caret, selection and underline travel with their raster instead.
+pub(crate) struct Paint {
+    mounted: Mounted,
+    id: u64,
+    layout: Layout,
+}
+
+impl Paint {
+    pub fn show(self) {
+        if self
+            .mounted
+            .field
+            .with_untracked(|f| f.as_ref().is_some_and(|f| f.id == self.id))
+        {
+            self.mounted.displayed.set(self.layout);
+        }
+    }
 }
 
 impl Mounted {
@@ -101,14 +124,26 @@ impl Mounted {
         Self {
             field: signal(None),
             layout: signal(Layout::default()),
+            displayed: signal(Layout::default()),
         }
     }
 
-    pub fn set(self, mut field: Option<Field>) {
-        if let Some(f) = &mut field {
-            self.layout.set(std::mem::take(&mut f.layout));
+    pub fn set(self, mut field: Option<Field>) -> Option<Paint> {
+        let paint = field.as_mut().filter(|f| f.badge.is_none()).map(|f| {
+            let layout = std::mem::take(&mut f.layout);
+            self.layout.set(layout.clone());
+            Paint {
+                mounted: self,
+                id: f.id,
+                layout,
+            }
+        });
+        if paint.is_none() && self.field.with_untracked(Option::is_some) {
+            self.layout.set(Layout::default());
+            self.displayed.set(Layout::default());
         }
         self.field.set(field);
+        paint
     }
 
     pub fn render(self) -> Option<AnyElement> {
@@ -155,7 +190,7 @@ impl Mounted {
             .w_full()
             .h_full()
             .pointer_events(PointerEvents::BoxNone)
-            .child(dynamic(move || decorations(layout.get())));
+            .child(dynamic(move || decorations(self.displayed.get())));
         if field.owner {
             layer = layer.child(input_anchor(layout, send));
         }
@@ -173,6 +208,35 @@ fn rect(b: Rect<Pixels>, color: u32) -> impl Styled + IntoElement {
         .bg(rgba(color))
 }
 
+// NSH rounds a view's two edges independently. Snap the insertion point
+// in window coordinates and give the stroke a fixed whole-pixel width,
+// or a one-point caret alternates between one and two pixels at 125%.
+fn caret_stroke(caret: Rect<Pixels>, crop: Rect<Pixels>, scale: f32) -> Option<Rect<Pixels>> {
+    use geometry::{point, px, size};
+
+    let caret = caret.intersect(&crop);
+    let physical = |v: Pixels| f32::from(v) * scale;
+    let width = scale.round().max(1.);
+    let left = physical(crop.left()).ceil();
+    let right = physical(crop.right()).floor();
+    if caret.size.width <= Pixels::ZERO || right - left < width {
+        return None;
+    }
+    let x = physical(caret.left()).round().clamp(left, right - width);
+    let top = physical(caret.top())
+        .round()
+        .max(physical(crop.top()).ceil());
+    let bottom = physical(caret.bottom())
+        .round()
+        .min(physical(crop.bottom()).floor());
+    (bottom > top).then(|| {
+        Rect::new(
+            point(px(x / scale), px(top / scale)),
+            size(px(width / scale), px((bottom - top) / scale)),
+        )
+    })
+}
+
 fn decorations(layout: Layout) -> impl IntoElement {
     let accent = crate::appearance::current().accent;
     let mut layer = view()
@@ -185,16 +249,17 @@ fn decorations(layout: Layout) -> impl IntoElement {
     for b in layout.highlights {
         layer = layer.child(rect(b, ui::theme::alpha(accent, 80)));
     }
-    if layout.selection.0 == layout.selection.1 {
+    if layout.selection.0 == layout.selection.1
+        && let Some(stroke) = caret_stroke(layout.caret, layout.crop, pixel_ratio())
+    {
         let visible = signal(true);
         if crate::capsule::enabled() && layout.preedit.is_empty() {
             set_interval(Duration::from_millis(530), move || {
                 visible.update(|v| *v = !*v)
             });
         }
-        layer = layer.child(
-            rect(layout.caret, accent).opacity(move || if visible.get() { 1f32 } else { 0. }),
-        );
+        layer = layer
+            .child(rect(stroke, accent).opacity(move || if visible.get() { 1f32 } else { 0. }));
     }
     for mut b in layout.preedit {
         b.origin.y = b.bottom() - geometry::px(2.);
@@ -302,5 +367,48 @@ fn edit_key(e: &KeyEvent, layout: Signal<Layout>, send: impl Fn(Event) + 'static
         "left" | "right" | "up" | "down" | "home" | "end" | "backspace" | "delete" | "enter"
         | "escape" => send(Event::Key(stroke)),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::caret_stroke;
+    use geometry::{Bounds, point, px, size};
+
+    #[test]
+    fn typing_keeps_one_pixel_aligned_caret_at_each_output_scale() {
+        let crop = Bounds::new(point(px(-5.2), px(3.3)), size(px(110.), px(40.)));
+        for (scale, width) in [(1., 1.), (1.25, 1.), (1.5, 2.), (1.75, 2.), (2., 2.)] {
+            for i in 0..256 {
+                let x = px(20.2 + i as f32 / 16.);
+                let caret = Bounds::new(point(x, px(4.1)), size(px(1.), px(32.4)));
+                let stroke = caret_stroke(caret, crop, scale).unwrap();
+                let left = (f32::from(stroke.left()) * scale).round();
+                let right = (f32::from(stroke.right()) * scale).round();
+                assert_eq!(left, (f32::from(x) * scale).round());
+                assert_eq!(right - left, width, "scale {scale}, position {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn caret_stays_inside_the_fractional_crop_and_preserves_clipping() {
+        let crop = Bounds::new(point(px(0.2), px(0.3)), size(px(100.), px(40.)));
+        for scale in [1., 1.25, 1.5, 2.] {
+            for x in [crop.left(), crop.right() - px(1.)] {
+                let caret = Bounds::new(point(x, crop.top()), size(px(1.), crop.size.height));
+                let stroke = caret_stroke(caret, crop, scale).unwrap();
+                assert!(stroke.left() >= crop.left() && stroke.right() <= crop.right());
+                assert!(stroke.top() >= crop.top() && stroke.bottom() <= crop.bottom());
+                assert_eq!(
+                    (f32::from(stroke.size.width) * scale).round(),
+                    scale.round()
+                );
+            }
+            let clipped = Bounds::new(crop.origin, size(px(0.), px(32.)));
+            assert!(caret_stroke(clipped, crop, scale).is_none());
+            let below = Bounds::new(crop.bottom_left(), size(px(1.), px(32.)));
+            assert!(caret_stroke(below, crop, scale).is_none());
+        }
     }
 }

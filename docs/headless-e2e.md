@@ -111,6 +111,15 @@ Noto Sans. Send `key t` and `click 200 210` through `vptr keep`. At size
 the caret follows the last letter. Type `x` and verify it appears at that
 insertion point. Repeat at 1× and 1.25× with the same logical dimensions.
 
+To catch single-frame flicker, capture the text area continuously during
+the run. In the isolated session, use `wtype -d 70` with 42 letters and
+sample `grim -t ppm -g "168,184 700x86" -` between keystrokes. The
+`sdfsd` prefix must remain visible throughout. Check that the caret is
+one physical pixel wide at 1× and 1.25× and two at 1.5× and 2×.
+Repeat with reduced motion and on a reopened label. Then alternate
+between tools using shortcuts and clicks. Sample an untouched command
+at the end of the primary row to catch missing icons during transitions.
+
 Use a private D-Bus session and a separate Fcitx5 profile with Pinyin
 for the IME check. Start the capture with `GTK_IM_MODULE=fcitx` in the
 isolated desktop. Type `abc` in English, switch to Pinyin, and type
