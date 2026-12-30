@@ -26,6 +26,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/annotation/src/select.rs` | [Painting and editing marks](marks.md) |
 | `crates/annotation/src/spotlight.rs` | [Painting and editing marks](marks.md) |
 | `crates/annotation/src/text.rs` | [Painting and editing marks](marks.md) |
+| `crates/annotation/src/text/editor.rs` | [Painting and editing marks](marks.md) |
 | `crates/cli/src/lib.rs` | [From command to window](startup.md) |
 | `crates/clipboard/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/custom_action/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
@@ -76,6 +77,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/model/src/session/editing.rs` | [From a press to an undo entry](gestures.md) |
 | `crates/model/src/session/export.rs` | [Composing the final pixels](export.md) |
 | `crates/model/src/session/image_layer.rs` | [Clipboard, files and helpers](exits.md) |
+| `crates/model/src/session/inline_text.rs` | [Painting and editing marks](marks.md) |
 | `crates/model/src/session/pin_layer.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/model/src/session/preset.rs` | [Selection across displays](selection.md) |
 | `crates/model/src/session/raster_preview.rs` | [What happens when a preview finishes late?](preview.md) |
@@ -165,6 +167,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/shotori-nsh/src/collage/view.rs` | [Combining separate captures](collage.md) |
 | `crates/shotori-nsh/src/delivery.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/shotori-nsh/src/editing.rs` | [Painting and editing marks](marks.md) |
+| `crates/shotori-nsh/src/editing/field.rs` | [Painting and editing marks](marks.md) |
 | `crates/shotori-nsh/src/keyboard.rs` | [Settings, themes and input](settings.md) |
 | `crates/shotori-nsh/src/lib.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/linux.rs` | [From command to window](startup.md) |

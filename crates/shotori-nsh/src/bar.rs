@@ -45,7 +45,7 @@ pub(super) enum Action {
     None,
     Command(String),
     Pin(Bounds<Pixels>, u32, u32, std::sync::Arc<Vec<u8>>),
-    Text(u64, String),
+    Text(u64, super::editing::Event),
     Grip,
     Menu(&'static str),
     Edit(Edit),
@@ -461,7 +461,10 @@ impl super::Session {
             }
             return true;
         }
-        if self.field_hit(index, x, y) && !matches!(event, Right) {
+        if self.inline().is_some_and(|text| text.dragging()) {
+            return false;
+        }
+        if self.inline().is_none() && self.field_hit(index, x, y) && !matches!(event, Right) {
             if matches!(event, Press) {
                 self.controls.grabbed = true
             }
@@ -517,12 +520,14 @@ impl super::Session {
             return Ok(false);
         }
         if let Action::Text(id, value) = action {
-            self.change_text(id, value);
-            self.publish(false)?;
+            self.text_event(id, value)?;
             return Ok(false);
         }
         if let Action::NativeMenu(open) = action {
             self.controls.native_menu = open;
+            if self.inline().is_some() {
+                self.publish(false)?;
+            }
             return Ok(false);
         }
         let picker = self.controls.picker.take();

@@ -136,20 +136,28 @@ and `cargo test --workspace all_angle_constraints_clip_length_without_changing_d
   becomes a disc. Reversals share coverage. `highlighter.rs` applies a
   translucent stroke once so a join does not get a second coat.
 - `text.rs` shapes text with cosmic-text and caches font and glyph work
-  per thread. An NSH input in `editing.rs` handles the caret, selection and
-  composition. Its glyphs are transparent during text edits. The model
-  paints the shaped preview. Keep the input mounted across updates to
-  preserve composition, and reject updates with stale edit IDs. Enter
-  commits and Escape cancels. New text blocks canvas motion just like a
-  re-edit. Otherwise hovering can resize the draft as a rectangle. The
-  input uses the remaining crop for wrapping, but only the shaped box
-  captures text selection. Clicking outside commits without opening a
+  per thread. `text/editor.rs` uses the same font, insets and wrapping
+  rules as preview and export. Its shaped lines determine the caret,
+  selection, preedit underline and pointer hits. A focused NSH view
+  anchors the candidate window and receives commits through `on_text_input`
+  and preedit through `on_composition_change`. Keep this view mounted
+  across updates. A click that cancels composition changes its key to
+  reset the native input context. Reject events with stale edit IDs and
+  clipboard replies after the selection or text changes. The input method
+  gets Enter and Escape first. Otherwise Enter commits the mark and
+  Escape cancels it. Discard pending preedit when switching tools.
+  Block canvas motion during both new and existing text edits. Otherwise
+  hovering can resize the draft as a rectangle. The editor uses the
+  remaining crop for wrapping. Preserve the original bounds of a reopened
+  mark until the text or its metrics change. Only the shaped box captures
+  text selection. Clicking outside commits without opening a
   second field. The text tool can then drag existing labels even with
   auto-selection off. Double-click a text mark or number to edit.
   Check `text_hover_preserves_layout_and_click_away_allows_drag` for both
   directions of pointer travel and undo.
-  Invalid or zero badge values restore the original on commit. A valid
-  change records one undo operation. Verify IME behavior per native host.
+  Badges use a native input. Invalid or zero badge values restore the
+  original on commit. A valid change records one undo operation.
+  Verify IME behavior per native host.
 - `spotlight.rs` preserves the union of the cutouts. Two overlapping
   spotlights should leave the intersection undimmed. In `raster.rs`,
   a lens can sample the complete ordinary mark layer while excluding

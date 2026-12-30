@@ -173,7 +173,7 @@ impl Component for Canvas {
         let draft = signal(None::<lens::Draft>);
         let snap = signal(Snap::Direct);
         let rect = signal([0f32; 4]);
-        let field = signal(None::<super::editing::Field>);
+        let field = super::editing::Mounted::new();
         let bar = super::bar::render::Mounted::new();
         let layers = preview::Mounted::new();
         spawn(async move {
@@ -287,9 +287,7 @@ impl Component for Canvas {
                     .map(|value| hud::selection_label(value, rect.get(), w, h))
             }))
             .child(loupe.render())
-            .child(dynamic(move || {
-                field.get().map(|f| f.render().into_element())
-            }))
+            .child(dynamic(move || field.render()))
             .child(bar.view())
     }
 }
@@ -324,7 +322,7 @@ fn eraser_ring(ring: model::session::EraserChrome) -> impl IntoElement {
 
 fn pin_editor(src: ImageSrc, rx: async_channel::Receiver<Scene>) -> impl IntoElement {
     let bar = super::bar::render::Mounted::new();
-    let field = signal(None::<super::editing::Field>);
+    let field = super::editing::Mounted::new();
     let layers = preview::Mounted::new();
     let chrome = signal(hud::Chrome::default());
     let crop = signal(hud::CropChrome::default());
@@ -347,9 +345,7 @@ fn pin_editor(src: ImageSrc, rx: async_channel::Receiver<Scene>) -> impl IntoEle
         .child(dynamic(move || chrome.get().render().into_element()))
         .child(dynamic(move || crop.get().render().into_element()))
         .child(dynamic(move || eraser.get().map(eraser_ring)))
-        .child(dynamic(move || {
-            field.get().map(|f| f.render().into_element())
-        }))
+        .child(dynamic(move || field.render()))
         .child(bar.view())
 }
 

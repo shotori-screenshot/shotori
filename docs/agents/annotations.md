@@ -28,6 +28,8 @@ the annotation engine.
 | `crates/annotation/src/filter.rs` | Mosaic & Gaussian/box blur (rectangle & brush coverage), reversible intensity/diameter |
 | `crates/annotation/src/number.rs` | Sequence badges (`Decimal`, `Alphabetic`, `Roman`), drag-out leader arrows, `ab_glyph` rasterization & `NumberCache` |
 | `crates/annotation/src/text.rs` | `cosmic-text` multilingual shaping, `TextStyle` (font, bold/italic, HSLA outline & background, padding, radius, `TextWrap`) |
+| `crates/annotation/src/text/editor.rs` | Inline text layout, caret, selection, hit testing and input method composition |
+| `crates/model/src/session/inline_text.rs` | Desktop coordinates for text selection, preview updates and commit |
 | `crates/annotation/src/spotlight.rs` | Rectangle/ellipse cutout regions, shared dimming mask/opacity, optional outline, wheel modifiers |
 | `crates/annotation/src/magnifier.rs` | Rectangular loupe source + destination lens, `1..=8` zoom, 4 `LensConnector` styles, shadow, antialiasing, annotation-sampling toggle |
 | `crates/annotation/src/eraser.rs` | Object brush and Alt cuts for solid pencil strokes, one history entry per sweep |
@@ -99,7 +101,7 @@ scales.
   corrupt a different mark.
 - **Focus restoration after toolbar menus/popovers**: closing or
   confirming a font selector, color picker, or parameter popover must
-  return keyboard focus to the overlay canvas (or active `TextEditor`)
+  return keyboard focus to the overlay canvas (or active text editor)
   without clearing the selected mark, so `Ctrl+Z` and typing work
   immediately without an extra canvas click.
 - **Whole-object eraser & grouped history**: erasing marks (brush or
@@ -156,6 +158,8 @@ after undo with the exported image.
 | Drag ink under a filter and back, then cancel or commit. | The filter stays above the ink. Cancellation restores the original pixels. Undo reverses a committed move in one step. |
 | Edit a [swatch](../design/toolbar.md#color-picker) on a selected mark, then undo. | Saving updates the palette slot and the mark. Undo restores the previous mark color. |
 | Change color while typing. Dismiss the font menu and continue typing. | Focus stays in the editor. The text frame follows the new glyph bounds even if an older render finishes late. |
+| Type a [long run of letters](../headless-e2e.md#reviewing-crop-editing), change the font, then click and drag across a line break. | The caret and selection follow the visible glyphs. Typing replaces exactly the highlighted text. |
+| Compose over a selection with an IME. Cancel, then start composing again and switch tools. | Cancellation restores the selection. Only confirmed text appears in the exported image. |
 | Switch from a rectangle to an ellipse on a narrow display. | Check access to both rows, slider position and tool defaults. Adjusting the rectangle radius leaves stroke width unchanged. |
 | Pull a number's leader back into its badge. Group it with another mark. | The badge stays visible. Each grouped mark keeps its own frame without resize handles. |
 | Draw the first rectangular lens backwards over a pattern. Overlap source and destination, then repeat with existing ink. | The source outline appears immediately. Compare the live texture with the released raster. Wheel input outside both regions leaves zoom unchanged. |

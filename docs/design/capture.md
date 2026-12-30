@@ -149,19 +149,23 @@ to compare live feedback, undo and export.
 | Spotlight | Opacity 0–100 | Share the dim mask across cutouts. Plain wheel adjusts opacity, Shift adjusts region, Ctrl adjusts outline. Keep optional exported outlines independent of editing handles. |
 | Magnifier mark | Zoom 1–8 | Keep its source and enlarged destination distinct. Only a wheel over either adjusts zoom. Sample the completed ordinary marks when enabled, otherwise the raw image. Never sample another lens. This mark is exported. |
 | Number | Badge diameter 16–64 | Keep the badge visible while pulling its leader out and back. Double-click to edit. Positive integers preview immediately. Invalid input retains the last valid preview and restores the original on commit. |
-| Text | Font size 12–72 | Show the actual shaped annotation behind the native caret. Preserve wrap, padding, background and outline. Only the shaped lines receive text interaction inside the available wrapping width. |
+| Text | Font size 12–72 | Use the annotation's shaped lines for the caret, selection and click targets. Preserve wrap, padding, background and outline. Leave the unused wrapping width available for canvas clicks. |
 
 ### Focus, keys and exits
 
-- Preserve the [inline field](../../crates/shotori-nsh/src/editing.rs)
-  through composition. Use a 1.35 line-height multiplier, an accent caret
-  and selection fill at 80/255 alpha. Text accepts Shift+Enter for a line
-  break. Number fields select on focus, use at least 68 points of width
+- Keep the [input method anchor](../../crates/shotori-nsh/src/editing/field.rs)
+  at the insertion point. During composition, underline the preedit
+  and anchor the candidate window below the start of its current line.
+  Let the input method handle Enter and Escape first. Clicking to move
+  the caret or switching tools discards unconfirmed text.
+  Use a 1.35 line-height multiplier, an accent caret
+  and selection fill at 80/255 alpha. Shift+Enter inserts a line break.
+  Clicking away from text commits once and consumes that press.
+- Native number fields select on focus, use at least 68 points of width
   and display text at 55% of badge width. A number field uses an 8-point
   corner, sheet fill and 1-point accent outline outside the layout. Show
   focus immediately and keep the insertion point stationary through
-  composition. Clicking away from text commits
-  once and consumes that press.
+  composition.
 - Escape dismisses an open control, cancels inline input, cancels the
   current canvas gesture, leaves a tool or mark selection, then exits the
   capture, one applicable step at a time. Restore focus after either

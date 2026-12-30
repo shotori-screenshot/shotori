@@ -103,6 +103,22 @@ With the default shortcuts, Ctrl+Right three times, Ctrl+Down twice,
 and Ctrl+Shift+Up twice should change the initial selection to
 `150,112,703,430`. Check that the copied PNG uses the correct scale.
 
+For [#149](https://github.com/shotori-screenshot/shotori/issues/149),
+start with `SHOTORI_DEBUG_SELECTION=150,110,700,430` and no editing scene.
+Use different fonts for GTK and the annotation, such as Adwaita Sans and
+Noto Sans. Send `key t` and `click 200 210` through `vptr keep`. At size
+24, type `sdfsd` one key at a time, then send `key f` 42 times. Check that
+the caret follows the last letter. Type `x` and verify it appears at that
+insertion point. Repeat at 1× and 1.25× with the same logical dimensions.
+
+Use a private D-Bus session and a separate Fcitx5 profile with Pinyin
+for the IME check. Start the capture with `GTK_IM_MODULE=fcitx` in the
+isolated desktop. Type `abc` in English, switch to Pinyin, and type
+`nihao`. Check the underline and candidate window. Space should produce
+`abc你好`. Type `zhong`, then Escape. The editor should still show `abc你好`.
+Start composing again, click between two letters and press Space. Check
+that no candidate from the previous insertion point appears there.
+
 ### Reviewing the settings window
 
 Launch `"$APP" settings capture` in the isolated environment above.
