@@ -41,6 +41,14 @@ impl Layout {
     }
 }
 
+#[cfg(target_os = "linux")]
+impl Field {
+    pub(crate) fn ime_target(&self) -> Option<(u64, Rect<Pixels>)> {
+        (self.owner && self.badge.is_none() && self.layout.focus)
+            .then(|| (self.id, self.layout.ime_anchor()))
+    }
+}
+
 impl Session {
     pub(crate) fn field(&self, name: &str) -> Option<Field> {
         let edit = self.text.as_ref()?;
@@ -274,8 +282,6 @@ fn input_anchor(
     send: impl Fn(Event) + Clone + 'static,
 ) -> impl IntoElement {
     let focus = element_ref();
-    let commit = send.clone();
-    let compose = send.clone();
     let ready = signal(false);
     let wants_focus = computed(move || layout.with(|l| l.focus));
     effect(move || {
@@ -283,7 +289,7 @@ fn input_anchor(
             focus.focus_in_place();
         }
     });
-    view()
+    let anchor = view()
         .absolute()
         .left(move || layout.with(|l| px(l.ime_anchor().left().into())))
         .top(move || layout.with(|l| px(f32::from(l.ime_anchor().bottom()) - 1.)))
@@ -301,19 +307,28 @@ fn input_anchor(
                     ..Default::default()
                 })
             })
-        })
-        .on_text_input(move |text: &str| {
-            if !text.is_empty() {
-                commit(Event::Insert(text.to_owned()));
-            }
-        })
-        .on_composition_change(move |c: &nsh_core::element::Composition| {
-            compose(Event::Preedit(if c.composing {
-                c.text.clone()
-            } else {
-                String::new()
-            }));
-        })
+        });
+    // Linux uses the window's GTK input context so it can send the
+    // actual line height to Wayland. Never activate two IMEs for one edit.
+    #[cfg(not(target_os = "linux"))]
+    let anchor = {
+        let commit = send.clone();
+        let compose = send.clone();
+        anchor
+            .on_text_input(move |text: &str| {
+                if !text.is_empty() {
+                    commit(Event::Insert(text.to_owned()));
+                }
+            })
+            .on_composition_change(move |c: &nsh_core::element::Composition| {
+                compose(Event::Preedit(if c.composing {
+                    c.text.clone()
+                } else {
+                    String::new()
+                }));
+            })
+    };
+    anchor
         .capture_keys(KeyCapture::All)
         .on_key_down(move |e: &KeyEvent| {
             if !e.is_composing {
@@ -363,10 +378,11 @@ fn edit_key(e: &KeyEvent, layout: Signal<Layout>, send: impl Fn(Event) + 'static
                 }
             });
         }
-        "a" | "z" | "y" if stroke.modifiers.control => send(Event::Key(stroke)),
-        "left" | "right" | "up" | "down" | "home" | "end" | "backspace" | "delete" | "enter"
-        | "escape" => send(Event::Key(stroke)),
-        _ => {}
+        _ => {
+            if let Some(event) = Event::edit_key(stroke) {
+                send(event);
+            }
+        }
     }
 }
 
@@ -374,6 +390,38 @@ fn edit_key(e: &KeyEvent, layout: Signal<Layout>, send: impl Fn(Event) + 'static
 mod tests {
     use super::caret_stroke;
     use geometry::{Bounds, point, px, size};
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_the_focused_text_owner_anchors_the_ime_on_the_active_row() {
+        let row = |x, y| Bounds::new(point(px(x), px(y)), size(px(60.), px(32.)));
+        let mut field = super::Field {
+            id: 3,
+            tx: async_channel::unbounded().0,
+            badge: None,
+            layout: super::Layout {
+                focus: true,
+                caret: row(140., 232.),
+                highlights: vec![row(120., 200.)],
+                preedit: vec![row(120., 200.), row(80., 232.)],
+                ..Default::default()
+            },
+            owner: true,
+        };
+        assert_eq!(field.ime_target(), Some((3, row(80., 232.))));
+        field.layout.preedit.clear();
+        assert_eq!(field.ime_target(), Some((3, row(120., 200.))));
+        field.layout.highlights.clear();
+        assert_eq!(field.ime_target(), Some((3, field.layout.caret)));
+        field.layout.focus = false;
+        assert_eq!(field.ime_target(), None);
+        field.layout.focus = true;
+        field.owner = false;
+        assert_eq!(field.ime_target(), None);
+        field.owner = true;
+        field.badge = Some((row(80., 200.), "1".into()));
+        assert_eq!(field.ime_target(), None);
+    }
 
     #[test]
     fn typing_keeps_one_pixel_aligned_caret_at_each_output_scale() {

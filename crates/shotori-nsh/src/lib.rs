@@ -198,6 +198,8 @@ struct Screen {
     root: nsh_core::element::Root,
 }
 struct Output {
+    #[cfg(target_os = "linux")]
+    ime: Option<Rc<linux::InputMethod>>,
     scale: f32,
     name: String,
     geometry: platform::capture::DisplayGeometry,
@@ -263,6 +265,8 @@ impl Session {
             );
             let (tx, rx) = async_channel::bounded(1);
             outputs.push(Output {
+                #[cfg(target_os = "linux")]
+                ime: None,
                 scale: frame.width as f32 / frame.logical_size_f32().0,
                 name: frame.output_name.clone(),
                 geometry: platform::capture::DisplayGeometry::from(frame.as_ref()),
@@ -357,6 +361,10 @@ impl Session {
         for index in 0..self.outputs.len() {
             let field = self.field(&self.outputs[index].name);
             let out = &mut self.outputs[index];
+            #[cfg(target_os = "linux")]
+            if let Some(ime) = &out.ime {
+                ime.update(field.as_ref().and_then(editing::Field::ime_target));
+            }
             let name = &out.name;
             let selection = editor.local_bounds(name);
             let bounds = selection.or_else(|| editor.hover_bounds(name));

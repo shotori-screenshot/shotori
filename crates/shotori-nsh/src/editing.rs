@@ -1,4 +1,4 @@
-//! NSH owns focus and the system input method. The annotation editor owns
+//! The native host handles input method events. The annotation editor owns
 //! the document, its layout and all hit testing, including during preedit.
 use super::*;
 use geometry::Point;
@@ -14,6 +14,17 @@ pub(super) enum Event {
     Clipboard { revision: u64, value: String },
     Preedit(String),
     Key(actions::Keystroke),
+}
+
+impl Event {
+    pub(super) fn edit_key(stroke: actions::Keystroke) -> Option<Self> {
+        match stroke.key.as_str() {
+            "a" | "z" | "y" if stroke.modifiers.control => Some(Self::Key(stroke)),
+            "left" | "right" | "up" | "down" | "home" | "end" | "backspace" | "delete"
+            | "enter" | "escape" => Some(Self::Key(stroke)),
+            _ => None,
+        }
+    }
 }
 
 pub(super) struct Editing {

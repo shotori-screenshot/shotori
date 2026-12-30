@@ -174,6 +174,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/shotori-nsh/src/linux/collage.rs` | [Combining separate captures](collage.md) |
 | `crates/shotori-nsh/src/linux/effects.rs` | [Painting and editing marks](marks.md) |
 | `crates/shotori-nsh/src/linux/fps.rs` | [From command to window](startup.md) |
+| `crates/shotori-nsh/src/linux/ime.rs` | [Painting and editing marks](marks.md) |
 | `crates/shotori-nsh/src/linux/pin_edit.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/shotori-nsh/src/linux/pin_popup.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/shotori-nsh/src/linux/pin_surface.rs` | [Keeping a pin on screen](pins.md) |

@@ -138,11 +138,16 @@ and `cargo test --workspace all_angle_constraints_clip_length_without_changing_d
 - `text.rs` shapes text with cosmic-text and caches font and glyph work
   per thread. `text/editor.rs` uses the same font, insets and wrapping
   rules as preview and export. Its shaped lines determine the caret,
-  selection, preedit underline and pointer hits. A focused NSH view
-  anchors the candidate window and receives commits through `on_text_input`
-  and preedit through `on_composition_change`. Keep this view mounted
-  across updates. A click that cancels composition changes its key to
-  reset the native input context. Reject events with stale edit IDs and
+  selection, preedit underline and pointer hits. Keep the focused NSH
+  view mounted across updates. On macOS and Windows, it receives commits
+  through `on_text_input` and preedit through `on_composition_change`.
+  On Linux, the GTK input context in `linux/ime.rs`
+  reports the insertion column and full line height in window-local
+  logical coordinates. Smithay ignores an empty cursor rectangle and
+  can keep the candidate window at the previous application's cursor.
+  Send the current geometry before the first key and on cursor moves.
+  A click that cancels composition changes the edit ID and resets the
+  native input context. Reject events with stale edit IDs and
   clipboard replies after the selection or text changes. The input method
   gets Enter and Escape first. Otherwise Enter commits the mark and
   Escape cancels it. Discard pending preedit when switching tools.

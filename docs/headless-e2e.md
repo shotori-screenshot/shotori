@@ -135,6 +135,16 @@ isolated desktop. Type `abc` in English, switch to Pinyin, and type
 Start composing again, click between two letters and press Space. Check
 that no candidate from the previous insertion point appears there.
 
+Repeat with `GTK_IM_MODULE=wayland` and a compositor supporting
+`text-input-v3` and `input-method-v2`. On an isolated niri desktop, first
+focus a different text field near the lower left. Start Shotori and
+type `ni` immediately in a new label near the center. The candidate
+window should open below the preedit and follow it after Shift+Enter.
+In the synthetic run, `WAYLAND_DEBUG=client` should show a nonempty
+`set_cursor_rectangle` at the label before the first preedit. At 125%
+scale, a logical x of 655 corresponds to a screen x near 819. Also try
+typing `ab`, Left, `x` in rapid succession and check for `axb`.
+
 ### Reviewing the settings window
 
 Launch `"$APP" settings capture` in the isolated environment above.
