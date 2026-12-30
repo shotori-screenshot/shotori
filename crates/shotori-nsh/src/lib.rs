@@ -589,7 +589,8 @@ impl Session {
                     {
                         let value = shape.text.clone().unwrap_or_default();
                         if self.editor.begin_text_edit(ix) {
-                            self.start_text(index, bounds, &value, Some(global));
+                            let text = self.editor.reopen_inline_text(bounds, &value);
+                            self.start_text(index, text, Some(global));
                             self.paint()?;
                             return Ok(false);
                         }
@@ -639,12 +640,9 @@ impl Session {
                         .annotations()
                         .selected()
                         .is_none_or(|shape| shape.handle_at(global).is_none())
-                    && let Some(bounds) =
-                        self.editor
-                            .text_bounds(name, p, self.editor.annotations().text_size())
+                    && let Some(text) = self.editor.new_inline_text(global)
                 {
-                    self.editor.edit_annotations(|a| a.deselect());
-                    self.start_text(index, bounds, "", None);
+                    self.start_text(index, text, None);
                 } else {
                     self.last_drag = None;
                     self.pressed = Some(index);
@@ -1425,7 +1423,7 @@ mod tests {
                 editing::Event::Insert("hello".into()),
             ))?;
             let original = s.editor.annotations().editing_text().unwrap().bounds;
-            assert!(s.field_hit(0, 175., 145.));
+            assert!(s.field_hit(0, 175., 130.));
             assert!(!s.route_control(0, &Input::Motion, x, y));
             s.input(0, Input::Motion, x, y)?;
             assert_eq!(
@@ -1440,9 +1438,9 @@ mod tests {
             if x > 150. {
                 s.editor.edit_annotations(|a| a.deselect());
             }
-            s.input(0, Input::Press, 175., 145.)?;
-            s.input(0, Input::Motion, 245., 195.)?;
-            s.input(0, Input::Release, 245., 195.)?;
+            s.input(0, Input::Press, 175., 130.)?;
+            s.input(0, Input::Motion, 245., 180.)?;
+            s.input(0, Input::Release, 245., 180.)?;
             let marks = s.editor.annotations().committed();
             assert_eq!(marks.len(), 1);
             assert_eq!(

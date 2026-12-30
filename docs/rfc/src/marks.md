@@ -147,9 +147,14 @@ and `cargo test --workspace all_angle_constraints_clip_length_without_changing_d
   gets Enter and Escape first. Otherwise Enter commits the mark and
   Escape cancels it. Discard pending preedit when switching tools.
   Block canvas motion during both new and existing text edits. Otherwise
-  hovering can resize the draft as a rectangle. The editor uses the
-  remaining crop for wrapping. Preserve the original bounds of a reopened
-  mark until the text or its metrics change. Only the shaped box captures
+  hovering can resize the draft as a rectangle. A new label stores the
+  desktop click in `InlineText`. Subtract the rounded decoration inset
+  and half the first line height from the click's y coordinate, and only
+  the inset from x. Recompute this origin when the metrics change.
+  Near crop edges, leave room for a full-width glyph and the full
+  first line height. Use the remaining crop for wrapping. Preserve the
+  original bounds of a reopened mark until the text or its metrics
+  change. Only the shaped box captures
   text selection. Clicking outside commits without opening a
   second field. The text tool can then drag existing labels even with
   auto-selection off. Double-click a text mark or number to edit.

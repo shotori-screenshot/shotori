@@ -153,6 +153,11 @@ to compare live feedback, undo and export.
 
 ### Focus, keys and exits
 
+- For a new label, put the left edge and vertical midpoint of the
+  first caret at the click. Grow the background and outline outward.
+  Keep the first line in place as new lines extend downward. Near a
+  crop edge, move the box inward just enough to fit the first line.
+  Double-clicking a label places the caret in its existing layout.
 - Keep the [input method anchor](../../crates/shotori-nsh/src/editing/field.rs)
   at the insertion point. During composition, underline the preedit
   and anchor the candidate window below the start of its current line.

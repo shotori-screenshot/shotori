@@ -26,6 +26,11 @@ pub struct InlineEditor {
 }
 
 impl crate::Annotations {
+    /// A new label uses the tool preset even while another label is selected.
+    pub fn new_text_editor(&self, available: Size<Pixels>, scale: f32) -> InlineEditor {
+        InlineEditor::new("", available, self.preset.text, &self.text_style, scale)
+    }
+
     /// A moved label can have more room now than when it first wrapped.
     /// Rotation is temporarily cleared during editing and doesn't affect wrapping.
     pub fn unchanged_text_bounds(&self, value: &str) -> Option<Bounds<Pixels>> {
@@ -87,6 +92,20 @@ impl InlineEditor {
 
     fn inset(&self) -> f32 {
         (self.style.inset() * self.scale).round()
+    }
+
+    /// One em at the start of the first line, independent of the current
+    /// cursor, soft wraps, and any clipping at the bottom of the crop.
+    pub fn first_em(&self) -> Bounds<Pixels> {
+        let metrics = self.editor.with_buffer(|b| b.metrics());
+        self.rect(0., 0., metrics.font_size, metrics.line_height)
+    }
+
+    pub fn set_available(&mut self, available: Size<Pixels>) {
+        if self.available != available {
+            self.available = available;
+            self.layout();
+        }
     }
 
     fn layout(&mut self) {

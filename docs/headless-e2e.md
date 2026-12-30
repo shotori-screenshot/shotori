@@ -106,8 +106,15 @@ and Ctrl+Shift+Up twice should change the initial selection to
 For [#149](https://github.com/shotori-screenshot/shotori/issues/149),
 start with `SHOTORI_DEBUG_SELECTION=150,110,700,430` and no editing scene.
 Use different fonts for GTK and the annotation, such as Adwaita Sans and
-Noto Sans. Send `key t` and `click 200 210` through `vptr keep`. At size
-24, type `sdfsd` one key at a time, then send `key f` 42 times. Check that
+Noto Sans. Send `key t` and `click 200 210` through `vptr keep`. With
+reduced motion on, check that the empty caret starts at x = 200 and
+its midpoint is at y = 210, within one physical pixel. Toggle outline
+and background, type two lines with Shift+Enter and check that the
+first line stays in place. Repeat near the bottom right of the crop.
+The first line must fit inside the crop and stay put when reopened.
+
+In a fresh capture at size 24, click the same point, type `sdfsd` one
+key at a time, then send `key f` 42 times. Check that
 the caret follows the last letter. Type `x` and verify it appears at that
 insertion point. Repeat at 1× and 1.25× with the same logical dimensions.
 

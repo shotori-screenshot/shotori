@@ -65,11 +65,9 @@ impl Session {
     pub(super) fn start_text(
         &mut self,
         output: usize,
-        bounds: Bounds<Pixels>,
-        value: &str,
+        mut text: InlineText,
         click: Option<Point<Pixels>>,
     ) {
-        let mut text = self.editor.inline_text(bounds, value);
         if let Some(click) = click {
             text.press(click, false, false);
         }
@@ -249,8 +247,8 @@ mod tests {
         s.text_event(id, Event::Insert("abcde".into()))?;
         s.text_event(id, Event::Preedit("ni hao".into()))?;
         assert!(s.inline().unwrap().editor.composing());
-        s.input(0, Input::Press, 151., 145.)?;
-        s.input(0, Input::Release, 151., 145.)?;
+        s.input(0, Input::Press, 151., 130.)?;
+        s.input(0, Input::Release, 151., 130.)?;
         assert_ne!(s.edit_id, id);
         s.text_event(id, Event::Insert("你好".into()))?;
         assert_eq!(s.inline().unwrap().editor.value(), "abcde");
