@@ -28,7 +28,8 @@ The example loops for review. Runtime motion plays once per change.
 | Switch a setting | `HOVER_MS`, `RESPONSE_MS` | Track changes color, thumb translates to the accepted value | 95 and 120 ms ease-out |
 | Change a settings page | `SLIDE_MS` | New page opacity 0.65 → 1, y ±8 → 0 pt according to page order | 150 ms ease |
 | Move the settings navigation selection | `NAVIGATION_MS` | One selection backing follows the centers of visible entries | 175 ms ease-out |
-| Collapse or reopen the settings sidebar | `SIDEBAR_MS` | Actual width 232 ↔ 60 pt | 180 ms cubic ease-out |
+| Collapse or reopen the settings sidebar on Linux and Windows | `SIDEBAR_MS` | Actual width 232 ↔ 60 pt | 180 ms cubic ease-out |
+| Collapse or reopen on macOS | `SIDEBAR_MS` | Pinch below the native controls. Center the 60 pt rail 12 pt below the 84 pt capsule. Reverse to join. | 180 ms cubic ease-out |
 | Displace a neighbor while editing toolbar order in settings | `REORDER_MS` | Neighbor → destination slot. Grabbed item remains attached to pointer. | 105 ms ease-out |
 | Open a pin menu | `POPUP_MS` | Panel scale 0.97 → 1 | 110 ms ease |
 | Show a pin notice | `NOTICE_MS` | Badge scale 0.97 → 1 | 85 ms ease |

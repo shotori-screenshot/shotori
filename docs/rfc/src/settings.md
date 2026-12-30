@@ -8,15 +8,14 @@ dark canvas. Check both directions with opposite desktop and app themes.
 
 The settings heading stays outside the scroll view. The sidebar floats
 12 points from the left, top and bottom edges with 18-point corners,
-a theme border and a card shadow except in the System palette. Only the sidebar has these margins so
+a theme border and, outside macOS, a card shadow when the palette supplies one. Only the sidebar has these margins so
 the heading stays aligned with the native title bar. The top margin counts
 toward the space reserved for left-side system buttons. On macOS the window
 moves the native traffic lights into the card's top-left corner, 12 points
 from its left edge and centered vertically in the same header, so the
-rounded corner and border never cross a button. The collapsed rail is 84
-points wide there while keeping the original 60-point content box centered;
-its horizontal padding eases back to the normal 11-point gutter as the
-sidebar expands to the shared 232-point width. In private Sway, drag
+rounded corner and border never cross a button. The 84-point window control
+capsule stays centered above the 60-point rail, leaving 12 points on
+each side. Both expand to the shared 232-point width. In private Sway, drag
 the heading, collapse the sidebar and switch pages. The title should
 follow the page and the toggle should stay clear of the system buttons.
 
@@ -49,7 +48,12 @@ See [recording](record.md) for the drag and pause lifecycle.
 The sidebar, responsive theme previews and contrast-adjusted surfaces
 live in `panels/preferences/sidebar.rs`, `panels/preferences.rs` and
 `panels/palette.rs`. After a successful save the sidebar eases between
-60 and 232 points over 180 ms using NSH display frames. Width, search
+60 and 232 points over 180 ms with cubic ease-out. On macOS the layout
+reserves at least 84 points for the controls. Two mirrored curves pinch the
+sidebar below the stationary native buttons, then recede to leave a
+12-point gap. The toggle moves down with the rail. Skip the cutout when
+the host hides the controls. Check the join in both light and dark mode,
+including a reversal during the pinch. Width, search
 height and label opacity share one progress value. Reversing starts at
 the displayed width. A hidden search field leaves the focus order but
 keeps its query. The page stays mounted. Compare both directions and

@@ -1,5 +1,7 @@
 use super::*;
 
+mod droplet;
+
 const ISLAND_INSET: f32 = 12.;
 const ISLAND_RADIUS: f32 = 18.;
 const PADDING: f32 = 11.;
@@ -23,6 +25,10 @@ pub(super) fn controls_offset() -> (f32, f32) {
         ISLAND_INSET + 12.,
         (crate::panels::HEADER_HEIGHT - BUTTON) / 2.,
     )
+}
+
+fn width(progress: f32) -> f32 {
+    COLLAPSED_WIDTH + (EXPANDED_WIDTH - COLLAPSED_WIDTH) * progress
 }
 
 fn toggle(editor: &Editor, collapsed: Signal<bool>, progress: Signal<f32>) {
@@ -125,31 +131,30 @@ pub(super) fn navigation(
                 ),
             );
         let nav = view()
-            .w(move || px(COLLAPSED_WIDTH + (EXPANDED_WIDTH - COLLAPSED_WIDTH) * progress.get()))
+            .w(move || px(width(progress.get())))
             .flex_shrink_0()
-            .bg(p.sidebar_bg)
-            .when(cfg!(target_os = "macos"), |s| {
-                let mut backdrop = nsh_core::MacOsBackdrop::default();
-                backdrop.material = nsh_core::MacOsBackdropMaterial::Sidebar;
-                let tint = if theme::native_material() { 0.10 } else { 0.58 };
-                s.macos_backdrop(Some(backdrop))
-                    .bg(p.sidebar_bg.opacity(tint))
-            })
             .ml(px(ISLAND_INSET))
             .my(px(ISLAND_INSET))
-            .shadow(p.card_shadow.clone())
-            .rounded(px(ISLAND_RADIUS))
-            .border_1()
-            .border_color(p.hairline)
-            // Keep the collapsed content box centered as the card widens for
-            // the macOS traffic lights, easing back to the normal gutter.
-            .px(move || px(PADDING + (COLLAPSED_WIDTH - 60.) * 0.5 * (1. - progress.get())))
-            .pb(px(PADDING))
-            .pt(|| {
+            .when(!cfg!(target_os = "macos"), |s| {
+                s.bg(p.sidebar_bg)
+                    .shadow(p.card_shadow.clone())
+                    .rounded(px(ISLAND_RADIUS))
+                    .border_1()
+                    .border_color(p.hairline)
+                    .px(px(PADDING))
+                    .pb(px(PADDING))
+            })
+            .when(cfg!(target_os = "macos"), |s| {
+                // The two backdrops own their one-point borders.
+                s.px(move || px(PADDING + 1. + droplet::inset(progress.get())))
+                    .pb(px(PADDING + 1.))
+                    .child(droplet::background(progress, &p))
+            })
+            .pt(move || {
                 let area = nsh_core::element::desktop::title_bar();
                 // The outer margin already contributes to title-bar clearance.
                 px(if area.left.0 > 0. {
-                    (area.top.0 - ISLAND_INSET).max(0.)
+                    (area.top.0 - ISLAND_INSET).max(0.) + droplet::clearance(progress.get())
                 } else {
                     0.
                 })
