@@ -1,5 +1,6 @@
 //! Keep the capture immutable. NSH replays paths in logical coordinates,
 //! with separate lifetimes for sampled pixels, committed ink and the draft.
+use crate::editing::Paint;
 use annotation::{Annotations, GeometryFill, LineStyle, Shape, ShapeKind};
 use geometry::{Bounds as Rect, Pixels, Point as Pt};
 use model::session::ScreenshotSession;
@@ -371,6 +372,7 @@ pub(crate) struct Cache {
     draft: Cached,
     badge: Cached,
     above: Cached,
+    text_index: Option<usize>,
     moving: Option<MovePlane>,
     mirror: Option<(Area, f32)>,
 }
@@ -484,6 +486,7 @@ impl Cache {
     ) {
         let a = editor.annotations();
         self.moving = None;
+        let previous_text = self.text_index.take();
         // Crop edits hide the toolbar but still have a live clipping rectangle.
         let selection = editor.selection();
         if !(selection.is_selected() || selection.is_editing()) || a.visible().next().is_none() {
@@ -602,18 +605,39 @@ impl Cache {
             self.update_arrow(shape, scale);
             return;
         }
-        self.clear_extra_planes();
-        let (fixed, draft) = if native_draft {
-            (rest, &[][..])
-        } else if let Some(plane) = &self.moving {
-            let (lower, live) = rest.split_at(plane.index.saturating_sub(split));
-            let (active, upper) = live.split_at(1);
-            self.above
-                .update(upper, scale, None, |old| build(old, upper, scale));
-            (lower, active)
-        } else {
-            rest.split_at(a.committed().len().saturating_sub(split))
+        // Keep exactly one editable sprite between the marks below and
+        // above it. Reopening a label must preserve its original z-order.
+        // Keep the loaded sprite mounted across an unchanged commit too.
+        self.text_index = match a.editing_text() {
+            Some(text) => rest.iter().position(|s| std::ptr::eq(*s, text)),
+            None if moving.is_none() && a.draft_shape().is_none() => {
+                previous_text.filter(|&index| {
+                    rest.get(index)
+                        .is_some_and(|s| self.draft.shapes.first() == Some(*s))
+                })
+            }
+            None => None,
         };
+        if !self.badge.shapes.is_empty() {
+            self.badge = Cached::default();
+        }
+        let live = self.text_index.or_else(|| {
+            self.moving
+                .as_ref()
+                .map(|plane| plane.index.saturating_sub(split))
+        });
+        let (fixed, draft, upper) = if native_draft {
+            (rest, &[][..], &[][..])
+        } else if let Some(index) = live {
+            let (lower, live) = rest.split_at(index);
+            let (active, upper) = live.split_at(1);
+            (lower, active, upper)
+        } else {
+            let (fixed, draft) = rest.split_at(a.committed().len().saturating_sub(split));
+            (fixed, draft, &[][..])
+        };
+        self.above
+            .update(upper, scale, None, |old| build(old, upper, scale));
         // Moving a lone sprite between planes must preserve its loaded
         // image key on both pickup and release. build checks translation
         // and content before it reuses the source.
@@ -647,18 +671,27 @@ impl Cache {
             // Move the viewport through the original paths and sprites.
             group.origin -= plane.offset;
         }
-        Layers([
-            group(&self.backdrop, None),
-            group(&self.fixed, self.mirror),
+        let text = self.text_index.and_then(|_| draft.take());
+        Layers {
+            backdrop: group(&self.backdrop, None),
+            fixed: group(&self.fixed, self.mirror),
+            text,
             draft,
-            group(&self.badge, None),
-            group(&self.above, None),
-        ])
+            badge: group(&self.badge, None),
+            above: group(&self.above, None),
+        }
     }
 }
 
 #[derive(Default, Clone)]
-pub(crate) struct Layers([Option<Group>; 5]);
+pub(crate) struct Layers {
+    backdrop: Option<Group>,
+    fixed: Option<Group>,
+    text: Option<Group>,
+    draft: Option<Group>,
+    badge: Option<Group>,
+    above: Option<Group>,
+}
 
 impl Layers {
     // Keep the well fixed while the fitted bitmap grows. Changing the clip
@@ -674,14 +707,19 @@ impl Layers {
         let scale = (w / width as f32).min(h / height as f32);
         let (sw, sh) = (width as f32 * scale, height as f32 * scale);
         let bounds = Area::new(point(px((w - sw) / 2.), px(0.)), size(px(sw), px(sh)));
-        let mut layers = Self::default();
-        layers.0[0] = Some(Group {
+        let backdrop = Some(Group {
             mask: None,
             clip: Area::new(Default::default(), size(px(w), px(h))),
             origin: Default::default(),
             layers: Arc::new(vec![Layer::shared_pixels(bounds, width, height, rgba)]),
         });
-        (layers, (sw, sh, scale))
+        (
+            Self {
+                backdrop,
+                ..Self::default()
+            },
+            (sw, sh, scale),
+        )
     }
 }
 
@@ -703,7 +741,7 @@ impl PartialEq for Group {
 }
 
 impl Group {
-    fn render(&self, loading: Option<(Mounted, usize)>) -> impl IntoElement {
+    fn render(&self, loading: Option<(Buffered, usize)>) -> impl IntoElement {
         let mut clip = self.clip;
         clip.origin += self.origin;
         let outer = clip;
@@ -754,7 +792,7 @@ impl Group {
                         let failed = self.clone();
                         pixels = pixels
                             .opacity(move || {
-                                if mounted.backdrops.get().front == index {
+                                if mounted.front.get() == index {
                                     1_f32
                                 } else {
                                     0.
@@ -764,7 +802,7 @@ impl Group {
                                 mounted.loaded(index, &frame, true);
                             })
                             .on_error(move |message: &str| {
-                                eprintln!("[shotori] backdrop load failed: {message}");
+                                eprintln!("[shotori] preview load failed: {message}");
                                 mounted.loaded(index, &failed, false);
                             });
                     }
@@ -791,21 +829,33 @@ impl Group {
     }
 }
 
-// A sampled backdrop is one crop-sized image. Replacing it on every
-// motion can cancel every load until the pointer stops (#110). Keep a
-// visible slot and let one hidden load finish, coalescing newer requests.
-#[derive(Default, Clone, PartialEq)]
-struct Backdrops {
+// Sampled backdrops and inline text each have one raster per frame.
+// Keep its visible node alive while the second node loads. Coalesce input
+// behind that load so new keystrokes cannot starve presentation (#110).
+struct DoubleBuffer<T> {
     slots: [Option<Group>; 2],
     front: usize,
-    queued: Option<Group>,
+    pending: Option<T>,
+    queued: Option<(Group, Option<T>)>,
 }
 
-impl Backdrops {
-    fn request(&mut self, next: Option<Group>) {
+impl<T> Default for DoubleBuffer<T> {
+    fn default() -> Self {
+        Self {
+            slots: [None, None],
+            front: 0,
+            pending: None,
+            queued: None,
+        }
+    }
+}
+
+impl<T> DoubleBuffer<T> {
+    // Return the matching decorations only when the pixels are visible.
+    fn request(&mut self, next: Option<Group>, paint: Option<T>) -> Option<T> {
         let Some(next) = next else {
             *self = Self::default();
-            return;
+            return paint;
         };
         if self
             .slots
@@ -819,80 +869,156 @@ impl Backdrops {
         self.queued = None;
         if self.slots[self.front].as_ref() == Some(&next) {
             self.slots[back] = None;
-        } else if self.slots[back].is_none() {
-            self.slots[back] = Some(next);
-        } else if self.slots[back].as_ref() != Some(&next) {
-            self.queued = Some(next);
+            self.pending = None;
+            return paint;
         }
+        // A cursor move reuses the image. NSH won't send another on_load.
+        if self.slots[back].is_none() || self.slots[back].as_ref() == Some(&next) {
+            self.slots[back] = Some(next);
+            self.pending = paint;
+        } else {
+            self.queued = Some((next, paint));
+        }
+        None
     }
 
-    fn loaded(&mut self, index: usize, frame: &Group, success: bool) {
+    fn loaded(&mut self, index: usize, frame: &Group, success: bool) -> Option<T> {
         if index == self.front || self.slots[index].as_ref() != Some(frame) {
-            return;
+            return None;
         }
+        let paint = self.pending.take();
         if success {
             self.front = index;
         }
-        self.slots[1 - self.front] = self.queued.take();
+        self.slots[1 - self.front] = self.queued.take().map(|(next, paint)| {
+            self.pending = paint;
+            next
+        });
+        paint.filter(|_| success)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Buffered {
+    state: Stored<DoubleBuffer<Paint>>,
+    front: Signal<usize>,
+    slots: [Signal<Option<Group>>; 2],
+}
+
+impl Buffered {
+    fn new() -> Self {
+        Self {
+            state: stored(DoubleBuffer::default()),
+            front: signal(0),
+            slots: std::array::from_fn(|_| signal(None)),
+        }
+    }
+
+    // Separate signals keep the loaded image mounted when opacity changes.
+    fn publish(self, change: impl FnOnce(&mut DoubleBuffer<Paint>) -> Option<Paint>) {
+        let (slots, front, paint) = self.state.with(|state| {
+            let paint = change(state);
+            (state.slots.clone(), state.front, paint)
+        });
+        for (slot, frame) in self.slots.iter().zip(slots) {
+            slot.set(frame);
+        }
+        self.front.set(front);
+        if let Some(paint) = paint {
+            paint.show();
+        }
+    }
+
+    fn loaded(self, index: usize, frame: &Group, success: bool) {
+        self.publish(|state| state.loaded(index, frame, success));
+    }
+
+    fn request(self, group: Option<Group>, paint: Option<Paint>) {
+        // Group::render skips pixels outside this output. Waiting for a
+        // load callback there would stall a cross-screen selection.
+        let group = group.filter(|g| {
+            let mut clip = g.clip;
+            clip.origin += g.origin;
+            g.layers.iter().any(|l| {
+                let size = l.bounds.intersect(&clip).size;
+                size.width > Pixels::ZERO && size.height > Pixels::ZERO
+            })
+        });
+        self.publish(|state| state.request(group, paint));
+    }
+
+    fn render(self) -> impl IntoElement {
+        let mut stack = view().absolute().top_0().left_0().w_full().h_full();
+        for (index, slot) in self.slots.into_iter().enumerate() {
+            stack = stack.child(dynamic(move || {
+                slot.get()
+                    .map(|group| group.render(Some((self, index))).into_element())
+            }));
+        }
+        stack
     }
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Mounted {
-    backdrops: Signal<Backdrops>,
-    slots: [Signal<Option<Group>>; 6],
+    backdrop: Buffered,
+    text: Buffered,
+    slots: [Signal<Option<Group>>; 4],
 }
 
 impl Mounted {
     pub(super) fn new() -> Self {
         Self {
-            backdrops: signal(Backdrops::default()),
+            backdrop: Buffered::new(),
+            text: Buffered::new(),
             slots: std::array::from_fn(|_| signal(None)),
         }
     }
 
-    // Separate signals keep the loaded image mounted when its opacity
-    // changes. Rebuilding both views on a swap would trigger another load.
-    fn publish(self, state: Backdrops) {
-        for (slot, frame) in self.slots.iter().zip(&state.slots) {
-            slot.set(frame.clone());
-        }
-        self.backdrops.set(state);
-    }
-
-    fn loaded(self, index: usize, frame: &Group, success: bool) {
-        let mut state = self.backdrops.get_untracked();
-        state.loaded(index, frame, success);
-        self.publish(state);
-    }
-
     pub(super) fn update(self, layers: Layers) {
-        let Layers([backdrop, fixed, draft, badge, above]) = layers;
-        let mut state = self.backdrops.get_untracked();
-        state.request(backdrop);
-        self.publish(state);
-        self.slots[2].set(fixed);
-        self.slots[3].set(draft);
-        self.slots[4].set(badge);
-        self.slots[5].set(above);
+        self.update_editor(layers, None);
+    }
+
+    pub(super) fn update_editor(self, layers: Layers, mut paint: Option<Paint>) {
+        let Layers {
+            backdrop,
+            fixed,
+            text,
+            draft,
+            badge,
+            above,
+        } = layers;
+        // A lens or filter can bake the edited text into the backdrop.
+        let sampled = if text.is_none() { paint.take() } else { None };
+        self.backdrop.request(backdrop, sampled);
+        self.text.request(text, paint);
+        for (slot, group) in self.slots.iter().zip([fixed, draft, badge, above]) {
+            slot.set(group);
+        }
     }
 
     pub(super) fn loading(self) -> bool {
-        let state = self.backdrops.get();
-        state.slots[1 - state.front].is_some()
+        let buffer = self.backdrop;
+        buffer.slots[1 - buffer.front.get()].with(Option::is_some)
     }
 
     pub(super) fn render(self) -> impl IntoElement {
-        let mut stack = view().absolute().top_0().left_0().w_full().h_full();
-        for (index, slot) in self.slots.into_iter().enumerate() {
-            stack = stack.child(dynamic(move || {
-                slot.get().map(|group| {
-                    let loading = (index < 2).then_some((self, index));
-                    group.render(loading).into_element()
-                })
-            }));
-        }
-        stack
+        let [fixed, draft, badge, above] = self.slots;
+        let plane = |slot: Signal<Option<Group>>| {
+            dynamic(move || slot.get().map(|group| group.render(None).into_element()))
+        };
+        view()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .h_full()
+            .child(self.backdrop.render())
+            .child(plane(fixed))
+            .child(self.text.render())
+            .child(plane(draft))
+            .child(plane(badge))
+            .child(plane(above))
     }
 }
 
@@ -1044,19 +1170,16 @@ mod tests {
         let project = |s: &crate::Session| {
             s.preview
                 .project(s.editor.selection().bounds(), Default::default())
-                .0
         };
         let before = project(&s);
         s.input(0, Input::Motion, 301., 165.)?;
         let after = project(&s);
-        for i in [1, 2, 4] {
-            assert!(Arc::ptr_eq(
-                &before[i].as_ref().unwrap().layers,
-                &after[i].as_ref().unwrap().layers
-            ));
-            assert_eq!(before[i] == after[i], i != 2);
-        }
-        assert_eq!(after[2].as_ref().unwrap().origin, point(px(-70.), px(-20.)));
+        assert!(before.fixed.is_some() && before.fixed == after.fixed);
+        assert!(before.above.is_some() && before.above == after.above);
+        let (start, end) = (before.draft.unwrap(), after.draft.unwrap());
+        assert!(Arc::ptr_eq(&start.layers, &end.layers));
+        assert!(start != end);
+        assert_eq!(end.origin, point(px(-70.), px(-20.)));
         s.input(0, Input::Release, 301., 165.)?;
         assert!(s.preview.moving.is_none() && s.preview.above.layers.is_empty());
         assert_eq!(s.preview.fixed.shapes, s.editor.annotations().committed());
@@ -1148,20 +1271,84 @@ mod tests {
     }
 
     #[test]
+    fn text_and_caret_swap_together_even_when_inputs_outpace_image_loads() {
+        let mut editor = session();
+        let mut cache = Cache::default();
+        let area = Area::new(point(px(8.), px(8.)), size(px(72.), px(40.)));
+        let [one, two, three, four] = ["f", "ff", "fff", "ffff"].map(|value| {
+            editor.preview_text(area, value.to_owned());
+            cache.update(&editor, "pin", 1.25);
+            let scene = cache.project(editor.selection().bounds(), Default::default());
+            assert!(scene.draft.is_none() && scene.fixed.is_none());
+            scene.text.unwrap()
+        });
+        let mut buffer = DoubleBuffer::default();
+        assert_eq!(buffer.request(Some(one.clone()), Some(1)), None);
+        assert_eq!(buffer.loaded(1, &one, true), Some(1));
+        // Cursor-only changes have no image load of their own.
+        assert_eq!(buffer.request(Some(one.clone()), Some(0)), Some(0));
+        assert_eq!(buffer.request(Some(two.clone()), Some(2)), None);
+        assert_eq!(buffer.request(Some(two.clone()), Some(1)), None);
+        assert_eq!(buffer.request(Some(three.clone()), Some(3)), None);
+        assert_eq!(buffer.request(Some(four.clone()), Some(4)), None);
+        assert!(buffer.slots[buffer.front].as_ref() == Some(&one));
+        assert_eq!(buffer.loaded(0, &two, true), Some(1));
+        assert!(buffer.slots[buffer.front].as_ref() == Some(&two));
+        assert_eq!(buffer.loaded(1, &three, true), None);
+        assert_eq!(buffer.loaded(1, &four, true), Some(4));
+        assert!(buffer.slots[buffer.front].as_ref() == Some(&four));
+        editor.finish_text_edit(true);
+        cache.update(&editor, "pin", 1.25);
+        let committed = cache.project(editor.selection().bounds(), Default::default());
+        assert!(committed.text.as_ref() == Some(&four));
+    }
+
+    #[test]
+    fn reediting_text_preserves_layers_above_and_below_and_respects_filters() {
+        let mut editor = session();
+        let mut cache = Cache::default();
+        let area = Area::new(point(px(10.), px(10.)), size(px(60.), px(36.)));
+        draw(&mut editor, ShapeKind::Rectangle, true);
+        editor.preview_text(area, "a".into());
+        editor.finish_text_edit(true);
+        draw(&mut editor, ShapeKind::Ellipse, true);
+        assert!(editor.begin_text_edit(1));
+        cache.update(&editor, "pin", 1.25);
+        assert_eq!(cache.fixed.shapes[0].kind, ShapeKind::Rectangle);
+        assert_eq!(cache.draft.shapes[0].kind, ShapeKind::Text);
+        assert_eq!(cache.above.shapes[0].kind, ShapeKind::Ellipse);
+        let lower = cache.fixed.layers.clone();
+        let upper = cache.above.layers.clone();
+        editor.preview_text(area, "abc".into());
+        cache.update(&editor, "pin", 1.25);
+        assert!(Arc::ptr_eq(&lower, &cache.fixed.layers));
+        assert!(Arc::ptr_eq(&upper, &cache.above.layers));
+        editor.finish_text_edit(true);
+        draw(&mut editor, ShapeKind::Mosaic, true);
+        assert!(editor.begin_text_edit(1));
+        editor.preview_text(area, "abcd".into());
+        cache.update(&editor, "pin", 1.25);
+        let scene = cache.project(editor.selection().bounds(), Default::default());
+        assert!(scene.text.is_none() && scene.draft.is_none());
+        assert!(scene.backdrop.is_some());
+        assert_eq!(cache.backdrop.shapes[1].text.as_deref(), Some("abcd"));
+    }
+
+    #[test]
     fn growing_scroll_image_keeps_the_visible_frame_until_loaded() {
         let [first, next] = [10, 30].map(|height| {
             let pixels = Arc::new(vec![255; 20 * height * 4]);
-            let (Layers([image, ..]), _) = Layers::scroll((100., 100.), 20, height as u32, pixels);
-            image.unwrap()
+            let (layers, _) = Layers::scroll((100., 100.), 20, height as u32, pixels);
+            layers.backdrop.unwrap()
         });
-        let mut state = Backdrops::default();
-        state.request(Some(first.clone()));
+        let mut state = DoubleBuffer::<()>::default();
+        state.request(Some(first.clone()), None);
         state.loaded(1, &first, true);
-        state.request(Some(next.clone()));
+        state.request(Some(next.clone()), None);
         assert!(state.slots[state.front].as_ref() == Some(&first));
         state.loaded(0, &next, false);
         assert!(state.slots[state.front].as_ref() == Some(&first));
-        state.request(Some(next.clone()));
+        state.request(Some(next.clone()), None);
         state.loaded(0, &next, true);
         assert!(state.slots[state.front].as_ref() == Some(&next));
     }
@@ -1177,15 +1364,14 @@ mod tests {
                 a.drag_to(point(px(x), px(45.)), area, false);
             });
             cache.update(&editor, "pin", 1.25);
-            let Layers([backdrop, ..]) = cache.project(Some(area), area.origin);
-            backdrop.unwrap()
+            cache.project(Some(area), area.origin).backdrop.unwrap()
         });
-        let mut state = Backdrops::default();
-        state.request(Some(first.clone()));
-        state.request(Some(second.clone()));
+        let mut state = DoubleBuffer::<()>::default();
+        state.request(Some(first.clone()), None);
+        state.request(Some(second.clone()), None);
         state.loaded(1, &first, true);
-        state.request(Some(skipped));
-        state.request(Some(last.clone()));
+        state.request(Some(skipped), None);
+        state.request(Some(last.clone()), None);
         assert!(state.slots[state.front].as_ref() == Some(&first));
         assert!(state.slots[0].as_ref() == Some(&second));
         state.loaded(0, &second, true);
@@ -1208,22 +1394,24 @@ mod tests {
         draw(&mut editor, ShapeKind::Spotlight, true);
         let mut cache = Cache::default();
         cache.update(&editor, "pin", 1.25);
-        let Layers([frame, ..]) = cache.project(editor.selection().bounds(), Default::default());
-        let first = frame.unwrap();
+        let first = cache
+            .project(editor.selection().bounds(), Default::default())
+            .backdrop
+            .unwrap();
         let mut other = first.clone();
         other.layers = Arc::new(first.layers.as_ref().clone());
-        let mut state = Backdrops::default();
-        state.request(Some(first.clone()));
+        let mut state = DoubleBuffer::<()>::default();
+        state.request(Some(first.clone()), None);
         state.loaded(1, &first, true);
-        state.request(Some(other.clone()));
+        state.request(Some(other.clone()), None);
         state.loaded(0, &other, false);
         assert!(state.slots[state.front].as_ref() == Some(&first));
-        state.request(Some(other.clone()));
-        state.request(Some(first.clone()));
+        state.request(Some(other.clone()), None);
+        state.request(Some(first.clone()), None);
         state.loaded(0, &other, true);
         assert!(state.slots[state.front].as_ref() == Some(&first));
-        state.request(Some(other.clone()));
-        state.request(None);
+        state.request(Some(other.clone()), None);
+        state.request(None, None);
         state.loaded(0, &other, true);
         assert!(state.slots.iter().all(Option::is_none));
     }
@@ -1247,7 +1435,7 @@ mod tests {
             cache.update(&editor, "pin", 1.25);
             let clip = editor.local_bounds("pin");
             let layers = cache.project(clip, editor.screen_origin("pin"));
-            let fixed = layers.0[1].as_ref().unwrap();
+            let fixed = layers.fixed.as_ref().unwrap();
             assert_eq!(Some(fixed.clip), clip);
             assert!(Arc::ptr_eq(&fixed.layers, &ink));
             editor.pointer_up("pin", p, false);
@@ -1287,7 +1475,7 @@ mod tests {
         editor.preview_text(editor.annotations().committed()[0].bounds, "Bye".into());
         cache.update(&editor, "pin", 1.25);
         assert!(
-            matches!(&cache.fixed.layers[0].content, Content::Pixels { source: next, .. } if next != source)
+            matches!(&cache.draft.layers[0].content, Content::Pixels { source: next, .. } if next != source)
         );
     }
 

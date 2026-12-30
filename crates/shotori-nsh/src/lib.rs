@@ -198,6 +198,8 @@ struct Screen {
     root: nsh_core::element::Root,
 }
 struct Output {
+    #[cfg(target_os = "linux")]
+    ime: Option<Rc<linux::InputMethod>>,
     scale: f32,
     name: String,
     geometry: platform::capture::DisplayGeometry,
@@ -263,6 +265,8 @@ impl Session {
             );
             let (tx, rx) = async_channel::bounded(1);
             outputs.push(Output {
+                #[cfg(target_os = "linux")]
+                ime: None,
                 scale: frame.width as f32 / frame.logical_size_f32().0,
                 name: frame.output_name.clone(),
                 geometry: platform::capture::DisplayGeometry::from(frame.as_ref()),
@@ -325,6 +329,9 @@ impl Session {
     }
 
     fn publish_frame(&mut self, refresh: bool, continuing_drag: bool) -> Result<()> {
+        if let Some(text) = self.text.as_mut().and_then(editing::Editing::inline_mut) {
+            self.editor.refresh_inline_text(text);
+        }
         let editor = &self.editor;
         let continuing_move = continuing_drag && editor.is_body_moving();
         // The host only paints its intersection, but the chip describes the
@@ -354,6 +361,10 @@ impl Session {
         for index in 0..self.outputs.len() {
             let field = self.field(&self.outputs[index].name);
             let out = &mut self.outputs[index];
+            #[cfg(target_os = "linux")]
+            if let Some(ime) = &out.ime {
+                ime.update(field.as_ref().and_then(editing::Field::ime_target));
+            }
             let name = &out.name;
             let selection = editor.local_bounds(name);
             let bounds = selection.or_else(|| editor.hover_bounds(name));
@@ -482,12 +493,15 @@ impl Session {
     }
 
     fn input(&mut self, index: usize, event: Input, x: f32, y: f32) -> Result<bool> {
+        if self.text_pointer(index, event, x, y)? {
+            return Ok(false);
+        }
         if matches!(event, Input::Right | Input::Press) {
             if self.dismiss_controls() {
                 self.paint()?;
                 return Ok(false);
             }
-            let editing_text = self.text.as_ref().is_some_and(|edit| edit.badge.is_none());
+            let editing_text = self.inline().is_some();
             self.finish_input(true);
             if editing_text && matches!(event, Input::Press) {
                 // A click away commits once. Starting another input here would
@@ -570,17 +584,7 @@ impl Session {
                     return Ok(false);
                 }
                 let global = self.editor.to_global(name, p);
-                let now = std::time::Instant::now();
-                let double = self
-                    .last_press
-                    .replace((now, global))
-                    .is_some_and(|(then, last)| {
-                        now.duration_since(then) < std::time::Duration::from_millis(400)
-                            && f32::from(global.x - last.x).hypot(f32::from(global.y - last.y))
-                                <= 4.
-                    });
-                if double {
-                    self.last_press = None;
+                if editing::double_press(&mut self.last_press, global) {
                     let a = self.editor.annotations();
                     if matches!(a.tool(), None | Some(ShapeKind::Select | ShapeKind::Text))
                         && let Some(ix) = a.hit_test(global)
@@ -593,14 +597,8 @@ impl Session {
                     {
                         let value = shape.text.clone().unwrap_or_default();
                         if self.editor.begin_text_edit(ix) {
-                            self.edit_id += 1;
-                            self.text = Some(editing::Editing {
-                                output: index,
-                                bounds,
-                                value,
-                                badge: None,
-                                id: self.edit_id,
-                            });
+                            let text = self.editor.reopen_inline_text(bounds, &value);
+                            self.start_text(index, text, Some(global));
                             self.paint()?;
                             return Ok(false);
                         }
@@ -609,13 +607,7 @@ impl Session {
                         && let Some(before) = self.editor.annotations().shape(ix).cloned()
                     {
                         self.edit_id += 1;
-                        self.text = Some(editing::Editing {
-                            output: index,
-                            bounds: before.bounds,
-                            value: before.number.unwrap_or(1).to_string(),
-                            badge: Some((ix, before)),
-                            id: self.edit_id,
-                        });
+                        self.text = Some(editing::Editing::badge(index, self.edit_id, ix, before));
                         self.editor.set_blocked(true);
                         self.paint()?;
                         return Ok(false);
@@ -656,22 +648,9 @@ impl Session {
                         .annotations()
                         .selected()
                         .is_none_or(|shape| shape.handle_at(global).is_none())
-                    && let Some(bounds) =
-                        self.editor
-                            .text_bounds(name, p, self.editor.annotations().text_size())
+                    && let Some(text) = self.editor.new_inline_text(global)
                 {
-                    self.editor.edit_annotations(|a| a.deselect());
-                    // Hover motion would otherwise resize the text draft like
-                    // a rectangle between the insertion point and the pointer.
-                    self.editor.set_blocked(true);
-                    self.edit_id += 1;
-                    self.text = Some(editing::Editing {
-                        output: index,
-                        bounds,
-                        value: String::new(),
-                        badge: None,
-                        id: self.edit_id,
-                    });
+                    self.start_text(index, text, None);
                 } else {
                     self.last_drag = None;
                     self.pressed = Some(index);
@@ -1413,9 +1392,12 @@ mod tests {
         s.input(0, Input::Press, 125., 120.)?;
         let id = s.text.as_ref().unwrap().id;
         assert!(s.forward_key("a", false));
-        assert!(!s.forward_key("enter", false));
-        s.change_text(id, "abc".into());
-        s.key("enter", false, false, false)?;
+        assert!(s.forward_key("enter", false));
+        s.execute(bar::Action::Text(id, editing::Event::Insert("abc".into())))?;
+        s.text_event(
+            id,
+            editing::Event::Key(actions::parse_keystroke("enter").unwrap()),
+        )?;
         let shape = s.editor.annotations().shape(0).unwrap();
         assert_eq!(shape.text.as_deref(), Some("abc"));
         assert!(shape.bounds.size.width < px(200.));
@@ -1425,9 +1407,15 @@ mod tests {
             s.act("text")?;
         }
         s.input(0, Input::Press, 240., 165.)?;
-        s.change_text(id, "stale".into());
-        assert!(s.text.as_ref().unwrap().value.is_empty());
-        s.key("escape", false, false, false)?;
+        s.execute(bar::Action::Text(
+            id,
+            editing::Event::Insert("stale".into()),
+        ))?;
+        assert!(s.inline().unwrap().editor.value().is_empty());
+        s.text_event(
+            s.edit_id,
+            editing::Event::Key(actions::parse_keystroke("escape").unwrap()),
+        )?;
         assert!(s.editor.annotations().committed().is_empty());
         Ok(())
     }
@@ -1438,9 +1426,12 @@ mod tests {
             s.act("text")?;
             s.input(0, Input::Press, 150., 130.)?;
             s.input(0, Input::Release, 150., 130.)?;
-            s.change_text(s.text.as_ref().unwrap().id, "hello".into());
+            s.execute(bar::Action::Text(
+                s.text.as_ref().unwrap().id,
+                editing::Event::Insert("hello".into()),
+            ))?;
             let original = s.editor.annotations().editing_text().unwrap().bounds;
-            assert!(s.field_hit(0, 175., 145.));
+            assert!(s.field_hit(0, 175., 130.));
             assert!(!s.route_control(0, &Input::Motion, x, y));
             s.input(0, Input::Motion, x, y)?;
             assert_eq!(
@@ -1455,9 +1446,9 @@ mod tests {
             if x > 150. {
                 s.editor.edit_annotations(|a| a.deselect());
             }
-            s.input(0, Input::Press, 175., 145.)?;
-            s.input(0, Input::Motion, 245., 195.)?;
-            s.input(0, Input::Release, 245., 195.)?;
+            s.input(0, Input::Press, 175., 130.)?;
+            s.input(0, Input::Motion, 245., 180.)?;
+            s.input(0, Input::Release, 245., 180.)?;
             let marks = s.editor.annotations().committed();
             assert_eq!(marks.len(), 1);
             assert_eq!(
@@ -1487,8 +1478,8 @@ mod tests {
                 s.input(0, Input::Release, 125., 120.)?;
             }
             let id = s.text.as_ref().expect("badge edit").id;
-            s.change_text(id, "11".into());
-            s.change_text(id, value.into());
+            s.execute(bar::Action::Text(id, editing::Event::Badge("11".into())))?;
+            s.execute(bar::Action::Text(id, editing::Event::Badge(value.into())))?;
             s.key("enter", false, false, false)?;
             assert_eq!(
                 s.editor.annotations().shape(0).unwrap().number,

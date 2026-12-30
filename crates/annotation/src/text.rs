@@ -4,6 +4,9 @@ use ::geometry::{Pixels, Point};
 use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache};
 use std::cell::RefCell;
 
+mod editor;
+pub use editor::InlineEditor;
+
 thread_local! {
     static FONTS: RefCell<(FontSystem, SwashCache)> = RefCell::new((FontSystem::new(), SwashCache::new()));
 }
@@ -222,14 +225,29 @@ pub fn styled_buffer(
     font_size: f32,
     style: &TextStyle,
 ) -> Buffer {
+    let mut buffer = text_buffer(text, font_size, style);
+    resize_buffer(&mut buffer, width, limit);
+    buffer
+}
+
+fn text_buffer(text: &str, font_size: f32, style: &TextStyle) -> Buffer {
+    let mut buffer = Buffer::new_empty(Metrics::new(font_size, font_size * 1.35));
+    buffer.set_wrap(style.wrapping());
+    buffer.set_text(text, &style.attrs(), Shaping::Advanced, None);
+    buffer
+}
+
+fn resize_buffer(buffer: &mut Buffer, width: f32, limit: f32) {
     with_fonts(|fonts| {
-        let mut buffer = Buffer::new(fonts, Metrics::new(font_size, font_size * 1.35));
         buffer.set_size(Some(width), Some(limit));
-        buffer.set_wrap(style.wrapping());
-        buffer.set_text(text, &style.attrs(), Shaping::Advanced, None);
         buffer.shape_until_scroll(fonts, false);
-        buffer
-    })
+    });
+}
+
+// Round the outside edges and decoration inset in physical pixels before
+// wrapping. A fractional difference here can move a whole word to another row.
+fn content_width(width: f32, inset: f32) -> f32 {
+    (width.round() - 2. * inset).max(1.)
 }
 
 pub(super) fn rasterize(
@@ -252,22 +270,19 @@ pub(super) fn rasterize(
     }
     let style = &shape.text_style;
     let inset = (style.inset() * scale).round() as i32;
+    let mut buffer = styled_buffer(
+        text,
+        content_width(width as f32, inset as f32),
+        height as f32,
+        shape.size() * scale,
+        style,
+    );
     let mut glyphs = vec![0u8; width * height * 4];
     let mut gx_min = width as i32;
     let mut gy_min = height as i32;
     let mut gx_max = -1_i32;
     let mut gy_max = -1_i32;
     FONTS.with_borrow_mut(|(fonts, cache)| {
-        let mut buffer = Buffer::new(
-            fonts,
-            Metrics::new(shape.size() * scale, shape.size() * scale * 1.35),
-        );
-        buffer.set_size(
-            Some((width as f32 - 2. * inset as f32).max(1.)),
-            Some(height as f32),
-        );
-        buffer.set_wrap(style.wrapping());
-        buffer.set_text(text, &style.attrs(), Shaping::Advanced, None);
         let [r, g, b, a] = shape.color.to_be_bytes();
         buffer.draw(
             fonts,

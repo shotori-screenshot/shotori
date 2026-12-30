@@ -208,8 +208,7 @@ impl Content {
     }
 }
 
-// Remounting image nodes on every motion can outrun GTK's deferred SVG
-// loads. Each row clamps independently, so bind its own origin to layout.
+// Each row clamps independently. Move it without rebuilding its controls.
 #[derive(Clone, Copy)]
 pub(crate) struct Mounted {
     origins: Signal<Vec<[f32; 2]>>,
@@ -437,12 +436,14 @@ impl Content {
                             .into_element()
                     }
                     paint => {
-                        let svg_icon = |svg: &str| {
-                            image(ImageSrc::svg_markup(
-                                &svg.replace("currentColor", &format!("#{:06x}", tint >> 8)),
-                            ))
-                            .size(px(capsule::GLYPH))
-                            .into_element()
+                        // Inline SVG draws with the row on its first frame.
+                        // An image node can clear the previous glyph before
+                        // the native image loader has its replacement ready.
+                        let svg_icon = |markup: &str| {
+                            svg(ImageSrc::svg_markup(markup))
+                                .text_color(rgba(tint))
+                                .size(px(capsule::GLYPH))
+                                .into_element()
                         };
                         let content = match paint {
                             Paint::Svg(svg) => svg_icon(svg),
@@ -480,6 +481,61 @@ impl Content {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toolbar_icons_draw_on_the_first_frame_after_switching_tools() {
+        use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, element::Root};
+
+        #[component]
+        fn ToolSwitch() -> impl IntoElement {
+            let mounted = Mounted::new();
+            let show = move |name| {
+                let mut bar = Bar::default();
+                bar.content.sender = Some(async_channel::unbounded().0);
+                bar.panel(0., 0., 80., ROW_H);
+                bar.push(Item::button(name, name.into(), false, Action::None), 8., 6.);
+                mounted.update(Some(bar));
+            };
+            show("check");
+            view()
+                .flex_1()
+                .on_key_down(move |_: &nsh_core::KeyEvent| show("x"))
+                .child(mounted.view())
+        }
+
+        let mut core = Core::new(ApproxTextEngine, nsh_core::Size::new(px(100.), px(80.)));
+        core.mount_root(&Root::new::<ToolSwitch>(|| ()));
+        let first = core.commit().unwrap();
+        let trigger = first
+            .items
+            .iter()
+            .find_map(|item| match item {
+                MountItem::Events { id, events } if events.contains(EventKind::KeyDown) => {
+                    Some(*id)
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(core.component_event(
+            trigger,
+            EventKind::KeyDown,
+            &EventPayload::Key(Default::default())
+        ));
+        let next = core.commit().unwrap();
+        let icon = |batch: &nsh_core::MountBatch| {
+            batch
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    MountItem::Canvas { drawing, .. } if !drawing.ops.is_empty() => {
+                        Some(drawing.clone())
+                    }
+                    _ => None,
+                })
+                .expect("icon must be drawable without waiting for an image load")
+        };
+        assert_ne!(icon(&first).ops, icon(&next).ops);
+    }
 
     #[test]
     fn picker_is_independent_of_the_rendered_rows_and_their_markers() {

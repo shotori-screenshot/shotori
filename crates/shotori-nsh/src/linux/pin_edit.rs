@@ -130,6 +130,9 @@ pub(super) fn open(
             )
         })
     });
+    if let Some(session) = state.borrow_mut().editing.as_mut() {
+        session.attach_ime(0, &win);
+    }
     win.add_controller(keys);
     let (cursor, _) = track_pointer(&win);
     let weak = Rc::downgrade(&layer);

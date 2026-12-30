@@ -746,6 +746,8 @@ pub use crop::SelectionGeometry;
 mod editing;
 mod export;
 mod image_layer;
+mod inline_text;
+pub use inline_text::InlineText;
 mod pin_layer;
 mod preset;
 mod raster_preview;

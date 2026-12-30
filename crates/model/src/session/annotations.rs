@@ -175,6 +175,7 @@ impl ScreenshotSession {
         self.blocked = false;
     }
 
+    /// Available space from an existing label's top left when reopening it.
     pub fn text_bounds(
         &self,
         output: &str,
@@ -195,7 +196,7 @@ impl ScreenshotSession {
         (origin.x <= area.right()
             && origin.y <= area.bottom()
             && available.size.width >= px(16.)
-            && available.size.height >= px(font_size * 1.35))
+            && origin.y + px(font_size * 1.35) <= area.bottom())
         .then_some(available)
     }
 

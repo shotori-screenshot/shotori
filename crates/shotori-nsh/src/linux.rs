@@ -15,6 +15,8 @@ pub(super) mod collage;
 mod effects;
 pub(super) use effects::Effects;
 mod fps;
+mod ime;
+pub(super) use ime::InputMethod;
 
 // GTK picks a token variant from the host window. Embedded editors can
 // inherit the desktop appearance even when Shotori uses a fixed palette.
@@ -311,6 +313,7 @@ pub fn run(session: Session, screens: Vec<Screen>) -> Result<()> {
             }
             glib::Propagation::Stop
         });
+        state.borrow_mut().attach_ime(index, &win);
         win.add_controller(keys);
         let quit = main.clone();
         let state = state.clone();

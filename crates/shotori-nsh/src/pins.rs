@@ -601,6 +601,8 @@ impl Pin {
         let (editor, preview) = ScreenshotSession::pin_layer(&self.frame, rect, screen, density)?;
         let (tx, rx) = async_channel::bounded(1);
         let out = Output {
+            #[cfg(target_os = "linux")]
+            ime: None,
             name: "pin".into(),
             geometry: platform::capture::DisplayGeometry::from(self.frame.as_ref()),
             tx,

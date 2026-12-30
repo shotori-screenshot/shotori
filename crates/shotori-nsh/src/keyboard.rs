@@ -212,7 +212,11 @@ mod tests {
             assert!(!s.key(key, ctrl, shift, false)?);
             assert!(s.text.is_some());
         }
-        s.key("escape", false, false, false)?;
+        assert!(s.forward_key("escape", false));
+        s.text_event(
+            s.edit_id,
+            editing::Event::Key(actions::parse_keystroke("escape").unwrap()),
+        )?;
         assert!(s.text.is_none());
         Ok(())
     }

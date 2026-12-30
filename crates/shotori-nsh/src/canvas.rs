@@ -173,14 +173,14 @@ impl Component for Canvas {
         let draft = signal(None::<lens::Draft>);
         let snap = signal(Snap::Direct);
         let rect = signal([0f32; 4]);
-        let field = signal(None::<super::editing::Field>);
+        let field = super::editing::Mounted::new();
         let bar = super::bar::render::Mounted::new();
         let layers = preview::Mounted::new();
         spawn(async move {
             let mut target = [0.; 4];
             let mut motion: Option<Spawned<()>> = None;
             while let Ok(next) = rx.recv().await {
-                field.set(next.field);
+                let paint = field.set(next.field);
                 crop.set(next.chrome.crop);
                 chrome.set(next.chrome);
                 label.set(next.label);
@@ -204,7 +204,7 @@ impl Component for Canvas {
                 }
                 bar.update(next.bar);
                 draft.set(next.lens);
-                layers.update(next.preview);
+                layers.update_editor(next.preview, paint);
             }
         });
         let shade = || view().absolute().bg(crate::appearance::ink(|t| t.dim()));
@@ -287,9 +287,7 @@ impl Component for Canvas {
                     .map(|value| hud::selection_label(value, rect.get(), w, h))
             }))
             .child(loupe.render())
-            .child(dynamic(move || {
-                field.get().map(|f| f.render().into_element())
-            }))
+            .child(dynamic(move || field.render()))
             .child(bar.view())
     }
 }
@@ -324,7 +322,7 @@ fn eraser_ring(ring: model::session::EraserChrome) -> impl IntoElement {
 
 fn pin_editor(src: ImageSrc, rx: async_channel::Receiver<Scene>) -> impl IntoElement {
     let bar = super::bar::render::Mounted::new();
-    let field = signal(None::<super::editing::Field>);
+    let field = super::editing::Mounted::new();
     let layers = preview::Mounted::new();
     let chrome = signal(hud::Chrome::default());
     let crop = signal(hud::CropChrome::default());
@@ -333,10 +331,10 @@ fn pin_editor(src: ImageSrc, rx: async_channel::Receiver<Scene>) -> impl IntoEle
         while let Ok(scene) = rx.recv().await {
             crop.set(scene.chrome.crop);
             chrome.set(scene.chrome);
-            field.set(scene.field);
+            let paint = field.set(scene.field);
             eraser.set(scene.eraser);
             bar.update(scene.bar);
-            layers.update(scene.preview);
+            layers.update_editor(scene.preview, paint);
         }
     });
     view()
@@ -347,9 +345,7 @@ fn pin_editor(src: ImageSrc, rx: async_channel::Receiver<Scene>) -> impl IntoEle
         .child(dynamic(move || chrome.get().render().into_element()))
         .child(dynamic(move || crop.get().render().into_element()))
         .child(dynamic(move || eraser.get().map(eraser_ring)))
-        .child(dynamic(move || {
-            field.get().map(|f| f.render().into_element())
-        }))
+        .child(dynamic(move || field.render()))
         .child(bar.view())
 }
 

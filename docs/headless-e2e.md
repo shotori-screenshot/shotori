@@ -103,6 +103,48 @@ With the default shortcuts, Ctrl+Right three times, Ctrl+Down twice,
 and Ctrl+Shift+Up twice should change the initial selection to
 `150,112,703,430`. Check that the copied PNG uses the correct scale.
 
+For [#149](https://github.com/shotori-screenshot/shotori/issues/149),
+start with `SHOTORI_DEBUG_SELECTION=150,110,700,430` and no editing scene.
+Use different fonts for GTK and the annotation, such as Adwaita Sans and
+Noto Sans. Send `key t` and `click 200 210` through `vptr keep`. With
+reduced motion on, check that the empty caret starts at x = 200 and
+its midpoint is at y = 210, within one physical pixel. Toggle outline
+and background, type two lines with Shift+Enter and check that the
+first line stays in place. Repeat near the bottom right of the crop.
+The first line must fit inside the crop and stay put when reopened.
+
+In a fresh capture at size 24, click the same point, type `sdfsd` one
+key at a time, then send `key f` 42 times. Check that
+the caret follows the last letter. Type `x` and verify it appears at that
+insertion point. Repeat at 1× and 1.25× with the same logical dimensions.
+
+To catch single-frame flicker, capture the text area continuously during
+the run. In the isolated session, use `wtype -d 70` with 42 letters and
+sample `grim -t ppm -g "168,184 700x86" -` between keystrokes. The
+`sdfsd` prefix must remain visible throughout. Check that the caret is
+one physical pixel wide at 1× and 1.25× and two at 1.5× and 2×.
+Repeat with reduced motion and on a reopened label. Then alternate
+between tools using shortcuts and clicks. Sample an untouched command
+at the end of the primary row to catch missing icons during transitions.
+
+Use a private D-Bus session and a separate Fcitx5 profile with Pinyin
+for the IME check. Start the capture with `GTK_IM_MODULE=fcitx` in the
+isolated desktop. Type `abc` in English, switch to Pinyin, and type
+`nihao`. Check the underline and candidate window. Space should produce
+`abc你好`. Type `zhong`, then Escape. The editor should still show `abc你好`.
+Start composing again, click between two letters and press Space. Check
+that no candidate from the previous insertion point appears there.
+
+Repeat with `GTK_IM_MODULE=wayland` and a compositor supporting
+`text-input-v3` and `input-method-v2`. On an isolated niri desktop, first
+focus a different text field near the lower left. Start Shotori and
+type `ni` immediately in a new label near the center. The candidate
+window should open below the preedit and follow it after Shift+Enter.
+In the synthetic run, `WAYLAND_DEBUG=client` should show a nonempty
+`set_cursor_rectangle` at the label before the first preedit. At 125%
+scale, a logical x of 655 corresponds to a screen x near 819. Also try
+typing `ab`, Left, `x` in rapid succession and check for `axb`.
+
 ### Reviewing the settings window
 
 Launch `"$APP" settings capture` in the isolated environment above.

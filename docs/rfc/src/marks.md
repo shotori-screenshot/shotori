@@ -136,20 +136,38 @@ and `cargo test --workspace all_angle_constraints_clip_length_without_changing_d
   becomes a disc. Reversals share coverage. `highlighter.rs` applies a
   translucent stroke once so a join does not get a second coat.
 - `text.rs` shapes text with cosmic-text and caches font and glyph work
-  per thread. An NSH input in `editing.rs` handles the caret, selection and
-  composition. Its glyphs are transparent during text edits. The model
-  paints the shaped preview. Keep the input mounted across updates to
-  preserve composition, and reject updates with stale edit IDs. Enter
-  commits and Escape cancels. New text blocks canvas motion just like a
-  re-edit. Otherwise hovering can resize the draft as a rectangle. The
-  input uses the remaining crop for wrapping, but only the shaped box
-  captures text selection. Clicking outside commits without opening a
+  per thread. `text/editor.rs` uses the same font, insets and wrapping
+  rules as preview and export. Its shaped lines determine the caret,
+  selection, preedit underline and pointer hits. Keep the focused NSH
+  view mounted across updates. On macOS and Windows, it receives commits
+  through `on_text_input` and preedit through `on_composition_change`.
+  On Linux, the GTK input context in `linux/ime.rs`
+  reports the insertion column and full line height in window-local
+  logical coordinates. Smithay ignores an empty cursor rectangle and
+  can keep the candidate window at the previous application's cursor.
+  Send the current geometry before the first key and on cursor moves.
+  A click that cancels composition changes the edit ID and resets the
+  native input context. Reject events with stale edit IDs and
+  clipboard replies after the selection or text changes. The input method
+  gets Enter and Escape first. Otherwise Enter commits the mark and
+  Escape cancels it. Discard pending preedit when switching tools.
+  Block canvas motion during both new and existing text edits. Otherwise
+  hovering can resize the draft as a rectangle. A new label stores the
+  desktop click in `InlineText`. Subtract the rounded decoration inset
+  and half the first line height from the click's y coordinate, and only
+  the inset from x. Recompute this origin when the metrics change.
+  Near crop edges, leave room for a full-width glyph and the full
+  first line height. Use the remaining crop for wrapping. Preserve the
+  original bounds of a reopened mark until the text or its metrics
+  change. Only the shaped box captures
+  text selection. Clicking outside commits without opening a
   second field. The text tool can then drag existing labels even with
   auto-selection off. Double-click a text mark or number to edit.
   Check `text_hover_preserves_layout_and_click_away_allows_drag` for both
   directions of pointer travel and undo.
-  Invalid or zero badge values restore the original on commit. A valid
-  change records one undo operation. Verify IME behavior per native host.
+  Badges use a native input. Invalid or zero badge values restore the
+  original on commit. A valid change records one undo operation.
+  Verify IME behavior per native host.
 - `spotlight.rs` preserves the union of the cutouts. Two overlapping
   spotlights should leave the intersection undimmed. In `raster.rs`,
   a lens can sample the complete ordinary mark layer while excluding
@@ -192,7 +210,7 @@ The frozen frame stays mounted. A separate image composites the ordered
 marks through the last filter, spotlight, multiply highlight or lens.
 During rapid spotlight drags, replacing that image before each native
 load finishes can expose the undimmed capture for the entire gesture.
-`Backdrops` keeps the visible image mounted while a second slot loads.
+`DoubleBuffer` keeps the visible image mounted while a second slot loads.
 Further motion replaces only the queued request. A successful load swaps
 the visible slot, and a failed load leaves the previous image visible.
 Clearing the effect or changing the clip or output origin drops both
@@ -201,6 +219,20 @@ The [scroll preview](scroll.md#dragging-the-preview-rail) also reads
 the pending slot to keep its drag image visible during the swap.
 Check `spotlight_drag_keeps_loaded_frame_and_coalesces_motion` and
 sample a point outside all cutouts throughout a second drag.
+
+An editable text sprite has its own pair of image slots. Keep the
+original stacking order when editing an existing label. A filter above
+the label may already include its pixels in the sampled backdrop. In
+that case the backdrop swap also presents the text decorations.
+The IME and clipboard use the latest input immediately. The visible
+caret, selection and underline follow the matching loaded image.
+A cursor move that reuses the same image updates the decorations
+without waiting for another load callback. Check
+`text_and_caret_swap_together_even_when_inputs_outpace_image_loads`.
+
+The toolbar can draw its inline SVG icons synchronously. Use the NSH
+SVG element in `bar/render.rs` so changing tools never leaves a row of
+empty buttons while images load.
 
 ### Incremental ink and sampled effects
 
