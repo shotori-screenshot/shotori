@@ -7,9 +7,11 @@ Re-execution gives clipboard and notification work their own lifetimes.
 The tray can launch short-lived captures without taking over their editor state.
 On Linux and Windows, existing shortcuts that invoke `shotori` still open
 interactive capture. On macOS, Finder and login items launch `shotori`
-without arguments to start the menu bar app. Use `shotori capture` to
-take a screenshot on any platform. The older `shotori gui` spelling
-accepts the same flags. `--print-theme` still exits without starting a tray.
+without arguments to start the menu bar app. Reopening the running app
+from Finder or the Dock keeps the tray’s empty host window hidden.
+Use `shotori capture` to take a screenshot on any platform.
+The older `shotori gui` spelling accepts the same flags.
+`--print-theme` still exits without starting a tray.
 See `bare_invocation_preserves_platform_defaults` and `capture_and_legacy_gui_accept_the_same_options` in the CLI tests.
 
 ```text
@@ -108,7 +110,7 @@ Until the compositor supplies a position, the overlay has no hover target.
 See [candidate selection](regions.md) for the press and wheel rules. Failed copies keep the selection available for retry.
 The Wayland clipboard helper runs before capture to avoid recursive startup.
 
-On Linux, NSH 0.11.0 measures text without hinting but normally draws with
+On Linux, NSH 0.11.1 measures text without hinting but normally draws with
 slight hinting. On GTK 4.24.2 the GPU renderers dropped the bottom row of
 some 14 px CJK glyphs. With GTK 4.16 or newer, Shotori uses unhinted
 drawing and fractional advances in automatic mode. This affects only
