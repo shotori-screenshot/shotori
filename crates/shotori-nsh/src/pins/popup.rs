@@ -22,6 +22,55 @@ pub struct Panel {
     pub root: Root,
 }
 
+// Each concurrent pin OCR job holds one lease until inference returns.
+// Native event loops observe the leases without queueing UI work from a worker.
+#[cfg(any(not(target_os = "linux"), test))]
+#[derive(Default)]
+pub(crate) struct Recognition {
+    jobs: std::sync::Arc<()>,
+    failed: std::cell::Cell<bool>,
+}
+
+#[cfg(any(not(target_os = "linux"), test))]
+impl Recognition {
+    pub fn start(&self) -> std::sync::Arc<()> {
+        self.jobs.clone()
+    }
+
+    pub fn update<W>(
+        &self,
+        slot: &mut Option<W>,
+        hidden: bool,
+        open: impl FnOnce() -> anyhow::Result<W>,
+    ) {
+        if hidden || std::sync::Arc::strong_count(&self.jobs) == 1 {
+            self.failed.set(false);
+            *slot = None;
+        } else if slot.is_none() && !self.failed.get() {
+            match open() {
+                Ok(window) => *slot = Some(window),
+                Err(e) => {
+                    self.failed.set(true);
+                    eprintln!("[shotori] pin OCR indicator: {e:#}");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(any(not(target_os = "linux"), test))]
+pub(crate) fn recognizing() -> Panel {
+    let label = i18n::t!("ocr.running").into_owned();
+    let width = label
+        .chars()
+        .map(|c| if c.is_ascii() { 8 } else { 13 })
+        .sum::<i32>();
+    Panel {
+        size: ((width + 58).clamp(112, 360), 36),
+        root: root(Contents::Recognizing(label)),
+    }
+}
+
 #[derive(Clone)]
 struct Actions {
     tx: Sender<Command>,
@@ -124,12 +173,16 @@ enum Contents {
     Empty,
     Commands(Actions),
     Notice(String, Receiver<String>),
+    #[cfg(any(not(target_os = "linux"), test))]
+    Recognizing(String),
 }
 impl PartialEq for Contents {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Commands(a), Self::Commands(b)) => a.tx.same_channel(&b.tx),
             (Self::Notice(_, a), Self::Notice(_, b)) => a.same_channel(b),
+            #[cfg(any(not(target_os = "linux"), test))]
+            (Self::Recognizing(a), Self::Recognizing(b)) => a == b,
             (Self::Empty, Self::Empty) => true,
             _ => false,
         }
@@ -158,7 +211,7 @@ impl Component for Popup {
     type Props = Native<Contents>;
     type Event = NoEvent;
     fn view(Native(contents): Self::Props, _: Scope<NoEvent>) -> impl IntoElement {
-        let notice = matches!(contents, Contents::Notice(..));
+        let notice = !matches!(contents, Contents::Commands(..));
         let panel = view()
             .flex_1()
             .rounded(px(if notice { 16. } else { 12. }))
@@ -182,6 +235,27 @@ impl Component for Popup {
         });
         match contents {
             Contents::Empty => panel,
+            #[cfg(any(not(target_os = "linux"), test))]
+            Contents::Recognizing(label) => panel
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap(px(9.))
+                .child(
+                    view()
+                        .size(px(16.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(ink(|c| c.capsule_border()))
+                        .items_center()
+                        .when(capsule::enabled(), |v| v.animate_spin())
+                        .child(view().size(px(4.)).rounded(px(2.)).bg(ink(|c| c.accent))),
+                )
+                .child(
+                    text(label)
+                        .text_size(px(13.))
+                        .text_color(ink(|c| c.toolbar_text)),
+                ),
             Contents::Notice(label, rx) => {
                 let value = signal(label);
                 spawn(async move {
@@ -459,6 +533,23 @@ mod tests {
         ] {
             assert_eq!(stepped_opacity(from, delta), to);
         }
+    }
+
+    #[test]
+    fn recognition_waits_for_setup_and_the_last_worker() {
+        let jobs = Recognition::default();
+        let mut slot = None;
+        let first = jobs.start();
+        let second = jobs.start();
+        jobs.update(&mut slot, true, || panic!("setup"));
+        jobs.update(&mut slot, false, || Ok(recognizing().size));
+        assert_eq!(slot.unwrap().1, 36);
+        drop(first);
+        jobs.update(&mut slot, false, || panic!("reopened"));
+        assert!(slot.is_some());
+        drop(second);
+        jobs.update(&mut slot, false, || panic!("finished"));
+        assert!(slot.is_none());
     }
 
     #[test]

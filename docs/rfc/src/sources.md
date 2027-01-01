@@ -88,6 +88,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/notification/src/lib.rs` | [Clipboard, files and helpers](exits.md) |
 | `crates/ocr/build.rs` | [Reading text and QR codes](recognition.md) |
 | `crates/ocr/src/lib.rs` | [Reading text and QR codes](recognition.md) |
+| `crates/ocr/src/numeric_locale.rs` | [Reading text and QR codes](recognition.md) |
 | `crates/ocr/src/runtime.rs` | [Reading text and QR codes](recognition.md) |
 | `crates/ocr_service/src/lib.rs` | [Reading text and QR codes](recognition.md) |
 | `crates/pixels/src/lib.rs` | [Freezing the desktop](capture.md) |
@@ -175,6 +176,7 @@ Paths are relative to the repository root at the same revision as the book.
 | `crates/shotori-nsh/src/linux/effects.rs` | [Painting and editing marks](marks.md) |
 | `crates/shotori-nsh/src/linux/fps.rs` | [From command to window](startup.md) |
 | `crates/shotori-nsh/src/linux/ime.rs` | [Painting and editing marks](marks.md) |
+| `crates/shotori-nsh/src/linux/ocr_osd.rs` | [Reading text and QR codes](recognition.md) |
 | `crates/shotori-nsh/src/linux/pin_edit.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/shotori-nsh/src/linux/pin_popup.rs` | [Keeping a pin on screen](pins.md) |
 | `crates/shotori-nsh/src/linux/pin_surface.rs` | [Keeping a pin on screen](pins.md) |

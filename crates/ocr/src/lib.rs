@@ -10,6 +10,8 @@
 //! installed atomically, and initialization failures are never cached.
 //!
 
+#[cfg(target_os = "linux")]
+mod numeric_locale;
 mod runtime;
 
 use ::system::{DirectoryBackend, System};
@@ -733,10 +735,15 @@ impl Engine {
             .collect();
         let img = image::RgbImage::from_raw(w, h, rgb).context("RGBA→RGB conversion failed")?;
 
-        let out = self
-            .engine()?
-            .run_image(&img)
-            .context("OCR inference failed")?;
+        let infer = || {
+            self.engine()?
+                .run_image(&img)
+                .context("OCR inference failed")
+        };
+        #[cfg(target_os = "linux")]
+        let out = numeric_locale::with_c_numeric(infer)?;
+        #[cfg(not(target_os = "linux"))]
+        let out = infer()?;
         let text: String = out
             .lines
             .iter()

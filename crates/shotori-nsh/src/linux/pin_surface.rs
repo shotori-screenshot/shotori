@@ -340,8 +340,8 @@ impl Surface {
 
     fn command(self: &Rc<Self>, item: &Rc<Item>, cmd: Command) -> Result<()> {
         let mut pin = item.state.borrow_mut();
-        let change = pin.apply(cmd)?;
         let mut rect = item.rect.get();
+        let change = pin.apply_at(cmd, rect)?;
         match change {
             WindowChange::Close => {
                 let mut stack = self.shared.closed.borrow_mut();

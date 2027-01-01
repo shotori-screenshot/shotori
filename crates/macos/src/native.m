@@ -256,7 +256,13 @@ void *shotori_open(void *view, const char *name, ShotoriRect local, int slot, in
         }
         // A recording must leave keyboard focus with the application being
         // demonstrated. The border ignores all input and the HUD only takes clicks.
-        if (mode == 6 || mode == 7 || mode == 8) {
+        // OCR uses the captured display's usable area (below the menu bar).
+        if (mode == 9) {
+            NSRect work = screen.visibleFrame;
+            frame.origin.x = NSMidX(work) - local.width / 2;
+            frame.origin.y = NSMaxY(work) - local.height - 14;
+        }
+        if (mode == 6 || mode == 7 || mode == 8 || mode == 9) {
             Class panelClass = mode == 8 ? ShotoriRecordGrip.class : NSPanel.class;
             NSPanel *panel = [[panelClass alloc] initWithContentRect:frame
                 styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
@@ -267,7 +273,7 @@ void *shotori_open(void *view, const char *name, ShotoriRect local, int slot, in
             panel.hasShadow = NO;
             panel.opaque = NO;
             panel.backgroundColor = NSColor.clearColor;
-            panel.ignoresMouseEvents = mode == 7;
+            panel.ignoresMouseEvents = mode == 7 || mode == 9;
             panel.acceptsMouseMovedEvents = YES;
             panel.level = NSScreenSaverWindowLevel;
             panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |

@@ -312,6 +312,15 @@ Only automatic compositor changes belong to `crates/wayland/src/effects.rs`.
 - Runs `rapidocr-core` (`PP-OCRv5` / `PP-OCRv6` presets or user
   `[ocr] custom_config`, documented in
   [`docs/ocr-custom-model.md`](../ocr-custom-model.md)).
+- On Linux keep the thread-local C numeric locale around both lazy engine
+  creation and inference. GTK adopts the desktop locale and ONNX Runtime
+  parses decimal constants using `strtof`. A decimal comma can silently
+  turn a valid detection into an empty result.
+- The Wayland recognition indicator lives in `shotori-nsh/src/linux/ocr_osd.rs`.
+  Windows and macOS share the NSH panel in `pins/popup.rs`. Capture releases
+  the overlay before starting the worker. Pin hosts display a separate
+  indicator until the last OCR job finishes. Keep both indicators click-through
+  and dismiss them on success, empty text and errors.
 - Load ONNX Runtime only on OCR requests. Use an explicit absolute
   `ORT_DYLIB_PATH`, a distro installation (`system-onnxruntime`), or a
   verified versioned library under `$XDG_DATA_HOME/shotori/ocr-models`.

@@ -3454,6 +3454,7 @@ dependencies = [
  "flate2",
  "fs",
  "image",
+ "libc",
  "pixels",
  "pkg-config",
  "rapidocr-core",

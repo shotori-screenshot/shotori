@@ -40,6 +40,32 @@ mod macos;
 #[cfg(windows)]
 mod windows;
 
+/// Run after releasing the capture overlay so the desktop stays usable.
+pub fn recognize_selection(output: &str, rgba: Vec<u8>, w: u32, h: u32) {
+    #[cfg(target_os = "linux")]
+    let result = linux::ocr_osd::recognize(output, rgba, w, h);
+    #[cfg(not(target_os = "linux"))]
+    let result = {
+        // The native host must keep pumping events while NSH animates.
+        // A disconnected display must not prevent recognition.
+        let job = std::thread::Builder::new()
+            .name("capture-ocr".into())
+            .spawn(move || ocr_service::run_ocr(&rgba, w, h));
+        job.map_err(anyhow::Error::from).and_then(|job| {
+            #[cfg(windows)]
+            let feedback = windows::recognizing(output, || job.is_finished());
+            #[cfg(target_os = "macos")]
+            let feedback = macos::recognizing(output, || job.is_finished());
+            if let Err(e) = feedback {
+                eprintln!("[shotori] OCR indicator: {e:#}");
+            }
+            job.join()
+                .map_err(|_| anyhow::anyhow!("OCR worker panicked"))?
+        })
+    };
+    ocr_service::deliver_text(w, h, result);
+}
+
 pub enum Exit {
     Pin(desktop::pin::PinSpec),
     Image {

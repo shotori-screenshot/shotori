@@ -66,6 +66,8 @@ pub(super) fn history_chord() -> &'static str {
 }
 pub struct Pin {
     pub menu: bool,
+    #[cfg(not(target_os = "linux"))]
+    pub recognition: popup::Recognition,
     commands: Option<async_channel::WeakSender<Command>>,
     pub(super) setting_up: bool,
     pub collapsed: Option<model::pin::CollapsedPin>,
@@ -132,6 +134,8 @@ impl Pin {
         });
         Ok(Self {
             menu: false,
+            #[cfg(not(target_os = "linux"))]
+            recognition: Default::default(),
             collapsed: None,
             ghost: false,
             history_id: spec.history_id.clone(),
@@ -381,7 +385,12 @@ impl Pin {
         }
         Ok(())
     }
+    #[cfg(any(not(target_os = "linux"), test))]
     pub fn apply(&mut self, cmd: Command) -> Result<WindowChange> {
+        self.apply_at(cmd, self.rect)
+    }
+
+    pub fn apply_at(&mut self, cmd: Command, _rect: Bounds<Pixels>) -> Result<WindowChange> {
         use Command::*;
         use model::pin::*;
         if matches!(
@@ -418,6 +427,10 @@ impl Pin {
                     None
                 };
                 let frame = self.frame.clone();
+                #[cfg(target_os = "linux")]
+                let output = self.target.output_name.clone();
+                #[cfg(not(target_os = "linux"))]
+                let progress = matches!(cmd, Ocr).then(|| self.recognition.start());
                 std::thread::Builder::new()
                     .name("pin-recognition".into())
                     .spawn(move || {
@@ -447,11 +460,14 @@ impl Pin {
                                     }
                                 }
                             }
-                            ocr_service::deliver_text(
-                                w,
-                                h,
-                                ocr_service::run_ocr(&frame.rgba, w, h),
-                            );
+                            let result = {
+                                #[cfg(target_os = "linux")]
+                                let _progress = crate::linux::ocr_osd::pin_progress(output, _rect);
+                                #[cfg(not(target_os = "linux"))]
+                                let _progress = progress;
+                                ocr_service::run_ocr(&frame.rgba, w, h)
+                            };
+                            ocr_service::deliver_text(w, h, result);
                         } else if let Err(e) = qr::scan_qr(&frame.rgba, w, h).and_then(|payloads| {
                             if payloads.is_empty() {
                                 notification::send(

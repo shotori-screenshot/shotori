@@ -85,5 +85,17 @@ a failed decode cannot leave a frozen desktop obscuring the result.
 delivery and lets the settings window inspect a different model without
 reconfiguring that engine. The QR scanner needs neither OCR nor the UI.
 
+GTK adopts the desktop locale. On Linux, `crates/ocr/src/numeric_locale.rs`
+temporarily selects the C numeric locale on the inference thread. This
+keeps ONNX Runtime from reading decimal constants such as `0.5` as zero
+on systems that use a decimal comma. The guard covers lazy model loading
+and inference, then restores the previous locale even on error.
+
+The capture overlay closes before recognition. A click-through indicator
+appears at the top of the selected screen or near the source pin until
+the worker finishes. Wayland uses `crates/shotori-nsh/src/linux/ocr_osd.rs`.
+Windows and macOS use the shared NSH popup. Recognition can still finish
+if the display disconnects and the indicator cannot open.
+
 Run `cargo test -p qr` and `cargo test -p ocr`. A successful cache test
 does not measure recognition accuracy on a particular language or font.
