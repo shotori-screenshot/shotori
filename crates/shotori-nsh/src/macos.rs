@@ -319,6 +319,20 @@ impl Window {
     }
 }
 
+pub(super) fn recognizing(output: &str, finished: impl Fn() -> bool) -> Result<()> {
+    let panel = pins::popup::recognizing();
+    let rect = Rect {
+        width: panel.size.0 as f32,
+        height: panel.size.1 as f32,
+        ..Default::default()
+    };
+    let _indicator = Window::open(Some(output), rect, 0, 9, Some(panel.root))?;
+    while !finished() {
+        Event::next();
+    }
+    Ok(())
+}
+
 pub fn pin(mut pin: pins::Pin, ready: impl FnOnce()) -> Result<()> {
     use pins::popup::{self, Badge};
     let (root, inbox, commands) = pin.attach();
@@ -326,6 +340,7 @@ pub fn pin(mut pin: pins::Pin, ready: impl FnOnce()) -> Result<()> {
     let mut editor = None;
     let mut menu: Option<Window> = None;
     let mut badge: Option<Badge<Window>> = None;
+    let mut recognition = None;
     let (x, y) = pin.target.logical_pos;
     let rect = Rect {
         x: f32::from(pin.rect.left()) - x as f32,
@@ -393,6 +408,11 @@ pub fn pin(mut pin: pins::Pin, ready: impl FnOnce()) -> Result<()> {
                 WindowChange::None => {}
             }
         }
+        pin.recognition.update(
+            &mut recognition,
+            pin.setting_up || menu.is_some() || pin.editing.is_some(),
+            || window.panel(None, popup::recognizing()),
+        );
         if let Some(panel) = &menu {
             if (e.kind == 1 && e.key == 27)
                 || matches!(e.kind, 2 | 5)
@@ -402,6 +422,9 @@ pub fn pin(mut pin: pins::Pin, ready: impl FnOnce()) -> Result<()> {
                 pin.menu = false;
                 continue;
             }
+        } else if recognition.is_some() {
+            badge = None;
+            let _ = notices.try_recv();
         } else if let Ok(label) = notices.try_recv() {
             if label.is_none() {
                 badge = None;

@@ -470,6 +470,26 @@ fn scroll_input(
 mod pin_edit;
 mod pin_popup;
 
+pub(super) fn recognizing(output: &str, finished: impl Fn() -> bool) -> Result<()> {
+    with_ole(|| {
+        let _indicator = pin_popup::recognizing(output)?;
+        let mut msg = MSG::default();
+        while !finished() {
+            unsafe {
+                if PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    if msg.message == WM_QUIT {
+                        break;
+                    }
+                    DispatchMessageW(&msg);
+                } else {
+                    MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 25, QS_ALLINPUT);
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
 // NSH already composites transparent pixels with DirectComposition. An
 // additional Win32 layer starts invisible until its global alpha is set.
 fn pin_style(current: u32, opacity: u8, pass: bool) -> u32 {

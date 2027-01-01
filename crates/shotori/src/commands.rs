@@ -470,7 +470,7 @@ pub fn deliver(exit: shotori_nsh::Exit) -> anyhow::Result<()> {
         "pin" => pin_image(w, h, rgba)?,
         "ocr" => {
             if !ocr_service::components_missing() || shotori_nsh::panels::setup_ocr()? {
-                ocr_service::deliver_text(w, h, ocr_service::run_ocr(&rgba, w, h));
+                shotori_nsh::recognize_selection(&output, rgba, w, h);
             }
         }
         "qr" => recognition::copy_qr(w, h, &rgba)?,

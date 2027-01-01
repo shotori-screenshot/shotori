@@ -551,6 +551,7 @@ fn toolbar_samples() -> Vec<gtk::gsk::RenderNode> {
         .collect()
 }
 
+pub(crate) mod ocr_osd;
 mod scroll_frame;
 fn scroll_monitor(output: &str) -> Result<gdk::Monitor> {
     gdk::Display::default()
